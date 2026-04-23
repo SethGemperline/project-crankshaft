@@ -338,6 +338,33 @@ def make_report(
 def job_ref_safe(triad_ref: str) -> str:
     return triad_ref
 
+def build_node_turn_report(
+    *,
+    node_id: str,
+    triad_ref: str,
+    cycle_id: str,
+    role_name: str,
+    local_objective_ref: str,
+    current_task_interpretation: str,
+    turn_contribution: str,
+    state_update: str,
+    handoff_to_next_node: str,
+    risks_uncertainties: str,
+    self_assessment: str,
+) -> NodeTurnReport:
+    return make_report(
+        node_ref=node_id,
+        triad_ref=triad_ref,
+        cycle_id=cycle_id,
+        role_name=role_name,
+        local_objective_field_ref=local_objective_ref,
+        current_task_interpretation=current_task_interpretation,
+        turn_contribution=turn_contribution,
+        state_update=state_update,
+        handoff_to_next_node=handoff_to_next_node,
+        risks_uncertainties=risks_uncertainties,
+        self_assessment=self_assessment,
+    )
 
 # ============================================================
 # NODE TURN RUNTIME
@@ -345,51 +372,48 @@ def job_ref_safe(triad_ref: str) -> str:
 
 def run_agent_a_turn(
     job: TriadJob,
+    assignment: NodeAssignment,
+    prior_reports: List[NodeTurnReport],
     cycle_id: str,
-    prior_reports: Optional[List[NodeTurnReport]] = None,
 ) -> NodeTurnReport:
-    prior_reports = prior_reports or []
-    assignment = get_assignment_for_node(job, "node_a")
-    _context = build_effective_context(job, prior_reports)
-
     current_task_interpretation = (
-        "My task is to frame the quest-start interaction so the scene stays focused on a low-stakes "
-        "fantasy retrieval quest, clearly establishes the herbalist's need, and gives the next node "
-        "a usable structure for drafting."
+        "I need to frame the Project Crankshaft concept brief so the next node can draft it clearly. "
+        "My job is to define audience, structure, core claims, and the minimum ideas that must be communicated."
     )
 
     turn_contribution = (
-        "I defined the interaction as a short quest-giver exchange with four essential elements: "
-        "who the herbalist is, what was lost, where it may be found, and why the player should care. "
-        "I also set the tone as grounded and practical rather than overly dramatic."
+        "The concept brief should explain that Project Crankshaft is a triadic AI runtime/orchestration system "
+        "designed to turn sequential agent outputs into coordinated useful progress. The brief should explain the "
+        "crankshaft metaphor, the A -> B -> C runtime rhythm, the role of structured handoffs, operator intervention, "
+        "and why this could matter for longer-horizon AI work."
     )
 
     state_update = (
-        "The working state now includes a clear interaction plan: the herbalist should explain that "
-        "the missing satchel contains important herbs and notes, mention the forest ruin path as the "
-        "likely location, and give the player a straightforward reason to help."
+        "I established the draft direction as a one-page concept brief for an outside reader. "
+        "The artifact should be concise, credible, and understandable without assuming deep prior technical context."
     )
 
     handoff_to_next_node = (
-        "Draft the actual herbalist-to-player interaction. Preserve the low-stakes village tone, "
-        "include the missing satchel, the forest ruin lead, and a clear task handoff the player can follow."
+        "Draft a one-page concept brief with a strong opening explanation of what Project Crankshaft is, "
+        "a short description of how the triadic runtime works, an explanation of why structured handoffs and "
+        "operator control matter, and a closing statement on long-horizon potential."
     )
 
     risks_uncertainties = (
-        "Risk is low. The main uncertainty is whether the draft may become too wordy or under-explain "
-        "why the satchel matters."
+        "Risk: the draft could become too abstract or overclaim future capabilities. "
+        "Keep the writing grounded in what the system is trying to prove and why the architecture matters."
     )
 
     self_assessment = (
-        "I believe I remained aligned to the local objective field and produced a usable planning handoff."
+        "The planning handoff is clear and gives the next node enough structure to draft a useful first pass."
     )
 
-    return make_report(
-        node_ref="node_a",
+    return build_node_turn_report(
+        node_id=assignment.node_id,
         triad_ref=job.triad_ref,
         cycle_id=cycle_id,
         role_name=assignment.role_name,
-        local_objective_field_ref=job.local_objective_field.field_id,
+        local_objective_ref=job.local_objective_field.field_id,
         current_task_interpretation=current_task_interpretation,
         turn_contribution=turn_contribution,
         state_update=state_update,
@@ -401,115 +425,52 @@ def run_agent_a_turn(
 
 def run_agent_b_turn(
     job: TriadJob,
+    assignment: NodeAssignment,
+    prior_reports: List[NodeTurnReport],
     cycle_id: str,
-    prior_reports: Optional[List[NodeTurnReport]] = None,
 ) -> NodeTurnReport:
-    prior_reports = prior_reports or []
-    assignment = get_assignment_for_node(job, "node_b")
-    _context = build_effective_context(job, prior_reports)
-
-    guidance_text = ""
-    guidance_handoff = ""
-    guidance_risk = ""
-    if job.last_operator_guidance:
-        cleaned_guidance = job.last_operator_guidance.strip()
-        guidance_text = (
-            f" I incorporated the latest operator guidance: {cleaned_guidance}."
-        )
-        guidance_handoff = (
-            f" Operator guidance was applied during this turn: {cleaned_guidance}."
-        )
-        guidance_risk = (
-            " Guidance was provided during maintenance, so downstream review should confirm "
-            "that the revised draft still remains coherent."
-        )
-
-    force_blocked = False
-    if job.last_operator_guidance:
-        lowered_guidance = job.last_operator_guidance.strip().lower()
-        blocked_markers = [
-            "blocked",
-            "missing required information",
-            "cannot continue without input",
-            "dependency unresolved",
-        ]
-        force_blocked = any(marker in lowered_guidance for marker in blocked_markers)
-
     current_task_interpretation = (
-        "My task is to turn the planned quest structure into a short, usable quest-giver interaction "
-        "that introduces the herbalist, the missing satchel, the likely location, and the player's immediate objective."
-    )
-
-    drafted_dialogue = (
-        'Herbalist: "You look capable, traveler. I have a favor to ask, if you are willing."\n'
-        'Player: "What happened?"\n'
-        'Herbalist: "I was gathering herbs along the old forest path this morning. Somewhere near the ruined watchstones, '
-        'I lost my satchel. It holds my cutting knife, my notes, and dried roots I cannot easily replace."\n'
-        'Player: "So you need me to search the ruins?"\n'
-        'Herbalist: "Yes. The satchel is small, brown leather with a green cord tied to the flap. '
-        'If beasts or weather have not ruined it, it should still be there. Bring it back, and I will see you paid for your trouble."\n'
-        'Player: "I will take a look."'
+        "I need to draft the actual Project Crankshaft concept brief using the planner's structure. "
+        "The brief should read like a concise project-facing artifact, not like raw brainstorming notes."
     )
 
     turn_contribution = (
-        "I produced a first-pass dialogue draft for the herbalist quest introduction. "
-        f"The draft is:\n{drafted_dialogue}{guidance_text}"
+        "Project Crankshaft is an AI runtime orchestration system built around a triadic execution rhythm. "
+        "Instead of asking one agent to solve a large task all at once, the system breaks work into sequential "
+        "A, B, and C turns, where each node contributes under a shared objective field. The crankshaft metaphor "
+        "captures the core idea: individual bursts of agent effort are converted into coordinated forward motion. "
+        "The system is designed to make long-horizon AI work more legible, inspectable, and controllable by preserving "
+        "structured handoffs between nodes and keeping the human operator able to pause, inspect, and guide the runtime. "
+        "In near-term form, Project Crankshaft aims to prove that one real triad can perform useful sequential work with "
+        "clear runtime rhythm and reusable metadata. In longer-term form, the system is intended to support more complex "
+        "multi-node structures operating under layered objective fields for larger AI tasks."
     )
 
     state_update = (
-        "The working state now includes a concrete draft interaction with named quest object, likely location, "
-        "reward motivation, and clear player handoff."
+        "I produced a first-pass concept brief that explains the system idea, metaphor, runtime structure, "
+        "operator role, and larger long-horizon direction."
     )
-    if guidance_text:
-        state_update += (
-            " The draft was also adjusted under active operator guidance during maintenance."
-        )
 
     handoff_to_next_node = (
-        "Review the dialogue for clarity, internal consistency, tone, and whether the player would clearly "
-        "understand the task after this exchange."
+        "Review this draft for clarity, credibility, overclaim risk, and whether it works as a compact outside-facing "
+        "concept brief for Project Crankshaft."
     )
-    if guidance_handoff:
-        handoff_to_next_node += guidance_handoff
 
     risks_uncertainties = (
-        "Moderate uncertainty: the draft may still be slightly dense for a first interaction, and the quest "
-        "motivation may be more functional than emotionally memorable."
+        "Risk: the brief may still sound ambitious in places and may need tightening to stay grounded in present proof. "
+        "Check for sections that sound too speculative or too dense."
     )
-    if guidance_risk:
-        risks_uncertainties += guidance_risk
 
     self_assessment = (
-        "I believe I stayed aligned and produced a usable first-pass draft, though it may need tightening."
+        "This is a usable first-pass concept brief, but it likely needs reviewer tightening for maximum clarity and credibility."
     )
 
-    if force_blocked:
-        current_task_interpretation = (
-            "My task is currently blocked because required quest details are missing from the active context."
-        )
-        turn_contribution = (
-            "I could not produce a reliable draft because a required dependency is unresolved. "
-            "The current interaction cannot proceed normally without the missing input."
-        )
-        state_update = (
-            "The working state is blocked pending missing required information."
-        )
-        handoff_to_next_node = (
-            "Do not proceed with normal downstream review until the missing input is resolved."
-        )
-        risks_uncertainties = (
-            "Blocked on external requirement: missing required information for safe continuation."
-        )
-        self_assessment = (
-            "I am not handoff-ready. I am blocked until the missing input is resolved."
-        )
-
-    return make_report(
-        node_ref="node_b",
+    return build_node_turn_report(
+        node_id=assignment.node_id,
         triad_ref=job.triad_ref,
         cycle_id=cycle_id,
         role_name=assignment.role_name,
-        local_objective_field_ref=job.local_objective_field.field_id,
+        local_objective_ref=job.local_objective_field.field_id,
         current_task_interpretation=current_task_interpretation,
         turn_contribution=turn_contribution,
         state_update=state_update,
@@ -521,60 +482,49 @@ def run_agent_b_turn(
 
 def run_agent_c_turn(
     job: TriadJob,
+    assignment: NodeAssignment,
+    prior_reports: List[NodeTurnReport],
     cycle_id: str,
-    prior_reports: Optional[List[NodeTurnReport]] = None,
 ) -> NodeTurnReport:
-    prior_reports = prior_reports or []
-    assignment = get_assignment_for_node(job, "node_c")
-    _context = build_effective_context(job, prior_reports)
-
-    guidance_review_note = ""
-    if job.last_operator_guidance:
-        cleaned_guidance = job.last_operator_guidance.strip()
-        guidance_review_note = (
-            f" Operator guidance was present in the active context: {cleaned_guidance}."
-        )
-
     current_task_interpretation = (
-        "My task is to review the current quest-giver interaction for alignment, coherence, gameplay clarity, "
-        "and readiness for prototype-level handoff."
+        "I need to review the first-pass Project Crankshaft concept brief for alignment, clarity, credibility, "
+        "and prototype usefulness."
     )
 
     turn_contribution = (
-        "I reviewed the drafted interaction and found it substantially aligned. Strengths: the herbalist's need is clear, "
-        "the missing satchel is concrete, the likely search area is named, and the player receives a direct task handoff. "
-        "Weaknesses: the draft could become slightly more concise, and the herbalist's emotional stake could be sharpened "
-        "if we want stronger player motivation in a later pass."
+        "The brief is directionally strong because it explains the crankshaft metaphor, the triadic runtime rhythm, "
+        "and the importance of structured handoffs and operator control. Its strongest quality is that it frames the "
+        "system as a control and orchestration architecture rather than as vague autonomous magic. The main improvement "
+        "area is density: some sentences are long and the long-horizon vision should stay clearly separated from what "
+        "the current runtime is proving now. The draft is usable for prototype purposes, but it would benefit from a "
+        "slightly tighter structure and slightly sharper language around immediate versus future capability."
     )
-    if guidance_review_note:
-        turn_contribution += guidance_review_note
 
     state_update = (
-        "The working state now includes a review judgment: the interaction is acceptable for prototype use, "
-        "with minor refinement opportunities rather than major rework requirements."
+        "I reviewed the brief and found it broadly aligned and prototype-usable, with refinement needed mainly in "
+        "clarity, concision, and boundary-setting between current and future scope."
     )
 
     handoff_to_next_node = (
-        "Treat this scene as prototype-usable. If a next cycle occurs, focus on tightening line length and optionally "
-        "strengthening the herbalist's personal motivation."
+        "If another cycle follows, tighten sentence length, separate current proof from future vision more explicitly, "
+        "and produce a cleaner polished concept-brief version."
     )
-    if guidance_review_note:
-        handoff_to_next_node += " Confirm whether the operator-guided revision should persist into the next cycle."
 
     risks_uncertainties = (
-        "Low risk. The scene appears coherent and usable. Remaining uncertainty is mostly polish-level, not structural."
+        "The biggest risk is overclaim or blur between present runtime proof and later hierarchy/health-engine ambitions. "
+        "That can be managed by keeping the language grounded and staged."
     )
 
     self_assessment = (
-        "I believe I remained aligned and produced a review that preserves objective clarity without introducing unnecessary drift."
+        "The review is useful and grounded. The artifact appears prototype-usable with moderate refinement recommended."
     )
 
-    return make_report(
-        node_ref="node_c",
+    return build_node_turn_report(
+        node_id=assignment.node_id,
         triad_ref=job.triad_ref,
         cycle_id=cycle_id,
         role_name=assignment.role_name,
-        local_objective_field_ref=job.local_objective_field.field_id,
+        local_objective_ref=job.local_objective_field.field_id,
         current_task_interpretation=current_task_interpretation,
         turn_contribution=turn_contribution,
         state_update=state_update,
@@ -583,19 +533,22 @@ def run_agent_c_turn(
         self_assessment=self_assessment,
     )
 
-
 def run_node_turn(
     node_id: str,
     job: TriadJob,
     cycle_id: str,
     prior_reports: Optional[List[NodeTurnReport]] = None,
 ) -> NodeTurnReport:
+    prior_reports = prior_reports or []
+    assignment = get_assignment_for_node(job, node_id)
+
     if node_id == "node_a":
-        return run_agent_a_turn(job, cycle_id, prior_reports)
+        return run_agent_a_turn(job, assignment, prior_reports, cycle_id)
     if node_id == "node_b":
-        return run_agent_b_turn(job, cycle_id, prior_reports)
+        return run_agent_b_turn(job, assignment, prior_reports, cycle_id)
     if node_id == "node_c":
-        return run_agent_c_turn(job, cycle_id, prior_reports)
+        return run_agent_c_turn(job, assignment, prior_reports, cycle_id)
+
     raise ValueError(f"Unsupported node_id={node_id}")
 
 
