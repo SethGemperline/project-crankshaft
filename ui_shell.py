@@ -22,7 +22,7 @@ from interventions import InterventionLog
 class CrankshaftUIShell:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
-        self.root.title("Project Crankshaft V1 - UI Shell V2")
+        self.root.title("Project Crankshaft V2 - Dashboard Shell")
         self.root.geometry("1550x950")
         self.root.minsize(1280, 800)
 
@@ -229,7 +229,7 @@ class CrankshaftUIShell:
 
         ttk.Label(
             menu_strip,
-            text="Project Crankshaft V1 — Dashboard Shell",
+            text="Project Crankshaft V2 — Dashboard Shell",
             style="Dark.TLabel",
         ).grid(row=0, column=7, sticky="e")
 
