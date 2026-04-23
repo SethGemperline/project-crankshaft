@@ -1,4 +1,5 @@
 from __future__ import annotations
+import time
 import threading
 
 import tkinter as tk
@@ -34,6 +35,8 @@ class CrankshaftUIShell:
         self.intervention_log = InterventionLog()
         self.maintenance_session_id: Optional[str] = None
         self.runtime_task_active = False
+
+        self.runtime_stage_delay_seconds = 0.20
 
         self.run_button: Optional[ttk.Button] = None
         self.request_maintenance_button: Optional[ttk.Button] = None
@@ -421,6 +424,46 @@ class CrankshaftUIShell:
         self.drawer_lines.append(line)
         if len(self.drawer_lines) > 200:
             self.drawer_lines = self.drawer_lines[-200:]
+
+    def _queue_status_refresh(self, status_message: str) -> None:
+        self.root.after(0, lambda: self.refresh_views(status_message))
+
+    def _queue_drawer_progress(self, line: str, status_message: str) -> None:
+        def apply_update() -> None:
+            self._append_drawer_line(line)
+            self.refresh_views(status_message)
+        self.root.after(0, apply_update)
+
+    def _run_progressive_cycle(
+        self,
+        *,
+        drawer_prefix: str,
+        status_prefix: str,
+    ) -> None:
+        starting_cycle_id = self.cycle.cycle_state.cycle_id
+
+        while True:
+            if self.cycle.cycle_state.stage.value == "PAUSED":
+                break
+
+            current_stage = self.cycle.cycle_state.stage.value
+            self._queue_status_refresh(f"{status_prefix} {current_stage}...")
+
+            message = self.cycle.step()
+
+            current_target = self._current_selected_label()
+            current_stage_after_step = self.cycle.cycle_state.stage.value
+            progress_line = f"{drawer_prefix} {message}"
+            progress_status = f"{status_prefix} {current_stage_after_step}... Target: {current_target}"
+
+            self._queue_drawer_progress(progress_line, progress_status)
+            time.sleep(self.runtime_stage_delay_seconds)
+
+            if self.cycle.cycle_state.stage.value == "PAUSED":
+                break
+
+            if self.cycle.cycle_state.cycle_id != starting_cycle_id:
+                break
 
     def _current_selected_node_id(self) -> str:
         return self.selection.get_selected_node_id(self.cycle)
@@ -945,18 +988,14 @@ class CrankshaftUIShell:
             return
 
         def worker() -> dict:
-            logs = self.cycle.run_until_pause_or_complete()
-            if logs:
-                return {
-                    "drawer_prefix": "[run]",
-                    "lines": logs,
-                    "status_message": "Ran until pause or cycle completion.",
-                }
+            self._run_progressive_cycle(
+                drawer_prefix="[run]",
+                status_prefix="Running",
+            )
+
             return {
-                "drawer_prefix": None,
-                "lines": [],
-                "status_message": "No runtime actions were executed.",
-            }
+                "status_message": "Ran until pause or cycle completion.",
+            }  
 
         self._start_runtime_task("Running cycle...", worker)
 
@@ -968,9 +1007,18 @@ class CrankshaftUIShell:
             )
             return
 
-        message = self.cycle.step()
-        self._append_drawer_line(f"[step] {message}")
-        self.refresh_views("Executed one step.")
+        def worker() -> dict:
+            current_stage = self.cycle.cycle_state.stage.value
+            self._queue_status_refresh(f"Stepping {current_stage}...")
+
+            message = self.cycle.step()
+            self._queue_drawer_progress(f"[step] {message}", "Executed one step.")
+
+            return {
+                "status_message": "Executed one step.",
+            }
+
+        self._start_runtime_task("Executing one step...", worker)
 
     def request_maintenance(self) -> None:
         if self.cycle.cycle_state.stage.value == "PAUSED":
@@ -982,18 +1030,26 @@ class CrankshaftUIShell:
 
         def worker() -> dict:
             self.cycle.request_maintenance_mode()
-            logs = self.cycle.run_until_pause_or_complete()
+
+            self._run_progressive_cycle(
+                drawer_prefix="[maintenance-request]",
+                status_prefix="Requesting maintenance",
+            )
+
+            paused = self.cycle.cycle_state.stage.value == "PAUSED"
 
             extra_lines = []
-            if self.cycle.cycle_state.stage.value == "PAUSED":
+            if paused:
                 extra_lines.append("[system] Maintenance requested and session started.")
 
             return {
-                "drawer_prefix": "[maintenance-request]",
-                "lines": logs,
+                "status_message": (
+                    "Maintenance requested and session started."
+                    if paused
+                    else "Maintenance requested."
+                ),
+                "start_maintenance_session": paused,
                 "extra_lines": extra_lines,
-                "status_message": "Maintenance requested and session started.",
-                "start_maintenance_session": self.cycle.cycle_state.stage.value == "PAUSED",
             }
 
         self._start_runtime_task("Requesting maintenance...", worker)
@@ -1019,14 +1075,14 @@ class CrankshaftUIShell:
                 )
 
             resume_message = self.cycle.resume()
-            logs = self.cycle.run_until_pause_or_complete()
+            self._queue_drawer_progress(f"[resume] {resume_message}", resume_message)
 
-            extra_lines = [f"[resume] {resume_message}"]
+            self._run_progressive_cycle(
+                drawer_prefix="[run]",
+                status_prefix="Running",
+            )
 
             return {
-                "drawer_prefix": "[run]",
-                "lines": logs,
-                "extra_lines": extra_lines,
                 "status_message": resume_message,
                 "end_maintenance_session": True,
             }
