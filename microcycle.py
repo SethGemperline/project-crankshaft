@@ -1,0 +1,754 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import List, Optional
+import uuid
+
+from config import DEMO_CONFIG
+from events import EventLog
+from health import (
+    HealthAssessment,
+    HealthSignals,
+    HealthState,
+    aggregate_triad_health,
+    assess_health,
+)
+from maintenance import MaintenanceController
+from models import Stage
+from step_logic import (
+    get_next_stage,
+    get_node_slot_for_stage,
+    is_packet_stage,
+    is_safe_checkpoint,
+    is_validation_stage,
+    is_work_stage,
+)
+from validation_adapter import validate_triad_cycle
+from agent_runtime import (
+    TriadJob,
+    NodeTurnReport,
+    apply_operator_guidance,
+    build_default_triad_job,
+    build_packet_payload_from_report,
+    run_node_turn,
+    update_job_context_from_report,
+)
+
+
+def make_id(prefix: str) -> str:
+    return f"{prefix}_{uuid.uuid4().hex[:8]}"
+
+
+@dataclass
+class Node:
+    node_id: str
+    label: str
+    role_type: str
+    status: str = "idle"
+    objective_ref: str = ""
+    parent_ref: Optional[str] = None
+    sibling_refs: List[str] = field(default_factory=list)
+    current_cycle_state: Optional[str] = None
+    last_packet_ref: Optional[str] = None
+    artifact_ref: Optional[str] = None
+    warning_flags: List[str] = field(default_factory=list)
+    latest_health: Optional[str] = None
+
+
+@dataclass
+class Packet:
+    packet_id: str
+    node_ref: str
+    triad_ref: str
+    cycle_id: str
+    objective_ref: str
+    state_ref: str
+    delta_summary: str
+    artifact_ref: Optional[str]
+    next_ref: Optional[str]
+    status: str
+    timestamp: str
+    raw_report_text: str = ""
+    task_interpretation: str = ""
+    turn_contribution: str = ""
+    state_update: str = ""
+    handoff_to_next: str = ""
+    risks_uncertainties: str = ""
+    self_assessment: str = ""
+
+
+@dataclass
+class ValidationResult:
+    validation_id: str
+    target_ref: str
+    cycle_id: str
+    health_state: HealthState
+    alignment_signal: float
+    coherence_signal: float
+    continuity_signal: float
+    warning_flags: List[str]
+    explanation_summary: str
+    recommended_action: str
+    timestamp: str
+
+
+@dataclass
+class Triad:
+    triad_id: str
+    label: str
+    node_refs: List[str]
+    status: str = "idle"
+    objective_ref: str = ""
+    current_microcycle: Optional[str] = None
+    current_turn: Optional[str] = None
+    last_validation_ref: Optional[str] = None
+    summary_packet_ref: Optional[str] = None
+    parent_ref: Optional[str] = None
+    warning_flags: List[str] = field(default_factory=list)
+    latest_health: Optional[str] = None
+
+
+@dataclass
+class CycleState:
+    cycle_id: str
+    triad_ref: str
+    stage: Stage
+    active_node_ref: Optional[str]
+    maintenance_mode_requested: bool = False
+    pause_at_checkpoint: bool = False
+    start_time: str = field(default_factory=lambda: datetime.utcnow().isoformat())
+    expected_end_time: Optional[str] = None
+    status: str = "running"
+
+
+class Microcycle:
+    def __init__(
+        self,
+        triad: Triad,
+        nodes: List[Node],
+        job: Optional[TriadJob] = None,
+    ) -> None:
+        if len(nodes) != 3:
+            raise ValueError("V1 microcycle requires exactly 3 nodes.")
+
+        self.triad = triad
+        self.nodes = nodes
+        self.node_map = {node.node_id: node for node in nodes}
+        self.packets: List[Packet] = []
+        self.validations: List[ValidationResult] = []
+        self.reports: List[NodeTurnReport] = []
+        self.event_log = EventLog()
+        self.maintenance = MaintenanceController()
+        self.job = job or build_default_triad_job(triad_ref=triad.triad_id)
+
+        self.cycle_state = CycleState(
+            cycle_id=make_id("cycle"),
+            triad_ref=triad.triad_id,
+            stage=Stage.A_WORK,
+            active_node_ref=nodes[0].node_id,
+            status="running",
+        )
+
+        self.triad.current_microcycle = self.cycle_state.cycle_id
+        self.triad.current_turn = nodes[0].node_id
+        self.triad.status = "running"
+        self.triad.objective_ref = self.job.local_objective_field.field_id
+
+        for node in self.nodes:
+            node.objective_ref = self.job.local_objective_field.field_id
+
+    def request_maintenance_mode(
+        self,
+        reason: str = "manual_request",
+        selected_target_ref: Optional[str] = None,
+    ) -> None:
+        self.maintenance.request_maintenance(
+            reason=reason,
+            selected_target_ref=selected_target_ref,
+        )
+        self.cycle_state.maintenance_mode_requested = True
+        self.cycle_state.pause_at_checkpoint = True
+
+        self.event_log.add_event(
+            event_type="maintenance_requested",
+            source_ref=self.triad.triad_id,
+            cycle_id=self.cycle_state.cycle_id,
+            triad_ref=self.triad.triad_id,
+            node_ref=selected_target_ref,
+            message=f"Maintenance requested: reason={reason}",
+            metadata={
+                "reason": reason,
+                "selected_target_ref": selected_target_ref,
+            },
+        )
+
+    def add_operator_guidance(self, guidance: str) -> None:
+        guidance = guidance.strip()
+        if not guidance:
+            return
+        apply_operator_guidance(self.job, guidance)
+
+    def get_active_node(self) -> Optional[Node]:
+        node_id = self.cycle_state.active_node_ref
+        if node_id is None:
+            return None
+        return self.node_map[node_id]
+
+    def step(self) -> str:
+        if self.cycle_state.stage == Stage.PAUSED:
+            return "System is paused."
+
+        current_stage = self.cycle_state.stage
+
+        if is_work_stage(current_stage):
+            message = self._handle_work_stage(current_stage)
+        elif is_packet_stage(current_stage):
+            message = self._handle_packet_stage(current_stage)
+        elif is_validation_stage(current_stage):
+            message = self._handle_validate_stage()
+        else:
+            return f"Unhandled stage: {current_stage.value}"
+
+        if self._should_pause_now():
+            self.cycle_state.stage = Stage.PAUSED
+            self.cycle_state.status = "paused"
+            self.triad.status = "paused"
+            self.maintenance.activate_maintenance()
+
+            self.event_log.add_event(
+                event_type="maintenance_activated",
+                source_ref=self.triad.triad_id,
+                cycle_id=self.cycle_state.cycle_id,
+                triad_ref=self.triad.triad_id,
+                message="Maintenance activated at safe checkpoint.",
+                metadata={"stage": current_stage.value},
+            )
+
+            self.maintenance.clear_request()
+            self.cycle_state.maintenance_mode_requested = False
+            self.cycle_state.pause_at_checkpoint = False
+            return message + " | Maintenance pause reached safe checkpoint."
+
+        self._advance_stage()
+        return message
+
+    def resume(self) -> str:
+        if self.cycle_state.stage != Stage.PAUSED:
+            return "System is not paused."
+
+        self.cycle_state.status = "running"
+        self.triad.status = "running"
+        self.cycle_state.maintenance_mode_requested = False
+        self.cycle_state.pause_at_checkpoint = False
+        self.maintenance.resume_runtime()
+
+        self.cycle_state.stage = self._get_resume_stage()
+        self._update_active_node_for_stage()
+
+        self.event_log.add_event(
+            event_type="runtime_resumed",
+            source_ref=self.triad.triad_id,
+            cycle_id=self.cycle_state.cycle_id,
+            triad_ref=self.triad.triad_id,
+            message="Runtime resumed from paused state.",
+            metadata={"resume_stage": self.cycle_state.stage.value},
+        )
+
+        return f"Resumed at {self.cycle_state.stage.value}."
+
+    def run_until_pause_or_complete(self) -> List[str]:
+        logs: List[str] = []
+        starting_cycle_id = self.cycle_state.cycle_id
+
+        while True:
+            if self.cycle_state.stage == Stage.PAUSED:
+                break
+
+            logs.append(self.step())
+
+            if self.cycle_state.stage == Stage.PAUSED:
+                break
+
+            if self.cycle_state.cycle_id != starting_cycle_id:
+                break
+
+        return logs
+
+    def _get_resume_stage(self) -> Stage:
+        if (
+            self.nodes[0].current_cycle_state == Stage.A_PACKET.value
+            and self.nodes[0].last_packet_ref
+        ):
+            return Stage.B_WORK
+
+        if (
+            self.nodes[1].current_cycle_state == Stage.B_PACKET.value
+            and self.nodes[1].last_packet_ref
+        ):
+            return Stage.C_WORK
+
+        if (
+            self.nodes[2].current_cycle_state == Stage.C_PACKET.value
+            and self.nodes[2].last_packet_ref
+        ):
+            return Stage.VALIDATE
+
+        return Stage.A_WORK
+
+    def _handle_work_stage(self, stage: Stage) -> str:
+        node = self.get_active_node()
+        if node is None:
+            raise RuntimeError("Work stage has no active node.")
+
+        node.status = "working"
+        node.current_cycle_state = stage.value
+        self.triad.current_turn = node.node_id
+
+        cycle_reports = [
+            report
+            for report in self.reports
+            if report.cycle_id == self.cycle_state.cycle_id
+        ]
+
+        report = run_node_turn(
+            node_id=node.node_id,
+            job=self.job,
+            cycle_id=self.cycle_state.cycle_id,
+            prior_reports=cycle_reports,
+        )
+
+        self.reports.append(report)
+        update_job_context_from_report(self.job, report)
+
+        node.artifact_ref = report.report_id
+
+        self.event_log.add_event(
+            event_type="node_report_created",
+            source_ref=node.node_id,
+            cycle_id=self.cycle_state.cycle_id,
+            triad_ref=self.triad.triad_id,
+            node_ref=node.node_id,
+            message=f"{node.label} generated report {report.report_id}.",
+            metadata={
+                "stage": stage.value,
+                "report_id": report.report_id,
+                "role_name": report.role_name,
+            },
+        )
+
+        return (
+            f"{stage.value}: {node.label} generated report {report.report_id} "
+            f"as {report.role_name}."
+        )
+
+    def _handle_packet_stage(self, stage: Stage) -> str:
+        node = self.get_active_node()
+        if node is None:
+            raise RuntimeError("Packet stage has no active node.")
+
+        next_node_ref = self._get_next_node_ref(node.node_id)
+
+        report = None
+        for candidate in reversed(self.reports):
+            if (
+                candidate.node_ref == node.node_id
+                and candidate.cycle_id == self.cycle_state.cycle_id
+            ):
+                report = candidate
+                break
+
+        if report is None:
+            raise RuntimeError(
+                f"No NodeTurnReport found for node_id={node.node_id} "
+                f"and cycle_id={self.cycle_state.cycle_id}"
+            )
+
+        payload = build_packet_payload_from_report(
+            report,
+            objective_ref=node.objective_ref,
+            state_ref=stage.value,
+            next_ref=next_node_ref,
+        )
+
+        packet = Packet(
+            packet_id=make_id("packet"),
+            node_ref=payload["node_ref"],
+            triad_ref=payload["triad_ref"],
+            cycle_id=payload["cycle_id"],
+            objective_ref=payload["objective_ref"],
+            state_ref=payload["state_ref"],
+            delta_summary=payload["delta_summary"],
+            artifact_ref=payload["artifact_ref"],
+            next_ref=payload["next_ref"],
+            status=payload["status"],
+            timestamp=payload["timestamp"],
+            raw_report_text=payload["raw_report_text"],
+            task_interpretation=payload["task_interpretation"],
+            turn_contribution=payload["turn_contribution"],
+            state_update=payload["state_update"],
+            handoff_to_next=payload["handoff_to_next"],
+            risks_uncertainties=payload["risks_uncertainties"],
+            self_assessment=payload["self_assessment"],
+        )
+
+        self.packets.append(packet)
+        node.last_packet_ref = packet.packet_id
+        node.status = "packet_emitted"
+        node.current_cycle_state = stage.value
+        self.triad.summary_packet_ref = packet.packet_id
+
+        self.event_log.add_event(
+            event_type="packet_emitted",
+            source_ref=node.node_id,
+            cycle_id=self.cycle_state.cycle_id,
+            triad_ref=self.triad.triad_id,
+            node_ref=node.node_id,
+            message=f"{node.label} emitted packet {packet.packet_id}.",
+            related_packet_ref=packet.packet_id,
+            metadata={
+                "stage": stage.value,
+                "next_node_ref": next_node_ref,
+                "report_id": report.report_id,
+            },
+        )
+
+        return f"{stage.value}: {node.label} emitted packet {packet.packet_id}."
+
+    def _handle_validate_stage(self) -> str:
+        cycle_reports = [
+            report
+            for report in self.reports
+            if report.cycle_id == self.cycle_state.cycle_id
+        ]
+
+        if len(cycle_reports) != 3:
+            raise RuntimeError(
+                f"Expected 3 reports for cycle {self.cycle_state.cycle_id}, "
+                f"found {len(cycle_reports)}."
+            )
+
+        adapter_result = validate_triad_cycle(
+            root_field=self.job.root_objective_field,
+            local_field=self.job.local_objective_field,
+            reports=cycle_reports,
+        )
+
+        node_assessments: List[HealthAssessment] = []
+        for node in self.nodes:
+            node_report = next(
+                report for report in cycle_reports if report.node_ref == node.node_id
+            )
+
+            node_signals = self._build_health_signals_from_report(node_report)
+            assessment = assess_health(node_signals)
+            node_assessments.append(assessment)
+
+            node.latest_health = assessment.state.value
+            node.warning_flags = assessment.warning_flags
+            node.status = "validated"
+            node.current_cycle_state = Stage.VALIDATE.value
+
+        blocked_triggered = any(
+            "blocked" in report.raw_report_text.lower()
+            or "missing required information" in report.raw_report_text.lower()
+            or "cannot continue without input" in report.raw_report_text.lower()
+            or "dependency unresolved" in report.raw_report_text.lower()
+            for report in cycle_reports
+        )
+
+        clean_handoff_ready = (
+            not blocked_triggered
+            and all(
+                assessment.state in [HealthState.GREEN, HealthState.YELLOW]
+                for assessment in node_assessments
+            )
+        )
+
+        triad_state = aggregate_triad_health(node_assessments).state
+        triad_warning_flags = adapter_result.warning_flags
+        triad_explanation = adapter_result.explanation_summary
+        triad_recommended_action = adapter_result.recommended_action
+
+        if blocked_triggered:
+            triad_state = HealthState.YELLOW
+            triad_warning_flags = ["blocked"]
+            triad_explanation = (
+                "The triad is blocked by missing required information or an unresolved dependency."
+            )
+            triad_recommended_action = "blocked"
+        elif clean_handoff_ready:
+            triad_state = HealthState.GREEN
+            triad_warning_flags = []
+            triad_explanation = (
+                "The triad completed a clean prototype cycle and is ready for handoff."
+            )
+            triad_recommended_action = "handoff_ready"
+
+        triad_assessment = HealthAssessment(
+            state=triad_state,
+            warning_flags=triad_warning_flags,
+            explanation_summary=triad_explanation,
+            recommended_action=triad_recommended_action,
+        )
+
+        validation = ValidationResult(
+            validation_id=make_id("validation"),
+            target_ref=self.triad.triad_id,
+            cycle_id=self.cycle_state.cycle_id,
+            health_state=triad_assessment.state,
+            alignment_signal=adapter_result.alignment_signal,
+            coherence_signal=adapter_result.coherence_signal,
+            continuity_signal=adapter_result.continuity_signal,
+            warning_flags=triad_assessment.warning_flags,
+            explanation_summary=triad_assessment.explanation_summary,
+            recommended_action=triad_assessment.recommended_action,
+            timestamp=datetime.utcnow().isoformat(),
+        )
+
+        self.validations.append(validation)
+        self.triad.last_validation_ref = validation.validation_id
+        self.triad.latest_health = validation.health_state.value
+        self.triad.warning_flags = validation.warning_flags
+
+        if validation.recommended_action == "handoff_ready":
+            for node in self.nodes:
+                if node.latest_health in [
+                    HealthState.GREEN.value,
+                    HealthState.YELLOW.value,
+                ]:
+                    node.status = "handoff_ready"
+        elif validation.recommended_action == "blocked":
+            for node in self.nodes:
+                if node.node_id == "node_b":
+                    node.status = "blocked"
+                else:
+                    node.status = "validated"
+
+        if validation.recommended_action == "handoff_ready":
+            self.triad.status = "handoff_ready"
+        elif validation.recommended_action == "blocked":
+            self.triad.status = "blocked"
+        else:
+            self.triad.status = validation.health_state.value.lower()
+
+        self.event_log.add_event(
+            event_type="validation_completed",
+            source_ref=self.triad.triad_id,
+            cycle_id=self.cycle_state.cycle_id,
+            triad_ref=self.triad.triad_id,
+            message=(
+                f"Triad validation completed with health "
+                f"{validation.health_state.value}."
+            ),
+            related_validation_ref=validation.validation_id,
+            metadata={
+                "health_state": validation.health_state.value,
+                "recommended_action": validation.recommended_action,
+                "report_count": len(cycle_reports),
+            },
+        )
+
+        return (
+            f"VALIDATE: triad validated with {validation.health_state.value} health. "
+            f"Action: {validation.recommended_action}"
+        )
+
+    def _should_pause_now(self) -> bool:
+        return self.maintenance.should_pause_at_checkpoint(
+            self.cycle_state.stage,
+            is_safe_checkpoint(self.cycle_state.stage),
+        )
+
+    def _advance_stage(self) -> None:
+        current_stage = self.cycle_state.stage
+
+        if current_stage == Stage.VALIDATE:
+            self.cycle_state.cycle_id = make_id("cycle")
+
+        next_stage = get_next_stage(current_stage)
+        self.cycle_state.stage = next_stage
+        self._update_active_node_for_stage()
+
+    def _update_active_node_for_stage(self) -> None:
+        slot = get_node_slot_for_stage(self.cycle_state.stage)
+        if slot is None:
+            self.cycle_state.active_node_ref = None
+            return
+
+        self.cycle_state.active_node_ref = self.nodes[slot].node_id
+
+    def _get_next_node_ref(self, node_id: str) -> Optional[str]:
+        node_ids = [node.node_id for node in self.nodes]
+
+        try:
+            idx = node_ids.index(node_id)
+        except ValueError:
+            return None
+
+        if idx == len(node_ids) - 1:
+            return None
+
+        return node_ids[idx + 1]
+
+    def _build_health_signals_from_report(self, report: NodeTurnReport) -> HealthSignals:
+        text = " ".join(
+            [
+                report.current_task_interpretation,
+                report.turn_contribution,
+                report.state_update,
+                report.handoff_to_next_node,
+                report.risks_uncertainties,
+                report.self_assessment,
+            ]
+        ).lower()
+
+        role_text = (report.role_name or "").lower()
+        is_reviewer = any(
+            term in role_text for term in ["review", "reviewer", "consistency"]
+        )
+
+        alignment = 0.88
+        coherence = 0.87
+        continuity = 0.86
+        repeated_yellow_count = 0
+        critical_flags_count = 0
+        notes: List[str] = []
+
+        soft_phrases = [
+            "slightly dense",
+            "could become slightly more concise",
+            "tightening line length",
+            "minor refinement",
+            "low risk",
+            "prototype-usable",
+            "acceptable for prototype use",
+            "polish-level",
+            "could be sharpened",
+        ]
+
+        moderate_warning_phrases = [
+            "wordy",
+            "under-explain",
+            "moderate uncertainty",
+            "functional than emotionally memorable",
+            "downstream review should confirm",
+        ]
+
+        hard_alignment_phrases = [
+            "drift",
+            "off track",
+            "unclear objective",
+            "misaligned",
+            "wrong objective",
+            "fails objective",
+        ]
+
+        hard_critical_phrases = [
+            "major rework",
+            "structural issue",
+            "contradiction",
+            "not usable",
+            "broken handoff",
+            "cannot proceed normally",
+            "dependency unresolved",
+            "missing required information",
+            "blocked on external requirement",
+        ]
+
+        positive_phrases = [
+            "substantially aligned",
+            "clear task handoff",
+            "usable first-pass draft",
+            "acceptable for prototype use",
+            "prototype-usable",
+            "low risk",
+            "remained aligned",
+        ]
+
+        if any(phrase in text for phrase in positive_phrases):
+            alignment += 0.03
+            coherence += 0.03
+            continuity += 0.02
+            notes.append("positive_alignment_language")
+
+        if any(phrase in text for phrase in soft_phrases):
+            if is_reviewer:
+                alignment -= 0.01
+                coherence -= 0.01
+                continuity -= 0.01
+            else:
+                alignment -= 0.03
+                coherence -= 0.03
+                continuity -= 0.03
+                repeated_yellow_count += 1
+                notes.append("mild_instability")
+
+        if any(phrase in text for phrase in moderate_warning_phrases):
+            if is_reviewer:
+                alignment -= 0.02
+                coherence -= 0.03
+                continuity -= 0.02
+            else:
+                alignment -= 0.05
+                coherence -= 0.05
+                continuity -= 0.04
+                repeated_yellow_count += 1
+                notes.append("moderate_warning_language")
+
+        if any(phrase in text for phrase in hard_alignment_phrases):
+            alignment -= 0.22
+            repeated_yellow_count += 1
+            notes.append("explicit_alignment_risk")
+
+        if any(phrase in text for phrase in hard_critical_phrases):
+            alignment -= 0.18
+            coherence -= 0.22
+            continuity -= 0.18
+            critical_flags_count += 1
+            notes.append("critical_flag_present")
+
+        return HealthSignals(
+            alignment=max(0.0, min(1.0, alignment)),
+            coherence=max(0.0, min(1.0, coherence)),
+            continuity=max(0.0, min(1.0, continuity)),
+            repeated_yellow_count=repeated_yellow_count,
+            critical_flags_count=critical_flags_count,
+            notes=notes,
+        )
+
+
+def build_demo_microcycle() -> Microcycle:
+    job = build_default_triad_job(triad_ref=DEMO_CONFIG.triad_id)
+    objective = job.local_objective_field.field_id
+
+    node_a = Node(
+        node_id="node_a",
+        label=DEMO_CONFIG.node_a.label,
+        role_type=DEMO_CONFIG.node_a.role_type,
+        objective_ref=objective,
+        sibling_refs=["node_b", "node_c"],
+    )
+    node_b = Node(
+        node_id="node_b",
+        label=DEMO_CONFIG.node_b.label,
+        role_type=DEMO_CONFIG.node_b.role_type,
+        objective_ref=objective,
+        sibling_refs=["node_a", "node_c"],
+    )
+    node_c = Node(
+        node_id="node_c",
+        label=DEMO_CONFIG.node_c.label,
+        role_type=DEMO_CONFIG.node_c.role_type,
+        objective_ref=objective,
+        sibling_refs=["node_a", "node_b"],
+    )
+
+    triad = Triad(
+        triad_id=DEMO_CONFIG.triad_id,
+        label=DEMO_CONFIG.triad_label,
+        node_refs=[node_a.node_id, node_b.node_id, node_c.node_id],
+        objective_ref=objective,
+    )
+
+    return Microcycle(triad=triad, nodes=[node_a, node_b, node_c], job=job)
