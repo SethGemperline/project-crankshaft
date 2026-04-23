@@ -1,7 +1,7 @@
 from __future__ import annotations
-import time
-import threading
 
+import threading
+import time
 import tkinter as tk
 from tkinter import ttk, messagebox, simpledialog
 from tkinter.scrolledtext import ScrolledText
@@ -12,12 +12,6 @@ from system_state import SystemController, build_demo_system_state
 from selection import SelectionController
 from workspace import build_workspace_view
 from triad_workspace import build_triad_workspace_view
-from reports import (
-    format_recent_events,
-    format_workspace_summary,
-    format_triad_workspace_summary,
-    format_maintenance_session_report,
-)
 from interventions import InterventionLog
 
 
@@ -25,8 +19,8 @@ class CrankshaftUIShell:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
         self.root.title("Project Crankshaft V2 - Dashboard Shell")
-        self.root.geometry("1550x950")
-        self.root.minsize(1280, 800)
+        self.root.geometry("1650x980")
+        self.root.minsize(1380, 860)
 
         self.cycle = build_demo_microcycle()
         self.system_state = build_demo_system_state()
@@ -34,8 +28,10 @@ class CrankshaftUIShell:
         self.selection = SelectionController()
         self.intervention_log = InterventionLog()
         self.maintenance_session_id: Optional[str] = None
-        self.runtime_task_active = False
 
+        self.selection_mode = "node"
+        self.drawer_lines: list[str] = []
+        self.runtime_task_active = False
         self.runtime_stage_delay_seconds = 0.20
 
         self.run_button: Optional[ttk.Button] = None
@@ -43,12 +39,6 @@ class CrankshaftUIShell:
         self.resume_button: Optional[ttk.Button] = None
         self.step_button: Optional[ttk.Button] = None
         self.refresh_button: Optional[ttk.Button] = None
-
-        self.selection_mode = "node"
-        self.drawer_lines: list[str] = []
-
-        self.selection.select_node("node_a")
-        self.controller.sync_from_microcycle(self.cycle)
 
         self.status_var = tk.StringVar(value="Ready.")
         self.selected_target_var = tk.StringVar(value="Target: Agent A")
@@ -58,12 +48,13 @@ class CrankshaftUIShell:
         self.drawer_target_var = tk.StringVar(value="Target: Agent A")
 
         self.map_canvas: Optional[tk.Canvas] = None
+        self.artifact_text: Optional[ScrolledText] = None
         self.inspector_text: Optional[ScrolledText] = None
         self.drawer_text: Optional[ScrolledText] = None
         self.command_entry: Optional[ttk.Entry] = None
 
         self.node_canvas_refs: dict[str, tuple[int, int]] = {}
-        self.triad_canvas_items: list[int] = []
+        self.selection.select_node("node_a")
 
         self._configure_styles()
         self._build_ui()
@@ -99,16 +90,8 @@ class CrankshaftUIShell:
             fieldbackground=entry_bg,
         )
 
-        style.configure(
-            "TFrame",
-            background=bg_main,
-        )
-
-        style.configure(
-            "TLabel",
-            background=bg_main,
-            foreground=fg_main,
-        )
+        style.configure("TFrame", background=bg_main)
+        style.configure("TLabel", background=bg_main, foreground=fg_main)
 
         style.configure(
             "TLabelframe",
@@ -133,26 +116,12 @@ class CrankshaftUIShell:
         )
         style.map(
             "TButton",
-            background=[
-                ("active", button_active),
-                ("pressed", "#3b4d66"),
-            ],
-            foreground=[
-                ("disabled", "#7f8a96"),
-                ("active", fg_main),
-            ],
+            background=[("active", button_active), ("pressed", "#3b4d66")],
+            foreground=[("disabled", "#7f8a96"), ("active", fg_main)],
         )
 
-        style.configure(
-            "Dark.TFrame",
-            background=bg_panel,
-        )
-
-        style.configure(
-            "Dark.TLabel",
-            background=bg_panel,
-            foreground=fg_main,
-        )
+        style.configure("Dark.TFrame", background=bg_panel)
+        style.configure("Dark.TLabel", background=bg_panel, foreground=fg_main)
 
         style.configure(
             "Dark.TLabelframe",
@@ -187,14 +156,8 @@ class CrankshaftUIShell:
         )
         style.map(
             "Dark.TButton",
-            background=[
-                ("active", button_active),
-                ("pressed", "#3b4d66"),
-            ],
-            foreground=[
-                ("disabled", "#7f8a96"),
-                ("active", fg_main),
-            ],
+            background=[("active", button_active), ("pressed", "#3b4d66")],
+            foreground=[("disabled", "#7f8a96"), ("active", fg_main)],
         )
 
         style.configure(
@@ -215,6 +178,10 @@ class CrankshaftUIShell:
             "button_bg": button_bg,
             "button_active": button_active,
             "entry_bg": entry_bg,
+            "canvas_bg": "#08101c",
+            "map_line": "#74839a",
+            "active_ring": "#8dc6ff",
+            "selected_ring": "#ffffff",
         }
 
     def _build_ui(self) -> None:
@@ -236,7 +203,9 @@ class CrankshaftUIShell:
 
         labels = ["File", "Edit", "View", "Runtime", "System", "Tools"]
         for idx, label in enumerate(labels):
-            ttk.Label(menu_strip, text=label, style="Dark.TLabel").grid(row=0, column=idx, padx=(0, 18), sticky="w")
+            ttk.Label(menu_strip, text=label, style="Dark.TLabel").grid(
+                row=0, column=idx, padx=(0, 18), sticky="w"
+            )
 
         ttk.Label(
             menu_strip,
@@ -245,20 +214,24 @@ class CrankshaftUIShell:
         ).grid(row=0, column=7, sticky="e")
 
     def _build_runtime_strip(self) -> None:
-        runtime_strip = ttk.LabelFrame(self.root, text="Runtime Belt", padding=8, style="Dark.TLabelframe")
+        runtime_strip = ttk.LabelFrame(
+            self.root,
+            text="Runtime Belt",
+            padding=8,
+            style="Dark.TLabelframe",
+        )
         runtime_strip.grid(row=1, column=0, sticky="ew", padx=10, pady=(0, 8))
 
-        runtime_strip.columnconfigure(0, weight=0)
-        runtime_strip.columnconfigure(1, weight=0)
-        runtime_strip.columnconfigure(2, weight=0)
-        runtime_strip.columnconfigure(3, weight=0)
-        runtime_strip.columnconfigure(4, weight=0)
+        for col in range(5):
+            runtime_strip.columnconfigure(col, weight=0)
         runtime_strip.columnconfigure(5, weight=1)
 
         button_frame = ttk.Frame(runtime_strip, style="Dark.TFrame")
         button_frame.grid(row=0, column=0, columnspan=5, sticky="w")
 
-        self.run_button = ttk.Button(button_frame, text="Run", command=self.run_full_cycle, style="Dark.TButton")
+        self.run_button = ttk.Button(
+            button_frame, text="Run", command=self.run_full_cycle, style="Dark.TButton"
+        )
         self.run_button.grid(row=0, column=0, padx=4, pady=2)
 
         self.request_maintenance_button = ttk.Button(
@@ -269,10 +242,14 @@ class CrankshaftUIShell:
         )
         self.request_maintenance_button.grid(row=0, column=1, padx=4, pady=2)
 
-        self.resume_button = ttk.Button(button_frame, text="Resume", command=self.resume_system, style="Dark.TButton")
+        self.resume_button = ttk.Button(
+            button_frame, text="Resume", command=self.resume_system, style="Dark.TButton"
+        )
         self.resume_button.grid(row=0, column=2, padx=4, pady=2)
 
-        self.step_button = ttk.Button(button_frame, text="Step", command=self.step_once, style="Dark.TButton")
+        self.step_button = ttk.Button(
+            button_frame, text="Step", command=self.step_once, style="Dark.TButton"
+        )
         self.step_button.grid(row=0, column=3, padx=4, pady=2)
 
         self.refresh_button = ttk.Button(
@@ -286,144 +263,266 @@ class CrankshaftUIShell:
         info_frame = ttk.Frame(runtime_strip, style="Dark.TFrame")
         info_frame.grid(row=0, column=5, sticky="e")
 
-        ttk.Label(info_frame, textvariable=self.runtime_var, style="Dark.TLabel").grid(row=0, column=0, padx=(12, 16), sticky="e")
-        ttk.Label(info_frame, textvariable=self.stage_var, style="Dark.TLabel").grid(row=0, column=1, padx=(0, 16), sticky="e")
-        ttk.Label(info_frame, textvariable=self.cycle_var, style="Dark.TLabel").grid(row=0, column=2, padx=(0, 16), sticky="e")
-        ttk.Label(info_frame, textvariable=self.selected_target_var, style="Dark.TLabel").grid(row=0, column=3, sticky="e")
+        ttk.Label(info_frame, textvariable=self.runtime_var, style="Dark.TLabel").grid(
+            row=0, column=0, padx=(12, 16), sticky="e"
+        )
+        ttk.Label(info_frame, textvariable=self.stage_var, style="Dark.TLabel").grid(
+            row=0, column=1, padx=(0, 16), sticky="e"
+        )
+        ttk.Label(info_frame, textvariable=self.cycle_var, style="Dark.TLabel").grid(
+            row=0, column=2, padx=(0, 16), sticky="e"
+        )
+        ttk.Label(
+            info_frame,
+            textvariable=self.selected_target_var,
+            style="Dark.TLabel",
+        ).grid(row=0, column=3, sticky="e")
 
     def _build_main_body(self) -> None:
         main_frame = ttk.Frame(self.root, padding=(10, 0, 10, 8), style="Dark.TFrame")
         main_frame.grid(row=2, column=0, sticky="nsew")
-        main_frame.columnconfigure(0, weight=0, minsize=210)
-        main_frame.columnconfigure(1, weight=4, minsize=720)
-        main_frame.columnconfigure(2, weight=2, minsize=420)
+        main_frame.columnconfigure(0, weight=0, minsize=220)
+        main_frame.columnconfigure(1, weight=5, minsize=760)
+        main_frame.columnconfigure(2, weight=4, minsize=560)
         main_frame.rowconfigure(0, weight=1)
 
         self._build_left_rail(main_frame)
         self._build_center_map(main_frame)
-        self._build_right_inspector(main_frame)
+        self._build_right_panels(main_frame)
 
     def _build_left_rail(self, parent: ttk.Frame) -> None:
-        left_frame = ttk.LabelFrame(parent, text="Tools & Actions", padding=8, style="Dark.TLabelframe")
+        left_frame = ttk.LabelFrame(
+            parent,
+            text="Tools & Actions",
+            padding=8,
+            style="Dark.TLabelframe",
+        )
         left_frame.grid(row=0, column=0, sticky="ns", padx=(0, 8))
-        left_frame.configure(width=250)
+        left_frame.configure(width=260)
         left_frame.columnconfigure(0, weight=1)
 
-        select_frame = ttk.LabelFrame(left_frame, text="Selection", padding=6, style="DarkAlt.TLabelframe")
-        select_frame.grid(row=0, column=0, sticky="ew", pady=(0, 6))
+        select_frame = ttk.LabelFrame(
+            left_frame,
+            text="Selection",
+            padding=6,
+            style="DarkAlt.TLabelframe",
+        )
+        select_frame.grid(row=0, column=0, sticky="ew", pady=(0, 8))
         select_frame.columnconfigure(0, weight=1)
 
-        ttk.Button(select_frame, text="Agent A", command=lambda: self.select_node("node_a"), style="Dark.TButton").grid(row=0, column=0, sticky="ew", pady=2)
-        ttk.Button(select_frame, text="Agent B", command=lambda: self.select_node("node_b"), style="Dark.TButton").grid(row=1, column=0, sticky="ew", pady=2)
-        ttk.Button(select_frame, text="Agent C", command=lambda: self.select_node("node_c"), style="Dark.TButton").grid(row=2, column=0, sticky="ew", pady=2)
-        ttk.Button(select_frame, text="Triad View", command=self.select_triad, style="Dark.TButton").grid(row=3, column=0, sticky="ew", pady=2)
+        ttk.Button(
+            select_frame,
+            text="Agent A",
+            command=lambda: self.select_node("node_a"),
+            style="Dark.TButton",
+        ).grid(row=0, column=0, sticky="ew", pady=2)
 
-        action_frame = ttk.LabelFrame(left_frame, text="Maintenance Actions", padding=6, style="DarkAlt.TLabelframe")
-        action_frame.grid(row=1, column=0, sticky="ew", pady=(0, 0))
+        ttk.Button(
+            select_frame,
+            text="Agent B",
+            command=lambda: self.select_node("node_b"),
+            style="Dark.TButton",
+        ).grid(row=1, column=0, sticky="ew", pady=2)
+
+        ttk.Button(
+            select_frame,
+            text="Agent C",
+            command=lambda: self.select_node("node_c"),
+            style="Dark.TButton",
+        ).grid(row=2, column=0, sticky="ew", pady=2)
+
+        ttk.Button(
+            select_frame,
+            text="Triad View",
+            command=self.select_triad,
+            style="Dark.TButton",
+        ).grid(row=3, column=0, sticky="ew", pady=2)
+
+        action_frame = ttk.LabelFrame(
+            left_frame,
+            text="Maintenance Actions",
+            padding=6,
+            style="DarkAlt.TLabelframe",
+        )
+        action_frame.grid(row=1, column=0, sticky="ew")
         action_frame.columnconfigure(0, weight=1)
 
-        ttk.Button(action_frame, text="Inspect Node", command=self.inspect_selected_node, style="Dark.TButton").grid(row=0, column=0, sticky="ew", pady=2)
-        ttk.Button(action_frame, text="Inspect Triad", command=self.inspect_triad, style="Dark.TButton").grid(row=1, column=0, sticky="ew", pady=2)
-        ttk.Button(action_frame, text="Run Agent", command=self.run_selected_agent, style="Dark.TButton").grid(row=2, column=0, sticky="ew", pady=2)
-        ttk.Button(action_frame, text="Add Note", command=self.add_note_to_selected_node, style="Dark.TButton").grid(row=3, column=0, sticky="ew", pady=2)
+        ttk.Button(
+            action_frame,
+            text="Inspect Node",
+            command=self.inspect_selected_node,
+            style="Dark.TButton",
+        ).grid(row=0, column=0, sticky="ew", pady=2)
 
+        ttk.Button(
+            action_frame,
+            text="Inspect Triad",
+            command=self.inspect_triad,
+            style="Dark.TButton",
+        ).grid(row=1, column=0, sticky="ew", pady=2)
+
+        ttk.Button(
+            action_frame,
+            text="Run Agent",
+            command=self.run_selected_agent,
+            style="Dark.TButton",
+        ).grid(row=2, column=0, sticky="ew", pady=2)
+
+        ttk.Button(
+            action_frame,
+            text="Add Note",
+            command=self.add_note_to_selected_node,
+            style="Dark.TButton",
+        ).grid(row=3, column=0, sticky="ew", pady=2)
 
     def _build_center_map(self, parent: ttk.Frame) -> None:
-        center_frame = ttk.LabelFrame(parent, text="Triad Map", padding=8, style="Dark.TLabelframe")
+        center_frame = ttk.LabelFrame(
+            parent,
+            text="Triad Map",
+            padding=8,
+            style="Dark.TLabelframe",
+        )
         center_frame.grid(row=0, column=1, sticky="nsew", padx=8)
         center_frame.columnconfigure(0, weight=1)
         center_frame.rowconfigure(0, weight=1)
 
         self.map_canvas = tk.Canvas(
             center_frame,
-            bg="#0b1220",
+            bg=self.colors["canvas_bg"],
             highlightthickness=0,
             bd=0,
         )
         self.map_canvas.grid(row=0, column=0, sticky="nsew")
         self.map_canvas.bind("<Configure>", self._on_canvas_resize)
 
-    def _build_right_inspector(self, parent: ttk.Frame) -> None:
-        right_frame = ttk.LabelFrame(parent, text="Inspector Panel", padding=8, style="Dark.TLabelframe")
+    def _build_right_panels(self, parent: ttk.Frame) -> None:
+        right_frame = ttk.Frame(parent, style="Dark.TFrame")
         right_frame.grid(row=0, column=2, sticky="nsew", padx=(8, 0))
         right_frame.columnconfigure(0, weight=1)
-        right_frame.rowconfigure(0, weight=1)
+        right_frame.rowconfigure(0, weight=3)
+        right_frame.rowconfigure(1, weight=2)
 
-        self.inspector_text = self._make_text_widget(right_frame)
+        artifact_frame = ttk.LabelFrame(
+            right_frame,
+            text="Artifact Panel",
+            padding=8,
+            style="Dark.TLabelframe",
+        )
+        artifact_frame.grid(row=0, column=0, sticky="nsew", pady=(0, 8))
+        artifact_frame.columnconfigure(0, weight=1)
+        artifact_frame.rowconfigure(0, weight=1)
+
+        self.artifact_text = self._make_text_widget(artifact_frame)
+
+        inspector_frame = ttk.LabelFrame(
+            right_frame,
+            text="Metadata / Inspector Panel",
+            padding=8,
+            style="Dark.TLabelframe",
+        )
+        inspector_frame.grid(row=1, column=0, sticky="nsew")
+        inspector_frame.columnconfigure(0, weight=1)
+        inspector_frame.rowconfigure(0, weight=1)
+
+        self.inspector_text = self._make_text_widget(inspector_frame)
 
     def _build_bottom_drawer(self) -> None:
-        drawer_frame = ttk.LabelFrame(self.root, text="Command / Report Drawer", padding=8, style="Dark.TLabelframe")
+        drawer_frame = ttk.LabelFrame(
+            self.root,
+            text="Command / Report Drawer",
+            padding=8,
+            style="Dark.TLabelframe",
+        )
         drawer_frame.grid(row=3, column=0, sticky="ew", padx=10, pady=(0, 10))
-        drawer_frame.columnconfigure(0, weight=0, minsize=150)
-        drawer_frame.columnconfigure(1, weight=1)
+        drawer_frame.columnconfigure(0, weight=1)
+        drawer_frame.columnconfigure(1, weight=0)
         drawer_frame.columnconfigure(2, weight=0)
-        drawer_frame.columnconfigure(3, weight=0)
         drawer_frame.rowconfigure(0, weight=1)
 
-        self.drawer_text = ScrolledText(
-            drawer_frame,
-            wrap=tk.WORD,
-            height=12,
-            font=("Consolas", 11),
-            bg="#0f141a",
-            fg="#e6edf3",
-            insertbackground="#e6edf3",
-            relief="flat",
-            bd=0,
-        )
-        self.drawer_text.grid(row=0, column=0, columnspan=4, sticky="ew")
-        self.drawer_text.config(state="disabled")
+        self.drawer_text = self._make_text_widget(drawer_frame, height=12)
+        self.drawer_text.grid(row=0, column=0, columnspan=3, sticky="nsew", pady=(0, 8))
 
-        ttk.Label(drawer_frame, textvariable=self.drawer_target_var, style="Dark.TLabel").grid(row=1, column=0, sticky="w", pady=(10, 0))
+        footer_frame = ttk.Frame(drawer_frame, style="Dark.TFrame")
+        footer_frame.grid(row=1, column=0, columnspan=3, sticky="ew")
+        footer_frame.columnconfigure(0, weight=1)
+        footer_frame.columnconfigure(1, weight=0)
+        footer_frame.columnconfigure(2, weight=0)
 
-        self.command_entry = tk.Entry(
-            drawer_frame,
-            font=("Segoe UI", 11),
-            bg="#0f141a",
-            fg="#e6edf3",
-            insertbackground="#e6edf3",
-            relief="flat",
-            bd=6,
+        target_label = ttk.Label(
+            footer_frame,
+            textvariable=self.drawer_target_var,
+            style="Dark.TLabel",
         )
-        self.command_entry.grid(row=1, column=1, sticky="ew", padx=10, pady=(10, 0), ipady=6)
+        target_label.grid(row=0, column=0, sticky="w", padx=(0, 12))
+
+        self.command_entry = ttk.Entry(footer_frame, style="Dark.TEntry")
+        self.command_entry.grid(row=0, column=1, sticky="ew", padx=(0, 8))
         self.command_entry.bind("<Return>", lambda event: self.send_drawer_message())
 
-        ttk.Button(drawer_frame, text="Send", command=self.send_drawer_message, style="Dark.TButton").grid(row=1, column=2, padx=(0, 8), pady=(10, 0), ipadx=10, ipady=4)
-        ttk.Button(drawer_frame, text="Clear Drawer", command=self.clear_drawer, style="Dark.TButton").grid(row=1, column=3, pady=(10, 0), ipadx=10, ipady=4)
+        ttk.Button(
+            footer_frame,
+            text="Send",
+            command=self.send_drawer_message,
+            style="Dark.TButton",
+        ).grid(row=0, column=2, padx=(0, 8))
 
-        status_frame = ttk.Frame(drawer_frame, style="Dark.TFrame")
-        status_frame.grid(row=2, column=0, columnspan=4, sticky="ew", pady=(8, 0))
-        ttk.Label(status_frame, textvariable=self.status_var, style="Dark.TLabel").pack(side="left")
+        ttk.Button(
+            footer_frame,
+            text="Clear Drawer",
+            command=self.clear_drawer,
+            style="Dark.TButton",
+        ).grid(row=0, column=3)
 
     # ============================================================
-    # GENERIC HELPERS
+    # BASIC TEXT HELPERS
     # ============================================================
 
-    def _make_text_widget(self, parent: ttk.Frame) -> ScrolledText:
+    def _make_text_widget(self, parent, height: int = 18) -> ScrolledText:
         text = ScrolledText(
             parent,
-            wrap=tk.WORD,
-            font=("Consolas", 10),
-            bg="#0f141a",
-            fg="#e6edf3",
-            insertbackground="#e6edf3",
+            wrap="word",
+            bg="#07111c",
+            fg=self.colors["fg_main"],
+            insertbackground=self.colors["fg_main"],
             relief="flat",
-            bd=0,
+            borderwidth=0,
+            font=("Consolas", 10),
+            padx=8,
+            pady=8,
+            height=height,
         )
         text.grid(row=0, column=0, sticky="nsew")
-        text.config(state="disabled")
         return text
 
-    def _set_text(self, widget: ScrolledText, content: str) -> None:
+    def _set_text(self, widget: Optional[ScrolledText], content: str) -> None:
+        if widget is None:
+            return
         widget.config(state="normal")
         widget.delete("1.0", tk.END)
-        widget.insert(tk.END, content)
+        widget.insert("1.0", content)
         widget.config(state="disabled")
 
     def _append_drawer_line(self, line: str) -> None:
         self.drawer_lines.append(line)
-        if len(self.drawer_lines) > 200:
-            self.drawer_lines = self.drawer_lines[-200:]
+        max_lines = 200
+        if len(self.drawer_lines) > max_lines:
+            self.drawer_lines = self.drawer_lines[-max_lines:]
+
+    # ============================================================
+    # THREAD / BACKGROUND TASK HELPERS
+    # ============================================================
+
+    def _set_runtime_buttons_enabled(self, enabled: bool) -> None:
+        state = "normal" if enabled else "disabled"
+        for button in [
+            self.run_button,
+            self.request_maintenance_button,
+            self.resume_button,
+            self.step_button,
+            self.refresh_button,
+        ]:
+            if button is not None:
+                button.config(state=state)
 
     def _queue_status_refresh(self, status_message: str) -> None:
         self.root.after(0, lambda: self.refresh_views(status_message))
@@ -434,12 +533,63 @@ class CrankshaftUIShell:
             self.refresh_views(status_message)
         self.root.after(0, apply_update)
 
-    def _run_progressive_cycle(
-        self,
-        *,
-        drawer_prefix: str,
-        status_prefix: str,
-    ) -> None:
+    def _start_runtime_task(self, busy_message: str, worker: Callable[[], dict]) -> None:
+        if self.runtime_task_active:
+            messagebox.showinfo(
+                "Runtime Busy",
+                "A runtime task is already in progress. Please wait for it to finish.",
+            )
+            return
+
+        self.runtime_task_active = True
+        self._set_runtime_buttons_enabled(False)
+        self.status_var.set(busy_message)
+        self.root.config(cursor="watch")
+        self.refresh_views(busy_message)
+
+        def background_worker() -> None:
+            try:
+                result = worker()
+                self.root.after(0, lambda: self._finish_runtime_task(result=result, error=None))
+            except Exception as exc:
+                self.root.after(0, lambda: self._finish_runtime_task(result=None, error=exc))
+
+        threading.Thread(target=background_worker, daemon=True).start()
+
+    def _finish_runtime_task(self, result: Optional[dict], error: Optional[Exception]) -> None:
+        self.runtime_task_active = False
+        self._set_runtime_buttons_enabled(True)
+        self.root.config(cursor="")
+
+        if error is not None:
+            self._append_drawer_line(f"[error] {error}")
+            self.refresh_views("Runtime task failed.")
+            messagebox.showerror("Runtime Error", str(error))
+            return
+
+        if result is None:
+            self.refresh_views("Runtime task finished with no result.")
+            return
+
+        status_message = result.get("status_message", "Runtime task complete.")
+
+        extra_lines = result.get("extra_lines", [])
+        for line in extra_lines:
+            self._append_drawer_line(line)
+
+        if result.get("start_maintenance_session", False):
+            self.maintenance_session_id = self.intervention_log.begin_session(
+                cycle_id=self.cycle.cycle_state.cycle_id,
+                triad_ref=self.cycle.triad.triad_id,
+                reason="manual_request",
+            )
+
+        if result.get("end_maintenance_session", False):
+            self.intervention_log.end_session()
+
+        self.refresh_views(status_message)
+
+    def _run_progressive_cycle(self, *, drawer_prefix: str, status_prefix: str) -> None:
         starting_cycle_id = self.cycle.cycle_state.cycle_id
 
         while True:
@@ -465,33 +615,141 @@ class CrankshaftUIShell:
             if self.cycle.cycle_state.cycle_id != starting_cycle_id:
                 break
 
-    def _current_selected_node_id(self) -> str:
-        return self.selection.get_selected_node_id(self.cycle)
+    # ============================================================
+    # REFRESH / VIEW BUILD
+    # ============================================================
 
-    def _current_selected_label(self) -> str:
+    def refresh_views(self, status_message: str) -> None:
+        self.controller.sync_from_microcycle(self.cycle)
+
+        selected_node_id = self._current_selected_node_id()
+        triad_workspace = build_triad_workspace_view(self.cycle, self.intervention_log)
+        node_workspace = build_workspace_view(
+            self.cycle,
+            selected_node_id,
+            self.intervention_log,
+        )
+
+        self._refresh_runtime_labels()
+        self._refresh_artifact_panel(triad_workspace, node_workspace)
+        self._refresh_inspector(triad_workspace, node_workspace)
+        self._refresh_drawer()
+        self._draw_triad_map()
+
+        self.status_var.set(status_message)
+
+    def _refresh_runtime_labels(self) -> None:
+        self.runtime_var.set(f"Status: {self.cycle.cycle_state.status}")
+        self.stage_var.set(f"Stage: {self.cycle.cycle_state.stage.value}")
+        self.cycle_var.set(f"Cycle: {self.cycle.cycle_state.cycle_id}")
+
+        selected_label = self._current_selected_label()
         if self.selection_mode == "triad":
-            return self.cycle.triad.label
+            target_text = f"Target: {selected_label} (Triad)"
+        else:
+            target_text = f"Target: {selected_label}"
+        self.selected_target_var.set(target_text)
+        self.drawer_target_var.set(target_text)
 
-        node_id = self._current_selected_node_id()
-        node = next((n for n in self.cycle.nodes if n.node_id == node_id), None)
-        if node is None:
-            return node_id
-        return node.label
+    def _refresh_artifact_panel(self, triad_workspace, node_workspace) -> None:
+        if self.artifact_text is None:
+            return
 
-    def _health_color(self, health: Optional[str]) -> str:
-        color_map = {
-            "GREEN": "#2ecc71",
-            "YELLOW": "#f1c40f",
-            "PINK": "#ff6fae",
-            "RED": "#e74c3c",
-            "PAUSED": "#95a5a6",
-            "BLOCKED": "#9b59b6",
-            "HANDOFF_READY": "#1abc9c",
-        }
-        return color_map.get(health or "", "#7f8c8d")
-    
-    def _format_node_inspector(self, node_workspace) -> str:
+        if self.selection_mode == "triad":
+            content = self._format_triad_artifact_panel(triad_workspace)
+        else:
+            content = self._format_node_artifact_panel(node_workspace)
+
+        self._set_text(self.artifact_text, content)
+
+    def _refresh_inspector(self, triad_workspace, node_workspace) -> None:
+        if self.inspector_text is None:
+            return
+
+        if self.selection_mode == "triad":
+            content = self._format_triad_metadata_panel(triad_workspace)
+        else:
+            content = self._format_node_metadata_panel(node_workspace)
+
+        self._set_text(self.inspector_text, content)
+
+    def _refresh_drawer(self) -> None:
+        if self.drawer_text is None:
+            return
+
+        if not self.drawer_lines:
+            self.drawer_lines = [
+                "[system] Drawer ready.",
+                "[system] Click node = inspect node | Inspect Triad = triad view.",
+                "[system] Maintenance actions require an active maintenance session.",
+            ]
+
+        self._set_text(self.drawer_text, "\n".join(self.drawer_lines))
+
+    # ============================================================
+    # FORMATTERS
+    # ============================================================
+
+    def _format_node_artifact_panel(self, node_workspace) -> str:
         lines = [
+            "=== ARTIFACT PANEL ===",
+            "",
+            f"Selected Node: {node_workspace.selected_node_label}",
+            f"Role: {node_workspace.latest_report_role or node_workspace.role_type}",
+            f"Artifact Ref: {node_workspace.artifact_ref or 'none'}",
+            f"Latest Report ID: {node_workspace.latest_report_id or 'none'}",
+            "",
+            "=== PRIMARY ARTIFACT / OUTPUT ===",
+            "",
+            node_workspace.latest_turn_contribution or "No artifact content is available yet.",
+            "",
+            "=== RAW REPORT TEXT ===",
+            "",
+            node_workspace.latest_raw_report_text or "No raw report text is available yet.",
+        ]
+        return "\n".join(lines)
+
+    def _format_triad_artifact_panel(self, triad_workspace) -> str:
+        latest_report = self._latest_report_overall()
+
+        lines = [
+            "=== ARTIFACT PANEL ===",
+            "",
+            f"Triad: {triad_workspace.triad_label}",
+            f"Current Turn: {triad_workspace.current_turn or 'none'}",
+            f"Last Validation Ref: {triad_workspace.last_validation_ref or 'none'}",
+            f"Latest Validation Health: {triad_workspace.latest_validation_health or 'none'}",
+            "",
+            "=== LATEST TRIAD ARTIFACT ===",
+            "",
+        ]
+
+        if latest_report is None:
+            lines.append("No triad artifact is available yet.")
+        else:
+            lines.extend(
+                [
+                    f"From Node: {latest_report.node_ref}",
+                    f"Role: {latest_report.role_name}",
+                    "",
+                    latest_report.turn_contribution,
+                ]
+            )
+
+        lines.extend(
+            [
+                "",
+                "=== TRIAD SUMMARY ===",
+                "",
+                triad_workspace.summary or "No triad summary is available yet.",
+            ]
+        )
+        return "\n".join(lines)
+
+    def _format_node_metadata_panel(self, node_workspace) -> str:
+        lines = [
+            "=== NODE METADATA ===",
+            "",
             "SELECTED TARGET",
             "---------------",
             f"Type: Node",
@@ -504,16 +762,28 @@ class CrankshaftUIShell:
             f"Status: {node_workspace.current_status}",
             f"Health: {node_workspace.current_health}",
             f"Stage: {node_workspace.current_stage}",
-            f"Objective: {node_workspace.objective_ref}",
+            f"Objective Ref: {node_workspace.objective_ref}",
             f"Parent Ref: {node_workspace.parent_ref}",
             f"Siblings: {', '.join(node_workspace.sibling_refs) if node_workspace.sibling_refs else 'none'}",
             f"Warnings: {', '.join(node_workspace.warning_flags) if node_workspace.warning_flags else 'none'}",
             "",
-            "PACKETS / ARTIFACTS",
-            "-------------------",
+            "PACKETS / REFERENCES",
+            "--------------------",
             f"Last Packet Ref: {node_workspace.last_packet_ref}",
             f"Artifact Ref: {node_workspace.artifact_ref}",
             f"Recent Packets: {', '.join(node_workspace.recent_packets) if node_workspace.recent_packets else 'none'}",
+            "",
+            "STRUCTURED FIELDS",
+            "-----------------",
+            f"Current Task Interpretation:\n{node_workspace.latest_task_interpretation or 'none'}",
+            "",
+            f"State Update:\n{node_workspace.latest_state_update or 'none'}",
+            "",
+            f"Handoff To Next Node:\n{node_workspace.latest_handoff_to_next or 'none'}",
+            "",
+            f"Risks / Uncertainties:\n{node_workspace.latest_risks_uncertainties or 'none'}",
+            "",
+            f"Self-Assessment:\n{node_workspace.latest_self_assessment or 'none'}",
             "",
             "RECENT EVENTS",
             "-------------",
@@ -532,26 +802,13 @@ class CrankshaftUIShell:
                 f"Session ID: {node_workspace.maintenance_session_id}",
                 f"Session Status: {node_workspace.maintenance_session_status}",
                 f"Node Intervention Count: {node_workspace.node_intervention_count}",
-                f"Last Intervention Action: {node_workspace.last_node_intervention_action}",
+                f"Last Node Intervention Action: {node_workspace.last_node_intervention_action}",
                 "Recent Interventions:",
             ]
         )
 
         if node_workspace.recent_interventions:
             lines.extend([f"- {item}" for item in node_workspace.recent_interventions])
-        else:
-            lines.append("none")
-
-        lines.extend(
-            [
-                "",
-                "AVAILABLE ACTIONS",
-                "-----------------",
-            ]
-        )
-
-        if node_workspace.available_actions:
-            lines.extend([f"- {action}" for action in node_workspace.available_actions])
         else:
             lines.append("none")
 
@@ -566,8 +823,10 @@ class CrankshaftUIShell:
 
         return "\n".join(lines)
 
-    def _format_triad_inspector(self, triad_workspace) -> str:
+    def _format_triad_metadata_panel(self, triad_workspace) -> str:
         lines = [
+            "=== TRIAD METADATA ===",
+            "",
             "SELECTED TARGET",
             "---------------",
             "Type: Triad",
@@ -625,19 +884,6 @@ class CrankshaftUIShell:
         lines.extend(
             [
                 "",
-                "AVAILABLE ACTIONS",
-                "-----------------",
-            ]
-        )
-
-        if triad_workspace.available_actions:
-            lines.extend([f"- {action}" for action in triad_workspace.available_actions])
-        else:
-            lines.append("none")
-
-        lines.extend(
-            [
-                "",
                 "SUMMARY",
                 "-------",
                 triad_workspace.summary,
@@ -645,176 +891,6 @@ class CrankshaftUIShell:
         )
 
         return "\n".join(lines)
-
-    # ============================================================
-    # REFRESH
-    # ============================================================
-
-    def refresh_views(self, status_message: str) -> None:
-        self.controller.sync_from_microcycle(self.cycle)
-
-        selected_node_id = self._current_selected_node_id()
-        triad_workspace = build_triad_workspace_view(self.cycle, self.intervention_log)
-        node_workspace = build_workspace_view(
-            self.cycle,
-            selected_node_id,
-            self.intervention_log,
-        )
-
-        self._refresh_runtime_labels()
-        self._refresh_inspector(triad_workspace, node_workspace)
-        self._refresh_drawer()
-        self._draw_triad_map()
-
-        self.status_var.set(status_message)
-
-    def _refresh_runtime_labels(self) -> None:
-        self.runtime_var.set(f"Status: {self.cycle.cycle_state.status}")
-        self.stage_var.set(f"Stage: {self.cycle.cycle_state.stage.value}")
-        self.cycle_var.set(f"Cycle: {self.cycle.cycle_state.cycle_id}")
-
-        selected_label = self._current_selected_label()
-        if self.selection_mode == "triad":
-            target_text = f"Target: {selected_label} (Triad)"
-        else:
-            target_text = f"Target: {selected_label}"
-        self.selected_target_var.set(target_text)
-        self.drawer_target_var.set(target_text)
-
-    def _refresh_inspector(self, triad_workspace, node_workspace) -> None:
-        if self.inspector_text is None:
-            return
-
-        if self.selection_mode == "triad":
-            content = self._format_triad_inspector(triad_workspace)
-        else:
-            content = self._format_node_inspector(node_workspace)
-
-        self._set_text(self.inspector_text, content)
-        if self.inspector_text is None:
-            return
-
-        recent_events = format_recent_events(self.cycle.event_log, limit=10)
-        maintenance_report = format_maintenance_session_report(
-            self.intervention_log,
-            self.maintenance_session_id,
-        )
-
-        if self.selection_mode == "triad":
-            content = (
-                "=== TRIAD INSPECTOR ===\n\n"
-                + format_triad_workspace_summary(triad_workspace)
-                + "\n\n=== RECENT EVENTS ===\n"
-                + recent_events
-                + "\n\n=== MAINTENANCE SESSION ===\n"
-                + maintenance_report
-            )
-        else:
-            content = (
-                "=== NODE INSPECTOR ===\n\n"
-                + format_workspace_summary(node_workspace)
-                + "\n\n=== RECENT EVENTS ===\n"
-                + recent_events
-                + "\n\n=== MAINTENANCE SESSION ===\n"
-                + maintenance_report
-            )
-
-        self._set_text(self.inspector_text, content)
-
-    def _refresh_drawer(self) -> None:
-        if self.drawer_text is None:
-            return
-
-        if not self.drawer_lines:
-            recent_events = self.cycle.event_log.get_recent_events(limit=6)
-            if recent_events:
-                self.drawer_lines = [
-                    f"[event] {event.event_type} | {event.message}"
-                    for event in recent_events
-                ]
-            else:
-                self.drawer_lines = [
-                    "[system] Drawer ready.",
-                    "[system] Click node = inspect node | Inspect Triad = triad view.",
-                    "[system] Maintenance actions require an active maintenance session.",
-                ]
-
-        self._set_text(self.drawer_text, "\n".join(self.drawer_lines))
-
-    def _set_runtime_buttons_enabled(self, enabled: bool) -> None:
-        state = "normal" if enabled else "disabled"
-        for button in [
-            self.run_button,
-            self.request_maintenance_button,
-            self.resume_button,
-            self.step_button,
-            self.refresh_button,
-        ]:
-            if button is not None:
-                button.config(state=state)
-
-    def _start_runtime_task(self, busy_message: str, worker: Callable[[], dict]) -> None:
-        if self.runtime_task_active:
-            messagebox.showinfo(
-                "Runtime Busy",
-                "A runtime task is already in progress. Please wait for it to finish.",
-            )
-            return
-
-        self.runtime_task_active = True
-        self._set_runtime_buttons_enabled(False)
-        self.status_var.set(busy_message)
-        self.root.config(cursor="watch")
-        self.refresh_views(busy_message)
-
-        def background_worker() -> None:
-            try:
-                result = worker()
-                self.root.after(0, lambda: self._finish_runtime_task(result=result, error=None))
-            except Exception as exc:
-                self.root.after(0, lambda: self._finish_runtime_task(result=None, error=exc))
-
-        threading.Thread(target=background_worker, daemon=True).start()
-
-    def _finish_runtime_task(self, result: Optional[dict], error: Optional[Exception]) -> None:
-        self.runtime_task_active = False
-        self._set_runtime_buttons_enabled(True)
-        self.root.config(cursor="")
-
-        if error is not None:
-            self._append_drawer_line(f"[error] {error}")
-            self.refresh_views("Runtime task failed.")
-            messagebox.showerror("Runtime Error", str(error))
-            return
-
-        if result is None:
-            self.refresh_views("Runtime task finished with no result.")
-            return
-
-        drawer_prefix = result.get("drawer_prefix")
-        lines = result.get("lines", [])
-        status_message = result.get("status_message", "Runtime task complete.")
-        start_session = result.get("start_maintenance_session", False)
-
-        if drawer_prefix and lines:
-            for line in lines:
-                self._append_drawer_line(f"{drawer_prefix} {line}")
-
-        extra_lines = result.get("extra_lines", [])
-        for line in extra_lines:
-            self._append_drawer_line(line)
-
-        if start_session:
-            self.maintenance_session_id = self.intervention_log.begin_session(
-                cycle_id=self.cycle.cycle_state.cycle_id,
-                triad_ref=self.cycle.triad.triad_id,
-                reason="manual_request",
-            )
-
-        if result.get("end_maintenance_session", False):
-            self.intervention_log.end_session()
-
-        self.refresh_views(status_message)
 
     # ============================================================
     # CANVAS / MAP
@@ -830,136 +906,112 @@ class CrankshaftUIShell:
         canvas = self.map_canvas
         canvas.delete("all")
         self.node_canvas_refs.clear()
-        self.triad_canvas_items.clear()
 
-        width = max(canvas.winfo_width(), 600)
-        height = max(canvas.winfo_height(), 400)
+        width = max(canvas.winfo_width(), 720)
+        height = max(canvas.winfo_height(), 420)
 
-        cx = width // 2
-        cy = height // 2
+        ax, ay = width // 2, 90
+        bx, by = width // 2 - 160, height - 120
+        cx, cy = width // 2 + 160, height - 120
 
-        points = {
-            "node_a": (cx, max(90, cy - 140)),
-            "node_b": (max(120, cx - 160), min(height - 110, cy + 120)),
-            "node_c": (min(width - 120, cx + 160), min(height - 110, cy + 120)),
+        positions = {
+            "node_a": (ax, ay),
+            "node_b": (bx, by),
+            "node_c": (cx, cy),
         }
 
-        self._draw_background_status(width, height)
-        self._draw_triad_connections(points)
-        self._draw_nodes(points)
+        canvas.create_line(ax, ay, bx, by, fill=self.colors["map_line"], width=3)
+        canvas.create_line(ax, ay, cx, cy, fill=self.colors["map_line"], width=3)
+        canvas.create_line(bx, by, cx, cy, fill=self.colors["map_line"], width=3)
 
-        triad_label = self.cycle.triad.label
-        status_text = f"Triad: {triad_label} | Status: {self.cycle.triad.status} | Health: {self.cycle.triad.latest_health or 'UNKNOWN'}"
+        triad_status = self.cycle.triad.status
+        triad_health = self.cycle.triad.latest_health or "UNKNOWN"
+
+        banner_fill = "#6d7d8c"
+        banner_text = f"Triad: {self.cycle.triad.label} | Status: {triad_status} | Health: {triad_health}"
+
+        if self.cycle.cycle_state.stage.value == "PAUSED":
+            banner_fill = "#7a7a7a"
+            banner_text = f"{banner_text} | MAINTENANCE ACTIVE / PAUSED"
+        elif self.cycle.maintenance.state.requested:
+            banner_fill = "#b27918"
+            banner_text = f"{banner_text} | MAINTENANCE REQUESTED"
+
+        canvas.create_rectangle(14, 14, width - 14, 48, fill=banner_fill, outline=banner_fill)
         canvas.create_text(
-            cx,
-            22,
-            text=status_text,
-            fill="white",
+            width // 2,
+            31,
+            text=banner_text,
+            fill="#f5f7fa",
             font=("Segoe UI", 12, "bold"),
         )
 
-        canvas.create_text(
-            cx,
-            height - 18,
-            text="Click node = inspect node | Inspect Triad = triad view",
-            fill="#c7d0d9",
-            font=("Segoe UI", 9),
-        )
-
-    def _draw_background_status(self, width: int, height: int) -> None:
-        if self.map_canvas is None:
-            return
-
-        banner_text = None
-        banner_fill = "#34495e"
-
-        if self.cycle.cycle_state.stage.value == "PAUSED":
-            banner_text = "MAINTENANCE ACTIVE / PAUSED"
-            banner_fill = "#7f8c8d"
-        elif self.cycle.maintenance.state.requested:
-            banner_text = "MAINTENANCE REQUESTED"
-            banner_fill = "#b9770e"
-
-        if banner_text:
-            self.map_canvas.create_rectangle(14, 14, width - 14, 48, fill=banner_fill, outline="")
-            self.map_canvas.create_text(
-                width // 2,
-                31,
-                text=banner_text,
-                fill="white",
-                font=("Segoe UI", 11, "bold"),
-            )
-
-    def _draw_triad_connections(self, points: dict[str, tuple[int, int]]) -> None:
-        if self.map_canvas is None:
-            return
-
-        a = points["node_a"]
-        b = points["node_b"]
-        c = points["node_c"]
-
-        self.map_canvas.create_line(a[0], a[1], b[0], b[1], fill="#607086", width=3)
-        self.map_canvas.create_line(b[0], b[1], c[0], c[1], fill="#607086", width=3)
-        self.map_canvas.create_line(c[0], c[1], a[0], a[1], fill="#607086", width=3)
-
-    def _draw_nodes(self, points: dict[str, tuple[int, int]]) -> None:
-        if self.map_canvas is None:
-            return
-
-        active_node = self.cycle.get_active_node()
-        active_node_id = active_node.node_id if active_node is not None else None
-        selected_node_id = self._current_selected_node_id() if self.selection_mode == "node" else None
+        active_node_id = self.cycle.cycle_state.active_node_ref
+        selected_node_id = None if self.selection_mode == "triad" else self._current_selected_node_id()
 
         for node in self.cycle.nodes:
-            x, y = points[node.node_id]
-            radius = 38
+            x, y = positions[node.node_id]
+            self.node_canvas_refs[node.node_id] = (x, y)
 
-            fill = self._health_color(node.latest_health)
-            outline = "white"
-            outline_width = 2
+            fill = self._node_fill_color(node.latest_health)
+            outer_ring = self.colors["selected_ring"] if node.node_id == selected_node_id else self.colors["border"]
+            ring_width = 4 if node.node_id == selected_node_id else 2
 
-            if node.node_id == active_node_id:
-                outline = "#5dade2"
-                outline_width = 5
+            if node.node_id == active_node_id and self.cycle.cycle_state.stage.value != "PAUSED":
+                outer_ring = self.colors["active_ring"]
+                ring_width = 5
 
-            if node.node_id == selected_node_id:
-                outline = "#f8f9f9"
-                outline_width = 6
-
-            oval_id = self.map_canvas.create_oval(
-                x - radius,
-                y - radius,
-                x + radius,
-                y + radius,
+            oval_id = canvas.create_oval(
+                x - 40,
+                y - 40,
+                x + 40,
+                y + 40,
                 fill=fill,
-                outline=outline,
-                width=outline_width,
+                outline=outer_ring,
+                width=ring_width,
             )
-
-            short_label = node.label.replace("Agent ", "")
-            text_id = self.map_canvas.create_text(
+            text_id = canvas.create_text(
                 x,
                 y,
-                text=short_label,
-                fill="black",
-                font=("Segoe UI", 11, "bold"),
+                text=node.label[-1].upper() if node.label else node.node_id[-1].upper(),
+                fill="#08101c",
+                font=("Segoe UI", 16, "bold"),
             )
 
+            status_text = node.status or "idle"
             health_text = node.latest_health or "UNKNOWN"
-            status_text = node.status[:12] if node.status else "idle"
-            subtext = f"{health_text} / {status_text}"
-
-            self.map_canvas.create_text(
+            canvas.create_text(
                 x,
-                y + 56,
-                text=subtext,
-                fill="#eaecee",
-                font=("Segoe UI", 9),
+                y + 58,
+                text=f"{health_text} / {status_text}",
+                fill="#d7dde6",
+                font=("Consolas", 10),
             )
 
-            self.node_canvas_refs[node.node_id] = (oval_id, text_id)
-            self.map_canvas.tag_bind(oval_id, "<Button-1>", lambda event, nid=node.node_id: self.select_node(nid))
-            self.map_canvas.tag_bind(text_id, "<Button-1>", lambda event, nid=node.node_id: self.select_node(nid))
+            canvas.tag_bind(oval_id, "<Button-1>", lambda event, nid=node.node_id: self.select_node(nid))
+            canvas.tag_bind(text_id, "<Button-1>", lambda event, nid=node.node_id: self.select_node(nid))
+
+        footer = "Click node = inspect node | Inspect Triad = triad view"
+        canvas.create_text(
+            width // 2,
+            height - 20,
+            text=footer,
+            fill="#c3ccd8",
+            font=("Segoe UI", 10),
+        )
+
+    def _node_fill_color(self, health: Optional[str]) -> str:
+        mapping = {
+            "GREEN": "#37d16a",
+            "YELLOW": "#e5c14b",
+            "PINK": "#f08ac0",
+            "RED": "#e15a5a",
+            "PAUSED": "#7a8696",
+            "BLOCKED": "#8a5fd1",
+            "HANDOFF_READY": "#37d16a",
+            None: "#98a4ad",
+        }
+        return mapping.get(health, "#98a4ad")
 
     # ============================================================
     # SELECTION
@@ -974,6 +1026,24 @@ class CrankshaftUIShell:
         self.selection.select_triad(self.cycle.triad.triad_id)
         self.selection_mode = "triad"
         self.refresh_views(f"Selected triad {self.cycle.triad.triad_id}.")
+
+    def _current_selected_node_id(self) -> str:
+        return self.selection.get_selected_node_id(self.cycle)
+
+    def _current_selected_label(self) -> str:
+        if self.selection_mode == "triad":
+            return self.cycle.triad.label
+
+        node_id = self._current_selected_node_id()
+        for node in self.cycle.nodes:
+            if node.node_id == node_id:
+                return node.label
+        return node_id
+
+    def _latest_report_overall(self):
+        if not hasattr(self.cycle, "reports") or not self.cycle.reports:
+            return None
+        return self.cycle.reports[-1]
 
     # ============================================================
     # RUNTIME ACTIONS
@@ -992,33 +1062,11 @@ class CrankshaftUIShell:
                 drawer_prefix="[run]",
                 status_prefix="Running",
             )
-
             return {
                 "status_message": "Ran until pause or cycle completion.",
-            }  
-
-        self._start_runtime_task("Running cycle...", worker)
-
-    def step_once(self) -> None:
-        if self.cycle.cycle_state.stage.value == "PAUSED":
-            messagebox.showinfo(
-                "System Paused",
-                "The system is paused. Resume or inspect maintenance state.",
-            )
-            return
-
-        def worker() -> dict:
-            current_stage = self.cycle.cycle_state.stage.value
-            self._queue_status_refresh(f"Stepping {current_stage}...")
-
-            message = self.cycle.step()
-            self._queue_drawer_progress(f"[step] {message}", "Executed one step.")
-
-            return {
-                "status_message": "Executed one step.",
             }
 
-        self._start_runtime_task("Executing one step...", worker)
+        self._start_runtime_task("Running cycle...", worker)
 
     def request_maintenance(self) -> None:
         if self.cycle.cycle_state.stage.value == "PAUSED":
@@ -1089,31 +1137,30 @@ class CrankshaftUIShell:
 
         self._start_runtime_task("Resuming runtime...", worker)
 
-    # ============================================================
-    # MAINTENANCE ACTIONS
-    # ============================================================
-
-    def inspect_triad(self) -> None:
-        if self.intervention_log.active_session_id is None:
+    def step_once(self) -> None:
+        if self.cycle.cycle_state.stage.value == "PAUSED":
             messagebox.showinfo(
-                "No Active Maintenance Session",
-                "Request maintenance first.",
+                "System Paused",
+                "The system is paused. Resume or inspect maintenance state.",
             )
             return
 
-        self.intervention_log.add_record(
-            maintenance_session_id=self.intervention_log.active_session_id,
-            cycle_id=self.cycle.cycle_state.cycle_id,
-            triad_ref=self.cycle.triad.triad_id,
-            target_ref=self.cycle.triad.triad_id,
-            target_type="triad",
-            action_type="inspect_triad",
-            human_note="Reviewed triad state during maintenance.",
-        )
+        def worker() -> dict:
+            current_stage = self.cycle.cycle_state.stage.value
+            self._queue_status_refresh(f"Stepping {current_stage}...")
 
-        self._append_drawer_line("[maintenance] Triad inspection recorded.")
-        self.selection_mode = "triad"
-        self.refresh_views("Recorded triad inspection.")
+            message = self.cycle.step()
+            self._queue_drawer_progress(f"[step] {message}", "Executed one step.")
+
+            return {
+                "status_message": "Executed one step.",
+            }
+
+        self._start_runtime_task("Executing one step...", worker)
+
+    # ============================================================
+    # MAINTENANCE ACTIONS
+    # ============================================================
 
     def inspect_selected_node(self) -> None:
         if self.intervention_log.active_session_id is None:
@@ -1124,7 +1171,6 @@ class CrankshaftUIShell:
             return
 
         node_id = self._current_selected_node_id()
-
         self.intervention_log.add_record(
             maintenance_session_id=self.intervention_log.active_session_id,
             cycle_id=self.cycle.cycle_state.cycle_id,
@@ -1132,11 +1178,32 @@ class CrankshaftUIShell:
             target_ref=node_id,
             target_type="node",
             action_type="inspect_node",
-            human_note=f"Inspected {node_id} during maintenance.",
+            human_note=f"Inspected {node_id}.",
         )
 
-        self._append_drawer_line(f"[maintenance] Node inspection recorded for {node_id}.")
-        self.refresh_views(f"Recorded node inspection for {node_id}.")
+        self._append_drawer_line(f"[maintenance] Inspected node {node_id}.")
+        self.refresh_views(f"Inspected {node_id}.")
+
+    def inspect_triad(self) -> None:
+        self.select_triad()
+
+        if self.intervention_log.active_session_id is None:
+            self._append_drawer_line("[system] Switched to triad view.")
+            self.refresh_views(f"Selected triad {self.cycle.triad.triad_id}.")
+            return
+
+        self.intervention_log.add_record(
+            maintenance_session_id=self.intervention_log.active_session_id,
+            cycle_id=self.cycle.cycle_state.cycle_id,
+            triad_ref=self.cycle.triad.triad_id,
+            target_ref=self.cycle.triad.triad_id,
+            target_type="triad",
+            action_type="inspect_triad",
+            human_note="Inspected triad during maintenance.",
+        )
+
+        self._append_drawer_line("[maintenance] Inspected triad view.")
+        self.refresh_views(f"Inspected triad {self.cycle.triad.triad_id}.")
 
     def run_selected_agent(self) -> None:
         if self.intervention_log.active_session_id is None:
@@ -1147,15 +1214,14 @@ class CrankshaftUIShell:
             return
 
         node_id = self._current_selected_node_id()
-
         self.intervention_log.add_record(
             maintenance_session_id=self.intervention_log.active_session_id,
             cycle_id=self.cycle.cycle_state.cycle_id,
             triad_ref=self.cycle.triad.triad_id,
             target_ref=node_id,
             target_type="node",
-            action_type="run_this_agent",
-            human_note=f"Simulated direct maintenance interaction with {node_id}.",
+            action_type="run_agent_direct",
+            human_note=f"Simulated direct maintenance run for {node_id}.",
         )
 
         self._append_drawer_line(f"[maintenance] Simulated direct run for {node_id}.")
@@ -1170,7 +1236,11 @@ class CrankshaftUIShell:
             return
 
         target_label = self._current_selected_label()
-        target_ref = self.cycle.triad.triad_id if self.selection_mode == "triad" else self._current_selected_node_id()
+        target_ref = (
+            self.cycle.triad.triad_id
+            if self.selection_mode == "triad"
+            else self._current_selected_node_id()
+        )
         target_type = "triad" if self.selection_mode == "triad" else "node"
 
         note = simpledialog.askstring(
@@ -1220,7 +1290,11 @@ class CrankshaftUIShell:
         self._append_drawer_line(f"[operator -> {target_label}] {message}")
 
         if self.intervention_log.active_session_id is not None:
-            target_ref = self.cycle.triad.triad_id if self.selection_mode == "triad" else self._current_selected_node_id()
+            target_ref = (
+                self.cycle.triad.triad_id
+                if self.selection_mode == "triad"
+                else self._current_selected_node_id()
+            )
             target_type = "triad" if self.selection_mode == "triad" else "node"
 
             self.intervention_log.add_record(
