@@ -445,7 +445,7 @@ class CrankshaftUIShell:
         footer_frame = ttk.Frame(drawer_frame, style="Dark.TFrame")
         footer_frame.grid(row=1, column=0, columnspan=3, sticky="ew")
         footer_frame.columnconfigure(0, weight=1)
-        footer_frame.columnconfigure(1, weight=0)
+        footer_frame.columnconfigure(1, weight=1)
         footer_frame.columnconfigure(2, weight=0)
 
         target_label = ttk.Label(
@@ -456,7 +456,7 @@ class CrankshaftUIShell:
         target_label.grid(row=0, column=0, sticky="w", padx=(0, 12))
 
         self.command_entry = ttk.Entry(footer_frame, style="Dark.TEntry")
-        self.command_entry.grid(row=0, column=1, sticky="ew", padx=(0, 8))
+        self.command_entry.grid(row=0, column=1, sticky="ew", padx=(0, 8), ipadx=260)
         self.command_entry.bind("<Return>", lambda event: self.send_drawer_message())
 
         ttk.Button(
@@ -544,7 +544,6 @@ class CrankshaftUIShell:
         self.runtime_task_active = True
         self._set_runtime_buttons_enabled(False)
         self.status_var.set(busy_message)
-        self.root.config(cursor="watch")
         self.refresh_views(busy_message)
 
         def background_worker() -> None:
@@ -559,7 +558,6 @@ class CrankshaftUIShell:
     def _finish_runtime_task(self, result: Optional[dict], error: Optional[Exception]) -> None:
         self.runtime_task_active = False
         self._set_runtime_buttons_enabled(True)
-        self.root.config(cursor="")
 
         if error is not None:
             self._append_drawer_line(f"[error] {error}")
