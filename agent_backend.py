@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import json
+import urllib.error
+import urllib.request
 from dataclasses import dataclass
-from typing import List
+from typing import Any
 
 
 @dataclass
@@ -17,12 +20,6 @@ class BackendTurnResult:
 class AgentBackend:
     """
     Base backend interface for Project Crankshaft V2.
-
-    The runtime should be able to call one backend object regardless of whether
-    the actual implementation is:
-    - scripted/demo
-    - API-backed
-    - local-model-backed
     """
 
     def run_turn(
@@ -41,11 +38,7 @@ class AgentBackend:
 
 class ScriptedCrankshaftBackend(AgentBackend):
     """
-    First V2 backend scaffold.
-
-    This is still scripted, but it establishes the adapter seam so the runtime
-    can later swap in a real API or local model backend without changing the
-    rest of the orchestration flow.
+    Safe fallback backend.
     """
 
     def run_turn(
@@ -167,4 +160,193 @@ class ScriptedCrankshaftBackend(AgentBackend):
         raise ValueError(f"Unsupported node_id={node_id}")
 
 
-DEFAULT_BACKEND = ScriptedCrankshaftBackend()
+class OllamaBackend(AgentBackend):
+    """
+    Local Ollama backend using the local HTTP API.
+    """
+
+    def __init__(
+        self,
+        model: str = "qwen3",
+        base_url: str = "http://127.0.0.1:11434",
+        timeout_seconds: int = 120,
+    ) -> None:
+        self.model = model
+        self.base_url = base_url.rstrip("/")
+        self.timeout_seconds = timeout_seconds
+
+    def run_turn(
+        self,
+        *,
+        node_id: str,
+        role_name: str,
+        objective_label: str,
+        objective_description: str,
+        shared_context: str,
+        prior_report_summary: str,
+        operator_guidance: str | None,
+    ) -> BackendTurnResult:
+        prompt = self._build_prompt(
+            node_id=node_id,
+            role_name=role_name,
+            objective_label=objective_label,
+            objective_description=objective_description,
+            shared_context=shared_context,
+            prior_report_summary=prior_report_summary,
+            operator_guidance=operator_guidance,
+        )
+
+        schema = {
+            "type": "object",
+            "properties": {
+                "current_task_interpretation": {"type": "string"},
+                "turn_contribution": {"type": "string"},
+                "state_update": {"type": "string"},
+                "handoff_to_next_node": {"type": "string"},
+                "risks_uncertainties": {"type": "string"},
+                "self_assessment": {"type": "string"},
+            },
+            "required": [
+                "current_task_interpretation",
+                "turn_contribution",
+                "state_update",
+                "handoff_to_next_node",
+                "risks_uncertainties",
+                "self_assessment",
+            ],
+        }
+
+        payload = {
+            "model": self.model,
+            "prompt": prompt,
+            "stream": False,
+            "format": schema,
+        }
+
+        request = urllib.request.Request(
+            url=f"{self.base_url}/api/generate",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout_seconds) as response:
+                response_body = response.read().decode("utf-8")
+        except urllib.error.URLError as exc:
+            raise RuntimeError(f"Ollama backend request failed: {exc}") from exc
+
+        try:
+            outer = json.loads(response_body)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError(f"Ollama returned non-JSON response: {response_body}") from exc
+
+        raw_model_response = outer.get("response", "").strip()
+        if not raw_model_response:
+            raise RuntimeError(f"Ollama response missing 'response' payload: {outer}")
+
+        try:
+            parsed = json.loads(raw_model_response)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError(
+                f"Ollama returned invalid structured JSON: {raw_model_response}"
+            ) from exc
+
+        return BackendTurnResult(
+            current_task_interpretation=self._coerce_field(parsed, "current_task_interpretation"),
+            turn_contribution=self._coerce_field(parsed, "turn_contribution"),
+            state_update=self._coerce_field(parsed, "state_update"),
+            handoff_to_next_node=self._coerce_field(parsed, "handoff_to_next_node"),
+            risks_uncertainties=self._coerce_field(parsed, "risks_uncertainties"),
+            self_assessment=self._coerce_field(parsed, "self_assessment"),
+        )
+
+    def _coerce_field(self, payload: dict[str, Any], field_name: str) -> str:
+        value = payload.get(field_name, "")
+        if value is None:
+            return ""
+        return str(value).strip()
+
+    def _build_prompt(
+        self,
+        *,
+        node_id: str,
+        role_name: str,
+        objective_label: str,
+        objective_description: str,
+        shared_context: str,
+        prior_report_summary: str,
+        operator_guidance: str | None,
+    ) -> str:
+        role_instructions = self._get_role_instruction(node_id=node_id, role_name=role_name)
+        operator_block = operator_guidance.strip() if operator_guidance else "None."
+
+        return f"""You are one node inside Project Crankshaft, a triadic AI runtime/orchestration system.
+
+You must produce exactly one structured JSON object with these fields:
+- current_task_interpretation
+- turn_contribution
+- state_update
+- handoff_to_next_node
+- risks_uncertainties
+- self_assessment
+
+Do not include markdown.
+Do not include commentary outside the JSON object.
+Keep the writing concrete, grounded, and useful.
+
+Node id: {node_id}
+Role: {role_name}
+
+Objective label:
+{objective_label}
+
+Objective description:
+{objective_description}
+
+Shared context:
+{shared_context}
+
+Prior report summary:
+{prior_report_summary}
+
+Operator guidance:
+{operator_block}
+
+Role-specific instruction:
+{role_instructions}
+"""
+
+    def _get_role_instruction(self, *, node_id: str, role_name: str) -> str:
+        if node_id == "node_a":
+            return (
+                "Frame the artifact. Define audience, structure, and the minimum claims the brief must communicate. "
+                "Your handoff should make the drafting job easier for the next node."
+            )
+        if node_id == "node_b":
+            return (
+                "Write the actual first-pass concept brief content. Make it readable, concise, credible, and useful. "
+                "Do not drift away from the stated objective."
+            )
+        if node_id == "node_c":
+            return (
+                "Review the drafted concept brief for clarity, credibility, alignment, and handoff readiness. "
+                "Identify strengths, weaknesses, and the best next refinement direction."
+            )
+        return f"Perform your assigned role carefully and remain aligned to the objective. Role name: {role_name}"
+
+
+# ------------------------------------------------------------
+# BACKEND SELECTION
+# ------------------------------------------------------------
+
+USE_OLLAMA_BACKEND = True
+
+SCRIPTED_BACKEND = ScriptedCrankshaftBackend()
+OLLAMA_BACKEND = OllamaBackend(model="qwen3")
+
+DEFAULT_BACKEND: AgentBackend
+if USE_OLLAMA_BACKEND:
+    DEFAULT_BACKEND = OLLAMA_BACKEND
+else:
+    DEFAULT_BACKEND = SCRIPTED_BACKEND
