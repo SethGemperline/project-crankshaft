@@ -70,47 +70,47 @@ class TriadJob:
 
 def build_default_root_objective_field() -> ObjectiveField:
     return ObjectiveField(
-        field_id="field_root_rpg_quest_intro",
-        label="Fantasy RPG Quest-Giver Interaction",
+        field_id="field_root_crankshaft_concept_brief",
+        label="Project Crankshaft One-Page Concept Brief",
         formulations=[
-            "Design a simple quest-giver NPC interaction for a fantasy RPG.",
-            "Create a playable NPC conversation that introduces a small village-side quest.",
-            "Produce a coherent quest introduction scene centered on an herbalist who needs help recovering a missing satchel.",
-            "Build a compact quest-start interaction that is clear, immersive, and usable in an RPG.",
-            "Generate a short NPC-driven quest onboarding flow for a low-stakes forest retrieval mission.",
-            "Create a quest-giver dialogue interaction that establishes task, tone, and player motivation.",
-            "Design a structured RPG quest introduction that is narratively clear and mechanically usable.",
+            "Create a one-page concept brief that explains what Project Crankshaft is and why it matters.",
+            "Produce a concise investor-facing overview of Project Crankshaft as an AI runtime orchestration system.",
+            "Write a clear one-page brief describing Project Crankshaft's core idea, value, and future direction.",
+            "Generate a practical concept brief for Project Crankshaft that is credible, understandable, and reusable.",
+            "Produce a structured overview of Project Crankshaft focused on orchestration, controllability, and long-horizon AI task execution.",
+            "Create a one-page summary that explains the Project Crankshaft vision, system logic, and potential value.",
+            "Draft a compact concept brief for Project Crankshaft that could support future investor or partner conversations.",
         ],
         description=(
-            "First real triad scenario: create a modest quest-giver interaction for a village herbalist "
-            "who needs the player to retrieve a missing satchel from a nearby forest ruin."
+            "First V2 real-runtime scenario: create a useful one-page concept brief for Project Crankshaft "
+            "that explains the system as a triadic AI runtime/orchestration framework."
         ),
         success_notes=(
-            "The output should be coherent, low-complexity, easy to inspect, and suitable for prototype-level review."
+            "The output should be clear, credible, easy to inspect, and useful as an early project-facing artifact."
         ),
     )
 
 
 def build_default_local_objective_field(parent_field_id: str) -> ObjectiveField:
     return ObjectiveField(
-        field_id="field_local_herbalist_satchel_intro",
-        label="Herbalist Satchel Recovery Quest Intro",
+        field_id="field_local_crankshaft_concept_brief_v1",
+        label="Crankshaft Concept Brief Draft",
         formulations=[
-            "Create the first-pass quest-giver interaction for the herbalist satchel recovery quest.",
-            "Produce a coherent NPC interaction that introduces the problem, objective, and player handoff.",
-            "Build a short dialogue scene that clearly explains the quest and feels appropriate for a fantasy RPG.",
-            "Generate a usable quest-start exchange with clear player direction and internal consistency.",
-            "Produce a first-pass interaction that includes setup, tone, and actionable quest information.",
-            "Create a compact RPG quest intro that is narratively aligned and mechanically understandable.",
-            "Deliver a triad-reviewed quest-giver scene suitable for first prototype implementation.",
+            "Create the first-pass one-page concept brief for Project Crankshaft.",
+            "Produce a concise, structured explanation of what Project Crankshaft does and why it is useful.",
+            "Build a draft brief that explains the crankshaft metaphor, triadic runtime structure, and practical value.",
+            "Generate a prototype-usable concept brief that is clear enough for outside readers and useful for future refinement.",
+            "Produce a first-pass brief covering the system purpose, orchestration model, operator control, and long-horizon potential.",
+            "Create a draft artifact that explains Project Crankshaft in a way that is credible, readable, and strategically useful.",
+            "Deliver a triad-reviewed concept brief suitable for prototype-level review and later polishing.",
         ],
         description=(
-            "The local triad objective is narrower than the root objective field and focuses on one specific "
-            "quest-start interaction."
+            "The local triad objective focuses on producing one specific artifact: a one-page concept brief "
+            "for Project Crankshaft."
         ),
         success_notes=(
-            "The player should understand who the herbalist is, what was lost, where it likely is, "
-            "and why the task matters."
+            "A reader should understand the core system idea, why the crankshaft metaphor fits, what the triad runtime does, "
+            "and why the system could matter for larger AI task execution."
         ),
         parent_field_id=parent_field_id,
     )
@@ -120,52 +120,52 @@ def build_default_node_assignments() -> List[NodeAssignment]:
     return [
         NodeAssignment(
             node_id="node_a",
-            role_name="Intent Framer / Quest Planner",
+            role_name="Planner / Interpreter",
             responsibility_summary=(
-                "Define the interaction goal, establish the scene structure, and identify the minimum "
-                "information the dialogue must convey."
+                "Frame the concept brief, define the audience and structure, and identify the minimum "
+                "claims the artifact must communicate."
             ),
             focus_points=[
-                "interaction goal",
-                "quest structure",
-                "player clarity",
-                "tone and setup",
+                "positioning",
+                "audience clarity",
+                "brief structure",
+                "core claims",
             ],
             deliverable_expectation=(
-                "A planning-oriented handoff that tells the drafter what the interaction must include."
+                "A planning-oriented handoff that tells the drafter what sections and claims the brief must include."
             ),
         ),
         NodeAssignment(
             node_id="node_b",
-            role_name="Dialogue Drafter",
+            role_name="Producer / Builder",
             responsibility_summary=(
-                "Write the actual first-pass quest-giver interaction using the planned structure."
+                "Write the first-pass Project Crankshaft concept brief using the planning handoff."
             ),
             focus_points=[
-                "dialogue clarity",
-                "quest usability",
-                "tone",
-                "player handoff",
+                "clarity",
+                "credibility",
+                "flow",
+                "artifact usefulness",
             ],
             deliverable_expectation=(
-                "A draft interaction that includes the herbalist's request, player understanding, and quest setup."
+                "A first-pass one-page concept brief that explains the system clearly and usefully."
             ),
         ),
         NodeAssignment(
             node_id="node_c",
-            role_name="Consistency / Gameplay Reviewer",
+            role_name="Reviewer / Verifier",
             responsibility_summary=(
-                "Review the drafted interaction for coherence, usability, alignment, and readiness."
+                "Review the drafted concept brief for clarity, alignment, persuasiveness, and handoff readiness."
             ),
             focus_points=[
-                "consistency",
-                "mechanical clarity",
-                "objective alignment",
+                "clarity",
+                "coherence",
+                "credibility",
                 "review quality",
             ],
             deliverable_expectation=(
-                "A review-oriented report that identifies strengths, weaknesses, and whether the interaction "
-                "is ready or needs another pass."
+                "A review-oriented report that identifies strengths, weaknesses, and whether the brief is ready "
+                "for prototype-level use or needs another pass."
             ),
         ),
     ]
@@ -178,11 +178,13 @@ def build_default_triad_job(triad_ref: str = "triad_001") -> TriadJob:
 
     shared_context = (
         "Shared scenario context:\n"
-        "- Setting: small fantasy village near a forest ruin.\n"
-        "- NPC: village herbalist.\n"
-        "- Problem: herbalist lost a satchel containing important herbs/notes.\n"
-        "- Likely location: nearby forest ruin path.\n"
-        "- Goal of interaction: provide a clear, playable quest introduction."
+        "- Project name: Project Crankshaft.\n"
+        "- Core metaphor: a crankshaft turns separate bursts of energy into coordinated motion.\n"
+        "- System idea: a triadic AI runtime/orchestration shell that runs work in A -> B -> C sequence.\n"
+        "- Immediate goal: produce a one-page concept brief explaining the system clearly.\n"
+        "- Important themes: controllability, structured handoffs, operator intervention, runtime rhythm, "
+        "and long-horizon task execution.\n"
+        "- Audience: a smart outside reader who needs a concise but credible explanation of the project."
     )
 
     return TriadJob(
