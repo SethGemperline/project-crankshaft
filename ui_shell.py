@@ -690,58 +690,85 @@ class CrankshaftUIShell:
 
     def _format_node_artifact_panel(self, node_workspace) -> str:
         lines = [
-            "=== ARTIFACT PANEL ===",
+            "NODE OUTPUT",
+            "===========",
             "",
             f"Selected Node: {node_workspace.selected_node_label}",
             f"Role: {node_workspace.latest_report_role or node_workspace.role_type}",
-            f"Artifact Ref: {node_workspace.artifact_ref or 'none'}",
             f"Latest Report ID: {node_workspace.latest_report_id or 'none'}",
             "",
-            "=== PRIMARY ARTIFACT / OUTPUT ===",
+            "PRIMARY CONTRIBUTION",
+            "--------------------",
             "",
-            node_workspace.latest_turn_contribution or "No artifact content is available yet.",
+            node_workspace.latest_turn_contribution or "No node output is available yet.",
             "",
-            "=== RAW REPORT TEXT ===",
             "",
-            node_workspace.latest_raw_report_text or "No raw report text is available yet.",
+            "HANDOFF / NEXT ACTION",
+            "---------------------",
+            "",
+            node_workspace.latest_handoff_to_next or "No handoff is available yet.",
         ]
         return "\n".join(lines)
 
     def _format_triad_artifact_panel(self, triad_workspace) -> str:
-        latest_report = self._latest_report_overall()
+        producer_report = None
+        reviewer_report = None
+
+        if hasattr(self.cycle, "reports"):
+            for report in reversed(self.cycle.reports):
+                if producer_report is None and report.node_ref == "node_b":
+                    producer_report = report
+                if reviewer_report is None and report.node_ref == "node_c":
+                    reviewer_report = report
+                if producer_report is not None and reviewer_report is not None:
+                    break
 
         lines = [
-            "=== ARTIFACT PANEL ===",
+            "TRIAD ARTIFACT",
+            "==============",
             "",
             f"Triad: {triad_workspace.triad_label}",
-            f"Current Turn: {triad_workspace.current_turn or 'none'}",
-            f"Last Validation Ref: {triad_workspace.last_validation_ref or 'none'}",
-            f"Latest Validation Health: {triad_workspace.latest_validation_health or 'none'}",
+            f"Cycle: {triad_workspace.current_cycle_id or 'none'}",
+            f"Status: {triad_workspace.current_status}",
+            f"Health: {triad_workspace.current_health or 'UNKNOWN'}",
             "",
-            "=== LATEST TRIAD ARTIFACT ===",
+            "LATEST PRODUCED OUTPUT",
+            "----------------------",
             "",
         ]
 
-        if latest_report is None:
-            lines.append("No triad artifact is available yet.")
+        if producer_report is None:
+            lines.append("No produced artifact is available yet. Run the triad to generate output.")
         else:
-            lines.extend(
-                [
-                    f"From Node: {latest_report.node_ref}",
-                    f"Role: {latest_report.role_name}",
-                    "",
-                    latest_report.turn_contribution,
-                ]
-            )
+            lines.append(producer_report.turn_contribution.strip())
 
         lines.extend(
             [
                 "",
-                "=== TRIAD SUMMARY ===",
                 "",
-                triad_workspace.summary or "No triad summary is available yet.",
+                "REVIEW / NEXT STEP",
+                "------------------",
+                "",
             ]
         )
+
+        if reviewer_report is None:
+            lines.append("No reviewer output is available yet.")
+        else:
+            if reviewer_report.state_update:
+                lines.append("Reviewer state:")
+                lines.append(reviewer_report.state_update.strip())
+                lines.append("")
+
+            if reviewer_report.handoff_to_next_node:
+                lines.append("Recommended next pass:")
+                lines.append(reviewer_report.handoff_to_next_node.strip())
+                lines.append("")
+
+            if reviewer_report.risks_uncertainties:
+                lines.append("Risks / watch items:")
+                lines.append(reviewer_report.risks_uncertainties.strip())
+
         return "\n".join(lines)
 
     def _format_node_metadata_panel(self, node_workspace) -> str:
