@@ -1,9 +1,10 @@
 from __future__ import annotations
+import threading
 
 import tkinter as tk
 from tkinter import ttk, messagebox, simpledialog
 from tkinter.scrolledtext import ScrolledText
-from typing import Optional
+from typing import Optional, Callable
 
 from microcycle import build_demo_microcycle
 from system_state import SystemController, build_demo_system_state
@@ -32,6 +33,13 @@ class CrankshaftUIShell:
         self.selection = SelectionController()
         self.intervention_log = InterventionLog()
         self.maintenance_session_id: Optional[str] = None
+        self.runtime_task_active = False
+
+        self.run_button: Optional[ttk.Button] = None
+        self.request_maintenance_button: Optional[ttk.Button] = None
+        self.resume_button: Optional[ttk.Button] = None
+        self.step_button: Optional[ttk.Button] = None
+        self.refresh_button: Optional[ttk.Button] = None
 
         self.selection_mode = "node"
         self.drawer_lines: list[str] = []
@@ -247,11 +255,30 @@ class CrankshaftUIShell:
         button_frame = ttk.Frame(runtime_strip, style="Dark.TFrame")
         button_frame.grid(row=0, column=0, columnspan=5, sticky="w")
 
-        ttk.Button(button_frame, text="Run", command=self.run_full_cycle, style="Dark.TButton").grid(row=0, column=0, padx=4, pady=2)
-        ttk.Button(button_frame, text="Request Maintenance", command=self.request_maintenance, style="Dark.TButton").grid(row=0, column=1, padx=4, pady=2)
-        ttk.Button(button_frame, text="Resume", command=self.resume_system, style="Dark.TButton").grid(row=0, column=2, padx=4, pady=2)
-        ttk.Button(button_frame, text="Step", command=self.step_once, style="Dark.TButton").grid(row=0, column=3, padx=4, pady=2)
-        ttk.Button(button_frame, text="Refresh", command=lambda: self.refresh_views("Manual refresh."), style="Dark.TButton").grid(row=0, column=4, padx=4, pady=2)
+        self.run_button = ttk.Button(button_frame, text="Run", command=self.run_full_cycle, style="Dark.TButton")
+        self.run_button.grid(row=0, column=0, padx=4, pady=2)
+
+        self.request_maintenance_button = ttk.Button(
+            button_frame,
+            text="Request Maintenance",
+            command=self.request_maintenance,
+            style="Dark.TButton",
+        )
+        self.request_maintenance_button.grid(row=0, column=1, padx=4, pady=2)
+
+        self.resume_button = ttk.Button(button_frame, text="Resume", command=self.resume_system, style="Dark.TButton")
+        self.resume_button.grid(row=0, column=2, padx=4, pady=2)
+
+        self.step_button = ttk.Button(button_frame, text="Step", command=self.step_once, style="Dark.TButton")
+        self.step_button.grid(row=0, column=3, padx=4, pady=2)
+
+        self.refresh_button = ttk.Button(
+            button_frame,
+            text="Refresh",
+            command=lambda: self.refresh_views("Manual refresh."),
+            style="Dark.TButton",
+        )
+        self.refresh_button.grid(row=0, column=4, padx=4, pady=2)
 
         info_frame = ttk.Frame(runtime_strip, style="Dark.TFrame")
         info_frame.grid(row=0, column=5, sticky="e")
@@ -671,6 +698,81 @@ class CrankshaftUIShell:
 
         self._set_text(self.drawer_text, "\n".join(self.drawer_lines))
 
+    def _set_runtime_buttons_enabled(self, enabled: bool) -> None:
+        state = "normal" if enabled else "disabled"
+        for button in [
+            self.run_button,
+            self.request_maintenance_button,
+            self.resume_button,
+            self.step_button,
+            self.refresh_button,
+        ]:
+            if button is not None:
+                button.config(state=state)
+
+    def _start_runtime_task(self, busy_message: str, worker: Callable[[], dict]) -> None:
+        if self.runtime_task_active:
+            messagebox.showinfo(
+                "Runtime Busy",
+                "A runtime task is already in progress. Please wait for it to finish.",
+            )
+            return
+
+        self.runtime_task_active = True
+        self._set_runtime_buttons_enabled(False)
+        self.status_var.set(busy_message)
+        self.root.config(cursor="watch")
+        self.refresh_views(busy_message)
+
+        def background_worker() -> None:
+            try:
+                result = worker()
+                self.root.after(0, lambda: self._finish_runtime_task(result=result, error=None))
+            except Exception as exc:
+                self.root.after(0, lambda: self._finish_runtime_task(result=None, error=exc))
+
+        threading.Thread(target=background_worker, daemon=True).start()
+
+    def _finish_runtime_task(self, result: Optional[dict], error: Optional[Exception]) -> None:
+        self.runtime_task_active = False
+        self._set_runtime_buttons_enabled(True)
+        self.root.config(cursor="")
+
+        if error is not None:
+            self._append_drawer_line(f"[error] {error}")
+            self.refresh_views("Runtime task failed.")
+            messagebox.showerror("Runtime Error", str(error))
+            return
+
+        if result is None:
+            self.refresh_views("Runtime task finished with no result.")
+            return
+
+        drawer_prefix = result.get("drawer_prefix")
+        lines = result.get("lines", [])
+        status_message = result.get("status_message", "Runtime task complete.")
+        start_session = result.get("start_maintenance_session", False)
+
+        if drawer_prefix and lines:
+            for line in lines:
+                self._append_drawer_line(f"{drawer_prefix} {line}")
+
+        extra_lines = result.get("extra_lines", [])
+        for line in extra_lines:
+            self._append_drawer_line(line)
+
+        if start_session:
+            self.maintenance_session_id = self.intervention_log.begin_session(
+                cycle_id=self.cycle.cycle_state.cycle_id,
+                triad_ref=self.cycle.triad.triad_id,
+                reason="manual_request",
+            )
+
+        if result.get("end_maintenance_session", False):
+            self.intervention_log.end_session()
+
+        self.refresh_views(status_message)
+
     # ============================================================
     # CANVAS / MAP
     # ============================================================
@@ -842,13 +944,21 @@ class CrankshaftUIShell:
             )
             return
 
-        logs = self.cycle.run_until_pause_or_complete()
-        if logs:
-            for line in logs:
-                self._append_drawer_line(f"[run] {line}")
-            self.refresh_views("Ran until pause or cycle completion.")
-        else:
-            self.refresh_views("No runtime actions were executed.")
+        def worker() -> dict:
+            logs = self.cycle.run_until_pause_or_complete()
+            if logs:
+                return {
+                    "drawer_prefix": "[run]",
+                    "lines": logs,
+                    "status_message": "Ran until pause or cycle completion.",
+                }
+            return {
+                "drawer_prefix": None,
+                "lines": [],
+                "status_message": "No runtime actions were executed.",
+            }
+
+        self._start_runtime_task("Running cycle...", worker)
 
     def step_once(self) -> None:
         if self.cycle.cycle_state.stage.value == "PAUSED":
@@ -870,21 +980,23 @@ class CrankshaftUIShell:
             )
             return
 
-        self.cycle.request_maintenance_mode()
-        logs = self.cycle.run_until_pause_or_complete()
+        def worker() -> dict:
+            self.cycle.request_maintenance_mode()
+            logs = self.cycle.run_until_pause_or_complete()
 
-        if logs:
-            for line in logs:
-                self._append_drawer_line(f"[maintenance-request] {line}")
+            extra_lines = []
+            if self.cycle.cycle_state.stage.value == "PAUSED":
+                extra_lines.append("[system] Maintenance requested and session started.")
 
-        self.maintenance_session_id = self.intervention_log.begin_session(
-            cycle_id=self.cycle.cycle_state.cycle_id,
-            triad_ref=self.cycle.triad.triad_id,
-            reason="manual_request",
-        )
+            return {
+                "drawer_prefix": "[maintenance-request]",
+                "lines": logs,
+                "extra_lines": extra_lines,
+                "status_message": "Maintenance requested and session started.",
+                "start_maintenance_session": self.cycle.cycle_state.stage.value == "PAUSED",
+            }
 
-        self._append_drawer_line("[system] Maintenance requested and session started.")
-        self.refresh_views("Maintenance requested and session started.")
+        self._start_runtime_task("Requesting maintenance...", worker)
 
     def resume_system(self) -> None:
         if self.cycle.cycle_state.stage.value != "PAUSED":
@@ -894,26 +1006,32 @@ class CrankshaftUIShell:
             )
             return
 
-        if self.intervention_log.active_session_id is not None:
-            self.intervention_log.add_record(
-                maintenance_session_id=self.intervention_log.active_session_id,
-                cycle_id=self.cycle.cycle_state.cycle_id,
-                triad_ref=self.cycle.triad.triad_id,
-                target_ref=self.cycle.triad.triad_id,
-                target_type="triad",
-                action_type="resume_system",
-                human_note="Resuming system after maintenance review.",
-            )
+        def worker() -> dict:
+            if self.intervention_log.active_session_id is not None:
+                self.intervention_log.add_record(
+                    maintenance_session_id=self.intervention_log.active_session_id,
+                    cycle_id=self.cycle.cycle_state.cycle_id,
+                    triad_ref=self.cycle.triad.triad_id,
+                    target_ref=self.cycle.triad.triad_id,
+                    target_type="triad",
+                    action_type="resume_system",
+                    human_note="Resuming system after maintenance review.",
+                )
 
-        resume_message = self.cycle.resume()
-        self._append_drawer_line(f"[resume] {resume_message}")
+            resume_message = self.cycle.resume()
+            logs = self.cycle.run_until_pause_or_complete()
 
-        logs = self.cycle.run_until_pause_or_complete()
-        for line in logs:
-            self._append_drawer_line(f"[run] {line}")
+            extra_lines = [f"[resume] {resume_message}"]
 
-        self.intervention_log.end_session()
-        self.refresh_views(resume_message)
+            return {
+                "drawer_prefix": "[run]",
+                "lines": logs,
+                "extra_lines": extra_lines,
+                "status_message": resume_message,
+                "end_maintenance_session": True,
+            }
+
+        self._start_runtime_task("Resuming runtime...", worker)
 
     # ============================================================
     # MAINTENANCE ACTIONS
