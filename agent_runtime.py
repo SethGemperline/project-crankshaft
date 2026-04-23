@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-from agent_backend import DEFAULT_BACKEND
-
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import List, Optional
 import uuid
+
+from agent_backend import DEFAULT_BACKEND
 
 
 def make_id(prefix: str) -> str:
@@ -226,10 +226,12 @@ def summarize_prior_reports(prior_reports: List[NodeTurnReport]) -> str:
         return "No prior node reports are available yet."
 
     parts: List[str] = []
-    for report in prior_reports:
-        parts.append(
-            f"{report.node_ref} ({report.role_name}) contributed: {report.turn_contribution}"
-        )
+    for report in prior_reports[-3:]:
+        contribution_preview = report.turn_contribution.replace("\n", " ").strip()
+        if len(contribution_preview) > 180:
+            contribution_preview = contribution_preview[:177] + "..."
+        parts.append(f"{report.node_ref} ({report.role_name}): {contribution_preview}")
+
     return " | ".join(parts)
 
 
@@ -237,10 +239,11 @@ def build_effective_context(job: TriadJob, prior_reports: List[NodeTurnReport]) 
     pieces = [
         job.shared_context.strip(),
         "",
+        f"Current cycle index target: {job.cycle_index}",
         f"Root objective focus: {get_root_focus(job)}",
         f"Local triad objective focus: {get_local_focus(job)}",
         "",
-        f"Prior report summary: {summarize_prior_reports(prior_reports)}",
+        f"Current-cycle prior report summary: {summarize_prior_reports(prior_reports)}",
     ]
 
     if job.last_operator_guidance:
@@ -255,7 +258,7 @@ def build_effective_context(job: TriadJob, prior_reports: List[NodeTurnReport]) 
 
 
 # ============================================================
-# REPORT TEXT FORMATTER
+# REPORT HELPERS
 # ============================================================
 
 def format_report_text(
@@ -277,18 +280,18 @@ def format_report_text(
         f"role: {role_name}\n"
         f"cycle_id: {cycle_id}\n"
         f"local_objective_ref: {local_objective_ref}\n\n"
-        "CURRENT TASK INTERPRETATION:\n"
+        "CURRENT TASK INTERPRETATION\n"
         f"{current_task_interpretation}\n\n"
-        "TURN CONTRIBUTION:\n"
+        "TURN CONTRIBUTION\n"
         f"{turn_contribution}\n\n"
-        "STATE UPDATE:\n"
+        "STATE UPDATE\n"
         f"{state_update}\n\n"
-        "HANDOFF TO NEXT NODE:\n"
+        "HANDOFF TO NEXT NODE\n"
         f"{handoff_to_next_node}\n\n"
-        "RISKS / UNCERTAINTIES:\n"
+        "RISKS / UNCERTAINTIES\n"
         f"{risks_uncertainties}\n\n"
-        "SELF-ASSESSMENT:\n"
-        f"{self_assessment}"
+        "SELF-ASSESSMENT\n"
+        f"{self_assessment}\n"
     )
 
 
@@ -322,7 +325,7 @@ def make_report(
     return NodeTurnReport(
         report_id=make_id("report"),
         node_ref=node_ref,
-        triad_ref=job_ref_safe(triad_ref),
+        triad_ref=triad_ref,
         cycle_id=cycle_id,
         role_name=role_name,
         local_objective_field_ref=local_objective_field_ref,
@@ -336,9 +339,6 @@ def make_report(
         timestamp=datetime.utcnow().isoformat(),
     )
 
-
-def job_ref_safe(triad_ref: str) -> str:
-    return triad_ref
 
 def build_node_turn_report(
     *,
@@ -368,22 +368,24 @@ def build_node_turn_report(
         self_assessment=self_assessment,
     )
 
+
 # ============================================================
-# NODE TURN RUNTIME
+# AGENT TURN EXECUTION
 # ============================================================
 
-def run_agent_a_turn(
+def _run_backend_turn(
+    *,
     job: TriadJob,
     assignment: NodeAssignment,
-    prior_reports: List[NodeTurnReport],
     cycle_id: str,
+    prior_reports: List[NodeTurnReport],
 ) -> NodeTurnReport:
     backend_result = DEFAULT_BACKEND.run_turn(
         node_id=assignment.node_id,
         role_name=assignment.role_name,
         objective_label=job.local_objective_field.label,
         objective_description=job.local_objective_field.description or "",
-        shared_context=job.shared_context,
+        shared_context=build_effective_context(job, prior_reports),
         prior_report_summary=summarize_prior_reports(prior_reports),
         operator_guidance=job.last_operator_guidance,
     )
@@ -400,6 +402,20 @@ def run_agent_a_turn(
         handoff_to_next_node=backend_result.handoff_to_next_node,
         risks_uncertainties=backend_result.risks_uncertainties,
         self_assessment=backend_result.self_assessment,
+    )
+
+
+def run_agent_a_turn(
+    job: TriadJob,
+    assignment: NodeAssignment,
+    prior_reports: List[NodeTurnReport],
+    cycle_id: str,
+) -> NodeTurnReport:
+    return _run_backend_turn(
+        job=job,
+        assignment=assignment,
+        cycle_id=cycle_id,
+        prior_reports=prior_reports,
     )
 
 
@@ -409,28 +425,11 @@ def run_agent_b_turn(
     prior_reports: List[NodeTurnReport],
     cycle_id: str,
 ) -> NodeTurnReport:
-    backend_result = DEFAULT_BACKEND.run_turn(
-        node_id=assignment.node_id,
-        role_name=assignment.role_name,
-        objective_label=job.local_objective_field.label,
-        objective_description=job.local_objective_field.description or "",
-        shared_context=job.shared_context,
-        prior_report_summary=summarize_prior_reports(prior_reports),
-        operator_guidance=job.last_operator_guidance,
-    )
-
-    return build_node_turn_report(
-        node_id=assignment.node_id,
-        triad_ref=job.triad_ref,
+    return _run_backend_turn(
+        job=job,
+        assignment=assignment,
         cycle_id=cycle_id,
-        role_name=assignment.role_name,
-        local_objective_ref=job.local_objective_field.field_id,
-        current_task_interpretation=backend_result.current_task_interpretation,
-        turn_contribution=backend_result.turn_contribution,
-        state_update=backend_result.state_update,
-        handoff_to_next_node=backend_result.handoff_to_next_node,
-        risks_uncertainties=backend_result.risks_uncertainties,
-        self_assessment=backend_result.self_assessment,
+        prior_reports=prior_reports,
     )
 
 
@@ -440,29 +439,13 @@ def run_agent_c_turn(
     prior_reports: List[NodeTurnReport],
     cycle_id: str,
 ) -> NodeTurnReport:
-    backend_result = DEFAULT_BACKEND.run_turn(
-        node_id=assignment.node_id,
-        role_name=assignment.role_name,
-        objective_label=job.local_objective_field.label,
-        objective_description=job.local_objective_field.description or "",
-        shared_context=job.shared_context,
-        prior_report_summary=summarize_prior_reports(prior_reports),
-        operator_guidance=job.last_operator_guidance,
+    return _run_backend_turn(
+        job=job,
+        assignment=assignment,
+        cycle_id=cycle_id,
+        prior_reports=prior_reports,
     )
 
-    return build_node_turn_report(
-        node_id=assignment.node_id,
-        triad_ref=job.triad_ref,
-        cycle_id=cycle_id,
-        role_name=assignment.role_name,
-        local_objective_ref=job.local_objective_field.field_id,
-        current_task_interpretation=backend_result.current_task_interpretation,
-        turn_contribution=backend_result.turn_contribution,
-        state_update=backend_result.state_update,
-        handoff_to_next_node=backend_result.handoff_to_next_node,
-        risks_uncertainties=backend_result.risks_uncertainties,
-        self_assessment=backend_result.self_assessment,
-    )
 
 def run_node_turn(
     node_id: str,
@@ -505,7 +488,7 @@ def build_packet_payload_from_report(
         "objective_ref": objective_ref,
         "state_ref": state_ref,
         "delta_summary": contribution_preview,
-        "artifact_ref": None,
+        "artifact_ref": report.report_id,
         "next_ref": next_ref,
         "status": "emitted",
         "timestamp": datetime.utcnow().isoformat(),
@@ -520,20 +503,18 @@ def build_packet_payload_from_report(
 
 
 # ============================================================
-# SHARED CONTEXT UPDATES
+# SHARED CONTEXT / CONTINUITY
 # ============================================================
 
 def update_job_context_from_report(job: TriadJob, report: NodeTurnReport) -> None:
-    appended = (
-        f"\n\nLatest node update ({report.node_ref} / {report.role_name}):\n"
-        f"- Interpretation: {report.current_task_interpretation}\n"
-        f"- Contribution: {report.turn_contribution}\n"
-        f"- State Update: {report.state_update}\n"
-        f"- Handoff: {report.handoff_to_next_node}\n"
-        f"- Risks: {report.risks_uncertainties}\n"
-    )
+    """
+    Keep per-turn context updates lightweight during an active cycle.
 
-    job.shared_context = (job.shared_context + appended).strip()
+    Intra-cycle continuity is already handled by `prior_reports`, so we avoid
+    bloating `job.shared_context` with every report body. End-of-cycle continuity
+    is handled separately by `finalize_cycle_continuity(...)`.
+    """
+    return
 
 
 def apply_operator_guidance(job: TriadJob, guidance: str) -> None:
@@ -541,6 +522,96 @@ def apply_operator_guidance(job: TriadJob, guidance: str) -> None:
     if not guidance:
         return
     job.last_operator_guidance = guidance
+
+
+def summarize_cycle_reports(cycle_reports: List[NodeTurnReport]) -> str:
+    if not cycle_reports:
+        return "No completed-cycle summary is available."
+
+    parts: List[str] = []
+    for report in cycle_reports:
+        contribution_preview = report.turn_contribution.replace("\n", " ").strip()
+        if len(contribution_preview) > 140:
+            contribution_preview = contribution_preview[:137] + "..."
+        parts.append(f"{report.node_ref}: {contribution_preview}")
+
+    return " | ".join(parts)
+
+
+def derive_next_cycle_focus(cycle_reports: List[NodeTurnReport]) -> str:
+    if not cycle_reports:
+        return "Continue the objective with the next most useful pass."
+
+    reviewer_report = next(
+        (report for report in reversed(cycle_reports) if report.node_ref == "node_c"),
+        cycle_reports[-1],
+    )
+
+    handoff = reviewer_report.handoff_to_next_node.strip()
+    if handoff:
+        return handoff
+
+    state_update = reviewer_report.state_update.strip()
+    if state_update:
+        return state_update
+
+    return "Continue refining the artifact using the latest review."
+
+
+def finalize_cycle_continuity(job: TriadJob, cycle_reports: List[NodeTurnReport]) -> None:
+    """
+    Build a compact continuity package for the next cycle.
+    """
+    continuity_marker = "\n\n=== CONTINUITY STATE ===\n"
+    base_context = job.shared_context.split(continuity_marker)[0].strip()
+
+    completed_cycle_index = job.cycle_index
+    cycle_summary = summarize_cycle_reports(cycle_reports)
+    next_cycle_focus = derive_next_cycle_focus(cycle_reports)
+
+    producer_report = next(
+        (report for report in reversed(cycle_reports) if report.node_ref == "node_b"),
+        cycle_reports[-1] if cycle_reports else None,
+    )
+    reviewer_report = next(
+        (report for report in reversed(cycle_reports) if report.node_ref == "node_c"),
+        cycle_reports[-1] if cycle_reports else None,
+    )
+
+    latest_artifact = (
+        producer_report.turn_contribution.strip()
+        if producer_report is not None
+        else "No latest artifact is available."
+    )
+
+    latest_review = (
+        reviewer_report.turn_contribution.strip()
+        if reviewer_report is not None
+        else "No latest review is available."
+    )
+
+    operator_guidance_block = (
+        job.last_operator_guidance.strip()
+        if job.last_operator_guidance
+        else "None."
+    )
+
+    continuity_block = (
+        "=== CONTINUITY STATE ===\n"
+        f"Most recently completed cycle index: {completed_cycle_index}\n"
+        f"Completed cycle summary: {cycle_summary}\n\n"
+        "Latest artifact:\n"
+        f"{latest_artifact}\n\n"
+        "Latest reviewer judgment:\n"
+        f"{latest_review}\n\n"
+        "Next-cycle focus:\n"
+        f"{next_cycle_focus}\n\n"
+        "Persisting operator guidance:\n"
+        f"{operator_guidance_block}"
+    )
+
+    job.shared_context = (base_context + continuity_marker + continuity_block).strip()
+    job.cycle_index += 1
 
 
 # ============================================================
@@ -556,16 +627,18 @@ def run_full_demo_cycle(
 
     reports: List[NodeTurnReport] = []
 
-    report_a = run_agent_a_turn(job, cycle_id, reports)
+    report_a = run_node_turn("node_a", job, cycle_id, reports)
     reports.append(report_a)
     update_job_context_from_report(job, report_a)
 
-    report_b = run_agent_b_turn(job, cycle_id, reports)
+    report_b = run_node_turn("node_b", job, cycle_id, reports)
     reports.append(report_b)
     update_job_context_from_report(job, report_b)
 
-    report_c = run_agent_c_turn(job, cycle_id, reports)
+    report_c = run_node_turn("node_c", job, cycle_id, reports)
     reports.append(report_c)
     update_job_context_from_report(job, report_c)
+
+    finalize_cycle_continuity(job, reports)
 
     return reports

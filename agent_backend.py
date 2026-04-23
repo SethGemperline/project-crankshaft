@@ -295,6 +295,14 @@ Do not include markdown.
 Do not include commentary outside the JSON object.
 Keep the writing concrete, grounded, and useful.
 
+CRITICAL CONTINUITY RULES:
+- If the shared context contains a CONTINUITY STATE, you are NOT starting from scratch.
+- Continue from the latest artifact.
+- Use the latest reviewer judgment.
+- Follow the next-cycle focus.
+- Apply operator guidance when present.
+- Your turn should advance the existing work, not merely restate the original objective.
+
 Node id: {node_id}
 Role: {role_name}
 
@@ -307,7 +315,7 @@ Objective description:
 Shared context:
 {shared_context}
 
-Prior report summary:
+Current-cycle prior report summary:
 {prior_report_summary}
 
 Operator guidance:

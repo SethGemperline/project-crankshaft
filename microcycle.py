@@ -26,6 +26,7 @@ from step_logic import (
 )
 from validation_adapter import validate_triad_cycle
 from agent_runtime import (
+    finalize_cycle_continuity,
     TriadJob,
     NodeTurnReport,
     apply_operator_guidance,
@@ -548,6 +549,8 @@ class Microcycle:
                 "report_count": len(cycle_reports),
             },
         )
+
+        finalize_cycle_continuity(self.job, cycle_reports)
 
         return (
             f"VALIDATE: triad validated with {validation.health_state.value} health. "
