@@ -15,13 +15,12 @@ class BackendTurnResult:
     handoff_to_next_node: str
     risks_uncertainties: str
     self_assessment: str
+    readiness_vote: str = "revise"
+    readiness_confidence: float = 0.5
+    readiness_reason: str = "Readiness not explicitly assessed."
 
 
 class AgentBackend:
-    """
-    Base backend interface for Project Crankshaft V2.
-    """
-
     def run_turn(
         self,
         *,
@@ -37,10 +36,6 @@ class AgentBackend:
 
 
 class ScriptedCrankshaftBackend(AgentBackend):
-    """
-    Safe fallback backend.
-    """
-
     def run_turn(
         self,
         *,
@@ -52,124 +47,25 @@ class ScriptedCrankshaftBackend(AgentBackend):
         prior_report_summary: str,
         operator_guidance: str | None,
     ) -> BackendTurnResult:
-        operator_note = ""
-        if operator_guidance:
-            operator_note = (
-                f" Operator guidance is currently present and should be respected: {operator_guidance}"
-            )
-
-        if node_id == "node_a":
-            return BackendTurnResult(
-                current_task_interpretation=(
-                    "I need to frame the Project Crankshaft concept brief so the next node can draft it clearly. "
-                    "My role is to define audience, structure, and the minimum claims the artifact must communicate."
-                    + operator_note
-                ),
-                turn_contribution=(
-                    "The concept brief should explain that Project Crankshaft is a triadic AI runtime/orchestration "
-                    "system designed to turn sequential agent outputs into coordinated useful progress. It should explain "
-                    "the crankshaft metaphor, the A -> B -> C runtime rhythm, the role of structured handoffs, operator "
-                    "intervention, and why this could matter for longer-horizon AI work."
-                ),
-                state_update=(
-                    "I established the draft direction as a one-page concept brief for an outside reader. "
-                    "The artifact should be concise, credible, and understandable without assuming deep prior technical context."
-                ),
-                handoff_to_next_node=(
-                    "Draft a one-page concept brief with a strong opening explanation of what Project Crankshaft is, "
-                    "a short description of how the triadic runtime works, an explanation of why structured handoffs and "
-                    "operator control matter, and a closing statement on long-horizon potential."
-                ),
-                risks_uncertainties=(
-                    "Risk: the draft could become too abstract or overclaim future capabilities. "
-                    "Keep the writing grounded in what the system is trying to prove and why the architecture matters."
-                ),
-                self_assessment=(
-                    "The planning handoff is clear and gives the next node enough structure to draft a useful first pass."
-                ),
-            )
-
-        if node_id == "node_b":
-            return BackendTurnResult(
-                current_task_interpretation=(
-                    "I need to draft the actual Project Crankshaft concept brief using the planner's structure. "
-                    "The brief should read like a concise project-facing artifact, not like raw brainstorming notes."
-                    + operator_note
-                ),
-                turn_contribution=(
-                    "Project Crankshaft is an AI runtime orchestration system built around a triadic execution rhythm. "
-                    "Instead of asking one agent to solve a large task all at once, the system breaks work into sequential "
-                    "A, B, and C turns, where each node contributes under a shared objective field. The crankshaft metaphor "
-                    "captures the core idea: individual bursts of agent effort are converted into coordinated forward motion. "
-                    "The system is designed to make long-horizon AI work more legible, inspectable, and controllable by "
-                    "preserving structured handoffs between nodes and keeping the human operator able to pause, inspect, and "
-                    "guide the runtime. In near-term form, Project Crankshaft aims to prove that one real triad can perform "
-                    "useful sequential work with clear runtime rhythm and reusable metadata. In longer-term form, the system "
-                    "is intended to support more complex multi-node structures operating under layered objective fields for "
-                    "larger AI tasks."
-                ),
-                state_update=(
-                    "I produced a first-pass concept brief that explains the system idea, metaphor, runtime structure, "
-                    "operator role, and larger long-horizon direction."
-                ),
-                handoff_to_next_node=(
-                    "Review this draft for clarity, credibility, overclaim risk, and whether it works as a compact outside-facing "
-                    "concept brief for Project Crankshaft."
-                ),
-                risks_uncertainties=(
-                    "Risk: the brief may still sound ambitious in places and may need tightening to stay grounded in present proof. "
-                    "Check for sections that sound too speculative or too dense."
-                ),
-                self_assessment=(
-                    "This is a usable first-pass concept brief, but it likely needs reviewer tightening for maximum clarity and credibility."
-                ),
-            )
-
-        if node_id == "node_c":
-            return BackendTurnResult(
-                current_task_interpretation=(
-                    "I need to review the first-pass Project Crankshaft concept brief for alignment, clarity, credibility, "
-                    "and prototype usefulness."
-                    + operator_note
-                ),
-                turn_contribution=(
-                    "The brief is directionally strong because it explains the crankshaft metaphor, the triadic runtime rhythm, "
-                    "and the importance of structured handoffs and operator control. Its strongest quality is that it frames the "
-                    "system as a control and orchestration architecture rather than as vague autonomous magic. The main improvement "
-                    "area is density: some sentences are long and the long-horizon vision should stay clearly separated from what "
-                    "the current runtime is proving now. The draft is usable for prototype purposes, but it would benefit from a "
-                    "slightly tighter structure and slightly sharper language around immediate versus future capability."
-                ),
-                state_update=(
-                    "I reviewed the brief and found it broadly aligned and prototype-usable, with refinement needed mainly in "
-                    "clarity, concision, and boundary-setting between current and future scope."
-                ),
-                handoff_to_next_node=(
-                    "If another cycle follows, tighten sentence length, separate current proof from future vision more explicitly, "
-                    "and produce a cleaner polished concept-brief version."
-                ),
-                risks_uncertainties=(
-                    "The biggest risk is overclaim or blur between present runtime proof and later hierarchy/health-engine ambitions. "
-                    "That can be managed by keeping the language grounded and staged."
-                ),
-                self_assessment=(
-                    "The review is useful and grounded. The artifact appears prototype-usable with moderate refinement recommended."
-                ),
-            )
-
-        raise ValueError(f"Unsupported node_id={node_id}")
+        return BackendTurnResult(
+            current_task_interpretation=f"Scripted fallback for {role_name}.",
+            turn_contribution="Scripted backend placeholder output.",
+            state_update="Scripted backend completed a placeholder turn.",
+            handoff_to_next_node="Continue to the next node.",
+            risks_uncertainties="Scripted backend is not a real model response.",
+            self_assessment="Placeholder response only.",
+            readiness_vote="revise",
+            readiness_confidence=0.3,
+            readiness_reason="Scripted fallback should not be treated as final-ready.",
+        )
 
 
 class OllamaBackend(AgentBackend):
-    """
-    Local Ollama backend using the local HTTP API.
-    """
-
     def __init__(
         self,
         model: str = "qwen3",
         base_url: str = "http://127.0.0.1:11434",
-        timeout_seconds: int = 120,
+        timeout_seconds: int = 180,
     ) -> None:
         self.model = model
         self.base_url = base_url.rstrip("/")
@@ -205,6 +101,9 @@ class OllamaBackend(AgentBackend):
                 "handoff_to_next_node": {"type": "string"},
                 "risks_uncertainties": {"type": "string"},
                 "self_assessment": {"type": "string"},
+                "readiness_vote": {"type": "string"},
+                "readiness_confidence": {"type": "number"},
+                "readiness_reason": {"type": "string"},
             },
             "required": [
                 "current_task_interpretation",
@@ -213,6 +112,9 @@ class OllamaBackend(AgentBackend):
                 "handoff_to_next_node",
                 "risks_uncertainties",
                 "self_assessment",
+                "readiness_vote",
+                "readiness_confidence",
+                "readiness_reason",
             ],
         }
 
@@ -259,6 +161,9 @@ class OllamaBackend(AgentBackend):
             handoff_to_next_node=self._coerce_field(parsed, "handoff_to_next_node"),
             risks_uncertainties=self._coerce_field(parsed, "risks_uncertainties"),
             self_assessment=self._coerce_field(parsed, "self_assessment"),
+            readiness_vote=self._coerce_readiness_vote(parsed),
+            readiness_confidence=self._coerce_confidence(parsed),
+            readiness_reason=self._coerce_field(parsed, "readiness_reason"),
         )
 
     def _coerce_field(self, payload: dict[str, Any], field_name: str) -> str:
@@ -266,6 +171,19 @@ class OllamaBackend(AgentBackend):
         if value is None:
             return ""
         return str(value).strip()
+
+    def _coerce_readiness_vote(self, payload: dict[str, Any]) -> str:
+        value = str(payload.get("readiness_vote", "revise")).strip().lower()
+        if value in {"ready", "revise", "blocked"}:
+            return value
+        return "revise"
+
+    def _coerce_confidence(self, payload: dict[str, Any]) -> float:
+        try:
+            value = float(payload.get("readiness_confidence", 0.5))
+        except (TypeError, ValueError):
+            return 0.5
+        return max(0.0, min(1.0, value))
 
     def _build_prompt(
         self,
@@ -290,6 +208,9 @@ You must produce exactly one structured JSON object with these fields:
 - handoff_to_next_node
 - risks_uncertainties
 - self_assessment
+- readiness_vote
+- readiness_confidence
+- readiness_reason
 
 Do not include markdown.
 Do not include commentary outside the JSON object.
@@ -302,6 +223,14 @@ CRITICAL CONTINUITY RULES:
 - Follow the next-cycle focus.
 - Apply operator guidance when present.
 - Your turn should advance the existing work, not merely restate the original objective.
+
+READINESS VOTE RULE:
+- readiness_vote must be one of: ready, revise, blocked.
+- Use ready only if another pass is unlikely to materially improve this local objective.
+- Use revise if another pass would likely improve the artifact.
+- Use blocked if operator input or missing information is needed.
+- readiness_confidence must be a number from 0.0 to 1.0.
+- readiness_reason must briefly explain the vote.
 
 Node id: {node_id}
 Role: {role_name}
@@ -328,34 +257,32 @@ Role-specific instruction:
     def _get_role_instruction(self, *, node_id: str, role_name: str) -> str:
         if node_id == "node_a":
             return (
-                "You are the planning node. Do NOT write the final paper. "
-                "Define the audience, structure, section order, core claims, and success criteria for the one-page concept brief. "
-                "Your output should be a practical drafting plan and handoff for node_b."
+                "You are the planning node. Do NOT write the final artifact. "
+                "Define the audience, structure, section order, core claims, success criteria, and best next move. "
+                "Your output should be a practical drafting plan and handoff for node_b. "
+                "Vote ready only if the planning layer is complete and another planning pass is unlikely to help."
             )
 
         if node_id == "node_b":
             return (
-                "You are the production node. Write the ACTUAL one-page concept brief as the primary artifact. "
-                "Do NOT merely describe what the brief should contain. "
-                "Do NOT write a plan. "
-                "Produce the document itself with a clear title, short sections, concrete language, and a complete readable draft. "
-                "The turn_contribution field should contain the full draft artifact."
+                "You are the production node. Write or improve the ACTUAL artifact as the primary output. "
+                "Do NOT merely describe what the artifact should contain. "
+                "If an artifact already exists, improve it instead of restarting. "
+                "The turn_contribution field should contain the full produced artifact or improved artifact. "
+                "Vote ready only if the produced artifact seems complete enough for review or handoff."
             )
 
         if node_id == "node_c":
             return (
-                "You are the review node. Review the actual brief produced by node_b. "
-                "Do NOT rewrite the whole paper unless specifically needed. "
-                "Identify whether the artifact is usable, what is strong, what is weak, and what the next pass should improve. "
-                "Your handoff_to_next_node should be a concrete next-cycle refinement instruction."
+                "You are the review / quality-control node. Review the actual artifact produced by node_b. "
+                "Decide whether the local objective is ready, should be revised, or is blocked. "
+                "Use readiness_vote carefully: ready means another pass is unlikely to materially improve the artifact; "
+                "revise means another pass should improve it; blocked means operator input or missing information is needed. "
+                "Your handoff_to_next_node should be a concrete next-cycle instruction if revision is needed."
             )
 
         return f"Perform your assigned role carefully and remain aligned to the objective. Role name: {role_name}"
 
-
-# ------------------------------------------------------------
-# BACKEND SELECTION
-# ------------------------------------------------------------
 
 USE_OLLAMA_BACKEND = True
 
