@@ -201,6 +201,69 @@ def build_default_triad_job(triad_ref: str = "triad_001") -> TriadJob:
         last_operator_guidance=None,
     )
 
+def build_job_from_input(
+    objective_label: str,
+    objective_description: str,
+    artifact_target: str,
+    constraints: str | None = None,
+    triad_ref: str = "triad_001",
+) -> TriadJob:
+    """
+    Build a TriadJob from user-provided UI input instead of the default demo config.
+    """
+    constraints_text = constraints or "None specified."
+
+    root_field = ObjectiveField(
+        field_id=make_id("field_root"),
+        label=objective_label.strip() or "Operator-Defined Objective",
+        formulations=[
+            objective_label.strip() or "Complete the operator-defined objective.",
+            objective_description.strip() or "Follow the operator-provided objective description.",
+            f"Produce artifact target: {artifact_target.strip() or 'usable text artifact'}",
+        ],
+        description=objective_description.strip() or "Operator-defined objective.",
+        success_notes=(
+            f"Artifact target: {artifact_target.strip() or 'usable artifact'}. "
+            f"Constraints: {constraints_text}"
+        ),
+    )
+
+    local_field = ObjectiveField(
+        field_id=make_id("field_local"),
+        label=artifact_target.strip() or objective_label.strip() or "Operator Artifact Target",
+        formulations=[
+            artifact_target.strip() or "Produce the requested artifact.",
+            objective_label.strip() or "Stay aligned with the operator objective.",
+            objective_description.strip() or "Use the operator description as the working context.",
+        ],
+        description=(
+            f"Operator objective: {objective_description.strip() or objective_label.strip()}. "
+            f"Artifact target: {artifact_target.strip() or 'usable artifact'}."
+        ),
+        success_notes=f"Constraints: {constraints_text}",
+        parent_field_id=root_field.field_id,
+    )
+
+    shared_context = (
+        "Operator-defined job context:\n"
+        f"- Objective: {objective_label.strip() or 'Operator-defined objective'}\n"
+        f"- Description: {objective_description.strip() or 'No description provided.'}\n"
+        f"- Artifact target: {artifact_target.strip() or 'Usable artifact'}\n"
+        f"- Constraints / notes: {constraints_text}"
+    )
+
+    return TriadJob(
+        job_id=make_id("job"),
+        triad_ref=triad_ref,
+        root_objective_field=root_field,
+        local_objective_field=local_field,
+        node_assignments=build_default_node_assignments(),
+        cycle_index=1,
+        shared_context=shared_context,
+        status="active",
+        last_operator_guidance=None,
+    )
+
 
 # ============================================================
 # LOOKUP / CONTEXT HELPERS

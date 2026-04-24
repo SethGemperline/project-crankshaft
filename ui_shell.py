@@ -301,13 +301,45 @@ class CrankshaftUIShell:
         left_frame.configure(width=260)
         left_frame.columnconfigure(0, weight=1)
 
+        objective_frame = ttk.LabelFrame(
+            left_frame,
+            text="Objective Input",
+            padding=6,
+            style="DarkAlt.TLabelframe",
+        )
+        objective_frame.grid(row=0, column=0, sticky="ew", pady=(0, 8))
+        objective_frame.columnconfigure(0, weight=1)
+
+        ttk.Label(objective_frame, text="Objective", style="Dark.TLabel").grid(row=0, column=0, sticky="w")
+        self.objective_entry = ttk.Entry(objective_frame, style="Dark.TEntry")
+        self.objective_entry.grid(row=1, column=0, sticky="ew", pady=(0, 4))
+
+        ttk.Label(objective_frame, text="Description", style="Dark.TLabel").grid(row=2, column=0, sticky="w")
+        self.description_entry = ttk.Entry(objective_frame, style="Dark.TEntry")
+        self.description_entry.grid(row=3, column=0, sticky="ew", pady=(0, 4))
+
+        ttk.Label(objective_frame, text="Artifact Target", style="Dark.TLabel").grid(row=4, column=0, sticky="w")
+        self.artifact_entry = ttk.Entry(objective_frame, style="Dark.TEntry")
+        self.artifact_entry.grid(row=5, column=0, sticky="ew", pady=(0, 4))
+
+        ttk.Label(objective_frame, text="Constraints / Notes", style="Dark.TLabel").grid(row=6, column=0, sticky="w")
+        self.constraints_entry = ttk.Entry(objective_frame, style="Dark.TEntry")
+        self.constraints_entry.grid(row=7, column=0, sticky="ew", pady=(0, 6))
+
+        ttk.Button(
+            objective_frame,
+            text="Start New Job",
+            command=self.start_new_job_from_ui,
+            style="Dark.TButton",
+        ).grid(row=8, column=0, sticky="ew", pady=(2, 0))
+
         select_frame = ttk.LabelFrame(
             left_frame,
             text="Selection",
             padding=6,
             style="DarkAlt.TLabelframe",
         )
-        select_frame.grid(row=0, column=0, sticky="ew", pady=(0, 8))
+        select_frame.grid(row=1, column=0, sticky="ew", pady=(0, 8))
         select_frame.columnconfigure(0, weight=1)
 
         ttk.Button(
@@ -344,7 +376,7 @@ class CrankshaftUIShell:
             padding=6,
             style="DarkAlt.TLabelframe",
         )
-        action_frame.grid(row=1, column=0, sticky="ew")
+        action_frame.grid(row=2, column=0, sticky="ew")
         action_frame.columnconfigure(0, weight=1)
 
         ttk.Button(
@@ -1074,6 +1106,153 @@ class CrankshaftUIShell:
     # RUNTIME ACTIONS
     # ============================================================
 
+    def _build_left_rail(self, parent: ttk.Frame) -> None:
+        left_frame = ttk.LabelFrame(
+            parent,
+            text="Tools & Actions",
+            padding=8,
+            style="Dark.TLabelframe",
+        )
+        left_frame.grid(row=0, column=0, sticky="ns", padx=(0, 8))
+        left_frame.configure(width=260)
+        left_frame.columnconfigure(0, weight=1)
+
+        objective_frame = ttk.LabelFrame(
+            left_frame,
+            text="Objective Input",
+            padding=6,
+            style="DarkAlt.TLabelframe",
+        )
+        objective_frame.grid(row=0, column=0, sticky="ew", pady=(0, 8))
+        objective_frame.columnconfigure(0, weight=1)
+
+        ttk.Label(objective_frame, text="Objective", style="Dark.TLabel").grid(row=0, column=0, sticky="w")
+        self.objective_entry = ttk.Entry(objective_frame, style="Dark.TEntry")
+        self.objective_entry.grid(row=1, column=0, sticky="ew", pady=(0, 4))
+
+        ttk.Label(objective_frame, text="Description", style="Dark.TLabel").grid(row=2, column=0, sticky="w")
+        self.description_entry = ttk.Entry(objective_frame, style="Dark.TEntry")
+        self.description_entry.grid(row=3, column=0, sticky="ew", pady=(0, 4))
+
+        ttk.Label(objective_frame, text="Artifact Target", style="Dark.TLabel").grid(row=4, column=0, sticky="w")
+        self.artifact_entry = ttk.Entry(objective_frame, style="Dark.TEntry")
+        self.artifact_entry.grid(row=5, column=0, sticky="ew", pady=(0, 4))
+
+        ttk.Label(objective_frame, text="Constraints / Notes", style="Dark.TLabel").grid(row=6, column=0, sticky="w")
+        self.constraints_entry = ttk.Entry(objective_frame, style="Dark.TEntry")
+        self.constraints_entry.grid(row=7, column=0, sticky="ew", pady=(0, 6))
+
+        ttk.Button(
+            objective_frame,
+            text="Start New Job",
+            command=self.start_new_job_from_ui,
+            style="Dark.TButton",
+        ).grid(row=8, column=0, sticky="ew", pady=(2, 0))
+
+        select_frame = ttk.LabelFrame(
+            left_frame,
+            text="Selection",
+            padding=6,
+            style="DarkAlt.TLabelframe",
+        )
+        select_frame.grid(row=1, column=0, sticky="ew", pady=(0, 8))
+        select_frame.columnconfigure(0, weight=1)
+
+        ttk.Button(
+            select_frame,
+            text="Agent A",
+            command=lambda: self.select_node("node_a"),
+            style="Dark.TButton",
+        ).grid(row=0, column=0, sticky="ew", pady=2)
+
+        ttk.Button(
+            select_frame,
+            text="Agent B",
+            command=lambda: self.select_node("node_b"),
+            style="Dark.TButton",
+        ).grid(row=1, column=0, sticky="ew", pady=2)
+
+        ttk.Button(
+            select_frame,
+            text="Agent C",
+            command=lambda: self.select_node("node_c"),
+            style="Dark.TButton",
+        ).grid(row=2, column=0, sticky="ew", pady=2)
+
+        ttk.Button(
+            select_frame,
+            text="Triad View",
+            command=self.select_triad,
+            style="Dark.TButton",
+        ).grid(row=3, column=0, sticky="ew", pady=2)
+
+        action_frame = ttk.LabelFrame(
+            left_frame,
+            text="Maintenance Actions",
+            padding=6,
+            style="DarkAlt.TLabelframe",
+        )
+        action_frame.grid(row=2, column=0, sticky="ew")
+        action_frame.columnconfigure(0, weight=1)
+
+        ttk.Button(
+            action_frame,
+            text="Inspect Node",
+            command=self.inspect_selected_node,
+            style="Dark.TButton",
+        ).grid(row=0, column=0, sticky="ew", pady=2)
+
+        ttk.Button(
+            action_frame,
+            text="Inspect Triad",
+            command=self.inspect_triad,
+            style="Dark.TButton",
+        ).grid(row=1, column=0, sticky="ew", pady=2)
+
+        ttk.Button(
+            action_frame,
+            text="Run Agent",
+            command=self.run_selected_agent,
+            style="Dark.TButton",
+        ).grid(row=2, column=0, sticky="ew", pady=2)
+
+        ttk.Button(
+            action_frame,
+            text="Add Note",
+            command=self.add_note_to_selected_node,
+            style="Dark.TButton",
+        ).grid(row=3, column=0, sticky="ew", pady=2)
+
+    def start_new_job_from_ui(self) -> None:
+        objective = self.objective_entry.get().strip()
+        description = self.description_entry.get().strip()
+        artifact = self.artifact_entry.get().strip()
+        constraints = self.constraints_entry.get().strip()
+
+        if not objective:
+            messagebox.showinfo(
+                "Objective Required",
+                "Please enter an objective before starting a new job.",
+            )
+            return
+
+        self.cycle.start_new_job(
+            objective_label=objective,
+            objective_description=description,
+            artifact_target=artifact or "Usable text artifact",
+            constraints=constraints or None,
+        )
+
+        self.selection.select_node("node_a")
+        self.selection_mode = "node"
+        self.drawer_lines = [
+            f"[system] New job started: {objective}",
+            f"[system] Artifact target: {artifact or 'Usable text artifact'}",
+        ]
+        self.maintenance_session_id = None
+
+        self.refresh_views("Started new operator-defined job.")
+    
     def run_full_cycle(self) -> None:
         if self.cycle.cycle_state.stage.value == "PAUSED":
             messagebox.showinfo(

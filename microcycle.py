@@ -26,6 +26,7 @@ from step_logic import (
 )
 from validation_adapter import validate_triad_cycle
 from agent_runtime import (
+    build_job_from_input,
     finalize_cycle_continuity,
     TriadJob,
     NodeTurnReport,
@@ -158,6 +159,55 @@ class Microcycle:
 
         for node in self.nodes:
             node.objective_ref = self.job.local_objective_field.field_id
+
+    def start_new_job(
+        self,
+        *,
+        objective_label: str,
+        objective_description: str,
+        artifact_target: str,
+        constraints: str | None = None,
+    ) -> str:
+        self.job = build_job_from_input(
+            objective_label=objective_label,
+            objective_description=objective_description,
+            artifact_target=artifact_target,
+            constraints=constraints,
+            triad_ref=self.triad.triad_id,
+        )
+
+        self.packets.clear()
+        self.validations.clear()
+        self.reports.clear()
+        self.event_log = EventLog()
+        self.maintenance = MaintenanceController()
+
+        self.cycle_state = CycleState(
+            cycle_id=make_id("cycle"),
+            triad_ref=self.triad.triad_id,
+            stage=Stage.A_WORK,
+            active_node_ref=self.nodes[0].node_id,
+            status="running",
+        )
+
+        self.triad.current_microcycle = self.cycle_state.cycle_id
+        self.triad.current_turn = self.nodes[0].node_id
+        self.triad.status = "running"
+        self.triad.latest_health = None
+        self.triad.last_validation_ref = None
+        self.triad.summary_packet_ref = None
+        self.triad.warning_flags = []
+        self.triad.objective_ref = self.job.local_objective_field.field_id
+
+        for node in self.nodes:
+            node.objective_ref = self.job.local_objective_field.field_id
+            node.status = "idle"
+            node.latest_health = None
+            node.last_packet_ref = None
+            node.summary_artifact_ref = None
+            node.warning_flags = []
+
+        return self.cycle_state.cycle_id
 
     def request_maintenance_mode(
         self,
