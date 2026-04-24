@@ -199,7 +199,7 @@ class OllamaBackend(AgentBackend):
         role_instructions = self._get_role_instruction(node_id=node_id, role_name=role_name)
         operator_block = operator_guidance.strip() if operator_guidance else "None."
 
-        return f"""You are one node inside Project Crankshaft, a triadic AI runtime/orchestration system.
+        return f"""You are one node inside a triadic runtime/orchestration system.
 
 You must produce exactly one structured JSON object with these fields:
 - current_task_interpretation

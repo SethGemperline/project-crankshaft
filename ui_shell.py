@@ -721,6 +721,17 @@ class CrankshaftUIShell:
     # ============================================================
 
     def _format_node_artifact_panel(self, node_workspace) -> str:
+        latest_report = self._latest_report_for_node(node_workspace.selected_node_id)
+
+        readiness_vote = "none"
+        readiness_confidence = "none"
+        readiness_reason = "No readiness vote is available yet."
+
+        if latest_report is not None:
+            readiness_vote = latest_report.readiness_vote
+            readiness_confidence = f"{latest_report.readiness_confidence:.2f}"
+            readiness_reason = latest_report.readiness_reason
+
         lines = [
             "NODE OUTPUT",
             "===========",
@@ -728,6 +739,12 @@ class CrankshaftUIShell:
             f"Selected Node: {node_workspace.selected_node_label}",
             f"Role: {node_workspace.latest_report_role or node_workspace.role_type}",
             f"Latest Report ID: {node_workspace.latest_report_id or 'none'}",
+            "",
+            "READINESS VOTE",
+            "--------------",
+            f"Vote: {readiness_vote}",
+            f"Confidence: {readiness_confidence}",
+            f"Reason: {readiness_reason}",
             "",
             "PRIMARY CONTRIBUTION",
             "--------------------",
@@ -743,16 +760,19 @@ class CrankshaftUIShell:
         return "\n".join(lines)
 
     def _format_triad_artifact_panel(self, triad_workspace) -> str:
+        planner_report = None
         producer_report = None
         reviewer_report = None
 
         if hasattr(self.cycle, "reports"):
             for report in reversed(self.cycle.reports):
+                if planner_report is None and report.node_ref == "node_a":
+                    planner_report = report
                 if producer_report is None and report.node_ref == "node_b":
                     producer_report = report
                 if reviewer_report is None and report.node_ref == "node_c":
                     reviewer_report = report
-                if producer_report is not None and reviewer_report is not None:
+                if planner_report is not None and producer_report is not None and reviewer_report is not None:
                     break
 
         lines = [
@@ -764,10 +784,32 @@ class CrankshaftUIShell:
             f"Status: {triad_workspace.current_status}",
             f"Health: {triad_workspace.current_health or 'UNKNOWN'}",
             "",
-            "LATEST PRODUCED OUTPUT",
-            "----------------------",
-            "",
+            "READINESS SNAPSHOT",
+            "------------------",
         ]
+
+        for label, report in [
+            ("Agent A / Planner", planner_report),
+            ("Agent B / Producer", producer_report),
+            ("Agent C / Reviewer", reviewer_report),
+        ]:
+            if report is None:
+                lines.append(f"{label}: no vote yet")
+            else:
+                lines.append(
+                    f"{label}: {report.readiness_vote} "
+                    f"({report.readiness_confidence:.2f}) — {report.readiness_reason}"
+                )
+
+        lines.extend(
+            [
+                "",
+                "",
+                "LATEST PRODUCED OUTPUT",
+                "----------------------",
+                "",
+            ]
+        )
 
         if producer_report is None:
             lines.append("No produced artifact is available yet. Run the triad to generate output.")
@@ -787,6 +829,11 @@ class CrankshaftUIShell:
         if reviewer_report is None:
             lines.append("No reviewer output is available yet.")
         else:
+            lines.append(f"Reviewer vote: {reviewer_report.readiness_vote}")
+            lines.append(f"Confidence: {reviewer_report.readiness_confidence:.2f}")
+            lines.append(f"Reason: {reviewer_report.readiness_reason}")
+            lines.append("")
+
             if reviewer_report.state_update:
                 lines.append("Reviewer state:")
                 lines.append(reviewer_report.state_update.strip())
@@ -1101,6 +1148,16 @@ class CrankshaftUIShell:
         if not hasattr(self.cycle, "reports") or not self.cycle.reports:
             return None
         return self.cycle.reports[-1]
+
+    def _latest_report_for_node(self, node_id: str):
+        if not hasattr(self.cycle, "reports") or not self.cycle.reports:
+            return None
+
+        for report in reversed(self.cycle.reports):
+            if report.node_ref == node_id:
+                return report
+
+        return None
 
     # ============================================================
     # RUNTIME ACTIONS
