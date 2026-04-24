@@ -51,6 +51,9 @@ class NodeTurnReport:
     self_assessment: str
     raw_report_text: str
     timestamp: str
+    readiness_vote: str = "revise"
+    readiness_confidence: float = 0.5
+    readiness_reason: str = "Readiness not explicitly assessed."
 
 
 @dataclass
@@ -67,7 +70,7 @@ class TriadJob:
 
 
 # ============================================================
-# SCENARIO BUILDERS
+# SCENARIO / JOB BUILDERS
 # ============================================================
 
 def build_default_root_objective_field() -> ObjectiveField:
@@ -124,50 +127,27 @@ def build_default_node_assignments() -> List[NodeAssignment]:
             node_id="node_a",
             role_name="Planner / Interpreter",
             responsibility_summary=(
-                "Frame the concept brief, define the audience and structure, and identify the minimum "
-                "claims the artifact must communicate."
+                "Frame the task, interpret objective requirements, and prepare a usable work structure for the next node."
             ),
-            focus_points=[
-                "positioning",
-                "audience clarity",
-                "brief structure",
-                "core claims",
-            ],
-            deliverable_expectation=(
-                "A planning-oriented handoff that tells the drafter what sections and claims the brief must include."
-            ),
+            focus_points=["positioning", "audience clarity", "brief structure", "core claims"],
+            deliverable_expectation="A planning-oriented handoff for the producer node.",
         ),
         NodeAssignment(
             node_id="node_b",
             role_name="Producer / Builder",
-            responsibility_summary=(
-                "Write the first-pass Project Crankshaft concept brief using the planning handoff."
-            ),
-            focus_points=[
-                "clarity",
-                "credibility",
-                "flow",
-                "artifact usefulness",
-            ],
-            deliverable_expectation=(
-                "A first-pass one-page concept brief that explains the system clearly and usefully."
-            ),
+            responsibility_summary="Perform the main production turn and create the primary artifact/output.",
+            focus_points=["clarity", "credibility", "flow", "artifact usefulness"],
+            deliverable_expectation="A produced artifact that directly satisfies the artifact target.",
         ),
         NodeAssignment(
             node_id="node_c",
             role_name="Reviewer / Verifier",
             responsibility_summary=(
-                "Review the drafted concept brief for clarity, alignment, persuasiveness, and handoff readiness."
+                "Review the artifact for alignment, clarity, coherence, and handoff readiness."
             ),
-            focus_points=[
-                "clarity",
-                "coherence",
-                "credibility",
-                "review quality",
-            ],
+            focus_points=["clarity", "coherence", "credibility", "review quality"],
             deliverable_expectation=(
-                "A review-oriented report that identifies strengths, weaknesses, and whether the brief is ready "
-                "for prototype-level use or needs another pass."
+                "A review-oriented report with readiness vote, reason, and next-step handoff."
             ),
         ),
     ]
@@ -176,7 +156,6 @@ def build_default_node_assignments() -> List[NodeAssignment]:
 def build_default_triad_job(triad_ref: str = "triad_001") -> TriadJob:
     root_field = build_default_root_objective_field()
     local_field = build_default_local_objective_field(root_field.field_id)
-    assignments = build_default_node_assignments()
 
     shared_context = (
         "Shared scenario context:\n"
@@ -194,12 +173,13 @@ def build_default_triad_job(triad_ref: str = "triad_001") -> TriadJob:
         triad_ref=triad_ref,
         root_objective_field=root_field,
         local_objective_field=local_field,
-        node_assignments=assignments,
+        node_assignments=build_default_node_assignments(),
         cycle_index=1,
         shared_context=shared_context,
         status="active",
         last_operator_guidance=None,
     )
+
 
 def build_job_from_input(
     objective_label: str,
@@ -208,9 +188,6 @@ def build_job_from_input(
     constraints: str | None = None,
     triad_ref: str = "triad_001",
 ) -> TriadJob:
-    """
-    Build a TriadJob from user-provided UI input instead of the default demo config.
-    """
     constraints_text = constraints or "None specified."
 
     root_field = ObjectiveField(
@@ -293,7 +270,12 @@ def summarize_prior_reports(prior_reports: List[NodeTurnReport]) -> str:
         contribution_preview = report.turn_contribution.replace("\n", " ").strip()
         if len(contribution_preview) > 180:
             contribution_preview = contribution_preview[:177] + "..."
-        parts.append(f"{report.node_ref} ({report.role_name}): {contribution_preview}")
+
+        parts.append(
+            f"{report.node_ref} ({report.role_name}) "
+            f"vote={report.readiness_vote} confidence={report.readiness_confidence:.2f}: "
+            f"{contribution_preview}"
+        )
 
     return " | ".join(parts)
 
@@ -310,12 +292,7 @@ def build_effective_context(job: TriadJob, prior_reports: List[NodeTurnReport]) 
     ]
 
     if job.last_operator_guidance:
-        pieces.extend(
-            [
-                "",
-                f"Operator guidance: {job.last_operator_guidance}",
-            ]
-        )
+        pieces.extend(["", f"Operator guidance: {job.last_operator_guidance}"])
 
     return "\n".join(pieces).strip()
 
@@ -336,6 +313,9 @@ def format_report_text(
     handoff_to_next_node: str,
     risks_uncertainties: str,
     self_assessment: str,
+    readiness_vote: str,
+    readiness_confidence: float,
+    readiness_reason: str,
 ) -> str:
     return (
         "NODE REPORT\n"
@@ -354,7 +334,11 @@ def format_report_text(
         "RISKS / UNCERTAINTIES\n"
         f"{risks_uncertainties}\n\n"
         "SELF-ASSESSMENT\n"
-        f"{self_assessment}\n"
+        f"{self_assessment}\n\n"
+        "READINESS VOTE\n"
+        f"vote: {readiness_vote}\n"
+        f"confidence: {readiness_confidence:.2f}\n"
+        f"reason: {readiness_reason}\n"
     )
 
 
@@ -371,6 +355,9 @@ def make_report(
     handoff_to_next_node: str,
     risks_uncertainties: str,
     self_assessment: str,
+    readiness_vote: str = "revise",
+    readiness_confidence: float = 0.5,
+    readiness_reason: str = "Readiness not explicitly assessed.",
 ) -> NodeTurnReport:
     raw_report_text = format_report_text(
         node_id=node_ref,
@@ -383,6 +370,9 @@ def make_report(
         handoff_to_next_node=handoff_to_next_node,
         risks_uncertainties=risks_uncertainties,
         self_assessment=self_assessment,
+        readiness_vote=readiness_vote,
+        readiness_confidence=readiness_confidence,
+        readiness_reason=readiness_reason,
     )
 
     return NodeTurnReport(
@@ -400,6 +390,9 @@ def make_report(
         self_assessment=self_assessment,
         raw_report_text=raw_report_text,
         timestamp=datetime.utcnow().isoformat(),
+        readiness_vote=readiness_vote,
+        readiness_confidence=readiness_confidence,
+        readiness_reason=readiness_reason,
     )
 
 
@@ -416,6 +409,9 @@ def build_node_turn_report(
     handoff_to_next_node: str,
     risks_uncertainties: str,
     self_assessment: str,
+    readiness_vote: str = "revise",
+    readiness_confidence: float = 0.5,
+    readiness_reason: str = "Readiness not explicitly assessed.",
 ) -> NodeTurnReport:
     return make_report(
         node_ref=node_id,
@@ -429,6 +425,9 @@ def build_node_turn_report(
         handoff_to_next_node=handoff_to_next_node,
         risks_uncertainties=risks_uncertainties,
         self_assessment=self_assessment,
+        readiness_vote=readiness_vote,
+        readiness_confidence=readiness_confidence,
+        readiness_reason=readiness_reason,
     )
 
 
@@ -465,6 +464,9 @@ def _run_backend_turn(
         handoff_to_next_node=backend_result.handoff_to_next_node,
         risks_uncertainties=backend_result.risks_uncertainties,
         self_assessment=backend_result.self_assessment,
+        readiness_vote=backend_result.readiness_vote,
+        readiness_confidence=backend_result.readiness_confidence,
+        readiness_reason=backend_result.readiness_reason,
     )
 
 
@@ -562,21 +564,17 @@ def build_packet_payload_from_report(
         "handoff_to_next": report.handoff_to_next_node,
         "risks_uncertainties": report.risks_uncertainties,
         "self_assessment": report.self_assessment,
+        "readiness_vote": report.readiness_vote,
+        "readiness_confidence": report.readiness_confidence,
+        "readiness_reason": report.readiness_reason,
     }
 
 
 # ============================================================
-# SHARED CONTEXT / CONTINUITY
+# CONTINUITY / OPERATOR GUIDANCE
 # ============================================================
 
 def update_job_context_from_report(job: TriadJob, report: NodeTurnReport) -> None:
-    """
-    Keep per-turn context updates lightweight during an active cycle.
-
-    Intra-cycle continuity is already handled by `prior_reports`, so we avoid
-    bloating `job.shared_context` with every report body. End-of-cycle continuity
-    is handled separately by `finalize_cycle_continuity(...)`.
-    """
     return
 
 
@@ -596,7 +594,10 @@ def summarize_cycle_reports(cycle_reports: List[NodeTurnReport]) -> str:
         contribution_preview = report.turn_contribution.replace("\n", " ").strip()
         if len(contribution_preview) > 140:
             contribution_preview = contribution_preview[:137] + "..."
-        parts.append(f"{report.node_ref}: {contribution_preview}")
+        parts.append(
+            f"{report.node_ref}: vote={report.readiness_vote} "
+            f"confidence={report.readiness_confidence:.2f} | {contribution_preview}"
+        )
 
     return " | ".join(parts)
 
@@ -610,6 +611,12 @@ def derive_next_cycle_focus(cycle_reports: List[NodeTurnReport]) -> str:
         cycle_reports[-1],
     )
 
+    if reviewer_report.readiness_vote == "ready":
+        return "The reviewer marked the artifact ready. Preserve the artifact unless the operator requests changes."
+
+    if reviewer_report.readiness_vote == "blocked":
+        return "The reviewer marked the artifact blocked. Pause for operator clarification before continuing."
+
     handoff = reviewer_report.handoff_to_next_node.strip()
     if handoff:
         return handoff
@@ -622,9 +629,6 @@ def derive_next_cycle_focus(cycle_reports: List[NodeTurnReport]) -> str:
 
 
 def finalize_cycle_continuity(job: TriadJob, cycle_reports: List[NodeTurnReport]) -> None:
-    """
-    Build a compact continuity package for the next cycle.
-    """
     continuity_marker = "\n\n=== CONTINUITY STATE ===\n"
     base_context = job.shared_context.split(continuity_marker)[0].strip()
 
@@ -653,6 +657,14 @@ def finalize_cycle_continuity(job: TriadJob, cycle_reports: List[NodeTurnReport]
         else "No latest review is available."
     )
 
+    reviewer_readiness = (
+        f"vote={reviewer_report.readiness_vote}, "
+        f"confidence={reviewer_report.readiness_confidence:.2f}, "
+        f"reason={reviewer_report.readiness_reason}"
+        if reviewer_report is not None
+        else "No reviewer readiness is available."
+    )
+
     operator_guidance_block = (
         job.last_operator_guidance.strip()
         if job.last_operator_guidance
@@ -667,6 +679,8 @@ def finalize_cycle_continuity(job: TriadJob, cycle_reports: List[NodeTurnReport]
         f"{latest_artifact}\n\n"
         "Latest reviewer judgment:\n"
         f"{latest_review}\n\n"
+        "Reviewer readiness:\n"
+        f"{reviewer_readiness}\n\n"
         "Next-cycle focus:\n"
         f"{next_cycle_focus}\n\n"
         "Persisting operator guidance:\n"
@@ -678,7 +692,7 @@ def finalize_cycle_continuity(job: TriadJob, cycle_reports: List[NodeTurnReport]
 
 
 # ============================================================
-# SIMPLE DEBUG / DEMO UTILITIES
+# SIMPLE DEBUG / DEMO UTILITY
 # ============================================================
 
 def run_full_demo_cycle(
