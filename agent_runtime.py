@@ -6,6 +6,11 @@ from typing import List, Optional
 import uuid
 
 from agent_backend import DEFAULT_BACKEND
+from context_layer import (
+    build_effective_context as context_build_effective_context,
+    build_operator_context_view as context_build_operator_context_view,
+    summarize_prior_reports as context_summarize_prior_reports,
+)
 
 
 def make_id(prefix: str) -> str:
@@ -82,7 +87,7 @@ def build_default_root_objective_field() -> ObjectiveField:
             "Produce a concise investor-facing overview of Project Crankshaft as an AI runtime orchestration system.",
             "Write a clear one-page brief describing Project Crankshaft's core idea, value, and future direction.",
             "Generate a practical concept brief for Project Crankshaft that is credible, understandable, and reusable.",
-            "Produce a structured overview of Project Crankshaft focused on orchestration, controllability, and long-horizon AI task execution.",
+            "Produce a structured overview of Project Crankshaft focused on orchestration, controllability, and long-horizon task execution.",
             "Create a one-page summary that explains the Project Crankshaft vision, system logic, and potential value.",
             "Draft a compact concept brief for Project Crankshaft that could support future investor or partner conversations.",
         ],
@@ -250,51 +255,105 @@ def get_assignment_for_node(job: TriadJob, node_id: str) -> NodeAssignment:
     for assignment in job.node_assignments:
         if assignment.node_id == node_id:
             return assignment
+
     raise ValueError(f"No NodeAssignment found for node_id={node_id}")
 
 
 def get_root_focus(job: TriadJob) -> str:
-    return job.root_objective_field.formulations[0]
+    if job.root_objective_field.formulations:
+        return job.root_objective_field.formulations[0]
+
+    return job.root_objective_field.description or job.root_objective_field.label
 
 
 def get_local_focus(job: TriadJob) -> str:
-    return job.local_objective_field.formulations[0]
+    if job.local_objective_field.formulations:
+        return job.local_objective_field.formulations[0]
+
+    return job.local_objective_field.description or job.local_objective_field.label
 
 
 def summarize_prior_reports(prior_reports: List[NodeTurnReport]) -> str:
-    if not prior_reports:
-        return "No prior node reports are available yet."
+    """
+    V2.1 wrapper around the formal context-layer summary helper.
 
-    parts: List[str] = []
-    for report in prior_reports[-3:]:
-        contribution_preview = report.turn_contribution.replace("\n", " ").strip()
-        if len(contribution_preview) > 180:
-            contribution_preview = contribution_preview[:177] + "..."
-
-        parts.append(
-            f"{report.node_ref} ({report.role_name}) "
-            f"vote={report.readiness_vote} confidence={report.readiness_confidence:.2f}: "
-            f"{contribution_preview}"
-        )
-
-    return " | ".join(parts)
+    Kept here so the rest of agent_runtime.py does not need to know
+    where the summary logic lives.
+    """
+    return context_summarize_prior_reports(prior_reports)
 
 
-def build_effective_context(job: TriadJob, prior_reports: List[NodeTurnReport]) -> str:
-    pieces = [
-        job.shared_context.strip(),
-        "",
-        f"Current cycle index target: {job.cycle_index}",
-        f"Root objective focus: {get_root_focus(job)}",
-        f"Local triad objective focus: {get_local_focus(job)}",
-        "",
-        f"Current-cycle prior report summary: {summarize_prior_reports(prior_reports)}",
-    ]
+def build_effective_context(
+    job: TriadJob,
+    prior_reports: List[NodeTurnReport],
+    *,
+    active_node_id: Optional[str] = None,
+    active_role_name: Optional[str] = None,
+) -> str:
+    """
+    V2.1 context injection wrapper.
 
-    if job.last_operator_guidance:
-        pieces.extend(["", f"Operator guidance: {job.last_operator_guidance}"])
+    This delegates to context_layer.py instead of manually building
+    a loose context string inside agent_runtime.py.
+    """
+    return context_build_effective_context(
+        job,
+        prior_reports,
+        active_node_id=active_node_id,
+        active_role_name=active_role_name,
+    )
 
-    return "\n".join(pieces).strip()
+
+def build_operator_context_view(
+    job: TriadJob,
+    prior_reports: Optional[List[NodeTurnReport]] = None,
+    *,
+    active_node_id: Optional[str] = None,
+    active_role_name: Optional[str] = None,
+) -> str:
+    """
+    Operator-facing context view for later UI wiring.
+
+    This gives ui_shell.py a clean function to call when we add
+    the Current Context panel.
+    """
+    return context_build_operator_context_view(
+        job,
+        prior_reports or [],
+        active_node_id=active_node_id,
+        active_role_name=active_role_name,
+    )
+
+
+# ============================================================
+# READINESS NORMALIZATION HELPERS
+# ============================================================
+
+def normalize_readiness_vote(value: str | None) -> str:
+    vote = (value or "revise").strip().lower()
+
+    if vote in {"ready", "revise", "blocked"}:
+        return vote
+
+    if vote in {"complete", "done", "handoff_ready", "handoff ready"}:
+        return "ready"
+
+    if vote in {"continue", "needs_revision", "needs revision", "revision", "retry"}:
+        return "revise"
+
+    if vote in {"stop", "stuck", "halt"}:
+        return "blocked"
+
+    return "revise"
+
+
+def clamp_readiness_confidence(value: float | int | str | None) -> float:
+    try:
+        confidence = float(value)
+    except (TypeError, ValueError):
+        return 0.5
+
+    return max(0.0, min(1.0, confidence))
 
 
 # ============================================================
@@ -359,6 +418,10 @@ def make_report(
     readiness_confidence: float = 0.5,
     readiness_reason: str = "Readiness not explicitly assessed.",
 ) -> NodeTurnReport:
+    normalized_vote = normalize_readiness_vote(readiness_vote)
+    normalized_confidence = clamp_readiness_confidence(readiness_confidence)
+    normalized_reason = readiness_reason.strip() or "Readiness not explicitly assessed."
+
     raw_report_text = format_report_text(
         node_id=node_ref,
         role_name=role_name,
@@ -370,9 +433,9 @@ def make_report(
         handoff_to_next_node=handoff_to_next_node,
         risks_uncertainties=risks_uncertainties,
         self_assessment=self_assessment,
-        readiness_vote=readiness_vote,
-        readiness_confidence=readiness_confidence,
-        readiness_reason=readiness_reason,
+        readiness_vote=normalized_vote,
+        readiness_confidence=normalized_confidence,
+        readiness_reason=normalized_reason,
     )
 
     return NodeTurnReport(
@@ -390,9 +453,9 @@ def make_report(
         self_assessment=self_assessment,
         raw_report_text=raw_report_text,
         timestamp=datetime.utcnow().isoformat(),
-        readiness_vote=readiness_vote,
-        readiness_confidence=readiness_confidence,
-        readiness_reason=readiness_reason,
+        readiness_vote=normalized_vote,
+        readiness_confidence=normalized_confidence,
+        readiness_reason=normalized_reason,
     )
 
 
@@ -442,12 +505,19 @@ def _run_backend_turn(
     cycle_id: str,
     prior_reports: List[NodeTurnReport],
 ) -> NodeTurnReport:
+    effective_context = build_effective_context(
+        job,
+        prior_reports,
+        active_node_id=assignment.node_id,
+        active_role_name=assignment.role_name,
+    )
+
     backend_result = DEFAULT_BACKEND.run_turn(
         node_id=assignment.node_id,
         role_name=assignment.role_name,
         objective_label=job.local_objective_field.label,
         objective_description=job.local_objective_field.description or "",
-        shared_context=build_effective_context(job, prior_reports),
+        shared_context=effective_context,
         prior_report_summary=summarize_prior_reports(prior_reports),
         operator_guidance=job.last_operator_guidance,
     )
@@ -523,8 +593,10 @@ def run_node_turn(
 
     if node_id == "node_a":
         return run_agent_a_turn(job, assignment, prior_reports, cycle_id)
+
     if node_id == "node_b":
         return run_agent_b_turn(job, assignment, prior_reports, cycle_id)
+
     if node_id == "node_c":
         return run_agent_c_turn(job, assignment, prior_reports, cycle_id)
 
@@ -543,6 +615,7 @@ def build_packet_payload_from_report(
     next_ref: Optional[str],
 ) -> dict:
     contribution_preview = report.turn_contribution.replace("\n", " ").strip()
+
     if len(contribution_preview) > 140:
         contribution_preview = contribution_preview[:137] + "..."
 
@@ -575,13 +648,27 @@ def build_packet_payload_from_report(
 # ============================================================
 
 def update_job_context_from_report(job: TriadJob, report: NodeTurnReport) -> None:
+    """
+    V2.1 note:
+
+    Intra-cycle continuity is handled by passing prior_reports directly
+    into each node turn.
+
+    End-of-cycle continuity is handled by finalize_cycle_continuity(...).
+
+    So this stays intentionally empty for now. We do not append every
+    node report directly into job.shared_context, because that would
+    duplicate context and make the context layer noisier.
+    """
     return
 
 
 def apply_operator_guidance(job: TriadJob, guidance: str) -> None:
     guidance = guidance.strip()
+
     if not guidance:
         return
+
     job.last_operator_guidance = guidance
 
 
@@ -590,10 +677,13 @@ def summarize_cycle_reports(cycle_reports: List[NodeTurnReport]) -> str:
         return "No completed-cycle summary is available."
 
     parts: List[str] = []
+
     for report in cycle_reports:
         contribution_preview = report.turn_contribution.replace("\n", " ").strip()
+
         if len(contribution_preview) > 140:
             contribution_preview = contribution_preview[:137] + "..."
+
         parts.append(
             f"{report.node_ref}: vote={report.readiness_vote} "
             f"confidence={report.readiness_confidence:.2f} | {contribution_preview}"
@@ -618,10 +708,12 @@ def derive_next_cycle_focus(cycle_reports: List[NodeTurnReport]) -> str:
         return "The reviewer marked the artifact blocked. Pause for operator clarification before continuing."
 
     handoff = reviewer_report.handoff_to_next_node.strip()
+
     if handoff:
         return handoff
 
     state_update = reviewer_report.state_update.strip()
+
     if state_update:
         return state_update
 
@@ -640,6 +732,7 @@ def finalize_cycle_continuity(job: TriadJob, cycle_reports: List[NodeTurnReport]
         (report for report in reversed(cycle_reports) if report.node_ref == "node_b"),
         cycle_reports[-1] if cycle_reports else None,
     )
+
     reviewer_report = next(
         (report for report in reversed(cycle_reports) if report.node_ref == "node_c"),
         cycle_reports[-1] if cycle_reports else None,

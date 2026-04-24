@@ -14,6 +14,7 @@ from workspace import build_workspace_view
 from selection import SelectionController
 from triad_workspace import build_triad_workspace_view
 from interventions import InterventionLog
+from agent_runtime import build_operator_context_view, get_assignment_for_node
 
 
 def run_and_print(cycle, controller: SystemController) -> None:
@@ -44,6 +45,40 @@ def print_triad_workspace(
     print(format_triad_workspace_summary(triad_workspace))
 
 
+def print_current_context(
+    cycle,
+    title: str,
+) -> None:
+    """
+    V2.1 context visibility helper.
+
+    This lets the operator see the context package currently available
+    to the triad: latest artifact, latest review, latest handoff,
+    operator guidance, cycle summary, and recent compact records.
+    """
+    print(format_header(title))
+
+    active_node = cycle.get_active_node()
+    active_node_id = active_node.node_id if active_node is not None else None
+
+    active_role_name = None
+    if active_node_id is not None:
+        try:
+            assignment = get_assignment_for_node(cycle.job, active_node_id)
+            active_role_name = assignment.role_name
+        except ValueError:
+            active_role_name = None
+
+    print(
+        build_operator_context_view(
+            cycle.job,
+            cycle.reports,
+            active_node_id=active_node_id,
+            active_role_name=active_role_name,
+        )
+    )
+
+
 def print_intervention_records(
     intervention_log: InterventionLog,
     title: str,
@@ -65,6 +100,7 @@ def print_intervention_records(
             f"note={record.human_note}"
         )
 
+
 def print_maintenance_session_report(
     intervention_log: InterventionLog,
     session_id: str | None,
@@ -81,23 +117,57 @@ def main() -> None:
     selection = SelectionController()
     intervention_log = InterventionLog()
 
-    print(format_header("PROJECT CRANKSHAFT V1 - DEMO CONTROL SURFACE"))
+    print(format_header("PROJECT CRANKSHAFT V2.1 - CONTEXT LAYER VISIBILITY TEST"))
+
+    # ============================================================
+    # RUN 1 — COMPLETE FIRST MICROCYCLE
+    # ============================================================
 
     print(format_header("RUN 1 - COMPLETE ONE FULL MICROCYCLE"))
     run_and_print(cycle, controller)
+
     print(format_cycle_summary(cycle))
     print(format_system_summary(controller))
     print(format_recent_events(cycle.event_log))
-    print_triad_workspace(cycle, intervention_log, "TRIAD WORKSPACE")
+
+    print_triad_workspace(
+        cycle,
+        intervention_log,
+        "TRIAD WORKSPACE AFTER RUN 1",
+    )
+
+    print_current_context(
+        cycle,
+        "CURRENT CONTEXT VIEW AFTER RUN 1",
+    )
 
     selection.select_node("node_a")
-    print_workspace(cycle, selection, intervention_log, "WORKSPACE - AGENT A")
+    print_workspace(
+        cycle,
+        selection,
+        intervention_log,
+        "WORKSPACE - AGENT A AFTER RUN 1",
+    )
 
     selection.select_node("node_b")
-    print_workspace(cycle, selection, intervention_log, "WORKSPACE - AGENT B")
+    print_workspace(
+        cycle,
+        selection,
+        intervention_log,
+        "WORKSPACE - AGENT B AFTER RUN 1",
+    )
 
     selection.select_node("node_c")
-    print_workspace(cycle, selection, intervention_log, "WORKSPACE - AGENT C")
+    print_workspace(
+        cycle,
+        selection,
+        intervention_log,
+        "WORKSPACE - AGENT C AFTER RUN 1",
+    )
+
+    # ============================================================
+    # RUN 2 — REQUEST MAINTENANCE MODE
+    # ============================================================
 
     print(format_header("RUN 2 - REQUEST MAINTENANCE MODE"))
     cycle.request_maintenance_mode()
@@ -112,10 +182,16 @@ def main() -> None:
     print(format_cycle_summary(cycle))
     print(format_system_summary(controller))
     print(format_recent_events(cycle.event_log))
+
     print_triad_workspace(
         cycle,
         intervention_log,
         "TRIAD WORKSPACE DURING MAINTENANCE",
+    )
+
+    print_current_context(
+        cycle,
+        "CURRENT CONTEXT VIEW DURING MAINTENANCE",
     )
 
     print_maintenance_session_report(
@@ -123,6 +199,10 @@ def main() -> None:
         maintenance_session_id,
         "MAINTENANCE SESSION REPORT DURING MAINTENANCE",
     )
+
+    # ============================================================
+    # MAINTENANCE INSPECTION / INTERVENTION RECORDS
+    # ============================================================
 
     intervention_log.add_record(
         maintenance_session_id=maintenance_session_id,
@@ -198,6 +278,15 @@ def main() -> None:
         "WORKSPACE - AGENT B AFTER INTERVENTION",
     )
 
+    print_current_context(
+        cycle,
+        "CURRENT CONTEXT VIEW AFTER MAINTENANCE INTERVENTION",
+    )
+
+    # ============================================================
+    # RESUME RUNTIME
+    # ============================================================
+
     intervention_log.add_record(
         maintenance_session_id=maintenance_session_id,
         cycle_id=cycle.cycle_state.cycle_id,
@@ -211,13 +300,20 @@ def main() -> None:
     print(format_header("RESUME AFTER MAINTENANCE PAUSE"))
     print(cycle.resume())
     run_and_print(cycle, controller)
+
     print(format_cycle_summary(cycle))
     print(format_system_summary(controller))
     print(format_recent_events(cycle.event_log))
+
     print_triad_workspace(
         cycle,
         intervention_log,
         "TRIAD WORKSPACE AFTER RESUME",
+    )
+
+    print_current_context(
+        cycle,
+        "CURRENT CONTEXT VIEW AFTER RESUME",
     )
 
     print_maintenance_session_report(
@@ -238,6 +334,7 @@ def main() -> None:
         intervention_log,
         "MAINTENANCE INTERVENTION RECORDS",
     )
+
     intervention_log.end_session()
 
 
