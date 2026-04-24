@@ -328,19 +328,28 @@ Role-specific instruction:
     def _get_role_instruction(self, *, node_id: str, role_name: str) -> str:
         if node_id == "node_a":
             return (
-                "Frame the artifact. Define audience, structure, and the minimum claims the brief must communicate. "
-                "Your handoff should make the drafting job easier for the next node."
+                "You are the planning node. Do NOT write the final paper. "
+                "Define the audience, structure, section order, core claims, and success criteria for the one-page concept brief. "
+                "Your output should be a practical drafting plan and handoff for node_b."
             )
+
         if node_id == "node_b":
             return (
-                "Write the actual first-pass concept brief content. Make it readable, concise, credible, and useful. "
-                "Do not drift away from the stated objective."
+                "You are the production node. Write the ACTUAL one-page concept brief as the primary artifact. "
+                "Do NOT merely describe what the brief should contain. "
+                "Do NOT write a plan. "
+                "Produce the document itself with a clear title, short sections, concrete language, and a complete readable draft. "
+                "The turn_contribution field should contain the full draft artifact."
             )
+
         if node_id == "node_c":
             return (
-                "Review the drafted concept brief for clarity, credibility, alignment, and handoff readiness. "
-                "Identify strengths, weaknesses, and the best next refinement direction."
+                "You are the review node. Review the actual brief produced by node_b. "
+                "Do NOT rewrite the whole paper unless specifically needed. "
+                "Identify whether the artifact is usable, what is strong, what is weak, and what the next pass should improve. "
+                "Your handoff_to_next_node should be a concrete next-cycle refinement instruction."
             )
+
         return f"Perform your assigned role carefully and remain aligned to the objective. Role name: {role_name}"
 
 
