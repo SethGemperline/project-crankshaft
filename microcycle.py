@@ -500,41 +500,37 @@ class Microcycle:
             node.status = "validated"
             node.current_cycle_state = Stage.VALIDATE.value
 
-        blocked_triggered = any(
-            "blocked" in report.raw_report_text.lower()
-            or "missing required information" in report.raw_report_text.lower()
-            or "cannot continue without input" in report.raw_report_text.lower()
-            or "dependency unresolved" in report.raw_report_text.lower()
-            for report in cycle_reports
-        )
+        votes = [report.readiness_vote for report in cycle_reports]
+        has_blocked = any(v == "blocked" for v in votes)
+        has_revise = any(v == "revise" for v in votes)
+        all_ready = all(v == "ready" for v in votes)
 
-        clean_handoff_ready = (
-            not blocked_triggered
-            and all(
-                assessment.state in [HealthState.GREEN, HealthState.YELLOW]
-                for assessment in node_assessments
-            )
-        )
-
-        triad_state = aggregate_triad_health(node_assessments).state
-        triad_warning_flags = adapter_result.warning_flags
-        triad_explanation = adapter_result.explanation_summary
-        triad_recommended_action = adapter_result.recommended_action
-
-        if blocked_triggered:
-            triad_state = HealthState.YELLOW
+        if has_blocked:
+            triad_state = HealthState.RED
             triad_warning_flags = ["blocked"]
             triad_explanation = (
-                "The triad is blocked by missing required information or an unresolved dependency."
+                "One or more nodes reported BLOCKED. The triad requires operator input."
             )
             triad_recommended_action = "blocked"
-        elif clean_handoff_ready:
+        elif has_revise:
+            triad_state = HealthState.YELLOW
+            triad_warning_flags = ["revise_needed"]
+            triad_explanation = (
+                "One or more nodes reported REVISION NEEDED. Another cycle is recommended."
+            )
+            triad_recommended_action = "revise_needed"
+        elif all_ready:
             triad_state = HealthState.GREEN
             triad_warning_flags = []
             triad_explanation = (
-                "The triad completed a clean prototype cycle and is ready for handoff."
+                "All nodes reported READY. The artifact is ready for handoff."
             )
             triad_recommended_action = "handoff_ready"
+        else:
+            triad_state = HealthState.YELLOW
+            triad_warning_flags = ["uncertain_state"]
+            triad_explanation = "Triad state could not be determined cleanly."
+            triad_recommended_action = "revise_needed"
 
         triad_assessment = HealthAssessment(
             state=triad_state,
@@ -569,17 +565,21 @@ class Microcycle:
                     HealthState.YELLOW.value,
                 ]:
                     node.status = "handoff_ready"
+            self.triad.status = "handoff_ready"
+
         elif validation.recommended_action == "blocked":
             for node in self.nodes:
                 if node.node_id == "node_b":
                     node.status = "blocked"
                 else:
                     node.status = "validated"
-
-        if validation.recommended_action == "handoff_ready":
-            self.triad.status = "handoff_ready"
-        elif validation.recommended_action == "blocked":
             self.triad.status = "blocked"
+
+        elif validation.recommended_action == "revise_needed":
+            for node in self.nodes:
+                node.status = "revise_needed"
+            self.triad.status = "revise_needed"
+
         else:
             self.triad.status = validation.health_state.value.lower()
 
@@ -597,6 +597,7 @@ class Microcycle:
                 "health_state": validation.health_state.value,
                 "recommended_action": validation.recommended_action,
                 "report_count": len(cycle_reports),
+                "readiness_votes": votes,
             },
         )
 
