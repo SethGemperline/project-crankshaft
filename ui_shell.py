@@ -13,6 +13,11 @@ from selection import SelectionController
 from workspace import build_workspace_view
 from triad_workspace import build_triad_workspace_view
 from interventions import InterventionLog
+from agent_runtime import (
+    build_operator_context_view,
+    get_assignment_for_node,
+)
+from completion_layer import format_completion_decision_for_operator
 
 
 class CrankshaftUIShell:
@@ -716,6 +721,40 @@ class CrankshaftUIShell:
 
         self._set_text(self.drawer_text, "\n".join(self.drawer_lines))
 
+    def _get_active_context_role_name(self) -> tuple[Optional[str], Optional[str]]:
+        active_node = self.cycle.get_active_node()
+        active_node_id = active_node.node_id if active_node is not None else None
+
+        active_role_name = None
+        if active_node_id is not None:
+            try:
+                assignment = get_assignment_for_node(self.cycle.job, active_node_id)
+                active_role_name = assignment.role_name
+            except ValueError:
+                active_role_name = None
+
+        return active_node_id, active_role_name
+
+    def _format_current_context_view(self) -> str:
+        active_node_id, active_role_name = self._get_active_context_role_name()
+
+        return build_operator_context_view(
+            self.cycle.job,
+            self.cycle.reports,
+            active_node_id=active_node_id,
+            active_role_name=active_role_name,
+        )
+
+    def _format_latest_completion_decision_view(self) -> str:
+        if not hasattr(self.cycle, "completion_decisions"):
+            return "Completion decision storage is not available."
+
+        if not self.cycle.completion_decisions:
+            return "No completion decisions have been created yet."
+
+        latest_decision = self.cycle.completion_decisions[-1]
+        return format_completion_decision_for_operator(latest_decision)
+
     # ============================================================
     # FORMATTERS
     # ============================================================
@@ -928,6 +967,9 @@ class CrankshaftUIShell:
         return "\n".join(lines)
 
     def _format_triad_metadata_panel(self, triad_workspace) -> str:
+        completion_view = self._format_latest_completion_decision_view()
+        context_view = self._format_current_context_view()
+
         lines = [
             "=== TRIAD METADATA ===",
             "",
@@ -954,6 +996,14 @@ class CrankshaftUIShell:
             f"Latest Validation Health: {triad_workspace.latest_validation_health}",
             f"Latest Recommended Action: {triad_workspace.latest_recommended_action}",
             f"Recent Validation IDs: {', '.join(triad_workspace.recent_validation_ids) if triad_workspace.recent_validation_ids else 'none'}",
+            "",
+            "COMPLETION LAYER",
+            "----------------",
+            completion_view,
+            "",
+            "CONTEXT LAYER",
+            "-------------",
+            context_view,
             "",
             "RECENT EVENTS",
             "-------------",

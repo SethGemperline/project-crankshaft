@@ -302,7 +302,7 @@ def main() -> None:
         target_ref="node_b",
         target_type="node",
         action_type="note_added",
-        human_note="Agent B remains yellow; continue observing after resume.",
+        human_note="Agent B inspected during maintenance; continue observing after resume.",
     )
 
     selection.select_node("node_b")
