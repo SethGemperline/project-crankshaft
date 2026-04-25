@@ -15,6 +15,7 @@ from selection import SelectionController
 from triad_workspace import build_triad_workspace_view
 from interventions import InterventionLog
 from agent_runtime import build_operator_context_view, get_assignment_for_node
+from completion_layer import format_completion_decision_for_operator
 
 
 def run_and_print(cycle, controller: SystemController) -> None:
@@ -54,7 +55,7 @@ def print_current_context(
 
     This lets the operator see the context package currently available
     to the triad: latest artifact, latest review, latest handoff,
-    operator guidance, cycle summary, and recent compact records.
+    operator guidance, available context summary, and recent compact records.
     """
     print(format_header(title))
 
@@ -77,6 +78,30 @@ def print_current_context(
             active_role_name=active_role_name,
         )
     )
+
+
+def print_latest_completion_decision(
+    cycle,
+    title: str,
+) -> None:
+    """
+    V2.1 completion visibility helper.
+
+    Shows the latest structured completion decision produced by
+    completion_layer.py.
+    """
+    print(format_header(title))
+
+    if not hasattr(cycle, "completion_decisions"):
+        print("Completion decision storage is not available on this cycle.")
+        return
+
+    if not cycle.completion_decisions:
+        print("No completion decisions have been created yet.")
+        return
+
+    latest_decision = cycle.completion_decisions[-1]
+    print(format_completion_decision_for_operator(latest_decision))
 
 
 def print_intervention_records(
@@ -117,7 +142,7 @@ def main() -> None:
     selection = SelectionController()
     intervention_log = InterventionLog()
 
-    print(format_header("PROJECT CRANKSHAFT V2.1 - CONTEXT LAYER VISIBILITY TEST"))
+    print(format_header("PROJECT CRANKSHAFT V2.1 - CONTEXT + COMPLETION VISIBILITY TEST"))
 
     # ============================================================
     # RUN 1 — COMPLETE FIRST MICROCYCLE
@@ -139,6 +164,11 @@ def main() -> None:
     print_current_context(
         cycle,
         "CURRENT CONTEXT VIEW AFTER RUN 1",
+    )
+
+    print_latest_completion_decision(
+        cycle,
+        "COMPLETION DECISION AFTER RUN 1",
     )
 
     selection.select_node("node_a")
@@ -192,6 +222,11 @@ def main() -> None:
     print_current_context(
         cycle,
         "CURRENT CONTEXT VIEW DURING MAINTENANCE",
+    )
+
+    print_latest_completion_decision(
+        cycle,
+        "LATEST COMPLETION DECISION DURING MAINTENANCE",
     )
 
     print_maintenance_session_report(
@@ -283,6 +318,11 @@ def main() -> None:
         "CURRENT CONTEXT VIEW AFTER MAINTENANCE INTERVENTION",
     )
 
+    print_latest_completion_decision(
+        cycle,
+        "LATEST COMPLETION DECISION AFTER MAINTENANCE INTERVENTION",
+    )
+
     # ============================================================
     # RESUME RUNTIME
     # ============================================================
@@ -314,6 +354,11 @@ def main() -> None:
     print_current_context(
         cycle,
         "CURRENT CONTEXT VIEW AFTER RESUME",
+    )
+
+    print_latest_completion_decision(
+        cycle,
+        "COMPLETION DECISION AFTER RESUME",
     )
 
     print_maintenance_session_report(
