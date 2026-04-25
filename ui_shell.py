@@ -23,7 +23,7 @@ from completion_layer import format_completion_decision_for_operator
 class CrankshaftUIShell:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
-        self.root.title("Project Crankshaft V2 - Dashboard Shell")
+        self.root.title("Project Crankshaft V2.1 - Dashboard Shell")
         self.root.geometry("1650x980")
         self.root.minsize(1380, 860)
 
