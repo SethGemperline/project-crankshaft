@@ -11,7 +11,6 @@ from health import (
     HealthAssessment,
     HealthSignals,
     HealthState,
-    aggregate_triad_health,
     assess_health,
 )
 from maintenance import MaintenanceController
@@ -25,6 +24,8 @@ from step_logic import (
     is_work_stage,
 )
 from validation_adapter import validate_triad_cycle
+from completion_layer import CompletionDecision, build_completion_decision
+
 from agent_runtime import (
     build_job_from_input,
     finalize_cycle_continuity,
@@ -41,6 +42,10 @@ from agent_runtime import (
 def make_id(prefix: str) -> str:
     return f"{prefix}_{uuid.uuid4().hex[:8]}"
 
+
+# ============================================================
+# CORE RUNTIME DATA MODELS
+# ============================================================
 
 @dataclass
 class Node:
@@ -124,6 +129,10 @@ class CycleState:
     status: str = "running"
 
 
+# ============================================================
+# MICROCYCLE RUNTIME
+# ============================================================
+
 class Microcycle:
     def __init__(
         self,
@@ -132,14 +141,17 @@ class Microcycle:
         job: Optional[TriadJob] = None,
     ) -> None:
         if len(nodes) != 3:
-            raise ValueError("V1 microcycle requires exactly 3 nodes.")
+            raise ValueError("V2.1 microcycle requires exactly 3 nodes.")
 
         self.triad = triad
         self.nodes = nodes
         self.node_map = {node.node_id: node for node in nodes}
+
         self.packets: List[Packet] = []
         self.validations: List[ValidationResult] = []
         self.reports: List[NodeTurnReport] = []
+        self.completion_decisions: List[CompletionDecision] = []
+
         self.event_log = EventLog()
         self.maintenance = MaintenanceController()
         self.job = job or build_default_triad_job(triad_ref=triad.triad_id)
@@ -160,6 +172,10 @@ class Microcycle:
         for node in self.nodes:
             node.objective_ref = self.job.local_objective_field.field_id
 
+    # ============================================================
+    # JOB / OPERATOR CONTROL
+    # ============================================================
+
     def start_new_job(
         self,
         *,
@@ -179,6 +195,8 @@ class Microcycle:
         self.packets.clear()
         self.validations.clear()
         self.reports.clear()
+        self.completion_decisions.clear()
+
         self.event_log = EventLog()
         self.maintenance = MaintenanceController()
 
@@ -204,8 +222,9 @@ class Microcycle:
             node.status = "idle"
             node.latest_health = None
             node.last_packet_ref = None
-            node.summary_artifact_ref = None
+            node.artifact_ref = None
             node.warning_flags = []
+            node.current_cycle_state = None
 
         return self.cycle_state.cycle_id
 
@@ -218,6 +237,7 @@ class Microcycle:
             reason=reason,
             selected_target_ref=selected_target_ref,
         )
+
         self.cycle_state.maintenance_mode_requested = True
         self.cycle_state.pause_at_checkpoint = True
 
@@ -236,15 +256,23 @@ class Microcycle:
 
     def add_operator_guidance(self, guidance: str) -> None:
         guidance = guidance.strip()
+
         if not guidance:
             return
+
         apply_operator_guidance(self.job, guidance)
 
     def get_active_node(self) -> Optional[Node]:
         node_id = self.cycle_state.active_node_ref
+
         if node_id is None:
             return None
+
         return self.node_map[node_id]
+
+    # ============================================================
+    # RUNTIME LOOP
+    # ============================================================
 
     def step(self) -> str:
         if self.cycle_state.stage == Stage.PAUSED:
@@ -279,6 +307,7 @@ class Microcycle:
             self.maintenance.clear_request()
             self.cycle_state.maintenance_mode_requested = False
             self.cycle_state.pause_at_checkpoint = False
+
             return message + " | Maintenance pause reached safe checkpoint."
 
         self._advance_stage()
@@ -326,6 +355,10 @@ class Microcycle:
 
         return logs
 
+    # ============================================================
+    # STAGE HANDLERS
+    # ============================================================
+
     def _get_resume_stage(self) -> Stage:
         if (
             self.nodes[0].current_cycle_state == Stage.A_PACKET.value
@@ -349,6 +382,7 @@ class Microcycle:
 
     def _handle_work_stage(self, stage: Stage) -> str:
         node = self.get_active_node()
+
         if node is None:
             raise RuntimeError("Work stage has no active node.")
 
@@ -385,6 +419,8 @@ class Microcycle:
                 "stage": stage.value,
                 "report_id": report.report_id,
                 "role_name": report.role_name,
+                "readiness_vote": report.readiness_vote,
+                "readiness_confidence": report.readiness_confidence,
             },
         )
 
@@ -395,6 +431,7 @@ class Microcycle:
 
     def _handle_packet_stage(self, stage: Stage) -> str:
         node = self.get_active_node()
+
         if node is None:
             raise RuntimeError("Packet stage has no active node.")
 
@@ -444,9 +481,11 @@ class Microcycle:
         )
 
         self.packets.append(packet)
+
         node.last_packet_ref = packet.packet_id
         node.status = "packet_emitted"
         node.current_cycle_state = stage.value
+
         self.triad.summary_packet_ref = packet.packet_id
 
         self.event_log.add_event(
@@ -461,6 +500,8 @@ class Microcycle:
                 "stage": stage.value,
                 "next_node_ref": next_node_ref,
                 "report_id": report.report_id,
+                "readiness_vote": report.readiness_vote,
+                "readiness_confidence": report.readiness_confidence,
             },
         )
 
@@ -485,7 +526,13 @@ class Microcycle:
             reports=cycle_reports,
         )
 
-        node_assessments: List[HealthAssessment] = []
+        completion_decision = build_completion_decision(
+            reports=cycle_reports,
+            triad_ref=self.triad.triad_id,
+            cycle_id=self.cycle_state.cycle_id,
+        )
+        self.completion_decisions.append(completion_decision)
+
         for node in self.nodes:
             node_report = next(
                 report for report in cycle_reports if report.node_ref == node.node_id
@@ -493,50 +540,17 @@ class Microcycle:
 
             node_signals = self._build_health_signals_from_report(node_report)
             assessment = assess_health(node_signals)
-            node_assessments.append(assessment)
 
             node.latest_health = assessment.state.value
             node.warning_flags = assessment.warning_flags
             node.status = "validated"
             node.current_cycle_state = Stage.VALIDATE.value
 
-        votes = [report.readiness_vote for report in cycle_reports]
-        has_blocked = any(v == "blocked" for v in votes)
-        has_revise = any(v == "revise" for v in votes)
-        all_ready = all(v == "ready" for v in votes)
-
-        if has_blocked:
-            triad_state = HealthState.RED
-            triad_warning_flags = ["blocked"]
-            triad_explanation = (
-                "One or more nodes reported BLOCKED. The triad requires operator input."
-            )
-            triad_recommended_action = "blocked"
-        elif has_revise:
-            triad_state = HealthState.YELLOW
-            triad_warning_flags = ["revise_needed"]
-            triad_explanation = (
-                "One or more nodes reported REVISION NEEDED. Another cycle is recommended."
-            )
-            triad_recommended_action = "revise_needed"
-        elif all_ready:
-            triad_state = HealthState.GREEN
-            triad_warning_flags = []
-            triad_explanation = (
-                "All nodes reported READY. The artifact is ready for handoff."
-            )
-            triad_recommended_action = "handoff_ready"
-        else:
-            triad_state = HealthState.YELLOW
-            triad_warning_flags = ["uncertain_state"]
-            triad_explanation = "Triad state could not be determined cleanly."
-            triad_recommended_action = "revise_needed"
-
         triad_assessment = HealthAssessment(
-            state=triad_state,
-            warning_flags=triad_warning_flags,
-            explanation_summary=triad_explanation,
-            recommended_action=triad_recommended_action,
+            state=HealthState(completion_decision.health_state),
+            warning_flags=completion_decision.warning_flags,
+            explanation_summary=completion_decision.explanation_summary,
+            recommended_action=completion_decision.recommended_action,
         )
 
         validation = ValidationResult(
@@ -554,6 +568,7 @@ class Microcycle:
         )
 
         self.validations.append(validation)
+
         self.triad.last_validation_ref = validation.validation_id
         self.triad.latest_health = validation.health_state.value
         self.triad.warning_flags = validation.warning_flags
@@ -565,19 +580,28 @@ class Microcycle:
                     HealthState.YELLOW.value,
                 ]:
                     node.status = "handoff_ready"
+
             self.triad.status = "handoff_ready"
 
         elif validation.recommended_action == "blocked":
+            blocked_node_refs = {
+                vote.node_ref
+                for vote in completion_decision.votes
+                if vote.readiness_vote == "blocked"
+            }
+
             for node in self.nodes:
-                if node.node_id == "node_b":
+                if node.node_id in blocked_node_refs:
                     node.status = "blocked"
                 else:
                     node.status = "validated"
+
             self.triad.status = "blocked"
 
         elif validation.recommended_action == "revise_needed":
             for node in self.nodes:
                 node.status = "revise_needed"
+
             self.triad.status = "revise_needed"
 
         else:
@@ -597,7 +621,22 @@ class Microcycle:
                 "health_state": validation.health_state.value,
                 "recommended_action": validation.recommended_action,
                 "report_count": len(cycle_reports),
-                "readiness_votes": votes,
+                "completion_decision_id": completion_decision.decision_id,
+                "completion_state": completion_decision.completion_state,
+                "completion_is_complete": completion_decision.is_complete,
+                "completion_is_blocked": completion_decision.is_blocked,
+                "completion_should_continue": completion_decision.should_continue,
+                "readiness_votes": [
+                    vote.readiness_vote for vote in completion_decision.votes
+                ],
+                "readiness_votes_by_node": {
+                    vote.node_ref: vote.readiness_vote
+                    for vote in completion_decision.votes
+                },
+                "primary_authority_node_ref": (
+                    completion_decision.primary_authority_node_ref
+                ),
+                "primary_authority_vote": completion_decision.primary_authority_vote,
             },
         )
 
@@ -605,8 +644,13 @@ class Microcycle:
 
         return (
             f"VALIDATE: triad validated with {validation.health_state.value} health. "
-            f"Action: {validation.recommended_action}"
+            f"Action: {validation.recommended_action} | "
+            f"Completion: {completion_decision.completion_state}"
         )
+
+    # ============================================================
+    # STAGE / GRAPH HELPERS
+    # ============================================================
 
     def _should_pause_now(self) -> bool:
         return self.maintenance.should_pause_at_checkpoint(
@@ -626,6 +670,7 @@ class Microcycle:
 
     def _update_active_node_for_stage(self) -> None:
         slot = get_node_slot_for_stage(self.cycle_state.stage)
+
         if slot is None:
             self.cycle_state.active_node_ref = None
             return
@@ -644,6 +689,10 @@ class Microcycle:
             return None
 
         return node_ids[idx + 1]
+
+    # ============================================================
+    # PROVISIONAL NODE HEALTH SIGNALS
+    # ============================================================
 
     def _build_health_signals_from_report(self, report: NodeTurnReport) -> HealthSignals:
         text = " ".join(
@@ -772,6 +821,10 @@ class Microcycle:
         )
 
 
+# ============================================================
+# DEMO BUILDER
+# ============================================================
+
 def build_demo_microcycle() -> Microcycle:
     job = build_default_triad_job(triad_ref=DEMO_CONFIG.triad_id)
     objective = job.local_objective_field.field_id
@@ -783,6 +836,7 @@ def build_demo_microcycle() -> Microcycle:
         objective_ref=objective,
         sibling_refs=["node_b", "node_c"],
     )
+
     node_b = Node(
         node_id="node_b",
         label=DEMO_CONFIG.node_b.label,
@@ -790,6 +844,7 @@ def build_demo_microcycle() -> Microcycle:
         objective_ref=objective,
         sibling_refs=["node_a", "node_c"],
     )
+
     node_c = Node(
         node_id="node_c",
         label=DEMO_CONFIG.node_c.label,
@@ -805,4 +860,8 @@ def build_demo_microcycle() -> Microcycle:
         objective_ref=objective,
     )
 
-    return Microcycle(triad=triad, nodes=[node_a, node_b, node_c], job=job)
+    return Microcycle(
+        triad=triad,
+        nodes=[node_a, node_b, node_c],
+        job=job,
+    )
