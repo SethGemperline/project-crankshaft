@@ -16,7 +16,8 @@ from triad_workspace import build_triad_workspace_view
 from interventions import InterventionLog
 from agent_runtime import build_operator_context_view, get_assignment_for_node
 from completion_layer import format_completion_decision_for_operator
-
+from judgment_observer import format_pairwise_judgment_observations_for_operator
+from judgment_history import format_judgment_history_summary_for_operator
 
 def run_and_print(cycle, controller: SystemController) -> None:
     logs = cycle.run_until_pause_or_complete()
@@ -103,6 +104,28 @@ def print_latest_completion_decision(
     latest_decision = cycle.completion_decisions[-1]
     print(format_completion_decision_for_operator(latest_decision))
 
+def print_latest_judgment_observations(
+    cycle,
+    title: str,
+) -> None:
+    """
+    V3.0 judgment visibility helper.
+
+    Shows read-only Artificial Judgment diagnostics.
+    This does not affect completion or runtime behavior.
+    """
+
+    print(format_header(title))
+
+    if not hasattr(cycle, "judgment_history"):
+        print("Judgment history storage is not available on this cycle.")
+        return
+
+    print(format_judgment_history_summary_for_operator(cycle.judgment_history))
+    print()
+
+    observations = cycle.judgment_history.get_recent_pairwise_observations(limit=6)
+    print(format_pairwise_judgment_observations_for_operator(observations))
 
 def print_intervention_records(
     intervention_log: InterventionLog,
@@ -169,6 +192,11 @@ def main() -> None:
     print_latest_completion_decision(
         cycle,
         "COMPLETION DECISION AFTER RUN 1",
+    )
+
+    print_latest_judgment_observations(
+        cycle,
+        "ARTIFICIAL JUDGMENT DIAGNOSTICS AFTER RUN 1",
     )
 
     selection.select_node("node_a")
@@ -359,6 +387,11 @@ def main() -> None:
     print_latest_completion_decision(
         cycle,
         "COMPLETION DECISION AFTER RESUME",
+    )
+
+    print_latest_judgment_observations(
+        cycle,
+        "ARTIFICIAL JUDGMENT DIAGNOSTICS AFTER RESUME",
     )
 
     print_maintenance_session_report(

@@ -26,6 +26,11 @@ from step_logic import (
 from validation_adapter import validate_triad_cycle
 from completion_layer import CompletionDecision, build_completion_decision
 
+from objective_field_adapter import build_engine_objective_field
+from judgment_report_adapter import adapt_node_turn_reports
+from judgment_observer import observe_report_sequence_pairwise
+from judgment_history import JudgmentHistory
+
 from agent_runtime import (
     build_job_from_input,
     finalize_cycle_continuity,
@@ -151,6 +156,7 @@ class Microcycle:
         self.validations: List[ValidationResult] = []
         self.reports: List[NodeTurnReport] = []
         self.completion_decisions: List[CompletionDecision] = []
+        self.judgment_history = JudgmentHistory()
 
         self.event_log = EventLog()
         self.maintenance = MaintenanceController()
@@ -196,6 +202,7 @@ class Microcycle:
         self.validations.clear()
         self.reports.clear()
         self.completion_decisions.clear()
+        self.judgment_history.clear()
 
         self.event_log = EventLog()
         self.maintenance = MaintenanceController()
@@ -533,6 +540,28 @@ class Microcycle:
         )
         self.completion_decisions.append(completion_decision)
 
+        judgment_observation_count = 0
+        judgment_observation_error = None
+
+        try:
+            judgment_observation_count = self._run_pairwise_judgment_observation(
+                cycle_reports
+            )
+        except Exception as exc:
+            judgment_observation_error = str(exc)
+
+            self.event_log.add_event(
+                event_type="judgment_observation_failed",
+                source_ref=self.triad.triad_id,
+                cycle_id=self.cycle_state.cycle_id,
+                triad_ref=self.triad.triad_id,
+                message=f"Pairwise judgment observation failed: {judgment_observation_error}",
+                metadata={
+                    "error": judgment_observation_error,
+                    "judgment_layer": "pairwise_v3_0",
+                },
+            )
+
         for node in self.nodes:
             node_report = next(
                 report for report in cycle_reports if report.node_ref == node.node_id
@@ -626,6 +655,8 @@ class Microcycle:
                 "completion_is_complete": completion_decision.is_complete,
                 "completion_is_blocked": completion_decision.is_blocked,
                 "completion_should_continue": completion_decision.should_continue,
+                "judgment_observation_count": judgment_observation_count,
+                "judgment_observation_error": judgment_observation_error,
                 "readiness_votes": [
                     vote.readiness_vote for vote in completion_decision.votes
                 ],
@@ -647,6 +678,37 @@ class Microcycle:
             f"Action: {validation.recommended_action} | "
             f"Completion: {completion_decision.completion_state}"
         )
+
+    def _run_pairwise_judgment_observation(
+        self,
+        cycle_reports: List[NodeTurnReport],
+    ) -> int:
+        """
+        V3.0 Artificial Judgment read-only observation pass.
+
+        Observes report flow:
+        - node_a -> node_b
+        - node_b -> node_c
+
+        This does not control completion, routing, objective rewriting,
+        or runtime behavior.
+        """
+
+        engine_field = build_engine_objective_field(
+            self.job.local_objective_field,
+            field_size=3,
+        )
+
+        judgment_reports = adapt_node_turn_reports(cycle_reports)
+
+        observations = observe_report_sequence_pairwise(
+            engine_field=engine_field,
+            reports=judgment_reports,
+        )
+
+        self.judgment_history.add_pairwise_observations(observations)
+
+        return len(observations)
 
     # ============================================================
     # STAGE / GRAPH HELPERS
