@@ -25,29 +25,6 @@ from judgment_history import (
 # PROJECT CRANKSHAFT V3.0
 # ARTIFICIAL JUDGMENT SMOKE TESTS
 # ============================================================
-#
-# Purpose:
-# - Verify the V3.0 bridge from Crankshaft-style objects into
-#   Artificial Judgment observation.
-#
-# Tests:
-# 1. ObjectiveField-like object -> EngineObjectiveField
-# 2. EngineObjectiveField -> old Open Field field_points shape
-# 3. NodeTurnReport-like objects -> JudgmentReadableReport
-# 4. JudgmentReadableReport -> old Open Field message shape
-# 5. Pairwise judgment observer produces A->B and B->C observations
-# 6. JudgmentHistory stores observations separately
-#
-# Boundary:
-# - This test does not alter Completion.
-# - This test does not alter Context.
-# - This test does not create control behavior.
-# - This test does not implement packet temporal logic.
-
-
-# ============================================================
-# FAKE CRANKSHAFT-LIKE TEST OBJECTS
-# ============================================================
 
 @dataclass
 class FakeObjectiveField:
@@ -112,22 +89,14 @@ def build_fake_reports() -> List[FakeNodeTurnReport]:
             cycle_id="cycle_smoke",
             role_name="Planner / Interpreter",
             local_objective_field_ref="field_local_smoke_test",
-            current_task_interpretation=(
-                "Plan a clear one-page concept brief for Project Crankshaft."
-            ),
+            current_task_interpretation="Plan a clear one-page concept brief for Project Crankshaft.",
             turn_contribution=(
                 "The brief should explain the crankshaft metaphor, the A/B/C "
                 "runtime rhythm, and why structured handoffs improve long-horizon work."
             ),
-            state_update=(
-                "Prepared the artifact structure and clarified the main sections."
-            ),
-            handoff_to_next_node=(
-                "Producer should draft the concept brief using the planned structure."
-            ),
-            risks_uncertainties=(
-                "Risk: the explanation may become too abstract if the metaphor is not grounded."
-            ),
+            state_update="Prepared the artifact structure and clarified the main sections.",
+            handoff_to_next_node="Producer should draft the concept brief using the planned structure.",
+            risks_uncertainties="Risk: the explanation may become too abstract if the metaphor is not grounded.",
             self_assessment="Planning output is aligned and ready for production.",
             raw_report_text="Agent A planned the concept brief.",
             readiness_vote="revise",
@@ -141,9 +110,7 @@ def build_fake_reports() -> List[FakeNodeTurnReport]:
             cycle_id="cycle_smoke",
             role_name="Producer / Builder",
             local_objective_field_ref="field_local_smoke_test",
-            current_task_interpretation=(
-                "Draft the Project Crankshaft concept brief from the planner handoff."
-            ),
+            current_task_interpretation="Draft the Project Crankshaft concept brief from the planner handoff.",
             turn_contribution=(
                 "Project Crankshaft is a triadic AI runtime that turns separate "
                 "model outputs into coordinated motion through Planner, Producer, "
@@ -158,9 +125,7 @@ def build_fake_reports() -> List[FakeNodeTurnReport]:
                 "Reviewer should check clarity, credibility, alignment, and whether "
                 "the draft is suitable for prototype-level handoff."
             ),
-            risks_uncertainties=(
-                "Risk: the draft may need tighter investor-facing phrasing."
-            ),
+            risks_uncertainties="Risk: the draft may need tighter investor-facing phrasing.",
             self_assessment="Produced a usable first draft for review.",
             raw_report_text="Agent B produced the concept brief draft.",
             readiness_vote="revise",
@@ -174,9 +139,7 @@ def build_fake_reports() -> List[FakeNodeTurnReport]:
             cycle_id="cycle_smoke",
             role_name="Reviewer / Verifier",
             local_objective_field_ref="field_local_smoke_test",
-            current_task_interpretation=(
-                "Review the concept brief for alignment with the Crankshaft objective."
-            ),
+            current_task_interpretation="Review the concept brief for alignment with the Crankshaft objective.",
             turn_contribution=(
                 "The draft is substantially aligned. It explains the crankshaft "
                 "metaphor, the triadic runtime structure, and the value of controlled "
@@ -186,12 +149,8 @@ def build_fake_reports() -> List[FakeNodeTurnReport]:
                 "Reviewer confirms the draft is coherent and prototype-usable with "
                 "minor polish needed."
             ),
-            handoff_to_next_node=(
-                "Next pass should tighten wording and make the value proposition sharper."
-            ),
-            risks_uncertainties=(
-                "Low risk. Main improvement is phrasing polish, not structural repair."
-            ),
+            handoff_to_next_node="Next pass should tighten wording and make the value proposition sharper.",
+            risks_uncertainties="Low risk. Main improvement is phrasing polish, not structural repair.",
             self_assessment="Review is complete and aligned with the objective.",
             raw_report_text="Agent C reviewed the concept brief draft.",
             readiness_vote="ready",
@@ -199,6 +158,36 @@ def build_fake_reports() -> List[FakeNodeTurnReport]:
             readiness_reason="The concept brief is usable for prototype-level review.",
         ),
     ]
+
+
+def build_fake_next_cycle_a_report() -> FakeNodeTurnReport:
+    return FakeNodeTurnReport(
+        report_id="report_a2_smoke",
+        node_ref="node_a",
+        triad_ref="triad_smoke",
+        cycle_id="cycle_smoke_2",
+        role_name="Planner / Interpreter",
+        local_objective_field_ref="field_local_smoke_test",
+        current_task_interpretation=(
+            "Plan the next refinement pass using the reviewer feedback from the prior cycle."
+        ),
+        turn_contribution=(
+            "The reviewer confirmed the brief is usable but recommended sharper value "
+            "proposition wording. The next pass should preserve the artifact structure "
+            "while tightening the explanation for outside readers."
+        ),
+        state_update="Prior review feedback was carried into the next planning turn.",
+        handoff_to_next_node=(
+            "Producer should revise the value proposition language without rebuilding "
+            "the whole brief."
+        ),
+        risks_uncertainties="Risk: over-editing could disturb a mostly usable artifact.",
+        self_assessment="The next plan reflects the previous reviewer handoff.",
+        raw_report_text="Agent A planned the next cycle from reviewer feedback.",
+        readiness_vote="revise",
+        readiness_confidence=0.76,
+        readiness_reason="A revision pass is planned from reviewer feedback.",
+    )
 
 
 # ============================================================
@@ -301,6 +290,48 @@ def test_pairwise_judgment_observer_and_history() -> None:
     print(format_judgment_history_summary_for_operator(history))
 
 
+def test_cross_cycle_c_to_next_a_observation() -> None:
+    objective_field = build_fake_objective_field()
+    reports = build_fake_reports()
+    next_a_report = build_fake_next_cycle_a_report()
+
+    engine_field = build_engine_objective_field(objective_field, field_size=3)
+
+    judgment_reports = adapt_node_turn_reports(
+        [
+            reports[2],
+            next_a_report,
+        ]
+    )
+
+    observations = observe_report_sequence_pairwise(
+        engine_field=engine_field,
+        reports=judgment_reports,
+    )
+
+    assert len(observations) == 1
+
+    observation = observations[0]
+
+    assert observation.source_node_ref == "node_c"
+    assert observation.target_node_ref == "node_a"
+    assert observation.source_report_ref == "report_c_smoke"
+    assert observation.target_report_ref == "report_a2_smoke"
+    assert observation.cycle_id == "cycle_smoke_2"
+    assert observation.explanation_summary
+
+    history = JudgmentHistory()
+    history.add_pairwise_observations(observations)
+
+    assert history.count_pairwise_observations() == 1
+    assert history.has_pairwise_observation_between(
+        source_report_ref="report_c_smoke",
+        target_report_ref="report_a2_smoke",
+    )
+
+    print("PASS: cross-cycle node_c -> next node_a observation")
+
+
 def main() -> None:
     print("=" * 70)
     print("PROJECT CRANKSHAFT V3.0 JUDGMENT SMOKE TESTS")
@@ -309,6 +340,7 @@ def main() -> None:
     test_objective_field_adapter()
     test_judgment_report_adapter()
     test_pairwise_judgment_observer_and_history()
+    test_cross_cycle_c_to_next_a_observation()
 
     print()
     print("=" * 70)

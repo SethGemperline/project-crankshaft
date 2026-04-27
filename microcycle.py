@@ -413,6 +413,33 @@ class Microcycle:
         self.reports.append(report)
         update_job_context_from_report(self.job, report)
 
+        cross_cycle_judgment_count = 0
+        cross_cycle_judgment_error = None
+
+        try:
+            cross_cycle_judgment_count = (
+                self._run_cross_cycle_c_to_a_judgment_observation(report)
+            )
+        except Exception as exc:
+            cross_cycle_judgment_error = str(exc)
+
+            self.event_log.add_event(
+                event_type="cross_cycle_judgment_failed",
+                source_ref=self.triad.triad_id,
+                cycle_id=self.cycle_state.cycle_id,
+                triad_ref=self.triad.triad_id,
+                node_ref=node.node_id,
+                message=(
+                    "Cross-cycle node_c -> node_a judgment observation failed: "
+                    f"{cross_cycle_judgment_error}"
+                ),
+                metadata={
+                    "error": cross_cycle_judgment_error,
+                    "judgment_layer": "pairwise_v3_0",
+                    "report_id": report.report_id,
+                },
+            )
+
         node.artifact_ref = report.report_id
 
         self.event_log.add_event(
@@ -428,6 +455,8 @@ class Microcycle:
                 "role_name": report.role_name,
                 "readiness_vote": report.readiness_vote,
                 "readiness_confidence": report.readiness_confidence,
+                "cross_cycle_judgment_count": cross_cycle_judgment_count,
+                "cross_cycle_judgment_error": cross_cycle_judgment_error,
             },
         )
 
@@ -707,6 +736,91 @@ class Microcycle:
         )
 
         self.judgment_history.add_pairwise_observations(observations)
+
+        return len(observations)
+    
+    def _run_cross_cycle_c_to_a_judgment_observation(
+        self,
+        current_report: NodeTurnReport,
+    ) -> int:
+        """
+        V3.0 cross-cycle Artificial Judgment pass.
+
+        Observes:
+        - previous cycle node_c -> current cycle node_a
+
+        Purpose:
+        - measure whether reviewer output carries into the next planner turn
+
+        This does not control completion, routing, objective rewriting,
+        or runtime behavior.
+        """
+
+        if current_report.node_ref != "node_a":
+            return 0
+
+        previous_reviewer_report = None
+
+        for prior_report in reversed(self.reports):
+            if prior_report.report_id == current_report.report_id:
+                continue
+
+            if prior_report.node_ref != "node_c":
+                continue
+
+            if prior_report.cycle_id == current_report.cycle_id:
+                continue
+
+            previous_reviewer_report = prior_report
+            break
+
+        if previous_reviewer_report is None:
+            return 0
+
+        if self.judgment_history.has_pairwise_observation_between(
+            source_report_ref=previous_reviewer_report.report_id,
+            target_report_ref=current_report.report_id,
+        ):
+            return 0
+
+        engine_field = build_engine_objective_field(
+            self.job.local_objective_field,
+            field_size=3,
+        )
+
+        judgment_reports = adapt_node_turn_reports(
+            [
+                previous_reviewer_report,
+                current_report,
+            ]
+        )
+
+        observations = observe_report_sequence_pairwise(
+            engine_field=engine_field,
+            reports=judgment_reports,
+        )
+
+        self.judgment_history.add_pairwise_observations(observations)
+
+        if observations:
+            self.event_log.add_event(
+                event_type="cross_cycle_judgment_observed",
+                source_ref=self.triad.triad_id,
+                cycle_id=current_report.cycle_id,
+                triad_ref=self.triad.triad_id,
+                node_ref=current_report.node_ref,
+                message=(
+                    "Cross-cycle judgment observed previous node_c -> current node_a."
+                ),
+                metadata={
+                    "judgment_layer": "pairwise_v3_0",
+                    "source_report_ref": previous_reviewer_report.report_id,
+                    "target_report_ref": current_report.report_id,
+                    "source_cycle_id": previous_reviewer_report.cycle_id,
+                    "target_cycle_id": current_report.cycle_id,
+                    "observation_count": len(observations),
+                },
+            )
 
         return len(observations)
 
