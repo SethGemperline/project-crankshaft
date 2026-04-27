@@ -1143,6 +1143,13 @@ class CrankshaftUIShell:
     def _on_canvas_resize(self, event=None) -> None:
         self._draw_triad_map()
 
+    def _node_role_label(self, node_id: str) -> str:
+        try:
+            assignment = get_assignment_for_node(self.cycle.job, node_id)
+            return assignment.role_name
+        except ValueError:
+            return "Unknown role"
+
     def _draw_triad_map(self) -> None:
         if self.map_canvas is None:
             return
@@ -1155,8 +1162,8 @@ class CrankshaftUIShell:
         height = max(canvas.winfo_height(), 420)
 
         ax, ay = width // 2, 90
-        bx, by = width // 2 - 160, height - 120
-        cx, cy = width // 2 + 160, height - 120
+        bx, by = width // 2 - 160, height - 150
+        cx, cy = width // 2 + 160, height - 150
 
         positions = {
             "node_a": (ax, ay),
@@ -1224,12 +1231,30 @@ class CrankshaftUIShell:
 
             status_text = node.status or "idle"
             health_text = node.latest_health or "UNKNOWN"
+            role_label = self._node_role_label(node.node_id)
+
             canvas.create_text(
                 x,
                 y + 58,
+                text=node.label,
+                fill="#f5f7fa",
+                font=("Segoe UI", 11, "bold"),
+            )
+
+            canvas.create_text(
+                x,
+                y + 76,
+                text=role_label,
+                fill="#c3ccd8",
+                font=("Segoe UI", 9),
+            )
+
+            canvas.create_text(
+                x,
+                y + 94,
                 text=f"{health_text} / {status_text}",
                 fill="#d7dde6",
-                font=("Consolas", 10),
+                font=("Consolas", 9),
             )
 
             canvas.tag_bind(oval_id, "<Button-1>", lambda event, nid=node.node_id: self.select_node(nid))
