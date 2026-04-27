@@ -18,6 +18,8 @@ from agent_runtime import (
     get_assignment_for_node,
 )
 from completion_layer import format_completion_decision_for_operator
+from judgment_history import format_judgment_history_summary_for_operator
+from judgment_observer import format_pairwise_judgment_observations_for_operator
 
 
 class CrankshaftUIShell:
@@ -754,6 +756,89 @@ class CrankshaftUIShell:
 
         latest_decision = self.cycle.completion_decisions[-1]
         return format_completion_decision_for_operator(latest_decision)
+    
+    def _format_latest_judgment_diagnostics_view(self) -> str:
+        """
+        V3.0 read-only Artificial Judgment diagnostics.
+
+        Compact UI view:
+        - summary first
+        - recent pairwise flow table second
+        - no full observation dump by default
+
+        This displays judgment observations only.
+        It does not affect completion, routing, runtime state, or operator authority.
+        """
+
+        if not hasattr(self.cycle, "judgment_history"):
+            return "Judgment history storage is not available."
+
+        history = self.cycle.judgment_history
+        recent = history.get_recent_pairwise_observations(limit=8)
+
+        if not recent:
+            return "No pairwise judgment observations are available yet."
+
+        latest = recent[-1]
+
+        latest_warnings = (
+            ", ".join(latest.warning_flags)
+            if latest.warning_flags
+            else "none"
+        )
+
+        lines = [
+            "JUDGMENT HISTORY SUMMARY",
+            "========================",
+            f"Total Pairwise Observations: {history.count_pairwise_observations()}",
+            f"Recent Observations Shown: {len(recent)}",
+            f"Latest Pair: {latest.source_node_ref} -> {latest.target_node_ref}",
+            "",
+            "LATEST SIGNALS",
+            "--------------",
+            f"Regional Progress: {latest.regional_progress:.3f}",
+            f"Local Coherence: {latest.local_coherence:.3f}",
+            f"Field Motion Magnitude: {latest.field_motion_mag:.3f}",
+            (
+                "Dominant Field: "
+                f"{latest.dominant_field_point_t} "
+                f"-> {latest.dominant_field_point_t1}"
+            ),
+            f"Latest Warnings: {latest_warnings}",
+            "",
+            "RECENT PAIRWISE FLOW",
+            "--------------------",
+        ]
+
+        for observation in recent:
+            warnings = (
+                ", ".join(observation.warning_flags)
+                if observation.warning_flags
+                else "none"
+            )
+
+            lines.extend(
+                [
+                    (
+                        f"- {observation.source_node_ref} -> "
+                        f"{observation.target_node_ref} | "
+                        f"cycle={observation.cycle_id}"
+                    ),
+                    (
+                        f"  reg={observation.regional_progress:.3f} | "
+                        f"coh={observation.local_coherence:.3f} | "
+                        f"motion={observation.field_motion_mag:.3f}"
+                    ),
+                    (
+                        f"  dominant={observation.dominant_field_point_t} "
+                        f"-> {observation.dominant_field_point_t1}"
+                    ),
+                    f"  warnings={warnings}",
+                    "",
+                ]
+            )
+
+        return "\n".join(lines).rstrip()
 
     # ============================================================
     # FORMATTERS
@@ -968,6 +1053,7 @@ class CrankshaftUIShell:
 
     def _format_triad_metadata_panel(self, triad_workspace) -> str:
         completion_view = self._format_latest_completion_decision_view()
+        judgment_view = self._format_latest_judgment_diagnostics_view()
         context_view = self._format_current_context_view()
 
         lines = [
@@ -1000,6 +1086,10 @@ class CrankshaftUIShell:
             "COMPLETION LAYER",
             "----------------",
             completion_view,
+            "",
+            "ARTIFICIAL JUDGMENT LAYER",
+            "--------------------------",
+            judgment_view,
             "",
             "CONTEXT LAYER",
             "-------------",
