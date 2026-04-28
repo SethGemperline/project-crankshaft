@@ -18,6 +18,9 @@ from agent_runtime import build_operator_context_view, get_assignment_for_node
 from completion_layer import format_completion_decision_for_operator
 from judgment_observer import format_pairwise_judgment_observations_for_operator
 from judgment_local_structure import format_local_structure_judgment_compact_rows
+from judgment_discrete_packet_temporal import (
+    format_discrete_packet_temporal_observations_compact,
+)
 from judgment_history import format_judgment_history_summary_for_operator
 
 def run_and_print(cycle, controller: SystemController) -> None:
@@ -110,11 +113,12 @@ def print_latest_judgment_observations(
     title: str,
 ) -> None:
     """
-    V3.1 judgment visibility helper.
+    V3.2 judgment visibility helper.
 
     Shows read-only Artificial Judgment diagnostics:
     - V3.0 pairwise flow
     - V3.1 completed A/B/C local structure
+    - V3.2 discrete packet temporal comparison
 
     This does not affect completion, routing, runtime state, or operator authority.
     """
@@ -144,6 +148,17 @@ def print_latest_judgment_observations(
     print("RECENT LOCAL TRIAD STRUCTURE")
     print("---------------------------")
     print(format_local_structure_judgment_compact_rows(local_structure_observations))
+    print()
+
+    packet_temporal_observations = (
+        cycle.judgment_history.get_recent_discrete_packet_temporal_observations(limit=6)
+    )
+
+    print("RECENT DISCRETE PACKET TEMPORAL")
+    print("-------------------------------")
+    print(format_discrete_packet_temporal_observations_compact(
+        packet_temporal_observations
+    ))
 
 def print_intervention_records(
     intervention_log: InterventionLog,

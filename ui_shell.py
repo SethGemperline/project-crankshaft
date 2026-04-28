@@ -759,17 +759,19 @@ class CrankshaftUIShell:
     
     def _format_latest_judgment_diagnostics_view(self) -> str:
         """
-        V3.1 read-only Artificial Judgment diagnostics.
+        V3.2 read-only Artificial Judgment diagnostics.
 
         Compact UI view:
         - summary first
         - latest pairwise signal
         - latest local A/B/C structure signal
+        - latest discrete packet temporal signal
         - recent pairwise flow rows
         - recent local triad structure rows
+        - recent discrete packet temporal rows
 
         This displays judgment observations only.
-        It does not affect completion, routing, runtime state, or operator authority.
+        It does not affect completion, routing, runtime state, context, or operator authority.
         """
 
         if not hasattr(self.cycle, "judgment_history"):
@@ -779,8 +781,11 @@ class CrankshaftUIShell:
 
         recent_pairwise = history.get_recent_pairwise_observations(limit=8)
         recent_local = history.get_recent_local_structure_observations(limit=8)
+        recent_packet_temporal = (
+            history.get_recent_discrete_packet_temporal_observations(limit=8)
+        )
 
-        if not recent_pairwise and not recent_local:
+        if not recent_pairwise and not recent_local and not recent_packet_temporal:
             return "No Artificial Judgment observations are available yet."
 
         lines = [
@@ -788,6 +793,10 @@ class CrankshaftUIShell:
             "========================",
             f"Total Pairwise Observations: {history.count_pairwise_observations()}",
             f"Total Local Structure Observations: {history.count_local_structure_observations()}",
+            (
+                "Total Discrete Packet Temporal Observations: "
+                f"{history.count_discrete_packet_temporal_observations()}"
+            ),
             f"Total Judgment Observations: {history.count_total_observations()}",
             "",
         ]
@@ -870,6 +879,49 @@ class CrankshaftUIShell:
                 ]
             )
 
+        if recent_packet_temporal:
+            latest_packet = recent_packet_temporal[-1]
+
+            latest_packet_warnings = (
+                ", ".join(latest_packet.warning_flags)
+                if latest_packet.warning_flags
+                else "none"
+            )
+
+            lines.extend(
+                [
+                    "LATEST DISCRETE PACKET TEMPORAL",
+                    "-------------------------------",
+                    (
+                        "Latest Packet Pair: "
+                        f"{latest_packet.packet_a_cycle_id} -> "
+                        f"{latest_packet.packet_b_cycle_id}"
+                    ),
+                    f"Temporal Index: {latest_packet.temporal_index}",
+                    f"Delta Triad Net Progress: {latest_packet.delta_triad_net_progress:.3f}",
+                    f"Delta Internal Coherence: {latest_packet.delta_internal_coherence:.3f}",
+                    f"Delta Path Coherence: {latest_packet.delta_path_coherence:.3f}",
+                    f"Delta Span Coherence: {latest_packet.delta_span_coherence:.3f}",
+                    f"Delta Structural Bend: {latest_packet.delta_structural_bend:.3f}",
+                    f"Delta Field Turn Alignment: {latest_packet.delta_field_turn_alignment:.3f}",
+                    f"Delta Structural Efficiency: {latest_packet.delta_structural_efficiency:.3f}",
+                    f"Directional Consistency: {latest_packet.directional_consistency}",
+                    f"Directional Flip: {latest_packet.directional_flip}",
+                    f"Dominant Sequence Changed: {latest_packet.dominant_sequence_changed}",
+                    f"Warnings: {latest_packet_warnings}",
+                    "",
+                ]
+            )
+        else:
+            lines.extend(
+                [
+                    "LATEST DISCRETE PACKET TEMPORAL",
+                    "-------------------------------",
+                    "No discrete packet temporal observations are available yet.",
+                    "",
+                ]
+            )
+
         lines.extend(
             [
                 "RECENT PAIRWISE FLOW",
@@ -944,7 +996,50 @@ class CrankshaftUIShell:
                     ]
                 )
         else:
-            lines.append("No recent local triad structure observations.")
+            lines.extend(["No recent local triad structure observations.", ""])
+
+        lines.extend(
+            [
+                "RECENT DISCRETE PACKET TEMPORAL",
+                "-------------------------------",
+            ]
+        )
+
+        if recent_packet_temporal:
+            for observation in recent_packet_temporal:
+                warnings = (
+                    ", ".join(observation.warning_flags)
+                    if observation.warning_flags
+                    else "none"
+                )
+
+                lines.extend(
+                    [
+                        (
+                            f"- {observation.packet_a_cycle_id} -> "
+                            f"{observation.packet_b_cycle_id}"
+                        ),
+                        (
+                            f"  dNet={observation.delta_triad_net_progress:.3f} | "
+                            f"dInternal={observation.delta_internal_coherence:.3f} | "
+                            f"dPath={observation.delta_path_coherence:.3f} | "
+                            f"dSpan={observation.delta_span_coherence:.3f}"
+                        ),
+                        (
+                            f"  dBend={observation.delta_structural_bend:.3f} | "
+                            f"dTurn={observation.delta_field_turn_alignment:.3f} | "
+                            f"dEff={observation.delta_structural_efficiency:.3f}"
+                        ),
+                        (
+                            f"  directional_flip={observation.directional_flip} | "
+                            f"dominant_changed={observation.dominant_sequence_changed}"
+                        ),
+                        f"  warnings={warnings}",
+                        "",
+                    ]
+                )
+        else:
+            lines.append("No recent discrete packet temporal observations.")
 
         return "\n".join(lines).rstrip()
 

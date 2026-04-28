@@ -30,6 +30,7 @@ from objective_field_adapter import build_engine_objective_field
 from judgment_report_adapter import adapt_node_turn_reports
 from judgment_observer import observe_report_sequence_pairwise
 from judgment_local_structure import observe_completed_cycle_local_structure
+from judgment_discrete_packet_temporal import observe_latest_discrete_packet_temporal_pair
 from judgment_history import JudgmentHistory
 
 from agent_runtime import (
@@ -617,6 +618,31 @@ class Microcycle:
                 },
             )
 
+        packet_temporal_observation_count = 0
+        packet_temporal_observation_error = None
+
+        try:
+            packet_temporal_observation_count = (
+                self._run_discrete_packet_temporal_judgment_observation()
+            )
+        except Exception as exc:
+            packet_temporal_observation_error = str(exc)
+
+            self.event_log.add_event(
+                event_type="discrete_packet_temporal_judgment_failed",
+                source_ref=self.triad.triad_id,
+                cycle_id=self.cycle_state.cycle_id,
+                triad_ref=self.triad.triad_id,
+                message=(
+                    "Discrete packet temporal judgment observation failed: "
+                    f"{packet_temporal_observation_error}"
+                ),
+                metadata={
+                    "error": packet_temporal_observation_error,
+                    "judgment_layer": "discrete_packet_temporal_v3_2",
+                },
+            )
+
         for node in self.nodes:
             node_report = next(
                 report for report in cycle_reports if report.node_ref == node.node_id
@@ -714,6 +740,8 @@ class Microcycle:
                 "judgment_observation_error": judgment_observation_error,
                 "local_structure_observation_count": local_structure_observation_count,
                 "local_structure_observation_error": local_structure_observation_error,
+                "packet_temporal_observation_count": packet_temporal_observation_count,
+                "packet_temporal_observation_error": packet_temporal_observation_error,
                 "readiness_votes": [
                     vote.readiness_vote for vote in completion_decision.votes
                 ],
@@ -735,7 +763,8 @@ class Microcycle:
             f"Action: {validation.recommended_action} | "
             f"Completion: {completion_decision.completion_state} | "
             f"Judgment: pairwise={judgment_observation_count}, "
-            f"local_structure={local_structure_observation_count}"
+            f"local_structure={local_structure_observation_count}, "
+            f"packet_temporal={packet_temporal_observation_count}"
         )
 
     def _run_pairwise_judgment_observation(
@@ -832,6 +861,79 @@ class Microcycle:
                 "triad_net_progress": observation.triad_net_progress,
                 "progress_flip": observation.progress_flip,
                 "dominant_sequence": observation.dominant_sequence,
+                "warning_flags": list(observation.warning_flags),
+            },
+        )
+
+        return 1
+    
+    def _run_discrete_packet_temporal_judgment_observation(self) -> int:
+        """
+        V3.2 Artificial Judgment read-only discrete packet temporal pass.
+
+        Compares completed local-structure observations:
+
+            previous completed A/B/C shape -> latest completed A/B/C shape
+
+        This does not re-measure raw node reports.
+        This does not create overlapping triad temporal runtime behavior.
+        This does not control completion, routing, objective writing, or context.
+        """
+
+        recent_local_structures = (
+            self.judgment_history.get_recent_local_structure_observations(limit=2)
+        )
+
+        if len(recent_local_structures) < 2:
+            return 0
+
+        packet_a = recent_local_structures[-2]
+        packet_b = recent_local_structures[-1]
+
+        if self.judgment_history.has_discrete_packet_temporal_observation_between(
+            packet_a_cycle_id=packet_a.cycle_id,
+            packet_b_cycle_id=packet_b.cycle_id,
+        ):
+            return 0
+
+        observation = observe_latest_discrete_packet_temporal_pair(
+            recent_local_structures
+        )
+
+        if observation is None:
+            return 0
+
+        was_added = self.judgment_history.add_discrete_packet_temporal_observation(
+            observation
+        )
+
+        if not was_added:
+            return 0
+
+        self.event_log.add_event(
+            event_type="discrete_packet_temporal_judgment_observed",
+            source_ref=self.triad.triad_id,
+            cycle_id=observation.packet_b_cycle_id,
+            triad_ref=self.triad.triad_id,
+            message="Discrete packet temporal judgment observation created.",
+            metadata={
+                "judgment_layer": "discrete_packet_temporal_v3_2",
+                "observation_id": observation.observation_id,
+                "temporal_index": observation.temporal_index,
+                "packet_a_cycle_id": observation.packet_a_cycle_id,
+                "packet_b_cycle_id": observation.packet_b_cycle_id,
+                "packet_a_observation_ref": observation.packet_a_observation_ref,
+                "packet_b_observation_ref": observation.packet_b_observation_ref,
+                "delta_triad_net_progress": observation.delta_triad_net_progress,
+                "delta_internal_coherence": observation.delta_internal_coherence,
+                "delta_path_coherence": observation.delta_path_coherence,
+                "delta_span_coherence": observation.delta_span_coherence,
+                "delta_structural_bend": observation.delta_structural_bend,
+                "delta_field_turn_alignment": observation.delta_field_turn_alignment,
+                "delta_structural_efficiency": observation.delta_structural_efficiency,
+                "directional_consistency": observation.directional_consistency,
+                "directional_flip": observation.directional_flip,
+                "dominant_sequence_changed": observation.dominant_sequence_changed,
                 "warning_flags": list(observation.warning_flags),
             },
         )
