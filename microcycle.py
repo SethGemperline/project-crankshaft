@@ -29,6 +29,7 @@ from completion_layer import CompletionDecision, build_completion_decision
 from objective_field_adapter import build_engine_objective_field
 from judgment_report_adapter import adapt_node_turn_reports
 from judgment_observer import observe_report_sequence_pairwise
+from judgment_local_structure import observe_completed_cycle_local_structure
 from judgment_history import JudgmentHistory
 
 from agent_runtime import (
@@ -591,6 +592,31 @@ class Microcycle:
                 },
             )
 
+        local_structure_observation_count = 0
+        local_structure_observation_error = None
+
+        try:
+            local_structure_observation_count = (
+                self._run_local_structure_judgment_observation(cycle_reports)
+            )
+        except Exception as exc:
+            local_structure_observation_error = str(exc)
+
+            self.event_log.add_event(
+                event_type="local_structure_judgment_failed",
+                source_ref=self.triad.triad_id,
+                cycle_id=self.cycle_state.cycle_id,
+                triad_ref=self.triad.triad_id,
+                message=(
+                    "Local structure judgment observation failed: "
+                    f"{local_structure_observation_error}"
+                ),
+                metadata={
+                    "error": local_structure_observation_error,
+                    "judgment_layer": "local_structure_v3_1",
+                },
+            )
+
         for node in self.nodes:
             node_report = next(
                 report for report in cycle_reports if report.node_ref == node.node_id
@@ -686,6 +712,8 @@ class Microcycle:
                 "completion_should_continue": completion_decision.should_continue,
                 "judgment_observation_count": judgment_observation_count,
                 "judgment_observation_error": judgment_observation_error,
+                "local_structure_observation_count": local_structure_observation_count,
+                "local_structure_observation_error": local_structure_observation_error,
                 "readiness_votes": [
                     vote.readiness_vote for vote in completion_decision.votes
                 ],
@@ -705,7 +733,9 @@ class Microcycle:
         return (
             f"VALIDATE: triad validated with {validation.health_state.value} health. "
             f"Action: {validation.recommended_action} | "
-            f"Completion: {completion_decision.completion_state}"
+            f"Completion: {completion_decision.completion_state} | "
+            f"Judgment: pairwise={judgment_observation_count}, "
+            f"local_structure={local_structure_observation_count}"
         )
 
     def _run_pairwise_judgment_observation(
@@ -738,6 +768,75 @@ class Microcycle:
         self.judgment_history.add_pairwise_observations(observations)
 
         return len(observations)
+    
+    def _run_local_structure_judgment_observation(
+        self,
+        cycle_reports: List[NodeTurnReport],
+    ) -> int:
+        """
+        V3.1 Artificial Judgment read-only local-structure pass.
+
+        Observes the completed A/B/C cycle as one three-point local structure:
+
+        - node_a / node_b / node_c
+
+        This does not control completion, routing, objective rewriting,
+        packet temporal comparison, or runtime behavior.
+        """
+
+        if len(cycle_reports) != 3:
+            return 0
+
+        if self.judgment_history.has_local_structure_observation_for_cycle(
+            self.cycle_state.cycle_id
+        ):
+            return 0
+
+        engine_field = build_engine_objective_field(
+            self.job.local_objective_field,
+            field_size=3,
+        )
+
+        judgment_reports = adapt_node_turn_reports(cycle_reports)
+
+        observation = observe_completed_cycle_local_structure(
+            engine_field=engine_field,
+            reports=judgment_reports,
+        )
+
+        was_added = self.judgment_history.add_local_structure_observation(
+            observation
+        )
+
+        if not was_added:
+            return 0
+
+        self.event_log.add_event(
+            event_type="local_structure_judgment_observed",
+            source_ref=self.triad.triad_id,
+            cycle_id=observation.cycle_id,
+            triad_ref=self.triad.triad_id,
+            message="Local A/B/C structure judgment observation created.",
+            metadata={
+                "judgment_layer": "local_structure_v3_1",
+                "observation_id": observation.observation_id,
+                "node_a_report_ref": observation.node_a_report_ref,
+                "node_b_report_ref": observation.node_b_report_ref,
+                "node_c_report_ref": observation.node_c_report_ref,
+                "internal_coherence": observation.internal_coherence,
+                "path_coherence": observation.path_coherence,
+                "span_coherence": observation.span_coherence,
+                "structural_bend": observation.structural_bend,
+                "field_turn_alignment": observation.field_turn_alignment,
+                "structural_efficiency": observation.structural_efficiency,
+                "triad_net_progress": observation.triad_net_progress,
+                "progress_flip": observation.progress_flip,
+                "dominant_sequence": observation.dominant_sequence,
+                "warning_flags": list(observation.warning_flags),
+            },
+        )
+
+        return 1
     
     def _run_cross_cycle_c_to_a_judgment_observation(
         self,

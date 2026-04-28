@@ -17,6 +17,7 @@ from interventions import InterventionLog
 from agent_runtime import build_operator_context_view, get_assignment_for_node
 from completion_layer import format_completion_decision_for_operator
 from judgment_observer import format_pairwise_judgment_observations_for_operator
+from judgment_local_structure import format_local_structure_judgment_compact_rows
 from judgment_history import format_judgment_history_summary_for_operator
 
 def run_and_print(cycle, controller: SystemController) -> None:
@@ -109,10 +110,13 @@ def print_latest_judgment_observations(
     title: str,
 ) -> None:
     """
-    V3.0 judgment visibility helper.
+    V3.1 judgment visibility helper.
 
-    Shows read-only Artificial Judgment diagnostics.
-    This does not affect completion or runtime behavior.
+    Shows read-only Artificial Judgment diagnostics:
+    - V3.0 pairwise flow
+    - V3.1 completed A/B/C local structure
+
+    This does not affect completion, routing, runtime state, or operator authority.
     """
 
     print(format_header(title))
@@ -124,8 +128,22 @@ def print_latest_judgment_observations(
     print(format_judgment_history_summary_for_operator(cycle.judgment_history))
     print()
 
-    observations = cycle.judgment_history.get_recent_pairwise_observations(limit=6)
-    print(format_pairwise_judgment_observations_for_operator(observations))
+    pairwise_observations = cycle.judgment_history.get_recent_pairwise_observations(
+        limit=6
+    )
+
+    print("RECENT PAIRWISE FLOW")
+    print("--------------------")
+    print(format_pairwise_judgment_observations_for_operator(pairwise_observations))
+    print()
+
+    local_structure_observations = (
+        cycle.judgment_history.get_recent_local_structure_observations(limit=6)
+    )
+
+    print("RECENT LOCAL TRIAD STRUCTURE")
+    print("---------------------------")
+    print(format_local_structure_judgment_compact_rows(local_structure_observations))
 
 def print_intervention_records(
     intervention_log: InterventionLog,

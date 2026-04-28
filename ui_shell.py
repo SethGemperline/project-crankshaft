@@ -759,12 +759,14 @@ class CrankshaftUIShell:
     
     def _format_latest_judgment_diagnostics_view(self) -> str:
         """
-        V3.0 read-only Artificial Judgment diagnostics.
+        V3.1 read-only Artificial Judgment diagnostics.
 
         Compact UI view:
         - summary first
-        - recent pairwise flow table second
-        - no full observation dump by default
+        - latest pairwise signal
+        - latest local A/B/C structure signal
+        - recent pairwise flow rows
+        - recent local triad structure rows
 
         This displays judgment observations only.
         It does not affect completion, routing, runtime state, or operator authority.
@@ -774,69 +776,175 @@ class CrankshaftUIShell:
             return "Judgment history storage is not available."
 
         history = self.cycle.judgment_history
-        recent = history.get_recent_pairwise_observations(limit=8)
 
-        if not recent:
-            return "No pairwise judgment observations are available yet."
+        recent_pairwise = history.get_recent_pairwise_observations(limit=8)
+        recent_local = history.get_recent_local_structure_observations(limit=8)
 
-        latest = recent[-1]
-
-        latest_warnings = (
-            ", ".join(latest.warning_flags)
-            if latest.warning_flags
-            else "none"
-        )
+        if not recent_pairwise and not recent_local:
+            return "No Artificial Judgment observations are available yet."
 
         lines = [
             "JUDGMENT HISTORY SUMMARY",
             "========================",
             f"Total Pairwise Observations: {history.count_pairwise_observations()}",
-            f"Recent Observations Shown: {len(recent)}",
-            f"Latest Pair: {latest.source_node_ref} -> {latest.target_node_ref}",
+            f"Total Local Structure Observations: {history.count_local_structure_observations()}",
+            f"Total Judgment Observations: {history.count_total_observations()}",
             "",
-            "LATEST SIGNALS",
-            "--------------",
-            f"Regional Progress: {latest.regional_progress:.3f}",
-            f"Local Coherence: {latest.local_coherence:.3f}",
-            f"Field Motion Magnitude: {latest.field_motion_mag:.3f}",
-            (
-                "Dominant Field: "
-                f"{latest.dominant_field_point_t} "
-                f"-> {latest.dominant_field_point_t1}"
-            ),
-            f"Latest Warnings: {latest_warnings}",
-            "",
-            "RECENT PAIRWISE FLOW",
-            "--------------------",
         ]
 
-        for observation in recent:
-            warnings = (
-                ", ".join(observation.warning_flags)
-                if observation.warning_flags
+        if recent_pairwise:
+            latest_pairwise = recent_pairwise[-1]
+
+            latest_pairwise_warnings = (
+                ", ".join(latest_pairwise.warning_flags)
+                if latest_pairwise.warning_flags
                 else "none"
             )
 
             lines.extend(
                 [
+                    "LATEST PAIRWISE SIGNAL",
+                    "----------------------",
                     (
-                        f"- {observation.source_node_ref} -> "
-                        f"{observation.target_node_ref} | "
-                        f"cycle={observation.cycle_id}"
+                        "Latest Pair: "
+                        f"{latest_pairwise.source_node_ref} -> "
+                        f"{latest_pairwise.target_node_ref}"
                     ),
+                    f"Cycle: {latest_pairwise.cycle_id}",
+                    f"Regional Progress: {latest_pairwise.regional_progress:.3f}",
+                    f"Local Coherence: {latest_pairwise.local_coherence:.3f}",
+                    f"Field Motion Magnitude: {latest_pairwise.field_motion_mag:.3f}",
                     (
-                        f"  reg={observation.regional_progress:.3f} | "
-                        f"coh={observation.local_coherence:.3f} | "
-                        f"motion={observation.field_motion_mag:.3f}"
+                        "Dominant Field: "
+                        f"{latest_pairwise.dominant_field_point_t} "
+                        f"-> {latest_pairwise.dominant_field_point_t1}"
                     ),
-                    (
-                        f"  dominant={observation.dominant_field_point_t} "
-                        f"-> {observation.dominant_field_point_t1}"
-                    ),
-                    f"  warnings={warnings}",
+                    f"Warnings: {latest_pairwise_warnings}",
                     "",
                 ]
             )
+        else:
+            lines.extend(
+                [
+                    "LATEST PAIRWISE SIGNAL",
+                    "----------------------",
+                    "No pairwise judgment observations are available yet.",
+                    "",
+                ]
+            )
+
+        if recent_local:
+            latest_local = recent_local[-1]
+
+            latest_local_warnings = (
+                ", ".join(latest_local.warning_flags)
+                if latest_local.warning_flags
+                else "none"
+            )
+
+            lines.extend(
+                [
+                    "LATEST LOCAL TRIAD STRUCTURE",
+                    "----------------------------",
+                    f"Cycle: {latest_local.cycle_id}",
+                    f"Internal Coherence: {latest_local.internal_coherence:.3f}",
+                    f"Path Coherence: {latest_local.path_coherence:.3f}",
+                    f"Span Coherence: {latest_local.span_coherence:.3f}",
+                    f"Structural Bend: {latest_local.structural_bend:.3f}",
+                    f"Field Turn Alignment: {latest_local.field_turn_alignment:.3f}",
+                    f"Structural Efficiency: {latest_local.structural_efficiency:.3f}",
+                    f"Triad Net Progress: {latest_local.triad_net_progress:.3f}",
+                    f"Progress Flip: {latest_local.progress_flip}",
+                    f"Dominant Sequence: {latest_local.dominant_sequence}",
+                    f"Warnings: {latest_local_warnings}",
+                    "",
+                ]
+            )
+        else:
+            lines.extend(
+                [
+                    "LATEST LOCAL TRIAD STRUCTURE",
+                    "----------------------------",
+                    "No local structure judgment observations are available yet.",
+                    "",
+                ]
+            )
+
+        lines.extend(
+            [
+                "RECENT PAIRWISE FLOW",
+                "--------------------",
+            ]
+        )
+
+        if recent_pairwise:
+            for observation in recent_pairwise:
+                warnings = (
+                    ", ".join(observation.warning_flags)
+                    if observation.warning_flags
+                    else "none"
+                )
+
+                lines.extend(
+                    [
+                        (
+                            f"- {observation.source_node_ref} -> "
+                            f"{observation.target_node_ref} | "
+                            f"cycle={observation.cycle_id}"
+                        ),
+                        (
+                            f"  reg={observation.regional_progress:.3f} | "
+                            f"coh={observation.local_coherence:.3f} | "
+                            f"motion={observation.field_motion_mag:.3f}"
+                        ),
+                        (
+                            f"  dominant={observation.dominant_field_point_t} "
+                            f"-> {observation.dominant_field_point_t1}"
+                        ),
+                        f"  warnings={warnings}",
+                        "",
+                    ]
+                )
+        else:
+            lines.extend(["No recent pairwise flow observations.", ""])
+
+        lines.extend(
+            [
+                "RECENT LOCAL TRIAD STRUCTURE",
+                "---------------------------",
+            ]
+        )
+
+        if recent_local:
+            for observation in recent_local:
+                warnings = (
+                    ", ".join(observation.warning_flags)
+                    if observation.warning_flags
+                    else "none"
+                )
+
+                lines.extend(
+                    [
+                        f"- cycle={observation.cycle_id}",
+                        (
+                            f"  internal={observation.internal_coherence:.3f} | "
+                            f"path={observation.path_coherence:.3f} | "
+                            f"span={observation.span_coherence:.3f}"
+                        ),
+                        (
+                            f"  bend={observation.structural_bend:.3f} | "
+                            f"turn={observation.field_turn_alignment:.3f} | "
+                            f"eff={observation.structural_efficiency:.3f} | "
+                            f"net={observation.triad_net_progress:.3f}"
+                        ),
+                        f"  flip={observation.progress_flip}",
+                        f"  dominant={observation.dominant_sequence}",
+                        f"  warnings={warnings}",
+                        "",
+                    ]
+                )
+        else:
+            lines.append("No recent local triad structure observations.")
 
         return "\n".join(lines).rstrip()
 
