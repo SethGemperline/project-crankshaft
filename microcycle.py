@@ -30,7 +30,7 @@ from objective_field_adapter import build_engine_objective_field
 from judgment_report_adapter import adapt_node_turn_reports
 from judgment_observer import observe_report_sequence_pairwise
 from judgment_local_structure import observe_completed_cycle_local_structure
-from judgment_discrete_packet_temporal import observe_latest_discrete_packet_temporal_pair
+from judgment_discrete_packet_temporal import observe_discrete_packet_temporal_pair
 from judgment_history import JudgmentHistory
 
 from agent_runtime import (
@@ -896,12 +896,16 @@ class Microcycle:
         ):
             return 0
 
-        observation = observe_latest_discrete_packet_temporal_pair(
-            recent_local_structures
+        next_temporal_index = (
+            self.judgment_history.count_discrete_packet_temporal_observations()
+            + 1
         )
 
-        if observation is None:
-            return 0
+        observation = observe_discrete_packet_temporal_pair(
+            packet_a=packet_a,
+            packet_b=packet_b,
+            temporal_index=next_temporal_index,
+        )
 
         was_added = self.judgment_history.add_discrete_packet_temporal_observation(
             observation
