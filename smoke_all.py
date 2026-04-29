@@ -1,0 +1,58 @@
+from __future__ import annotations
+
+import subprocess
+import sys
+from pathlib import Path
+
+
+SMOKE_TESTS = [
+    ("V2.1 completion/context", "v2_1_smoke_tests.py"),
+    ("V3.0 pairwise judgment", "v3_0_judgment_smoke_tests.py"),
+    ("V3.1 local structure", "v3_1_local_structure_smoke_tests.py"),
+    ("V3.2 packet temporal", "v3_2_discrete_packet_temporal_smoke_tests.py"),
+    ("V3.3 visual signals", "v3_3_judgment_visual_signals_smoke_tests.py"),
+]
+
+
+def run_smoke_test(label: str, filename: str) -> None:
+    path = Path(filename)
+
+    if not path.exists():
+        raise FileNotFoundError(f"Missing smoke test file: {filename}")
+
+    print()
+    print("=" * 80)
+    print(f"RUNNING: {label}")
+    print(f"FILE: {filename}")
+    print("=" * 80)
+
+    result = subprocess.run(
+        [sys.executable, filename],
+        check=False,
+    )
+
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"FAILED: {label} exited with code {result.returncode}"
+        )
+
+    print()
+    print(f"PASS: {label}")
+
+
+def main() -> None:
+    print("=" * 80)
+    print("PROJECT CRANKSHAFT — FULL SMOKE TEST PASS")
+    print("=" * 80)
+
+    for label, filename in SMOKE_TESTS:
+        run_smoke_test(label, filename)
+
+    print()
+    print("=" * 80)
+    print("ALL SMOKE TESTS PASSED")
+    print("=" * 80)
+
+
+if __name__ == "__main__":
+    main()

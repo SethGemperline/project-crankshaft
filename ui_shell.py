@@ -20,7 +20,12 @@ from agent_runtime import (
 from completion_layer import format_completion_decision_for_operator
 from judgment_history import format_judgment_history_summary_for_operator
 from judgment_observer import format_pairwise_judgment_observations_for_operator
-
+from judgment_visual_signals import (
+    build_node_judgment_visual_signals,
+    build_triad_judgment_visual_signal,
+    format_judgment_visual_signal_compact,
+    format_judgment_visual_signals_compact,
+)
 
 class CrankshaftUIShell:
     def __init__(self, root: tk.Tk) -> None:
@@ -59,6 +64,9 @@ class CrankshaftUIShell:
         self.inspector_text: Optional[ScrolledText] = None
         self.drawer_text: Optional[ScrolledText] = None
         self.command_entry: Optional[ttk.Entry] = None
+
+        self.judgment_diagnostics_window: Optional[tk.Toplevel] = None
+        self.judgment_diagnostics_text: Optional[ScrolledText] = None
 
         self.node_canvas_refs: dict[str, tuple[int, int]] = {}
         self.selection.select_node("node_a")
@@ -402,17 +410,24 @@ class CrankshaftUIShell:
 
         ttk.Button(
             action_frame,
+            text="Judgment Diagnostics",
+            command=self.open_judgment_diagnostics_window,
+            style="Dark.TButton",
+        ).grid(row=2, column=0, sticky="ew", pady=2)
+
+        ttk.Button(
+            action_frame,
             text="Run Agent",
             command=self.run_selected_agent,
             style="Dark.TButton",
-        ).grid(row=2, column=0, sticky="ew", pady=2)
+        ).grid(row=3, column=0, sticky="ew", pady=2)
 
         ttk.Button(
             action_frame,
             text="Add Note",
             command=self.add_note_to_selected_node,
             style="Dark.TButton",
-        ).grid(row=3, column=0, sticky="ew", pady=2)
+        ).grid(row=4, column=0, sticky="ew", pady=2)
 
     def _build_center_map(self, parent: ttk.Frame) -> None:
         center_frame = ttk.LabelFrame(
@@ -671,6 +686,7 @@ class CrankshaftUIShell:
         self._refresh_artifact_panel(triad_workspace, node_workspace)
         self._refresh_inspector(triad_workspace, node_workspace)
         self._refresh_drawer()
+        self._refresh_judgment_diagnostics_window()
         self._draw_triad_map()
 
         self.status_var.set(status_message)
@@ -722,6 +738,367 @@ class CrankshaftUIShell:
             ]
 
         self._set_text(self.drawer_text, "\n".join(self.drawer_lines))
+
+    # ============================================================
+    # V3.3 JUDGMENT DIAGNOSTICS WINDOW
+    # ============================================================
+
+    def open_judgment_diagnostics_window(self) -> None:
+        """
+        V3.3 standalone Judgment Diagnostics window.
+
+        Purpose:
+        - keep raw judgment data out of the already-crowded main inspector
+        - give the operator/developer a focused tuning view
+        - preserve judgment as read-only diagnostics
+
+        This window does not control completion, routing, runtime state,
+        objective writing, or context injection.
+        """
+
+        if (
+            self.judgment_diagnostics_window is not None
+            and self.judgment_diagnostics_window.winfo_exists()
+        ):
+            self.judgment_diagnostics_window.lift()
+            self.judgment_diagnostics_window.focus_force()
+            self._refresh_judgment_diagnostics_window()
+            return
+
+        window = tk.Toplevel(self.root)
+        window.title("Project Crankshaft - Judgment Diagnostics")
+        window.geometry("980x760")
+        window.minsize(760, 520)
+        window.configure(bg=self.colors["bg_main"])
+        window.protocol("WM_DELETE_WINDOW", self._close_judgment_diagnostics_window)
+
+        window.columnconfigure(0, weight=1)
+        window.rowconfigure(1, weight=1)
+
+        header_frame = ttk.Frame(window, padding=(10, 8), style="Dark.TFrame")
+        header_frame.grid(row=0, column=0, sticky="ew")
+        header_frame.columnconfigure(0, weight=1)
+
+        ttk.Label(
+            header_frame,
+            text="Artificial Judgment Diagnostics",
+            style="Dark.TLabel",
+        ).grid(row=0, column=0, sticky="w")
+
+        ttk.Button(
+            header_frame,
+            text="Refresh",
+            command=self._refresh_judgment_diagnostics_window,
+            style="Dark.TButton",
+        ).grid(row=0, column=1, padx=(8, 0), sticky="e")
+
+        ttk.Button(
+            header_frame,
+            text="Close",
+            command=self._close_judgment_diagnostics_window,
+            style="Dark.TButton",
+        ).grid(row=0, column=2, padx=(8, 0), sticky="e")
+
+        body_frame = ttk.Frame(window, padding=(10, 0, 10, 10), style="Dark.TFrame")
+        body_frame.grid(row=1, column=0, sticky="nsew")
+        body_frame.columnconfigure(0, weight=1)
+        body_frame.rowconfigure(0, weight=1)
+
+        text = ScrolledText(
+            body_frame,
+            wrap="word",
+            bg="#07111c",
+            fg=self.colors["fg_main"],
+            insertbackground=self.colors["fg_main"],
+            relief="flat",
+            borderwidth=0,
+            font=("Consolas", 10),
+            padx=10,
+            pady=10,
+        )
+        text.grid(row=0, column=0, sticky="nsew")
+
+        self.judgment_diagnostics_window = window
+        self.judgment_diagnostics_text = text
+
+        self._refresh_judgment_diagnostics_window()
+
+    def _close_judgment_diagnostics_window(self) -> None:
+        if (
+            self.judgment_diagnostics_window is not None
+            and self.judgment_diagnostics_window.winfo_exists()
+        ):
+            self.judgment_diagnostics_window.destroy()
+
+        self.judgment_diagnostics_window = None
+        self.judgment_diagnostics_text = None
+
+    def _refresh_judgment_diagnostics_window(self) -> None:
+        if self.judgment_diagnostics_text is None:
+            return
+
+        if (
+            self.judgment_diagnostics_window is None
+            or not self.judgment_diagnostics_window.winfo_exists()
+        ):
+            self.judgment_diagnostics_window = None
+            self.judgment_diagnostics_text = None
+            return
+
+        content = self._format_standalone_judgment_diagnostics_window()
+
+        self._set_text(
+            self.judgment_diagnostics_text,
+            content,
+        )
+
+    def _format_standalone_judgment_diagnostics_window(self) -> str:
+        """
+        Build the standalone raw Judgment diagnostics view.
+
+        V3.3 tuning posture:
+        - compact calibration snapshot first
+        - visual signal preview before raw detail
+        - raw judgment detail below
+        - no runtime control
+        - no completion override
+        - no routing/objective/context changes
+        """
+
+        selected_label = self._current_selected_label()
+        history = getattr(self.cycle, "judgment_history", None)
+
+        lines = [
+            "PROJECT CRANKSHAFT — JUDGMENT DIAGNOSTICS",
+            "=========================================",
+            "",
+            "WINDOW PURPOSE",
+            "--------------",
+            "Read-only Artificial Judgment diagnostics for tuning and inspection.",
+            "This view does not control runtime, completion, routing, objectives, or context.",
+            "",
+            "RUNTIME SNAPSHOT",
+            "----------------",
+            f"Status: {self.cycle.cycle_state.status}",
+            f"Stage: {self.cycle.cycle_state.stage.value}",
+            f"Current Cycle: {self.cycle.cycle_state.cycle_id}",
+            f"Selected Target: {selected_label}",
+            f"Triad: {self.cycle.triad.triad_id}",
+            f"Triad Health: {self.cycle.triad.latest_health or 'UNKNOWN'}",
+            f"Triad Status: {self.cycle.triad.status}",
+            "",
+        ]
+
+        if history is None:
+            lines.extend(
+                [
+                    "JUDGMENT CALIBRATION SNAPSHOT",
+                    "-----------------------------",
+                    "Judgment history storage is not available.",
+                    "",
+                    "RAW JUDGMENT VIEW",
+                    "-----------------",
+                    self._format_latest_judgment_diagnostics_view(),
+                ]
+            )
+
+            return "\n".join(lines)
+
+        pairwise_recent = history.get_recent_pairwise_observations(limit=8)
+        local_recent = history.get_recent_local_structure_observations(limit=8)
+        packet_recent = history.get_recent_discrete_packet_temporal_observations(limit=8)
+
+        latest_pairwise = pairwise_recent[-1] if pairwise_recent else None
+        latest_local = local_recent[-1] if local_recent else None
+        latest_packet = packet_recent[-1] if packet_recent else None
+
+        pairwise_warning_count = sum(
+            len(observation.warning_flags)
+            for observation in pairwise_recent
+        )
+        local_warning_count = sum(
+            len(observation.warning_flags)
+            for observation in local_recent
+        )
+        packet_warning_count = sum(
+            len(observation.warning_flags)
+            for observation in packet_recent
+        )
+
+        total_recent_warning_count = (
+            pairwise_warning_count
+            + local_warning_count
+            + packet_warning_count
+        )
+
+        triad_signal = build_triad_judgment_visual_signal(
+            history=history,
+            triad_ref=self.cycle.triad.triad_id,
+            limit=8,
+        )
+
+        node_refs = [
+            node.node_id
+            for node in self.cycle.nodes
+        ]
+
+        node_signals_by_ref = build_node_judgment_visual_signals(
+            history=history,
+            node_refs=node_refs,
+            limit=8,
+        )
+
+        node_signals = [
+            node_signals_by_ref[node_ref]
+            for node_ref in node_refs
+            if node_ref in node_signals_by_ref
+        ]
+
+        attention_lines = []
+
+        if latest_pairwise is not None and latest_pairwise.warning_flags:
+            attention_lines.append(
+                "Latest pairwise warnings: "
+                + ", ".join(latest_pairwise.warning_flags)
+            )
+
+        if latest_local is not None and latest_local.warning_flags:
+            attention_lines.append(
+                "Latest local structure warnings: "
+                + ", ".join(latest_local.warning_flags)
+            )
+
+        if latest_packet is not None and latest_packet.warning_flags:
+            attention_lines.append(
+                "Latest packet temporal warnings: "
+                + ", ".join(latest_packet.warning_flags)
+            )
+
+        attention_lines.extend(triad_signal.reasons)
+
+        if not attention_lines:
+            attention_lines.append("No latest warning flags are active.")
+
+        lines.extend(
+            [
+                "JUDGMENT CALIBRATION SNAPSHOT",
+                "-----------------------------",
+                f"Pairwise Observations: {history.count_pairwise_observations()}",
+                f"Local Structure Observations: {history.count_local_structure_observations()}",
+                (
+                    "Discrete Packet Temporal Observations: "
+                    f"{history.count_discrete_packet_temporal_observations()}"
+                ),
+                f"Total Judgment Observations: {history.count_total_observations()}",
+                "",
+                "RECENT WARNING LOAD",
+                "-------------------",
+                f"Recent Pairwise Warning Count: {pairwise_warning_count}",
+                f"Recent Local Structure Warning Count: {local_warning_count}",
+                f"Recent Packet Temporal Warning Count: {packet_warning_count}",
+                f"Total Recent Warning Count: {total_recent_warning_count}",
+                "",
+                "VISUAL SIGNAL PREVIEW",
+                "---------------------",
+                "These are display-only preview signals. They do not affect runtime behavior.",
+                "",
+                "Triad Signal:",
+                format_judgment_visual_signal_compact(triad_signal),
+                "",
+                "Node Signals:",
+                format_judgment_visual_signals_compact(node_signals),
+                "",
+                "LATEST SIGNAL SNAPSHOT",
+                "----------------------",
+            ]
+        )
+
+        if latest_pairwise is not None:
+            lines.extend(
+                [
+                    (
+                        "Pairwise: "
+                        f"{latest_pairwise.source_node_ref} -> "
+                        f"{latest_pairwise.target_node_ref}"
+                    ),
+                    f"  regional_progress={latest_pairwise.regional_progress:.3f}",
+                    f"  local_coherence={latest_pairwise.local_coherence:.3f}",
+                    f"  field_motion_mag={latest_pairwise.field_motion_mag:.3f}",
+                    (
+                        "  dominant="
+                        f"{latest_pairwise.dominant_field_point_t} -> "
+                        f"{latest_pairwise.dominant_field_point_t1}"
+                    ),
+                ]
+            )
+        else:
+            lines.append("Pairwise: none")
+
+        if latest_local is not None:
+            lines.extend(
+                [
+                    "",
+                    f"Local Structure: cycle={latest_local.cycle_id}",
+                    f"  internal={latest_local.internal_coherence:.3f}",
+                    f"  path={latest_local.path_coherence:.3f}",
+                    f"  span={latest_local.span_coherence:.3f}",
+                    f"  bend={latest_local.structural_bend:.3f}",
+                    f"  turn={latest_local.field_turn_alignment:.3f}",
+                    f"  efficiency={latest_local.structural_efficiency:.3f}",
+                    f"  net_progress={latest_local.triad_net_progress:.3f}",
+                    f"  progress_flip={latest_local.progress_flip}",
+                    f"  dominant={latest_local.dominant_sequence}",
+                ]
+            )
+        else:
+            lines.extend(["", "Local Structure: none"])
+
+        if latest_packet is not None:
+            lines.extend(
+                [
+                    "",
+                    (
+                        "Discrete Packet Temporal: "
+                        f"{latest_packet.packet_a_cycle_id} -> "
+                        f"{latest_packet.packet_b_cycle_id}"
+                    ),
+                    f"  temporal_index={latest_packet.temporal_index}",
+                    f"  delta_net={latest_packet.delta_triad_net_progress:.3f}",
+                    f"  delta_internal={latest_packet.delta_internal_coherence:.3f}",
+                    f"  delta_path={latest_packet.delta_path_coherence:.3f}",
+                    f"  delta_span={latest_packet.delta_span_coherence:.3f}",
+                    f"  delta_bend={latest_packet.delta_structural_bend:.3f}",
+                    f"  delta_turn={latest_packet.delta_field_turn_alignment:.3f}",
+                    f"  delta_efficiency={latest_packet.delta_structural_efficiency:.3f}",
+                    f"  directional_flip={latest_packet.directional_flip}",
+                    f"  dominant_changed={latest_packet.dominant_sequence_changed}",
+                ]
+            )
+        else:
+            lines.extend(["", "Discrete Packet Temporal: none"])
+
+        lines.extend(
+            [
+                "",
+                "TUNING ATTENTION",
+                "----------------",
+            ]
+        )
+
+        for attention_line in attention_lines:
+            lines.append(f"- {attention_line}")
+
+        lines.extend(
+            [
+                "",
+                "RAW JUDGMENT VIEW",
+                "-----------------",
+                self._format_latest_judgment_diagnostics_view(),
+            ]
+        )
+
+        return "\n".join(lines)
+    
 
     def _get_active_context_role_name(self) -> tuple[Optional[str], Optional[str]]:
         active_node = self.cycle.get_active_node()
@@ -1354,6 +1731,20 @@ class CrankshaftUIShell:
             return "Unknown role"
 
     def _draw_triad_map(self) -> None:
+        """
+        V3.3 judgment-colored triad map.
+
+        Node fill color now comes from JudgmentVisualSignal severity:
+        - CLEAR
+        - WATCH
+        - CAUTION
+        - ALERT
+
+        Selection and active-node rings still use outlines only.
+        This is display-only and does not affect Completion, routing, runtime,
+        objective writing, or context.
+        """
+
         if self.map_canvas is None:
             return
 
@@ -1378,11 +1769,48 @@ class CrankshaftUIShell:
         canvas.create_line(ax, ay, cx, cy, fill=self.colors["map_line"], width=3)
         canvas.create_line(bx, by, cx, cy, fill=self.colors["map_line"], width=3)
 
+        history = getattr(self.cycle, "judgment_history", None)
+        triad_signal = None
+        node_signals_by_ref = {}
+
+        if history is not None:
+            try:
+                triad_signal = build_triad_judgment_visual_signal(
+                    history=history,
+                    triad_ref=self.cycle.triad.triad_id,
+                    limit=8,
+                )
+
+                node_signals_by_ref = build_node_judgment_visual_signals(
+                    history=history,
+                    node_refs=[node.node_id for node in self.cycle.nodes],
+                    limit=8,
+                )
+            except Exception:
+                triad_signal = None
+                node_signals_by_ref = {}
+
         triad_status = self.cycle.triad.status
         triad_health = self.cycle.triad.latest_health or "UNKNOWN"
 
-        banner_fill = "#6d7d8c"
-        banner_text = f"Triad: {self.cycle.triad.label} | Status: {triad_status} | Health: {triad_health}"
+        triad_judgment_label = (
+            triad_signal.severity
+            if triad_signal is not None
+            else "NO_SIGNAL"
+        )
+
+        banner_fill = (
+            self._judgment_fill_color_for_severity(triad_signal.severity)
+            if triad_signal is not None
+            else "#6d7d8c"
+        )
+
+        banner_text = (
+            f"Triad: {self.cycle.triad.label} | "
+            f"Status: {triad_status} | "
+            f"Completion Health: {triad_health} | "
+            f"Judgment: {triad_judgment_label}"
+        )
 
         if self.cycle.cycle_state.stage.value == "PAUSED":
             banner_fill = "#7a7a7a"
@@ -1391,27 +1819,51 @@ class CrankshaftUIShell:
             banner_fill = "#b27918"
             banner_text = f"{banner_text} | MAINTENANCE REQUESTED"
 
-        canvas.create_rectangle(14, 14, width - 14, 48, fill=banner_fill, outline=banner_fill)
+        canvas.create_rectangle(
+            14,
+            14,
+            width - 14,
+            48,
+            fill=banner_fill,
+            outline=banner_fill,
+        )
         canvas.create_text(
             width // 2,
             31,
             text=banner_text,
-            fill="#f5f7fa",
+            fill=self._judgment_text_color_for_fill(banner_fill),
             font=("Segoe UI", 12, "bold"),
         )
 
         active_node_id = self.cycle.cycle_state.active_node_ref
-        selected_node_id = None if self.selection_mode == "triad" else self._current_selected_node_id()
+        selected_node_id = (
+            None
+            if self.selection_mode == "triad"
+            else self._current_selected_node_id()
+        )
 
         for node in self.cycle.nodes:
             x, y = positions[node.node_id]
             self.node_canvas_refs[node.node_id] = (x, y)
 
-            fill = self._node_fill_color(node.latest_health)
-            outer_ring = self.colors["selected_ring"] if node.node_id == selected_node_id else self.colors["border"]
+            signal = node_signals_by_ref.get(node.node_id)
+            judgment_severity = signal.severity if signal is not None else "CLEAR"
+            judgment_warning_count = signal.warning_count if signal is not None else 0
+
+            fill = self._judgment_fill_color_for_severity(judgment_severity)
+            text_fill = self._judgment_text_color_for_fill(fill)
+
+            outer_ring = (
+                self.colors["selected_ring"]
+                if node.node_id == selected_node_id
+                else self.colors["border"]
+            )
             ring_width = 4 if node.node_id == selected_node_id else 2
 
-            if node.node_id == active_node_id and self.cycle.cycle_state.stage.value != "PAUSED":
+            if (
+                node.node_id == active_node_id
+                and self.cycle.cycle_state.stage.value != "PAUSED"
+            ):
                 outer_ring = self.colors["active_ring"]
                 ring_width = 5
 
@@ -1428,12 +1880,11 @@ class CrankshaftUIShell:
                 x,
                 y,
                 text=node.label[-1].upper() if node.label else node.node_id[-1].upper(),
-                fill="#08101c",
+                fill=text_fill,
                 font=("Segoe UI", 16, "bold"),
             )
 
             status_text = node.status or "idle"
-            health_text = node.latest_health or "UNKNOWN"
             role_label = self._node_role_label(node.node_id)
 
             canvas.create_text(
@@ -1455,15 +1906,30 @@ class CrankshaftUIShell:
             canvas.create_text(
                 x,
                 y + 94,
-                text=f"{health_text} / {status_text}",
+                text=(
+                    f"Judgment {judgment_severity} "
+                    f"({judgment_warning_count}) / {status_text}"
+                ),
                 fill="#d7dde6",
                 font=("Consolas", 9),
             )
 
-            canvas.tag_bind(oval_id, "<Button-1>", lambda event, nid=node.node_id: self.select_node(nid))
-            canvas.tag_bind(text_id, "<Button-1>", lambda event, nid=node.node_id: self.select_node(nid))
+            canvas.tag_bind(
+                oval_id,
+                "<Button-1>",
+                lambda event, nid=node.node_id: self.select_node(nid),
+            )
+            canvas.tag_bind(
+                text_id,
+                "<Button-1>",
+                lambda event, nid=node.node_id: self.select_node(nid),
+            )
 
-        footer = "Click node = inspect node | Inspect Triad = triad view"
+        footer = (
+            "Node fill = Judgment visual signal | "
+            "Outline = selected/active | "
+            "Judgment remains display-only"
+        )
         canvas.create_text(
             width // 2,
             height - 20,
@@ -1472,7 +1938,39 @@ class CrankshaftUIShell:
             font=("Segoe UI", 10),
         )
 
+    def _judgment_fill_color_for_severity(self, severity: Optional[str]) -> str:
+        mapping = {
+            "CLEAR": "#37d16a",
+            "WATCH": "#58a6ff",
+            "CAUTION": "#e5c14b",
+            "ALERT": "#e15a5a",
+        }
+
+        return mapping.get(severity, "#98a4ad")
+
+    def _judgment_text_color_for_fill(self, fill_color: str) -> str:
+        dark_text_fills = {
+            "#37d16a",
+            "#58a6ff",
+            "#e5c14b",
+            "#98a4ad",
+            "#6d7d8c",
+            "#b27918",
+        }
+
+        if fill_color in dark_text_fills:
+            return "#08101c"
+
+        return "#f5f7fa"
+
     def _node_fill_color(self, health: Optional[str]) -> str:
+        """
+        Legacy health-color fallback.
+
+        V3.3 triad-map fill colors now come from JudgmentVisualSignal severity.
+        This helper is kept for compatibility with any older UI code path.
+        """
+
         mapping = {
             "GREEN": "#37d16a",
             "YELLOW": "#e5c14b",
@@ -1610,6 +2108,13 @@ class CrankshaftUIShell:
             command=self.select_triad,
             style="Dark.TButton",
         ).grid(row=3, column=0, sticky="ew", pady=2)
+
+        ttk.Button(
+            select_frame,
+            text="Judgment Diagnostics",
+            command=self.open_judgment_diagnostics_window,
+            style="Dark.TButton",
+        ).grid(row=4, column=0, sticky="ew", pady=2)
 
         action_frame = ttk.LabelFrame(
             left_frame,
