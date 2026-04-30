@@ -11,6 +11,8 @@ SMOKE_TESTS = [
     ("V3.1 local structure", "v3_1_local_structure_smoke_tests.py"),
     ("V3.2 packet temporal", "v3_2_discrete_packet_temporal_smoke_tests.py"),
     ("V3.3 visual signals", "v3_3_judgment_visual_signals_smoke_tests.py"),
+    ("V3.4 objective integrity", "v3_4_objective_integrity_smoke_tests.py"),
+    ("V3.4 objective quality", "v3_4_objective_quality_smoke_tests.py"),
 ]
 
 

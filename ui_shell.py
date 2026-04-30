@@ -6,6 +6,15 @@ import tkinter as tk
 from tkinter import ttk, messagebox, simpledialog
 from tkinter.scrolledtext import ScrolledText
 from typing import Optional, Callable
+from objective_integrity import (
+    build_objective_integrity_snapshot,
+    format_objective_field_summary,
+)
+
+from objective_quality import (
+    build_objective_quality_assessment,
+    format_objective_quality_assessment,
+)
 
 from microcycle import build_demo_microcycle
 from system_state import SystemController, build_demo_system_state
@@ -845,28 +854,162 @@ class CrankshaftUIShell:
             self.judgment_diagnostics_text = None
             return
 
-        content = self._format_standalone_judgment_diagnostics_window()
+        try:
+            content = self._format_standalone_judgment_diagnostics_window()
+        except Exception as exc:
+            import traceback
 
-        self._set_text(
-            self.judgment_diagnostics_text,
-            content,
+            content = (
+                "PROJECT CRANKSHAFT — JUDGMENT DIAGNOSTICS\n"
+                "=========================================\n\n"
+                "DIAGNOSTICS FORMATTER ERROR\n"
+                "---------------------------\n"
+                f"{type(exc).__name__}: {exc}\n\n"
+                "TRACEBACK\n"
+                "---------\n"
+                f"{traceback.format_exc()}"
+            )
+
+        if not content:
+            content = (
+                "PROJECT CRANKSHAFT — JUDGMENT DIAGNOSTICS\n"
+                "=========================================\n\n"
+                "No diagnostics content was produced."
+            )
+
+        self.judgment_diagnostics_text.configure(state="normal")
+        self.judgment_diagnostics_text.delete("1.0", "end")
+        self.judgment_diagnostics_text.insert("1.0", content)
+        self.judgment_diagnostics_text.configure(state="disabled")
+        self.judgment_diagnostics_text.see("1.0")
+
+    def _format_objective_integrity_preview(self) -> str:
+        """
+        V3.4 compact objective integrity preview.
+
+        Shows whether the active objective is flowing correctly through:
+        job -> triad -> nodes -> reports -> packets -> judgment field.
+
+        This is read-only inspection.
+        It does not decompose objectives, route agents, or change runtime state.
+        """
+
+        try:
+            snapshot = build_objective_integrity_snapshot(self.cycle)
+        except Exception as exc:
+            return (
+                "OBJECTIVE INTEGRITY\n"
+                "-------------------\n"
+                f"Objective integrity snapshot failed: {exc}"
+            )
+
+        warnings = (
+            ", ".join(snapshot.warning_flags)
+            if snapshot.warning_flags
+            else "none"
         )
+
+        failed_checks = [
+            check
+            for check in snapshot.checks
+            if not check.passed
+        ]
+
+        lines = [
+            "OBJECTIVE INTEGRITY",
+            "-------------------",
+            f"Consistent: {snapshot.is_consistent}",
+            f"Warnings: {warnings}",
+            f"Failed Checks: {len(failed_checks)}",
+            "",
+            "Active Objective Route:",
+            f"  Root Field: {snapshot.root_objective.field_id or 'none'}",
+            f"  Root Label: {snapshot.root_objective.label or 'none'}",
+            f"  Local Field: {snapshot.local_objective.field_id or 'none'}",
+            f"  Local Label: {snapshot.local_objective.label or 'none'}",
+            f"  Local Parent: {snapshot.local_objective.parent_field_id or 'none'}",
+            f"  Triad Objective Ref: {snapshot.triad_objective_ref or 'none'}",
+            f"  Engine Source Ref: {snapshot.engine_objective_field.source_objective_ref or 'none'}",
+            f"  Engine Field Size: {snapshot.engine_objective_field.field_size}",
+            "",
+            "Engine Objective Points:",
+        ]
+
+        if not snapshot.engine_objective_field.points:
+            lines.append("  none")
+        else:
+            for point in snapshot.engine_objective_field.points:
+                lines.append(f"  - {point.name}: {point.text}")
+
+        if failed_checks:
+            lines.extend(
+                [
+                    "",
+                    "Failed Objective Checks:",
+                ]
+            )
+
+            for check in failed_checks:
+                lines.extend(
+                    [
+                        f"  - {check.check_name}",
+                        f"    expected={check.expected_ref or 'none'}",
+                        f"    actual={check.actual_ref or 'none'}",
+                    ]
+                )
+
+        return "\n".join(lines)
+    
+    def _format_objective_field_details_preview(self) -> str:
+        """
+        V3.4 full objective field detail preview.
+
+        Purpose:
+        - show the full root/local objective formulations
+        - help inspect whether the objective is merely connected or actually useful
+        - prepare for later objective hierarchy / decomposition work
+
+        This is read-only inspection.
+        """
+
+        try:
+            snapshot = build_objective_integrity_snapshot(self.cycle)
+        except Exception as exc:
+            return (
+                "OBJECTIVE FIELD DETAILS\n"
+                "-----------------------\n"
+                f"Objective field detail snapshot failed: {exc}"
+            )
+
+        lines = [
+            "OBJECTIVE FIELD DETAILS",
+            "-----------------------",
+            format_objective_field_summary(
+                snapshot.root_objective,
+                title="ROOT OBJECTIVE FIELD DETAIL",
+            ),
+            "",
+            format_objective_field_summary(
+                snapshot.local_objective,
+                title="LOCAL OBJECTIVE FIELD DETAIL",
+            ),
+        ]
+
+        return "\n".join(lines)
 
     def _format_standalone_judgment_diagnostics_window(self) -> str:
         """
-        Build the standalone raw Judgment diagnostics view.
+        Standalone Judgment Diagnostics window content.
 
-        V3.3 tuning posture:
-        - compact calibration snapshot first
-        - visual signal preview before raw detail
-        - raw judgment detail below
-        - no runtime control
-        - no completion override
-        - no routing/objective/context changes
+        V3.4 view order:
+        - runtime snapshot
+        - objective integrity
+        - objective quality
+        - objective field details
+        - judgment calibration / visual signal preview / raw judgment
         """
 
         selected_label = self._current_selected_label()
-        history = getattr(self.cycle, "judgment_history", None)
 
         lines = [
             "PROJECT CRANKSHAFT — JUDGMENT DIAGNOSTICS",
@@ -887,7 +1030,42 @@ class CrankshaftUIShell:
             f"Triad Health: {self.cycle.triad.latest_health or 'UNKNOWN'}",
             f"Triad Status: {self.cycle.triad.status}",
             "",
+            self._format_objective_integrity_preview(),
+            "",
+            self._format_objective_quality_preview(),
+            "",
+            self._format_objective_field_details_preview(),
+            "",
+            self._format_judgment_calibration_preview(),
+            "",
+            "RAW JUDGMENT VIEW",
+            "-----------------",
+            self._format_latest_judgment_diagnostics_view(),
         ]
+
+        return "\n".join(lines)
+    
+    def _format_objective_quality_preview(self) -> str:
+        """
+        V3.4 objective quality preview.
+
+        Shows whether the active objective is specific enough to guide work.
+
+        This is read-only inspection.
+        It does not decompose objectives, create sub-objectives, route agents,
+        modify runtime state, or affect Completion/Judgment.
+        """
+
+        try:
+            assessment = build_objective_quality_assessment(self.cycle)
+        except Exception as exc:
+            return (
+                "OBJECTIVE QUALITY PREVIEW\n"
+                "-------------------------\n"
+                f"Objective quality assessment failed: {exc}"
+            )
+
+        return format_objective_quality_assessment(assessment)
 
         if history is None:
             lines.extend(
@@ -1096,6 +1274,206 @@ class CrankshaftUIShell:
                 self._format_latest_judgment_diagnostics_view(),
             ]
         )
+
+        return "\n".join(lines)
+    
+    def _format_judgment_calibration_preview(self) -> str:
+        """
+        V3.3/V3.4 compact judgment calibration and visual signal preview.
+
+        This is display-only. It does not affect runtime behavior.
+        """
+
+        history = getattr(self.cycle, "judgment_history", None)
+
+        if history is None:
+            return (
+                "JUDGMENT CALIBRATION SNAPSHOT\n"
+                "-----------------------------\n"
+                "Judgment history storage is not available."
+            )
+
+        pairwise_recent = history.get_recent_pairwise_observations(limit=8)
+        local_recent = history.get_recent_local_structure_observations(limit=8)
+        packet_recent = history.get_recent_discrete_packet_temporal_observations(limit=8)
+
+        latest_pairwise = pairwise_recent[-1] if pairwise_recent else None
+        latest_local = local_recent[-1] if local_recent else None
+        latest_packet = packet_recent[-1] if packet_recent else None
+
+        pairwise_warning_count = sum(
+            len(observation.warning_flags)
+            for observation in pairwise_recent
+        )
+        local_warning_count = sum(
+            len(observation.warning_flags)
+            for observation in local_recent
+        )
+        packet_warning_count = sum(
+            len(observation.warning_flags)
+            for observation in packet_recent
+        )
+
+        total_recent_warning_count = (
+            pairwise_warning_count
+            + local_warning_count
+            + packet_warning_count
+        )
+
+        triad_signal = build_triad_judgment_visual_signal(
+            history=history,
+            triad_ref=self.cycle.triad.triad_id,
+            limit=8,
+        )
+
+        node_refs = [
+            node.node_id
+            for node in self.cycle.nodes
+        ]
+
+        node_signals_by_ref = build_node_judgment_visual_signals(
+            history=history,
+            node_refs=node_refs,
+            limit=8,
+        )
+
+        node_signals = [
+            node_signals_by_ref[node_ref]
+            for node_ref in node_refs
+            if node_ref in node_signals_by_ref
+        ]
+
+        attention_lines = []
+
+        if latest_pairwise is not None and latest_pairwise.warning_flags:
+            attention_lines.append(
+                "Latest pairwise warnings: "
+                + ", ".join(latest_pairwise.warning_flags)
+            )
+
+        if latest_local is not None and latest_local.warning_flags:
+            attention_lines.append(
+                "Latest local structure warnings: "
+                + ", ".join(latest_local.warning_flags)
+            )
+
+        if latest_packet is not None and latest_packet.warning_flags:
+            attention_lines.append(
+                "Latest packet temporal warnings: "
+                + ", ".join(latest_packet.warning_flags)
+            )
+
+        attention_lines.extend(triad_signal.reasons)
+
+        if not attention_lines:
+            attention_lines.append("No latest warning flags are active.")
+
+        lines = [
+            "JUDGMENT CALIBRATION SNAPSHOT",
+            "-----------------------------",
+            f"Pairwise Observations: {history.count_pairwise_observations()}",
+            f"Local Structure Observations: {history.count_local_structure_observations()}",
+            (
+                "Discrete Packet Temporal Observations: "
+                f"{history.count_discrete_packet_temporal_observations()}"
+            ),
+            f"Total Judgment Observations: {history.count_total_observations()}",
+            "",
+            "RECENT WARNING LOAD",
+            "-------------------",
+            f"Recent Pairwise Warning Count: {pairwise_warning_count}",
+            f"Recent Local Structure Warning Count: {local_warning_count}",
+            f"Recent Packet Temporal Warning Count: {packet_warning_count}",
+            f"Total Recent Warning Count: {total_recent_warning_count}",
+            "",
+            "VISUAL SIGNAL PREVIEW",
+            "---------------------",
+            "These are display-only preview signals. They do not affect runtime behavior.",
+            "",
+            "Triad Signal:",
+            format_judgment_visual_signal_compact(triad_signal),
+            "",
+            "Node Signals:",
+            format_judgment_visual_signals_compact(node_signals),
+            "",
+            "LATEST SIGNAL SNAPSHOT",
+            "----------------------",
+        ]
+
+        if latest_pairwise is not None:
+            lines.extend(
+                [
+                    (
+                        "Pairwise: "
+                        f"{latest_pairwise.source_node_ref} -> "
+                        f"{latest_pairwise.target_node_ref}"
+                    ),
+                    f"  regional_progress={latest_pairwise.regional_progress:.3f}",
+                    f"  local_coherence={latest_pairwise.local_coherence:.3f}",
+                    f"  field_motion_mag={latest_pairwise.field_motion_mag:.3f}",
+                    (
+                        "  dominant="
+                        f"{latest_pairwise.dominant_field_point_t} -> "
+                        f"{latest_pairwise.dominant_field_point_t1}"
+                    ),
+                ]
+            )
+        else:
+            lines.append("Pairwise: none")
+
+        if latest_local is not None:
+            lines.extend(
+                [
+                    "",
+                    f"Local Structure: cycle={latest_local.cycle_id}",
+                    f"  internal={latest_local.internal_coherence:.3f}",
+                    f"  path={latest_local.path_coherence:.3f}",
+                    f"  span={latest_local.span_coherence:.3f}",
+                    f"  bend={latest_local.structural_bend:.3f}",
+                    f"  turn={latest_local.field_turn_alignment:.3f}",
+                    f"  efficiency={latest_local.structural_efficiency:.3f}",
+                    f"  net_progress={latest_local.triad_net_progress:.3f}",
+                    f"  progress_flip={latest_local.progress_flip}",
+                    f"  dominant={latest_local.dominant_sequence}",
+                ]
+            )
+        else:
+            lines.extend(["", "Local Structure: none"])
+
+        if latest_packet is not None:
+            lines.extend(
+                [
+                    "",
+                    (
+                        "Discrete Packet Temporal: "
+                        f"{latest_packet.packet_a_cycle_id} -> "
+                        f"{latest_packet.packet_b_cycle_id}"
+                    ),
+                    f"  temporal_index={latest_packet.temporal_index}",
+                    f"  delta_net={latest_packet.delta_triad_net_progress:.3f}",
+                    f"  delta_internal={latest_packet.delta_internal_coherence:.3f}",
+                    f"  delta_path={latest_packet.delta_path_coherence:.3f}",
+                    f"  delta_span={latest_packet.delta_span_coherence:.3f}",
+                    f"  delta_bend={latest_packet.delta_structural_bend:.3f}",
+                    f"  delta_turn={latest_packet.delta_field_turn_alignment:.3f}",
+                    f"  delta_efficiency={latest_packet.delta_structural_efficiency:.3f}",
+                    f"  directional_flip={latest_packet.directional_flip}",
+                    f"  dominant_changed={latest_packet.dominant_sequence_changed}",
+                ]
+            )
+        else:
+            lines.extend(["", "Discrete Packet Temporal: none"])
+
+        lines.extend(
+            [
+                "",
+                "TUNING ATTENTION",
+                "----------------",
+            ]
+        )
+
+        for attention_line in attention_lines:
+            lines.append(f"- {attention_line}")
 
         return "\n".join(lines)
     
