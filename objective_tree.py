@@ -346,6 +346,167 @@ class ObjectiveTree:
         node = self.get_node(objective_node_id)
         node.status = status
 
+    # ========================================================
+    # V4.1 MANUAL PARENT / CHILD ASSIGNMENT HELPERS
+    # ========================================================
+
+    def would_create_cycle(
+        self,
+        *,
+        objective_node_id: str,
+        proposed_parent_objective_node_id: str,
+    ) -> bool:
+        """
+        Return True if moving objective_node_id under proposed_parent_objective_node_id
+        would create a circular objective hierarchy.
+
+        V4.1 rule:
+        a node cannot become a child of itself or any of its descendants.
+        """
+
+        if objective_node_id == proposed_parent_objective_node_id:
+            return True
+
+        descendants = self.get_descendants(objective_node_id)
+        descendant_ids = {
+            descendant.objective_node_id
+            for descendant in descendants
+        }
+
+        return proposed_parent_objective_node_id in descendant_ids
+
+    def _refresh_subtree_depths(
+        self,
+        *,
+        objective_node_id: str,
+        depth: int,
+    ) -> None:
+        """
+        Refresh depth values for a node and all descendants.
+
+        Used after manual reparenting.
+        """
+
+        node = self.get_node(objective_node_id)
+        node.depth = max(0, int(depth))
+
+        for child_id in node.child_objective_node_ids:
+            self._refresh_subtree_depths(
+                objective_node_id=child_id,
+                depth=node.depth + 1,
+            )
+
+    def reassign_parent(
+        self,
+        *,
+        objective_node_id: str,
+        new_parent_objective_node_id: str,
+    ) -> None:
+        """
+        Move an existing objective node under a new parent.
+
+        This is the core V4.1 manual hierarchy-editing helper.
+
+        Protected rules:
+        - root cannot be reparented
+        - new parent must exist
+        - node cannot become child of itself
+        - node cannot become child of its descendant
+        - old parent child list is updated
+        - new parent child list is updated
+        - subtree depths are refreshed
+        """
+
+        node = self.get_node(objective_node_id)
+
+        if objective_node_id == self.root_objective_node_id:
+            raise ValueError("Cannot reassign the root objective node.")
+
+        new_parent = self.get_node(new_parent_objective_node_id)
+
+        if self.would_create_cycle(
+            objective_node_id=objective_node_id,
+            proposed_parent_objective_node_id=new_parent_objective_node_id,
+        ):
+            raise ValueError(
+                "Cannot reassign objective parent because it would create a cycle."
+            )
+
+        old_parent_id = node.parent_objective_node_id
+
+        if old_parent_id is not None and old_parent_id in self.nodes_by_id:
+            old_parent = self.nodes_by_id[old_parent_id]
+            old_parent.child_objective_node_ids = [
+                child_id
+                for child_id in old_parent.child_objective_node_ids
+                if child_id != objective_node_id
+            ]
+
+        node.parent_objective_node_id = new_parent.objective_node_id
+
+        if objective_node_id not in new_parent.child_objective_node_ids:
+            new_parent.child_objective_node_ids.append(objective_node_id)
+
+        self._refresh_subtree_depths(
+            objective_node_id=objective_node_id,
+            depth=new_parent.depth + 1,
+        )
+
+    def get_sibling_nodes(
+        self,
+        objective_node_id: str,
+    ) -> List[ObjectiveTreeNode]:
+        """
+        Return sibling objective nodes that share the same parent.
+        """
+
+        node = self.get_node(objective_node_id)
+
+        if node.parent_objective_node_id is None:
+            return []
+
+        parent = self.get_node(node.parent_objective_node_id)
+
+        return [
+            self.get_node(child_id)
+            for child_id in parent.child_objective_node_ids
+            if child_id != objective_node_id and child_id in self.nodes_by_id
+        ]
+
+    def get_objective_node_summary(
+        self,
+        objective_node_id: str,
+    ) -> Dict[str, Any]:
+        """
+        Return a compact inspection summary for one objective node.
+
+        This is useful for diagnostics and future UI display.
+        """
+
+        node = self.get_node(objective_node_id)
+        parent = self.get_parent(objective_node_id)
+        children = self.get_children(objective_node_id)
+        siblings = self.get_sibling_nodes(objective_node_id)
+        path = self.get_path_from_root(objective_node_id)
+
+        return {
+            "objective_node_id": node.objective_node_id,
+            "label": node.label,
+            "objective_field_ref": node.objective_field_ref,
+            "status": node.status,
+            "depth": node.depth,
+            "parent_objective_node_id": (
+                parent.objective_node_id if parent is not None else None
+            ),
+            "parent_label": parent.label if parent is not None else None,
+            "child_count": len(children),
+            "child_labels": [child.label for child in children],
+            "sibling_count": len(siblings),
+            "sibling_labels": [sibling.label for sibling in siblings],
+            "assigned_triad_ref": node.assigned_triad_ref,
+            "path": " > ".join(path_node.label for path_node in path),
+        }
+
 
 # ============================================================
 # FACTORY HELPERS
@@ -805,3 +966,61 @@ def format_objective_node_path(
         return "No objective path is available."
 
     return " > ".join(node.label for node in path)
+
+def format_objective_node_detail(
+    tree: ObjectiveTree,
+    objective_node_id: str,
+) -> str:
+    """
+    V4.1 objective node detail formatter.
+
+    Shows one objective node's local hierarchy context:
+    - parent
+    - children
+    - siblings
+    - path from root
+    - triad assignment
+
+    This is inspection-only.
+    """
+
+    summary = tree.get_objective_node_summary(objective_node_id)
+
+    child_labels = (
+        ", ".join(summary["child_labels"])
+        if summary["child_labels"]
+        else "none"
+    )
+
+    sibling_labels = (
+        ", ".join(summary["sibling_labels"])
+        if summary["sibling_labels"]
+        else "none"
+    )
+
+    lines = [
+        "OBJECTIVE NODE DETAIL",
+        "=====================",
+        f"Node ID: {summary['objective_node_id']}",
+        f"Label: {summary['label']}",
+        f"Objective Field Ref: {summary['objective_field_ref'] or 'none'}",
+        f"Status: {summary['status']}",
+        f"Depth: {summary['depth']}",
+        "",
+        "Hierarchy Context",
+        "-----------------",
+        f"Parent ID: {summary['parent_objective_node_id'] or 'none'}",
+        f"Parent Label: {summary['parent_label'] or 'none'}",
+        f"Children ({summary['child_count']}): {child_labels}",
+        f"Siblings ({summary['sibling_count']}): {sibling_labels}",
+        "",
+        "Assignment",
+        "----------",
+        f"Assigned Triad Ref: {summary['assigned_triad_ref'] or 'none'}",
+        "",
+        "Path",
+        "----",
+        summary["path"],
+    ]
+
+    return "\n".join(lines)

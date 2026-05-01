@@ -15,6 +15,7 @@ SMOKE_TESTS = [
     ("V3.4 objective quality", "v3_4_objective_quality_smoke_tests.py"),
     ("V4.0 objective tree", "v4_0_objective_tree_smoke_tests.py"),
     ("V4.0 objective tree bridge", "v4_0_objective_tree_bridge_smoke_tests.py"),
+    ("V4.1 manual objective assignment", "v4_1_manual_objective_assignment_smoke_tests.py"),
 ]
 
 
