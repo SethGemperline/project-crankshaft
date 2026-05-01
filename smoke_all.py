@@ -13,6 +13,8 @@ SMOKE_TESTS = [
     ("V3.3 visual signals", "v3_3_judgment_visual_signals_smoke_tests.py"),
     ("V3.4 objective integrity", "v3_4_objective_integrity_smoke_tests.py"),
     ("V3.4 objective quality", "v3_4_objective_quality_smoke_tests.py"),
+    ("V4.0 objective tree", "v4_0_objective_tree_smoke_tests.py"),
+    ("V4.0 objective tree bridge", "v4_0_objective_tree_bridge_smoke_tests.py"),
 ]
 
 
