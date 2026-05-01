@@ -16,6 +16,13 @@ from objective_quality import (
     format_objective_quality_assessment,
 )
 
+from objective_tree import (
+    build_objective_tree_from_cycle,
+    format_objective_tree,
+    format_objective_tree_validation_result,
+    validate_objective_tree,
+)
+
 from microcycle import build_demo_microcycle
 from system_state import SystemController, build_demo_system_state
 from selection import SelectionController
@@ -1036,6 +1043,8 @@ class CrankshaftUIShell:
             "",
             self._format_objective_field_details_preview(),
             "",
+            self._format_objective_tree_preview(),
+            "",
             self._format_judgment_calibration_preview(),
             "",
             "RAW JUDGMENT VIEW",
@@ -1276,6 +1285,39 @@ class CrankshaftUIShell:
         )
 
         return "\n".join(lines)
+    
+    def _format_objective_tree_preview(self) -> str:
+        """
+        V4.0 objective tree preview.
+
+        Shows the current single-triad runtime objective as a V4 ObjectiveTree.
+
+        This is read-only diagnostic visibility.
+        It does not decompose objectives, create child triads, route agents,
+        spawn triads, or modify runtime state.
+        """
+
+        try:
+            tree = build_objective_tree_from_cycle(self.cycle)
+            validation = validate_objective_tree(tree)
+        except Exception as exc:
+            return (
+                "OBJECTIVE TREE PREVIEW\n"
+                "----------------------\n"
+                f"Objective tree preview failed: {exc}"
+            )
+
+        return "\n\n".join(
+            [
+                "OBJECTIVE TREE PREVIEW",
+                "----------------------",
+                "Read-only V4.0 hierarchy view built from the current runtime objective.",
+                "",
+                format_objective_tree(tree),
+                "",
+                format_objective_tree_validation_result(validation),
+            ]
+        )
     
     def _format_judgment_calibration_preview(self) -> str:
         """
