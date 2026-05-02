@@ -557,6 +557,86 @@ def build_objective_decomposition_proposal(
         notes=_clean_text(notes),
     )
 
+# ============================================================
+# RUNTIME BRIDGE HELPERS
+# ============================================================
+
+def build_objective_decomposition_proposal_from_cycle(
+    cycle: Any,
+    *,
+    notes: str = "",
+) -> ObjectiveDecompositionProposal:
+    """
+    Build a draft decomposition proposal from the current runtime cycle.
+
+    V4.4 bridge rule:
+    - read current cycle/job objective fields
+    - produce a draft ObjectiveDecompositionProposal
+    - do NOT mutate ObjectiveTree
+    - do NOT create triads
+    - do NOT route work
+    """
+
+    job = getattr(cycle, "job", None)
+
+    if job is None:
+        raise ValueError("Cannot build decomposition proposal: cycle has no job.")
+
+    root_field = getattr(job, "root_objective_field", None)
+    local_field = getattr(job, "local_objective_field", None)
+
+    if root_field is None:
+        raise ValueError(
+            "Cannot build decomposition proposal: job has no root objective field."
+        )
+
+    root_label = _clean_text(getattr(root_field, "label", ""))
+    root_description = _clean_text(getattr(root_field, "description", ""))
+    root_success_notes = _clean_text(getattr(root_field, "success_notes", ""))
+
+    local_label = ""
+    local_description = ""
+    local_success_notes = ""
+
+    if local_field is not None:
+        local_label = _clean_text(getattr(local_field, "label", ""))
+        local_description = _clean_text(getattr(local_field, "description", ""))
+        local_success_notes = _clean_text(getattr(local_field, "success_notes", ""))
+
+    objective_label = root_label or local_label
+
+    objective_description_parts = [
+        part
+        for part in [
+            root_description,
+            local_description,
+        ]
+        if part
+    ]
+
+    objective_description = "\n\n".join(objective_description_parts)
+
+    constraints_parts = [
+        part
+        for part in [
+            root_success_notes,
+            local_success_notes,
+        ]
+        if part
+    ]
+
+    constraints = "\n\n".join(constraints_parts)
+
+    artifact_target = local_label or _clean_text(getattr(job, "triad_ref", ""))
+
+    return build_objective_decomposition_proposal(
+        objective_label=objective_label,
+        objective_description=objective_description,
+        artifact_target=artifact_target,
+        constraints=constraints,
+        notes=notes,
+    )
+
 
 # ============================================================
 # FORMATTERS
