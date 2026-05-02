@@ -403,6 +403,145 @@ def make_triad_registry(
 
 
 # ============================================================
+# RUNTIME BRIDGE HELPERS
+# ============================================================
+
+def _runtime_status_to_triad_registry_status(cycle: Any) -> str:
+    """
+    Map current runtime state into a registry status.
+
+    This is intentionally conservative:
+    - registry status is descriptive only
+    - it does not control runtime
+    """
+
+    cycle_state = getattr(cycle, "cycle_state", None)
+    triad = getattr(cycle, "triad", None)
+
+    cycle_status = _clean_text(getattr(cycle_state, "status", "")).lower()
+    stage_value = _clean_text(getattr(getattr(cycle_state, "stage", None), "value", "")).lower()
+    triad_status = _clean_text(getattr(triad, "status", "")).lower()
+
+    combined = f"{cycle_status} {stage_value} {triad_status}"
+
+    if "blocked" in combined:
+        return TRIAD_REGISTRY_STATUS_BLOCKED
+
+    if "paused" in combined:
+        return TRIAD_REGISTRY_STATUS_PAUSED
+
+    if "complete" in combined:
+        return TRIAD_REGISTRY_STATUS_COMPLETE
+
+    if "handoff_ready" in combined or "ready" in combined:
+        return TRIAD_REGISTRY_STATUS_COMPLETE
+
+    if "running" in combined or "work" in combined or "packet" in combined:
+        return TRIAD_REGISTRY_STATUS_ACTIVE
+
+    return TRIAD_REGISTRY_STATUS_PROPOSED
+
+
+def _find_objective_tree_node_for_field_ref(
+    objective_tree: Any,
+    objective_field_ref: Optional[str],
+) -> Optional[Any]:
+    if objective_tree is None or not objective_field_ref:
+        return None
+
+    nodes_by_id = getattr(objective_tree, "nodes_by_id", {}) or {}
+
+    for node in nodes_by_id.values():
+        if getattr(node, "objective_field_ref", None) == objective_field_ref:
+            return node
+
+    return None
+
+
+def build_triad_registry_from_cycle(
+    cycle: Any,
+    *,
+    objective_tree: Any,
+    registry_label: Optional[str] = None,
+) -> TriadRegistry:
+    """
+    Build a V4.2 TriadRegistry from the current single-triad runtime state.
+
+    V4.2 bridge shape:
+
+        ObjectiveTree:
+            root objective
+                -> local objective assigned to triad_001
+
+        TriadRegistry:
+            triad_001 -> local objective node
+
+    This does not:
+    - run multiple triads
+    - spawn triads
+    - route agents
+    - create parent-triad orchestration
+    """
+
+    triad = getattr(cycle, "triad", None)
+    job = getattr(cycle, "job", None)
+    cycle_state = getattr(cycle, "cycle_state", None)
+
+    if triad is None:
+        raise ValueError("Cannot build triad registry: cycle.triad is missing.")
+
+    if job is None:
+        raise ValueError("Cannot build triad registry: cycle.job is missing.")
+
+    if objective_tree is None:
+        raise ValueError("Cannot build triad registry: objective_tree is missing.")
+
+    local_field = getattr(job, "local_objective_field", None)
+
+    if local_field is None:
+        raise ValueError("Cannot build triad registry: local objective field is missing.")
+
+    local_field_ref = getattr(local_field, "field_id", None)
+
+    local_objective_node = _find_objective_tree_node_for_field_ref(
+        objective_tree,
+        local_field_ref,
+    )
+
+    if local_objective_node is None:
+        raise ValueError(
+            "Cannot build triad registry: no objective tree node matches "
+            f"local objective field ref {local_field_ref!r}."
+        )
+
+    triad_ref = getattr(triad, "triad_id", None)
+    triad_label = _clean_text(getattr(triad, "label", "")) or _clean_text(triad_ref)
+
+    if not triad_ref:
+        raise ValueError("Cannot build triad registry: triad_id is missing.")
+
+    registry = make_triad_registry(
+        label=registry_label or f"Triad Registry: {triad_label}",
+    )
+
+    registry.register_triad(
+        triad_ref=triad_ref,
+        label=triad_label,
+        assigned_objective_node_id=local_objective_node.objective_node_id,
+        status=_runtime_status_to_triad_registry_status(cycle),
+        purpose="Current runtime triad assigned to the active local objective node.",
+        notes="Built from current single-triad runtime state.",
+        metadata={
+            "source": "cycle.triad",
+            "cycle_id": getattr(cycle_state, "cycle_id", None),
+            "local_objective_field_ref": local_field_ref,
+            "objective_tree_id": getattr(objective_tree, "tree_id", None),
+        },
+    )
+
+    return registry
+
+# ============================================================
 # VALIDATION
 # ============================================================
 
