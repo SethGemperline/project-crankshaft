@@ -24,7 +24,12 @@ from objective_tree import (
 )
 
 from objective_decomposer import (
+    DECOMPOSITION_DECISION_APPROVE,
+    apply_decomposition_decision_to_tree,
+    build_objective_decomposition_decision,
     build_objective_decomposition_proposal_from_cycle,
+    format_approved_objective_tree_mutation,
+    format_objective_decomposition_decision,
     format_objective_decomposition_proposal,
 )
 
@@ -1063,6 +1068,8 @@ class CrankshaftUIShell:
             "",
             self._format_objective_decomposition_draft_preview(),
             "",
+            self._format_objective_decomposition_approval_preview(),
+            "",
             self._format_judgment_calibration_preview(),
             "",
             "RAW JUDGMENT VIEW",
@@ -1447,6 +1454,89 @@ class CrankshaftUIShell:
                 "This draft does not mutate the live ObjectiveTree.",
                 "",
                 format_objective_decomposition_proposal(proposal),
+            ]
+        )
+
+    def _format_objective_decomposition_approval_preview(self) -> str:
+        """
+        V4.5 operator-approved decomposition workflow preview.
+
+        Builds a disposable ObjectiveTree from the current cycle, creates a
+        draft decomposition proposal, applies one explicit sample operator
+        approval decision to the disposable tree, and displays the resulting
+        mutation record.
+
+        This is read-only diagnostic visibility.
+        It does not mutate a persistent live ObjectiveTree, create triads,
+        route work, perform recursive expansion, or affect Completion/Judgment.
+        """
+
+        try:
+            preview_tree = build_objective_tree_from_cycle(self.cycle)
+
+            root = preview_tree.get_root_node()
+            if root is None:
+                raise ValueError("Preview ObjectiveTree has no root node.")
+
+            proposal = build_objective_decomposition_proposal_from_cycle(
+                self.cycle,
+                notes=(
+                    "V4.5 UI approval preview only. This proposal is being used "
+                    "against a disposable preview tree."
+                ),
+            )
+
+            if not proposal.proposed_children:
+                raise ValueError("No proposed children are available for approval preview.")
+
+            preview_child = proposal.proposed_children[0]
+
+            decision = build_objective_decomposition_decision(
+                proposal_id=proposal.proposal_id,
+                proposed_child_id=preview_child.proposed_child_id,
+                decision_type=DECOMPOSITION_DECISION_APPROVE,
+                operator_note=(
+                    "Sample UI preview approval. This demonstrates the V4.5 "
+                    "approval gate without mutating live runtime structure."
+                ),
+            )
+
+            mutation = apply_decomposition_decision_to_tree(
+                tree=preview_tree,
+                parent_objective_node_id=root.objective_node_id,
+                proposal=proposal,
+                decision=decision,
+            )
+
+        except Exception as exc:
+            return (
+                "OBJECTIVE DECOMPOSITION APPROVAL PREVIEW\n"
+                "----------------------------------------\n"
+                f"Approval preview failed: {exc}"
+            )
+
+        return "\n\n".join(
+            [
+                "OBJECTIVE DECOMPOSITION APPROVAL PREVIEW",
+                "----------------------------------------",
+                "Read-only V4.5 approval workflow preview.",
+                "This uses a disposable preview tree and does not mutate live runtime structure.",
+                "",
+                "DRAFT PROPOSAL",
+                "--------------",
+                format_objective_decomposition_proposal(proposal),
+                "",
+                "SAMPLE OPERATOR DECISION",
+                "------------------------",
+                format_objective_decomposition_decision(decision),
+                "",
+                "APPROVAL MUTATION RECORD",
+                "------------------------",
+                format_approved_objective_tree_mutation(mutation),
+                "",
+                "RESULTING PREVIEW TREE",
+                "----------------------",
+                format_objective_tree(preview_tree),
             ]
         )
 
