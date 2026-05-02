@@ -22,6 +22,7 @@ SMOKE_TESTS = [
     ("V4.3 hierarchy reporting bridge", "v4_3_hierarchy_reporting_bridge_smoke_tests.py"),
     ("V4.4 decomposition draft", "v4_4_decomposition_draft_smoke_tests.py"),
     ("V4.4 decomposition draft bridge", "v4_4_decomposition_draft_bridge_smoke_tests.py"),
+    ("V4.5 operator-approved decomposition", "v4_5_operator_approved_decomposition_tests.py"),
 ]
 
 

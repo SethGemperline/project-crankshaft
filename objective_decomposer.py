@@ -4,6 +4,10 @@ from dataclasses import dataclass, asdict, field
 from typing import Any, List, Optional
 import uuid
 
+from objective_tree import (
+    OBJECTIVE_NODE_STATUS_PROPOSED,
+    ObjectiveTree,
+)
 
 # ============================================================
 # PROJECT CRANKSHAFT V4.4
@@ -637,6 +641,450 @@ def build_objective_decomposition_proposal_from_cycle(
         notes=notes,
     )
 
+# ============================================================
+# V4.5 OPERATOR-APPROVED DECOMPOSITION WORKFLOW
+# ============================================================
+#
+# Purpose:
+# - Convert draft proposed child objectives into live ObjectiveTree nodes
+#   only after explicit operator decision.
+#
+# Boundary:
+# - Approval is explicit.
+# - Rejection does not mutate the tree.
+# - Edit-and-approve records edited values.
+# - No recursive unattended expansion.
+# - No triad spawning.
+# - No routing.
+# - No AI-owned hierarchy authority.
+
+
+DECOMPOSITION_DECISION_APPROVE = "approve"
+DECOMPOSITION_DECISION_REJECT = "reject"
+DECOMPOSITION_DECISION_EDIT_AND_APPROVE = "edit_and_approve"
+
+_ALLOWED_DECOMPOSITION_DECISIONS = {
+    DECOMPOSITION_DECISION_APPROVE,
+    DECOMPOSITION_DECISION_REJECT,
+    DECOMPOSITION_DECISION_EDIT_AND_APPROVE,
+}
+
+
+@dataclass
+class ObjectiveDecompositionDecision:
+    """
+    One explicit operator decision for one proposed child objective.
+
+    V4.5 rule:
+    A proposal alone does not mutate the tree.
+    A decision is required before any proposed child can become live structure.
+    """
+
+    decision_id: str
+    proposal_id: str
+    proposed_child_id: str
+
+    decision_type: str
+
+    operator_note: str = ""
+
+    edited_label: str = ""
+    edited_description: str = ""
+    edited_artifact_target: str = ""
+    edited_constraints: List[str] = field(default_factory=list)
+
+    decided_by: str = "operator"
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+@dataclass
+class ApprovedObjectiveTreeMutation:
+    """
+    Audit record for a V4.5 decomposition decision.
+
+    For approve/edit-and-approve:
+    - created_objective_node_id points to the new live ObjectiveTree node.
+
+    For reject:
+    - created_objective_node_id stays None.
+    - mutation_status should show rejection/no mutation.
+    """
+
+    mutation_id: str
+    proposal_id: str
+    proposed_child_id: str
+    decision_id: str
+
+    parent_objective_node_id: str
+    created_objective_node_id: Optional[str]
+
+    action_type: str
+    mutation_status: str
+
+    approved_label: str = ""
+    approved_description: str = ""
+    approved_artifact_target: str = ""
+    approved_constraints: List[str] = field(default_factory=list)
+
+    operator_note: str = ""
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+def make_decomposition_decision_id() -> str:
+    return f"decomposition_decision_{uuid.uuid4().hex[:8]}"
+
+
+def make_approved_tree_mutation_id() -> str:
+    return f"approved_tree_mutation_{uuid.uuid4().hex[:8]}"
+
+
+def build_objective_decomposition_decision(
+    *,
+    proposal_id: str,
+    proposed_child_id: str,
+    decision_type: str,
+    operator_note: str = "",
+    edited_label: str = "",
+    edited_description: str = "",
+    edited_artifact_target: str = "",
+    edited_constraints: Optional[List[str]] = None,
+    decided_by: str = "operator",
+) -> ObjectiveDecompositionDecision:
+    """
+    Build one explicit operator decision.
+
+    decision_type must be:
+    - approve
+    - reject
+    - edit_and_approve
+    """
+
+    proposal_id = _clean_text(proposal_id)
+    proposed_child_id = _clean_text(proposed_child_id)
+    decision_type = _clean_text(decision_type)
+
+    if not proposal_id:
+        raise ValueError("proposal_id cannot be empty.")
+
+    if not proposed_child_id:
+        raise ValueError("proposed_child_id cannot be empty.")
+
+    if decision_type not in _ALLOWED_DECOMPOSITION_DECISIONS:
+        raise ValueError(
+            f"Unsupported decomposition decision type: {decision_type}. "
+            f"Allowed: {sorted(_ALLOWED_DECOMPOSITION_DECISIONS)}"
+        )
+
+    return ObjectiveDecompositionDecision(
+        decision_id=make_decomposition_decision_id(),
+        proposal_id=proposal_id,
+        proposed_child_id=proposed_child_id,
+        decision_type=decision_type,
+        operator_note=_clean_text(operator_note),
+        edited_label=_clean_text(edited_label),
+        edited_description=_clean_text(edited_description),
+        edited_artifact_target=_clean_text(edited_artifact_target),
+        edited_constraints=edited_constraints or [],
+        decided_by=_clean_text(decided_by) or "operator",
+    )
+
+
+def get_proposed_child_by_id(
+    proposal: ObjectiveDecompositionProposal,
+    proposed_child_id: str,
+) -> ProposedChildObjective:
+    proposed_child_id = _clean_text(proposed_child_id)
+
+    for child in proposal.proposed_children:
+        if child.proposed_child_id == proposed_child_id:
+            return child
+
+    raise KeyError(f"No proposed child found: {proposed_child_id}")
+
+
+def _build_approved_child_values(
+    child: ProposedChildObjective,
+    decision: ObjectiveDecompositionDecision,
+) -> tuple[str, str, str, List[str]]:
+    """
+    Return approved label/description/artifact/constraints.
+
+    For normal approve:
+    - use proposal child values.
+
+    For edit_and_approve:
+    - edited values override proposal child values when provided.
+    """
+
+    if decision.decision_type == DECOMPOSITION_DECISION_EDIT_AND_APPROVE:
+        label = _clean_text(decision.edited_label) or child.label
+        description = _clean_text(decision.edited_description) or child.description
+        artifact_target = (
+            _clean_text(decision.edited_artifact_target)
+            or child.suggested_artifact_target
+        )
+        constraints = (
+            decision.edited_constraints
+            if decision.edited_constraints
+            else child.suggested_constraints
+        )
+    else:
+        label = child.label
+        description = child.description
+        artifact_target = child.suggested_artifact_target
+        constraints = child.suggested_constraints
+
+    if not _clean_text(label):
+        raise ValueError("Approved child objective label cannot be empty.")
+
+    if not _clean_text(description):
+        raise ValueError("Approved child objective description cannot be empty.")
+
+    return (
+        _clean_text(label),
+        _clean_text(description),
+        _clean_text(artifact_target),
+        constraints,
+    )
+
+
+def _build_objective_tree_node_notes(
+    *,
+    child: ProposedChildObjective,
+    decision: ObjectiveDecompositionDecision,
+    approved_artifact_target: str,
+    approved_constraints: List[str],
+) -> str:
+    lines = [
+        "Created from V4.5 operator-approved decomposition workflow.",
+        f"Proposal child ID: {child.proposed_child_id}",
+        f"Decision ID: {decision.decision_id}",
+        f"Decision Type: {decision.decision_type}",
+    ]
+
+    if approved_artifact_target:
+        lines.append(f"Approved Artifact Target: {approved_artifact_target}")
+
+    if approved_constraints:
+        lines.append("Approved Constraints:")
+        for constraint in approved_constraints:
+            lines.append(f"- {constraint}")
+
+    if child.rationale:
+        lines.append(f"Original Proposal Rationale: {child.rationale}")
+
+    if decision.operator_note:
+        lines.append(f"Operator Note: {decision.operator_note}")
+
+    return "\n".join(lines)
+
+
+def apply_decomposition_decision_to_tree(
+    *,
+    tree: ObjectiveTree,
+    parent_objective_node_id: str,
+    proposal: ObjectiveDecompositionProposal,
+    decision: ObjectiveDecompositionDecision,
+) -> ApprovedObjectiveTreeMutation:
+    """
+    Apply one operator decision to an ObjectiveTree.
+
+    Approve / edit_and_approve:
+    - creates one child ObjectiveTreeNode under the selected parent.
+
+    Reject:
+    - records rejection but does not mutate the tree.
+    """
+
+    if decision.proposal_id != proposal.proposal_id:
+        raise ValueError(
+            "Decision proposal_id does not match proposal. "
+            f"decision={decision.proposal_id}, proposal={proposal.proposal_id}"
+        )
+
+    parent = tree.get_node(parent_objective_node_id)
+    child = get_proposed_child_by_id(
+        proposal,
+        decision.proposed_child_id,
+    )
+
+    if decision.decision_type == DECOMPOSITION_DECISION_REJECT:
+        return ApprovedObjectiveTreeMutation(
+            mutation_id=make_approved_tree_mutation_id(),
+            proposal_id=proposal.proposal_id,
+            proposed_child_id=child.proposed_child_id,
+            decision_id=decision.decision_id,
+            parent_objective_node_id=parent.objective_node_id,
+            created_objective_node_id=None,
+            action_type=DECOMPOSITION_DECISION_REJECT,
+            mutation_status="rejected_no_mutation",
+            approved_label=child.label,
+            approved_description=child.description,
+            approved_artifact_target=child.suggested_artifact_target,
+            approved_constraints=child.suggested_constraints,
+            operator_note=decision.operator_note,
+        )
+
+    (
+        approved_label,
+        approved_description,
+        approved_artifact_target,
+        approved_constraints,
+    ) = _build_approved_child_values(child, decision)
+
+    created_node = tree.add_child_node(
+        parent_objective_node_id=parent.objective_node_id,
+        label=approved_label,
+        objective_field_ref=f"field_from_{child.proposed_child_id}",
+        description=approved_description,
+        status=OBJECTIVE_NODE_STATUS_PROPOSED,
+        assigned_triad_ref=None,
+        created_by="operator_approved_decomposition",
+        notes=_build_objective_tree_node_notes(
+            child=child,
+            decision=decision,
+            approved_artifact_target=approved_artifact_target,
+            approved_constraints=approved_constraints,
+        ),
+        metadata={
+            "source": "v4_5_operator_approved_decomposition",
+            "proposal_id": proposal.proposal_id,
+            "proposed_child_id": child.proposed_child_id,
+            "decision_id": decision.decision_id,
+            "decision_type": decision.decision_type,
+            "approved_artifact_target": approved_artifact_target,
+            "approved_constraints": approved_constraints,
+        },
+    )
+
+    return ApprovedObjectiveTreeMutation(
+        mutation_id=make_approved_tree_mutation_id(),
+        proposal_id=proposal.proposal_id,
+        proposed_child_id=child.proposed_child_id,
+        decision_id=decision.decision_id,
+        parent_objective_node_id=parent.objective_node_id,
+        created_objective_node_id=created_node.objective_node_id,
+        action_type=decision.decision_type,
+        mutation_status="applied",
+        approved_label=approved_label,
+        approved_description=approved_description,
+        approved_artifact_target=approved_artifact_target,
+        approved_constraints=approved_constraints,
+        operator_note=decision.operator_note,
+    )
+
+
+def apply_decomposition_decisions_to_tree(
+    *,
+    tree: ObjectiveTree,
+    parent_objective_node_id: str,
+    proposal: ObjectiveDecompositionProposal,
+    decisions: List[ObjectiveDecompositionDecision],
+) -> List[ApprovedObjectiveTreeMutation]:
+    """
+    Apply multiple explicit operator decisions.
+
+    This does not recursively expand proposed children.
+    Each decision affects only one proposed child objective.
+    """
+
+    mutations: List[ApprovedObjectiveTreeMutation] = []
+
+    for decision in decisions:
+        mutation = apply_decomposition_decision_to_tree(
+            tree=tree,
+            parent_objective_node_id=parent_objective_node_id,
+            proposal=proposal,
+            decision=decision,
+        )
+        mutations.append(mutation)
+
+    return mutations
+
+
+def format_objective_decomposition_decision(
+    decision: ObjectiveDecompositionDecision,
+) -> str:
+    lines = [
+        "OBJECTIVE DECOMPOSITION DECISION",
+        "--------------------------------",
+        f"Decision ID: {decision.decision_id}",
+        f"Proposal ID: {decision.proposal_id}",
+        f"Proposed Child ID: {decision.proposed_child_id}",
+        f"Decision Type: {decision.decision_type}",
+        f"Decided By: {decision.decided_by}",
+        f"Operator Note: {decision.operator_note or 'none'}",
+    ]
+
+    if decision.decision_type == DECOMPOSITION_DECISION_EDIT_AND_APPROVE:
+        lines.extend(
+            [
+                "",
+                "Edited Values:",
+                f"  Label: {decision.edited_label or 'use original'}",
+                f"  Description: {decision.edited_description or 'use original'}",
+                f"  Artifact Target: {decision.edited_artifact_target or 'use original'}",
+                "  Constraints:",
+            ]
+        )
+
+        if decision.edited_constraints:
+            for constraint in decision.edited_constraints:
+                lines.append(f"    - {constraint}")
+        else:
+            lines.append("    use original")
+
+    return "\n".join(lines)
+
+
+def format_approved_objective_tree_mutation(
+    mutation: ApprovedObjectiveTreeMutation,
+) -> str:
+    lines = [
+        "APPROVED OBJECTIVE TREE MUTATION",
+        "--------------------------------",
+        f"Mutation ID: {mutation.mutation_id}",
+        f"Proposal ID: {mutation.proposal_id}",
+        f"Proposed Child ID: {mutation.proposed_child_id}",
+        f"Decision ID: {mutation.decision_id}",
+        f"Action Type: {mutation.action_type}",
+        f"Mutation Status: {mutation.mutation_status}",
+        f"Parent Objective Node ID: {mutation.parent_objective_node_id}",
+        f"Created Objective Node ID: {mutation.created_objective_node_id or 'none'}",
+        f"Approved Label: {mutation.approved_label or 'none'}",
+        f"Approved Description: {mutation.approved_description or 'none'}",
+        f"Approved Artifact Target: {mutation.approved_artifact_target or 'none'}",
+        "Approved Constraints:",
+    ]
+
+    if mutation.approved_constraints:
+        for constraint in mutation.approved_constraints:
+            lines.append(f"  - {constraint}")
+    else:
+        lines.append("  none")
+
+    lines.append(f"Operator Note: {mutation.operator_note or 'none'}")
+
+    return "\n".join(lines)
+
+
+def format_approved_objective_tree_mutations(
+    mutations: List[ApprovedObjectiveTreeMutation],
+) -> str:
+    if not mutations:
+        return "No objective tree mutations recorded."
+
+    parts: List[str] = []
+
+    for index, mutation in enumerate(mutations, start=1):
+        parts.append(f"[{index}]")
+        parts.append(format_approved_objective_tree_mutation(mutation))
+
+    return "\n\n".join(parts)
 
 # ============================================================
 # FORMATTERS
