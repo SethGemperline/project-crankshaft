@@ -23,6 +23,15 @@ from objective_tree import (
     validate_objective_tree,
 )
 
+from triad_registry import build_triad_registry_from_cycle
+
+from hierarchy_reporting import (
+    build_objective_node_progress_summary,
+    build_parent_objective_rollup,
+    format_objective_node_progress_summary,
+    format_parent_objective_rollup,
+)
+
 from microcycle import build_demo_microcycle
 from system_state import SystemController, build_demo_system_state
 from selection import SelectionController
@@ -1045,6 +1054,8 @@ class CrankshaftUIShell:
             "",
             self._format_objective_tree_preview(),
             "",
+            self._format_hierarchy_reporting_preview(),
+            "",
             self._format_judgment_calibration_preview(),
             "",
             "RAW JUDGMENT VIEW",
@@ -1319,6 +1330,81 @@ class CrankshaftUIShell:
             ]
         )
     
+    def _format_hierarchy_reporting_preview(self) -> str:
+        """
+        V4.3 hierarchy reporting preview.
+
+        Shows parent/child reporting and upward summary information built from:
+        current cycle -> ObjectiveTree -> TriadRegistry -> hierarchy reports.
+
+        This is read-only diagnostic visibility.
+        It does not run parent triads, route work, spawn triads, mutate the tree,
+        inject context, or affect Completion/Judgment.
+        """
+
+        try:
+            tree = build_objective_tree_from_cycle(self.cycle)
+            registry = build_triad_registry_from_cycle(
+                self.cycle,
+                objective_tree=tree,
+            )
+
+            root = tree.get_root_node()
+            if root is None:
+                raise ValueError("Objective tree has no root node.")
+
+            root_summary = build_objective_node_progress_summary(
+                tree,
+                root.objective_node_id,
+                triad_registry=registry,
+            )
+
+            root_rollup = build_parent_objective_rollup(
+                tree,
+                root.objective_node_id,
+                triad_registry=registry,
+            )
+
+            children = tree.get_children(root.objective_node_id)
+            local_summary_text = "No local objective child is available."
+
+            if children:
+                local_summary = build_objective_node_progress_summary(
+                    tree,
+                    children[0].objective_node_id,
+                    triad_registry=registry,
+                )
+                local_summary_text = format_objective_node_progress_summary(
+                    local_summary
+                )
+
+        except Exception as exc:
+            return (
+                "HIERARCHY REPORTING PREVIEW\n"
+                "---------------------------\n"
+                f"Hierarchy reporting preview failed: {exc}"
+            )
+
+        return "\n\n".join(
+            [
+                "HIERARCHY REPORTING PREVIEW",
+                "---------------------------",
+                "Read-only V4.3 upward-summary view built from the current runtime objective.",
+                "",
+                "ROOT OBJECTIVE SUMMARY",
+                "----------------------",
+                format_objective_node_progress_summary(root_summary),
+                "",
+                "LOCAL OBJECTIVE SUMMARY",
+                "-----------------------",
+                local_summary_text,
+                "",
+                "ROOT PARENT ROLLUP",
+                "------------------",
+                format_parent_objective_rollup(root_rollup),
+            ]
+        )
+
     def _format_judgment_calibration_preview(self) -> str:
         """
         V3.3/V3.4 compact judgment calibration and visual signal preview.
