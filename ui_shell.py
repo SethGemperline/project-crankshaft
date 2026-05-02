@@ -69,7 +69,7 @@ from judgment_visual_signals import (
 class CrankshaftUIShell:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
-        self.root.title("Project Crankshaft V2.1 - Dashboard Shell")
+        self.root.title("Project Crankshaft V4.7 - Dashboard Shell")
         self.root.geometry("1650x980")
         self.root.minsize(1380, 860)
 
@@ -252,23 +252,108 @@ class CrankshaftUIShell:
         self._build_bottom_drawer()
 
     def _build_menu_strip(self) -> None:
-        menu_strip = ttk.Frame(self.root, padding=(10, 6), style="Dark.TFrame")
-        menu_strip.grid(row=0, column=0, sticky="ew")
-        for col in range(7):
-            menu_strip.columnconfigure(col, weight=0)
-        menu_strip.columnconfigure(7, weight=1)
+        """
+        V4.7 real menu bar.
 
-        labels = ["File", "Edit", "View", "Runtime", "System", "Tools"]
-        for idx, label in enumerate(labels):
-            ttk.Label(menu_strip, text=label, style="Dark.TLabel").grid(
-                row=0, column=idx, padx=(0, 18), sticky="w"
-            )
+        Replaces the old fake File/Edit/View/Runtime/System/Tools labels with
+        actual tkinter menus. This is the first UI control-surface cleanup pass.
+        """
+
+        menu_bar = tk.Menu(self.root)
+
+        file_menu = tk.Menu(menu_bar, tearoff=0)
+        file_menu.add_command(
+            label="New Objective / Job...",
+            command=self.open_new_objective_dialog,
+        )
+        file_menu.add_separator()
+        file_menu.add_command(
+            label="Open Project...",
+            command=lambda: self._show_placeholder(
+                "Open Project",
+                "Project file loading is not implemented yet.",
+            ),
+        )
+        file_menu.add_command(
+            label="Save Project...",
+            command=lambda: self._show_placeholder(
+                "Save Project",
+                "Project file saving is not implemented yet.",
+            ),
+        )
+        file_menu.add_separator()
+        file_menu.add_command(label="Exit", command=self.root.quit)
+        menu_bar.add_cascade(label="File", menu=file_menu)
+
+        edit_menu = tk.Menu(menu_bar, tearoff=0)
+        edit_menu.add_command(
+            label="Edit Selected...",
+            command=lambda: self._show_placeholder(
+                "Edit Selected",
+                "Selected-object editing is not implemented yet.",
+            ),
+        )
+        menu_bar.add_cascade(label="Edit", menu=edit_menu)
+
+        view_menu = tk.Menu(menu_bar, tearoff=0)
+        view_menu.add_command(
+            label="Objective Hierarchy",
+            command=self.open_objective_hierarchy_window,
+        )
+        view_menu.add_command(
+            label="Judgment Diagnostics",
+            command=self.open_judgment_diagnostics_window,
+        )
+        view_menu.add_separator()
+        view_menu.add_command(
+            label="Refresh View",
+            command=lambda: self.refresh_views("Manual refresh from View menu."),
+        )
+        menu_bar.add_cascade(label="View", menu=view_menu)
+
+        runtime_menu = tk.Menu(menu_bar, tearoff=0)
+        runtime_menu.add_command(label="Run", command=self.run_full_cycle)
+        runtime_menu.add_command(label="Step", command=self.step_once)
+        runtime_menu.add_command(label="Resume", command=self.resume_system)
+        runtime_menu.add_separator()
+        runtime_menu.add_command(
+            label="Request Maintenance",
+            command=self.request_maintenance,
+        )
+        menu_bar.add_cascade(label="Runtime", menu=runtime_menu)
+
+        system_menu = tk.Menu(menu_bar, tearoff=0)
+        system_menu.add_command(
+            label="System Summary...",
+            command=lambda: self._show_placeholder(
+                "System Summary",
+                "A dedicated system summary window is not implemented yet.",
+            ),
+        )
+        menu_bar.add_cascade(label="System", menu=system_menu)
+
+        tools_menu = tk.Menu(menu_bar, tearoff=0)
+        tools_menu.add_command(
+            label="Hierarchy Stabilization Snapshot",
+            command=self.open_objective_hierarchy_window,
+        )
+        tools_menu.add_command(
+            label="Raw Judgment Diagnostics",
+            command=self.open_judgment_diagnostics_window,
+        )
+        menu_bar.add_cascade(label="Tools", menu=tools_menu)
+
+        self.root.config(menu=menu_bar)
+
+        title_strip = ttk.Frame(self.root, padding=(10, 6), style="Dark.TFrame")
+        title_strip.grid(row=0, column=0, sticky="ew")
+        title_strip.columnconfigure(0, weight=1)
 
         ttk.Label(
-            menu_strip,
-            text="Project Crankshaft V2 — Dashboard Shell",
+            title_strip,
+            text="Project Crankshaft V4.7 — Dashboard Shell",
             style="Dark.TLabel",
-        ).grid(row=0, column=7, sticky="e")
+        ).grid(row=0, column=0, sticky="e")
 
     def _build_runtime_strip(self) -> None:
         runtime_strip = ttk.LabelFrame(
@@ -355,9 +440,20 @@ class CrankshaftUIShell:
         self._build_right_panels(main_frame)
 
     def _build_left_rail(self, parent: ttk.Frame) -> None:
+        """
+        V4.7 left rail cleanup.
+
+        The left rail is no longer the permanent objective-entry form or
+        duplicate Agent A/B/C selection area. Objective creation moved to
+        File > New Objective / Job. Node selection should increasingly happen
+        through the map.
+
+        This rail now becomes an early structure/tool palette.
+        """
+
         left_frame = ttk.LabelFrame(
             parent,
-            text="Tools & Actions",
+            text="Structure Tools",
             padding=8,
             style="Dark.TLabelframe",
         )
@@ -365,125 +461,117 @@ class CrankshaftUIShell:
         left_frame.configure(width=260)
         left_frame.columnconfigure(0, weight=1)
 
-        objective_frame = ttk.LabelFrame(
+        objective_tools = ttk.LabelFrame(
             left_frame,
-            text="Objective Input",
+            text="Objective / Project",
             padding=6,
             style="DarkAlt.TLabelframe",
         )
-        objective_frame.grid(row=0, column=0, sticky="ew", pady=(0, 8))
-        objective_frame.columnconfigure(0, weight=1)
-
-        ttk.Label(objective_frame, text="Objective", style="Dark.TLabel").grid(row=0, column=0, sticky="w")
-        self.objective_entry = ttk.Entry(objective_frame, style="Dark.TEntry")
-        self.objective_entry.grid(row=1, column=0, sticky="ew", pady=(0, 4))
-
-        ttk.Label(objective_frame, text="Description", style="Dark.TLabel").grid(row=2, column=0, sticky="w")
-        self.description_entry = ttk.Entry(objective_frame, style="Dark.TEntry")
-        self.description_entry.grid(row=3, column=0, sticky="ew", pady=(0, 4))
-
-        ttk.Label(objective_frame, text="Artifact Target", style="Dark.TLabel").grid(row=4, column=0, sticky="w")
-        self.artifact_entry = ttk.Entry(objective_frame, style="Dark.TEntry")
-        self.artifact_entry.grid(row=5, column=0, sticky="ew", pady=(0, 4))
-
-        ttk.Label(objective_frame, text="Constraints / Notes", style="Dark.TLabel").grid(row=6, column=0, sticky="w")
-        self.constraints_entry = ttk.Entry(objective_frame, style="Dark.TEntry")
-        self.constraints_entry.grid(row=7, column=0, sticky="ew", pady=(0, 6))
+        objective_tools.grid(row=0, column=0, sticky="ew", pady=(0, 8))
+        objective_tools.columnconfigure(0, weight=1)
 
         ttk.Button(
-            objective_frame,
-            text="Start New Job",
-            command=self.start_new_job_from_ui,
-            style="Dark.TButton",
-        ).grid(row=8, column=0, sticky="ew", pady=(2, 0))
-
-        select_frame = ttk.LabelFrame(
-            left_frame,
-            text="Selection",
-            padding=6,
-            style="DarkAlt.TLabelframe",
-        )
-        select_frame.grid(row=1, column=0, sticky="ew", pady=(0, 8))
-        select_frame.columnconfigure(0, weight=1)
-
-        ttk.Button(
-            select_frame,
-            text="Agent A",
-            command=lambda: self.select_node("node_a"),
+            objective_tools,
+            text="New Objective / Job",
+            command=self.open_new_objective_dialog,
             style="Dark.TButton",
         ).grid(row=0, column=0, sticky="ew", pady=2)
 
         ttk.Button(
-            select_frame,
-            text="Agent B",
-            command=lambda: self.select_node("node_b"),
-            style="Dark.TButton",
-        ).grid(row=1, column=0, sticky="ew", pady=2)
-
-        ttk.Button(
-            select_frame,
-            text="Agent C",
-            command=lambda: self.select_node("node_c"),
-            style="Dark.TButton",
-        ).grid(row=2, column=0, sticky="ew", pady=2)
-
-        ttk.Button(
-            select_frame,
-            text="Triad View",
-            command=self.select_triad,
-            style="Dark.TButton",
-        ).grid(row=3, column=0, sticky="ew", pady=2)
-
-        action_frame = ttk.LabelFrame(
-            left_frame,
-            text="Maintenance Actions",
-            padding=6,
-            style="DarkAlt.TLabelframe",
-        )
-        action_frame.grid(row=2, column=0, sticky="ew")
-        action_frame.columnconfigure(0, weight=1)
-
-        ttk.Button(
-            action_frame,
-            text="Inspect Node",
-            command=self.inspect_selected_node,
-            style="Dark.TButton",
-        ).grid(row=0, column=0, sticky="ew", pady=2)
-
-        ttk.Button(
-            action_frame,
-            text="Inspect Triad",
-            command=self.inspect_triad,
-            style="Dark.TButton",
-        ).grid(row=1, column=0, sticky="ew", pady=2)
-
-        ttk.Button(
-            action_frame,
-            text="Judgment Diagnostics",
-            command=self.open_judgment_diagnostics_window,
-            style="Dark.TButton",
-        ).grid(row=2, column=0, sticky="ew", pady=2)
-
-        ttk.Button(
-            action_frame,
+            objective_tools,
             text="Objective Hierarchy",
             command=self.open_objective_hierarchy_window,
             style="Dark.TButton",
+        ).grid(row=1, column=0, sticky="ew", pady=2)
+
+        structure_tools = ttk.LabelFrame(
+            left_frame,
+            text="Manual Structure Tools",
+            padding=6,
+            style="DarkAlt.TLabelframe",
+        )
+        structure_tools.grid(row=1, column=0, sticky="ew", pady=(0, 8))
+        structure_tools.columnconfigure(0, weight=1)
+
+        ttk.Button(
+            structure_tools,
+            text="Add Objective Node",
+            command=lambda: self._show_placeholder(
+                "Add Objective Node",
+                "Manual objective-node creation is not wired into the UI yet.",
+            ),
+            style="Dark.TButton",
+        ).grid(row=0, column=0, sticky="ew", pady=2)
+
+        ttk.Button(
+            structure_tools,
+            text="Add Triad",
+            command=lambda: self._show_placeholder(
+                "Add Triad",
+                "Manual triad creation is not wired into the runtime yet.",
+            ),
+            style="Dark.TButton",
+        ).grid(row=1, column=0, sticky="ew", pady=2)
+
+        ttk.Button(
+            structure_tools,
+            text="Add Agent Node",
+            command=lambda: self._show_placeholder(
+                "Add Agent Node",
+                "Manual agent-node creation belongs to the future runtime topology layer.",
+            ),
+            style="Dark.TButton",
+        ).grid(row=2, column=0, sticky="ew", pady=2)
+
+        ttk.Button(
+            structure_tools,
+            text="Link Selected",
+            command=lambda: self._show_placeholder(
+                "Link Selected",
+                "Manual graph linking is not implemented yet.",
+            ),
+            style="Dark.TButton",
         ).grid(row=3, column=0, sticky="ew", pady=2)
 
         ttk.Button(
-            action_frame,
-            text="Run Agent",
-            command=self.run_selected_agent,
+            structure_tools,
+            text="Assign Triad to Objective",
+            command=lambda: self._show_placeholder(
+                "Assign Triad to Objective",
+                "Manual triad/objective assignment UI is not implemented yet.",
+            ),
             style="Dark.TButton",
         ).grid(row=4, column=0, sticky="ew", pady=2)
 
+        developer_views = ttk.LabelFrame(
+            left_frame,
+            text="Developer Views",
+            padding=6,
+            style="DarkAlt.TLabelframe",
+        )
+        developer_views.grid(row=2, column=0, sticky="ew", pady=(0, 8))
+        developer_views.columnconfigure(0, weight=1)
+
         ttk.Button(
-            action_frame,
-            text="Add Note",
-            command=self.add_note_to_selected_node,
+            developer_views,
+            text="Judgment Diagnostics",
+            command=self.open_judgment_diagnostics_window,
             style="Dark.TButton",
-        ).grid(row=5, column=0, sticky="ew", pady=2)
+        ).grid(row=0, column=0, sticky="ew", pady=2)
+
+        ttk.Button(
+            developer_views,
+            text="Inspect Selected",
+            command=self.inspect_selected_node,
+            style="Dark.TButton",
+        ).grid(row=1, column=0, sticky="ew", pady=2)
+
+        ttk.Button(
+            developer_views,
+            text="Inspect Triad",
+            command=self.inspect_triad,
+            style="Dark.TButton",
+        ).grid(row=2, column=0, sticky="ew", pady=2)
 
     def _build_center_map(self, parent: ttk.Frame) -> None:
         center_frame = ttk.LabelFrame(
@@ -586,6 +674,9 @@ class CrankshaftUIShell:
     # ============================================================
     # BASIC TEXT HELPERS
     # ============================================================
+
+    def _show_placeholder(self, title: str, message: str) -> None:
+        messagebox.showinfo(title, message)
 
     def _make_text_widget(self, parent, height: int = 18) -> ScrolledText:
         text = ScrolledText(
@@ -3100,9 +3191,20 @@ class CrankshaftUIShell:
     # ============================================================
 
     def _build_left_rail(self, parent: ttk.Frame) -> None:
+        """
+        V4.7 left rail cleanup.
+
+        The left rail is no longer the permanent objective-entry form or
+        duplicate Agent A/B/C selection area. Objective creation moved to
+        File > New Objective / Job. Node selection should increasingly happen
+        through the map.
+
+        This rail now becomes an early structure/tool palette.
+        """
+
         left_frame = ttk.LabelFrame(
             parent,
-            text="Tools & Actions",
+            text="Structure Tools",
             padding=8,
             style="Dark.TLabelframe",
         )
@@ -3110,131 +3212,255 @@ class CrankshaftUIShell:
         left_frame.configure(width=260)
         left_frame.columnconfigure(0, weight=1)
 
-        objective_frame = ttk.LabelFrame(
+        objective_tools = ttk.LabelFrame(
             left_frame,
-            text="Objective Input",
+            text="Objective / Project",
             padding=6,
             style="DarkAlt.TLabelframe",
         )
-        objective_frame.grid(row=0, column=0, sticky="ew", pady=(0, 8))
-        objective_frame.columnconfigure(0, weight=1)
-
-        ttk.Label(objective_frame, text="Objective", style="Dark.TLabel").grid(row=0, column=0, sticky="w")
-        self.objective_entry = ttk.Entry(objective_frame, style="Dark.TEntry")
-        self.objective_entry.grid(row=1, column=0, sticky="ew", pady=(0, 4))
-
-        ttk.Label(objective_frame, text="Description", style="Dark.TLabel").grid(row=2, column=0, sticky="w")
-        self.description_entry = ttk.Entry(objective_frame, style="Dark.TEntry")
-        self.description_entry.grid(row=3, column=0, sticky="ew", pady=(0, 4))
-
-        ttk.Label(objective_frame, text="Artifact Target", style="Dark.TLabel").grid(row=4, column=0, sticky="w")
-        self.artifact_entry = ttk.Entry(objective_frame, style="Dark.TEntry")
-        self.artifact_entry.grid(row=5, column=0, sticky="ew", pady=(0, 4))
-
-        ttk.Label(objective_frame, text="Constraints / Notes", style="Dark.TLabel").grid(row=6, column=0, sticky="w")
-        self.constraints_entry = ttk.Entry(objective_frame, style="Dark.TEntry")
-        self.constraints_entry.grid(row=7, column=0, sticky="ew", pady=(0, 6))
+        objective_tools.grid(row=0, column=0, sticky="ew", pady=(0, 8))
+        objective_tools.columnconfigure(0, weight=1)
 
         ttk.Button(
-            objective_frame,
-            text="Start New Job",
-            command=self.start_new_job_from_ui,
-            style="Dark.TButton",
-        ).grid(row=8, column=0, sticky="ew", pady=(2, 0))
-
-        select_frame = ttk.LabelFrame(
-            left_frame,
-            text="Selection",
-            padding=6,
-            style="DarkAlt.TLabelframe",
-        )
-        select_frame.grid(row=1, column=0, sticky="ew", pady=(0, 8))
-        select_frame.columnconfigure(0, weight=1)
-
-        ttk.Button(
-            select_frame,
-            text="Agent A",
-            command=lambda: self.select_node("node_a"),
+            objective_tools,
+            text="New Objective / Job",
+            command=self.open_new_objective_dialog,
             style="Dark.TButton",
         ).grid(row=0, column=0, sticky="ew", pady=2)
 
         ttk.Button(
-            select_frame,
-            text="Agent B",
-            command=lambda: self.select_node("node_b"),
+            objective_tools,
+            text="Objective Hierarchy",
+            command=self.open_objective_hierarchy_window,
+            style="Dark.TButton",
+        ).grid(row=1, column=0, sticky="ew", pady=2)
+
+        structure_tools = ttk.LabelFrame(
+            left_frame,
+            text="Manual Structure Tools",
+            padding=6,
+            style="DarkAlt.TLabelframe",
+        )
+        structure_tools.grid(row=1, column=0, sticky="ew", pady=(0, 8))
+        structure_tools.columnconfigure(0, weight=1)
+
+        ttk.Button(
+            structure_tools,
+            text="Add Objective Node",
+            command=lambda: self._show_placeholder(
+                "Add Objective Node",
+                "Manual objective-node creation is not wired into the UI yet.",
+            ),
+            style="Dark.TButton",
+        ).grid(row=0, column=0, sticky="ew", pady=2)
+
+        ttk.Button(
+            structure_tools,
+            text="Add Triad",
+            command=lambda: self._show_placeholder(
+                "Add Triad",
+                "Manual triad creation is not wired into the runtime yet.",
+            ),
             style="Dark.TButton",
         ).grid(row=1, column=0, sticky="ew", pady=2)
 
         ttk.Button(
-            select_frame,
-            text="Agent C",
-            command=lambda: self.select_node("node_c"),
+            structure_tools,
+            text="Add Agent Node",
+            command=lambda: self._show_placeholder(
+                "Add Agent Node",
+                "Manual agent-node creation belongs to the future runtime topology layer.",
+            ),
             style="Dark.TButton",
         ).grid(row=2, column=0, sticky="ew", pady=2)
 
         ttk.Button(
-            select_frame,
-            text="Triad View",
-            command=self.select_triad,
+            structure_tools,
+            text="Link Selected",
+            command=lambda: self._show_placeholder(
+                "Link Selected",
+                "Manual graph linking is not implemented yet.",
+            ),
             style="Dark.TButton",
         ).grid(row=3, column=0, sticky="ew", pady=2)
 
         ttk.Button(
-            select_frame,
-            text="Judgment Diagnostics",
-            command=self.open_judgment_diagnostics_window,
+            structure_tools,
+            text="Assign Triad to Objective",
+            command=lambda: self._show_placeholder(
+                "Assign Triad to Objective",
+                "Manual triad/objective assignment UI is not implemented yet.",
+            ),
             style="Dark.TButton",
         ).grid(row=4, column=0, sticky="ew", pady=2)
 
-        action_frame = ttk.LabelFrame(
-            left_frame,
-            text="Maintenance Actions",
-            padding=6,
-            style="DarkAlt.TLabelframe",
-        )
-        action_frame.grid(row=2, column=0, sticky="ew")
-        action_frame.columnconfigure(0, weight=1)
-
-        ttk.Button(
-            action_frame,
-            text="Inspect Node",
-            command=self.inspect_selected_node,
-            style="Dark.TButton",
-        ).grid(row=0, column=0, sticky="ew", pady=2)
-
-        ttk.Button(
-            action_frame,
-            text="Inspect Triad",
-            command=self.inspect_triad,
-            style="Dark.TButton",
-        ).grid(row=1, column=0, sticky="ew", pady=2)
-
-        ttk.Button(
-            action_frame,
-            text="Run Agent",
-            command=self.run_selected_agent,
-            style="Dark.TButton",
-        ).grid(row=2, column=0, sticky="ew", pady=2)
-
-        ttk.Button(
-            action_frame,
-            text="Add Note",
-            command=self.add_note_to_selected_node,
-            style="Dark.TButton",
-        ).grid(row=3, column=0, sticky="ew", pady=2)
-
     def start_new_job_from_ui(self) -> None:
-        objective = self.objective_entry.get().strip()
-        description = self.description_entry.get().strip()
-        artifact = self.artifact_entry.get().strip()
-        constraints = self.constraints_entry.get().strip()
+        """
+        Backward-compatible entry point.
 
-        if not objective:
-            messagebox.showinfo(
-                "Objective Required",
-                "Please enter an objective before starting a new job.",
+        The old left-rail objective form is being retired in V4.7.
+        New objectives now start through File > New Objective / Job.
+        """
+
+        self.open_new_objective_dialog()
+
+    def open_new_objective_dialog(self) -> None:
+        """
+        V4.7 New Objective / Job dialog.
+
+        This moves objective entry out of the permanent left rail and into a
+        dedicated File-menu workflow. It is still the current single-triad job
+        start path; it does not create objective tree children automatically,
+        spawn triads, or route work.
+        """
+
+        window = tk.Toplevel(self.root)
+        window.title("New Objective / Job")
+        window.geometry("760x620")
+        window.minsize(620, 520)
+        window.configure(bg=self.colors["bg_main"])
+        window.transient(self.root)
+        window.grab_set()
+
+        window.columnconfigure(0, weight=1)
+        window.rowconfigure(0, weight=1)
+
+        frame = ttk.Frame(window, padding=12, style="Dark.TFrame")
+        frame.grid(row=0, column=0, sticky="nsew")
+        frame.columnconfigure(0, weight=1)
+        frame.rowconfigure(3, weight=1)
+        frame.rowconfigure(7, weight=1)
+
+        ttk.Label(
+            frame,
+            text="Master Objective",
+            style="Dark.TLabel",
+        ).grid(row=0, column=0, sticky="w")
+
+        objective_entry = ttk.Entry(frame, style="Dark.TEntry")
+        objective_entry.grid(row=1, column=0, sticky="ew", pady=(0, 10))
+
+        ttk.Label(
+            frame,
+            text="Description / Context",
+            style="Dark.TLabel",
+        ).grid(row=2, column=0, sticky="w")
+
+        description_text = ScrolledText(
+            frame,
+            wrap="word",
+            bg="#07111c",
+            fg=self.colors["fg_main"],
+            insertbackground=self.colors["fg_main"],
+            relief="flat",
+            borderwidth=0,
+            font=("Consolas", 10),
+            padx=8,
+            pady=8,
+            height=8,
+        )
+        description_text.grid(row=3, column=0, sticky="nsew", pady=(0, 10))
+
+        ttk.Label(
+            frame,
+            text="Artifact Target",
+            style="Dark.TLabel",
+        ).grid(row=4, column=0, sticky="w")
+
+        artifact_entry = ttk.Entry(frame, style="Dark.TEntry")
+        artifact_entry.grid(row=5, column=0, sticky="ew", pady=(0, 10))
+
+        ttk.Label(
+            frame,
+            text="Constraints / Success Notes / Operator Context",
+            style="Dark.TLabel",
+        ).grid(row=6, column=0, sticky="w")
+
+        constraints_text = ScrolledText(
+            frame,
+            wrap="word",
+            bg="#07111c",
+            fg=self.colors["fg_main"],
+            insertbackground=self.colors["fg_main"],
+            relief="flat",
+            borderwidth=0,
+            font=("Consolas", 10),
+            padx=8,
+            pady=8,
+            height=8,
+        )
+        constraints_text.grid(row=7, column=0, sticky="nsew", pady=(0, 12))
+
+        try:
+            current_job = self.cycle.job
+            objective_entry.insert(0, current_job.root_objective_field.label)
+            description_text.insert(
+                "1.0",
+                current_job.root_objective_field.description or "",
             )
-            return
+            artifact_entry.insert(0, current_job.local_objective_field.label)
+            constraints_text.insert(
+                "1.0",
+                current_job.root_objective_field.success_notes or "",
+            )
+        except Exception:
+            pass
+
+        button_frame = ttk.Frame(frame, style="Dark.TFrame")
+        button_frame.grid(row=8, column=0, sticky="ew")
+        button_frame.columnconfigure(0, weight=1)
+
+        def start_job() -> None:
+            objective = objective_entry.get().strip()
+            description = description_text.get("1.0", "end").strip()
+            artifact = artifact_entry.get().strip()
+            constraints = constraints_text.get("1.0", "end").strip()
+
+            if not objective:
+                messagebox.showinfo(
+                    "Objective Required",
+                    "Please enter a master objective before starting a new job.",
+                )
+                return
+
+            self._start_new_job_from_values(
+                objective=objective,
+                description=description,
+                artifact=artifact or "Usable text artifact",
+                constraints=constraints,
+            )
+
+            window.destroy()
+
+        ttk.Button(
+            button_frame,
+            text="Start New Job",
+            command=start_job,
+            style="Dark.TButton",
+        ).grid(row=0, column=1, padx=(8, 0), sticky="e")
+
+        ttk.Button(
+            button_frame,
+            text="Cancel",
+            command=window.destroy,
+            style="Dark.TButton",
+        ).grid(row=0, column=2, padx=(8, 0), sticky="e")
+
+        objective_entry.focus_set()
+
+    def _start_new_job_from_values(
+        self,
+        *,
+        objective: str,
+        description: str,
+        artifact: str,
+        constraints: str,
+    ) -> None:
+        """
+        Shared job-start helper used by the V4.7 New Objective dialog.
+
+        This preserves the existing single-triad start_new_job behavior.
+        """
 
         self.cycle.start_new_job(
             objective_label=objective,
