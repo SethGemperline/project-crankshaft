@@ -33,7 +33,11 @@ from objective_decomposer import (
     format_objective_decomposition_proposal,
 )
 
-from triad_registry import build_triad_registry_from_cycle
+from triad_registry import (
+    build_triad_registry_from_cycle,
+    validate_triad_registry,
+    format_triad_registry_validation_result,
+)
 
 from hierarchy_reporting import (
     build_objective_node_progress_summary,
@@ -102,6 +106,9 @@ class CrankshaftUIShell:
 
         self.judgment_diagnostics_window: Optional[tk.Toplevel] = None
         self.judgment_diagnostics_text: Optional[ScrolledText] = None
+
+        self.objective_hierarchy_window: Optional[tk.Toplevel] = None
+        self.objective_hierarchy_text: Optional[ScrolledText] = None
 
         self.node_canvas_refs: dict[str, tuple[int, int]] = {}
         self.selection.select_node("node_a")
@@ -310,6 +317,13 @@ class CrankshaftUIShell:
         )
         self.refresh_button.grid(row=0, column=4, padx=4, pady=2)
 
+        ttk.Button(
+            button_frame,
+            text="Objective Hierarchy",
+            command=self.open_objective_hierarchy_window,
+            style="Dark.TButton",
+        ).grid(row=0, column=5, padx=4, pady=2)
+
         info_frame = ttk.Frame(runtime_strip, style="Dark.TFrame")
         info_frame.grid(row=0, column=5, sticky="e")
 
@@ -452,17 +466,24 @@ class CrankshaftUIShell:
 
         ttk.Button(
             action_frame,
+            text="Objective Hierarchy",
+            command=self.open_objective_hierarchy_window,
+            style="Dark.TButton",
+        ).grid(row=3, column=0, sticky="ew", pady=2)
+
+        ttk.Button(
+            action_frame,
             text="Run Agent",
             command=self.run_selected_agent,
             style="Dark.TButton",
-        ).grid(row=3, column=0, sticky="ew", pady=2)
+        ).grid(row=4, column=0, sticky="ew", pady=2)
 
         ttk.Button(
             action_frame,
             text="Add Note",
             command=self.add_note_to_selected_node,
             style="Dark.TButton",
-        ).grid(row=4, column=0, sticky="ew", pady=2)
+        ).grid(row=5, column=0, sticky="ew", pady=2)
 
     def _build_center_map(self, parent: ttk.Frame) -> None:
         center_frame = ttk.LabelFrame(
@@ -722,6 +743,7 @@ class CrankshaftUIShell:
         self._refresh_inspector(triad_workspace, node_workspace)
         self._refresh_drawer()
         self._refresh_judgment_diagnostics_window()
+        self._refresh_objective_hierarchy_window()
         self._draw_triad_map()
 
         self.status_var.set(status_message)
@@ -773,6 +795,67 @@ class CrankshaftUIShell:
             ]
 
         self._set_text(self.drawer_text, "\n".join(self.drawer_lines))
+
+    # ============================================================
+    # V4.7 OBJECTIVE HIERARCHY WINDOW
+    # ============================================================
+
+    def open_objective_hierarchy_window(self) -> None:
+        """
+        V4.7 standalone Objective Hierarchy window.
+
+        This is the first hierarchy-facing UI reflection pass.
+        It is read-only and does not mutate runtime state.
+        """
+
+        if (
+            self.objective_hierarchy_window is not None
+            and self.objective_hierarchy_window.winfo_exists()
+        ):
+            self.objective_hierarchy_window.lift()
+            self._refresh_objective_hierarchy_window()
+            return
+
+        window = tk.Toplevel(self.root)
+        window.title("Project Crankshaft — Objective Hierarchy")
+        window.geometry("1150x850")
+        window.minsize(900, 650)
+        window.configure(bg=self.colors["bg_main"])
+
+        frame = ttk.Frame(window, padding=10, style="Dark.TFrame")
+        frame.grid(row=0, column=0, sticky="nsew")
+        frame.columnconfigure(0, weight=1)
+        frame.rowconfigure(0, weight=1)
+
+        window.columnconfigure(0, weight=1)
+        window.rowconfigure(0, weight=1)
+
+        text = self._make_text_widget(frame, height=32)
+
+        self.objective_hierarchy_window = window
+        self.objective_hierarchy_text = text
+
+        def _on_close() -> None:
+            self.objective_hierarchy_window = None
+            self.objective_hierarchy_text = None
+            window.destroy()
+
+        window.protocol("WM_DELETE_WINDOW", _on_close)
+
+        self._refresh_objective_hierarchy_window()
+
+    def _refresh_objective_hierarchy_window(self) -> None:
+        if (
+            self.objective_hierarchy_window is None
+            or not self.objective_hierarchy_window.winfo_exists()
+            or self.objective_hierarchy_text is None
+        ):
+            return
+
+        self._set_text(
+            self.objective_hierarchy_text,
+            self._format_objective_hierarchy_window(),
+        )
 
     # ============================================================
     # V3.3 JUDGMENT DIAGNOSTICS WINDOW
@@ -1070,6 +1153,8 @@ class CrankshaftUIShell:
             "",
             self._format_objective_decomposition_approval_preview(),
             "",
+            self._format_hierarchy_stabilization_snapshot(),
+            "",
             self._format_judgment_calibration_preview(),
             "",
             "RAW JUDGMENT VIEW",
@@ -1344,6 +1429,198 @@ class CrankshaftUIShell:
             ]
         )
     
+    def _format_objective_hierarchy_window(self) -> str:
+        """
+        V4.7 dedicated objective hierarchy view.
+
+        This extracts the hierarchy-facing information that had been piling up
+        inside Judgment Diagnostics and presents it as its own read-only view.
+
+        This does not mutate ObjectiveTree, approve proposals, spawn triads,
+        route work, or affect Completion/Judgment.
+        """
+
+        try:
+            tree = build_objective_tree_from_cycle(self.cycle)
+            registry = build_triad_registry_from_cycle(
+                self.cycle,
+                objective_tree=tree,
+            )
+
+            tree_validation = validate_objective_tree(tree)
+            registry_validation = validate_triad_registry(
+                registry,
+                objective_tree=tree,
+            )
+
+            root = tree.get_root_node()
+            if root is None:
+                raise ValueError("Objective tree has no root node.")
+
+            children = tree.get_children(root.objective_node_id)
+            local_node = children[0] if children else None
+
+            root_summary = build_objective_node_progress_summary(
+                tree,
+                root.objective_node_id,
+                triad_registry=registry,
+            )
+
+            root_rollup = build_parent_objective_rollup(
+                tree,
+                root.objective_node_id,
+                triad_registry=registry,
+            )
+
+            local_summary_text = "No local objective child is available."
+            local_path_text = "none"
+
+            if local_node is not None:
+                local_summary = build_objective_node_progress_summary(
+                    tree,
+                    local_node.objective_node_id,
+                    triad_registry=registry,
+                )
+                local_summary_text = format_objective_node_progress_summary(
+                    local_summary
+                )
+                local_path_text = self._format_objective_node_path_for_hierarchy_window(
+                    tree,
+                    local_node.objective_node_id,
+                )
+
+            integrity = build_objective_integrity_snapshot(self.cycle)
+            quality = build_objective_quality_assessment(self.cycle)
+
+            proposal = build_objective_decomposition_proposal_from_cycle(
+                self.cycle,
+                notes="V4.7 hierarchy window proposal preview only.",
+            )
+
+            proposal_lines = []
+            if proposal.proposed_children:
+                for index, child in enumerate(proposal.proposed_children[:5], start=1):
+                    proposal_lines.append(
+                        f"{index}. {child.label} "
+                        f"[priority={child.priority}, artifact={child.suggested_artifact_target or 'none'}]"
+                    )
+            else:
+                proposal_lines.append("No proposed children available.")
+
+        except Exception as exc:
+            return (
+                "PROJECT CRANKSHAFT — OBJECTIVE HIERARCHY\n"
+                "========================================\n\n"
+                f"Objective hierarchy view failed: {exc}"
+            )
+
+        lines = [
+            "PROJECT CRANKSHAFT — OBJECTIVE HIERARCHY",
+            "========================================",
+            "",
+            "WINDOW PURPOSE",
+            "--------------",
+            "Read-only hierarchy-facing view for V4.7 UI reflection.",
+            "This window separates hierarchy inspection from Judgment diagnostics.",
+            "It does not mutate objectives, approve proposals, spawn triads, route work, or affect Completion/Judgment.",
+            "",
+            "RUNTIME / STRUCTURE STATUS",
+            "--------------------------",
+            f"Cycle: {self.cycle.cycle_state.cycle_id}",
+            f"Stage: {self.cycle.cycle_state.stage.value}",
+            f"Triad: {self.cycle.triad.triad_id}",
+            f"Tree Valid: {tree_validation.is_valid}",
+            f"Registry Valid: {registry_validation.is_valid}",
+            f"Objective Integrity Consistent: {integrity.is_consistent}",
+            f"Objective Quality State: {quality.quality_state}",
+            "",
+            "OBJECTIVE TREE",
+            "--------------",
+            format_objective_tree(tree),
+            "",
+            "SELECTED / ACTIVE OBJECTIVE PATH",
+            "--------------------------------",
+            local_path_text,
+            "",
+            "ROOT OBJECTIVE SUMMARY",
+            "----------------------",
+            format_objective_node_progress_summary(root_summary),
+            "",
+            "LOCAL OBJECTIVE SUMMARY",
+            "-----------------------",
+            local_summary_text,
+            "",
+            "ROOT ROLLUP",
+            "-----------",
+            format_parent_objective_rollup(root_rollup),
+            "",
+            "TRIAD ASSIGNMENTS",
+            "-----------------",
+        ]
+
+        if registry.triads_by_ref:
+            for triad_ref, registration in registry.triads_by_ref.items():
+                lines.append(
+                    f"- {triad_ref}: "
+                    f"label={registration.label}, "
+                    f"status={registration.status}, "
+                    f"assigned_objective_node={registration.assigned_objective_node_id or 'none'}"
+                )
+        else:
+            lines.append("No triads are registered.")
+
+        lines.extend(
+            [
+                "",
+                "OBJECTIVE INTEGRITY / QUALITY",
+                "-----------------------------",
+                f"Integrity Consistent: {integrity.is_consistent}",
+                f"Integrity Warnings: {', '.join(integrity.warning_flags) if integrity.warning_flags else 'none'}",
+                f"Quality State: {quality.quality_state}",
+                f"Quality Issues: {', '.join(quality.issue_flags) if quality.issue_flags else 'none'}",
+                "",
+                "DECOMPOSITION DRAFT SUMMARY",
+                "---------------------------",
+                "Draft proposal is shown as a summary only. Approval still belongs to the operator-approved workflow.",
+            ]
+        )
+
+        lines.extend(proposal_lines)
+
+        lines.extend(
+            [
+                "",
+                "BOUNDARY NOTE",
+                "-------------",
+                "Objective hierarchy is structure, not autonomous routing.",
+                "Judgment remains read-only.",
+                "Completion retains stop/continue authority.",
+                "No live multi-triad runtime is started from this view.",
+            ]
+        )
+
+        return "\n".join(lines)
+
+    def _format_objective_node_path_for_hierarchy_window(
+        self,
+        tree,
+        objective_node_id: str,
+    ) -> str:
+        """
+        Small V4.7 UI helper for formatting a selected/local objective path
+        without adding new ObjectiveTree behavior.
+        """
+
+        try:
+            path_nodes = tree.get_path_from_root(objective_node_id)
+        except Exception as exc:
+            return f"Path unavailable: {exc}"
+
+        if not path_nodes:
+            return "none"
+
+        return " > ".join(node.label for node in path_nodes)
+
     def _format_hierarchy_reporting_preview(self) -> str:
         """
         V4.3 hierarchy reporting preview.
@@ -1539,6 +1816,158 @@ class CrankshaftUIShell:
                 format_objective_tree(preview_tree),
             ]
         )
+
+    def _format_hierarchy_stabilization_snapshot(self) -> str:
+        """
+        V4.6 hierarchy stabilization snapshot.
+
+        Compact read-only review of whether the V4 hierarchy stack composes:
+        ObjectiveTree, TriadRegistry, hierarchy reporting, decomposition draft,
+        approval workflow preview, objective integrity, objective quality, and
+        Judgment/Completion boundary preservation.
+
+        This does not mutate live runtime state, spawn triads, route work, or
+        change Completion/Judgment authority.
+        """
+
+        try:
+            tree = build_objective_tree_from_cycle(self.cycle)
+            registry = build_triad_registry_from_cycle(
+                self.cycle,
+                objective_tree=tree,
+            )
+
+            tree_validation = validate_objective_tree(tree)
+            registry_validation = validate_triad_registry(
+                registry,
+                objective_tree=tree,
+            )
+
+            root = tree.get_root_node()
+            if root is None:
+                raise ValueError("Objective tree has no root node.")
+
+            root_rollup = build_parent_objective_rollup(
+                tree,
+                root.objective_node_id,
+                triad_registry=registry,
+            )
+
+            proposal = build_objective_decomposition_proposal_from_cycle(
+                self.cycle,
+                notes="V4.6 stabilization snapshot proposal availability check.",
+            )
+
+            proposal_available = bool(proposal.proposed_children)
+
+            approval_preview_status = "not_available"
+            if proposal_available:
+                preview_tree = build_objective_tree_from_cycle(self.cycle)
+                preview_root = preview_tree.get_root_node()
+
+                if preview_root is not None:
+                    preview_child = proposal.proposed_children[0]
+                    preview_decision = build_objective_decomposition_decision(
+                        proposal_id=proposal.proposal_id,
+                        proposed_child_id=preview_child.proposed_child_id,
+                        decision_type=DECOMPOSITION_DECISION_APPROVE,
+                        operator_note=(
+                            "V4.6 stabilization snapshot approval preview. "
+                            "Disposable tree only."
+                        ),
+                    )
+                    preview_mutation = apply_decomposition_decision_to_tree(
+                        tree=preview_tree,
+                        parent_objective_node_id=preview_root.objective_node_id,
+                        proposal=proposal,
+                        decision=preview_decision,
+                    )
+                    approval_preview_status = preview_mutation.mutation_status
+
+            integrity = build_objective_integrity_snapshot(self.cycle)
+            quality = build_objective_quality_assessment(self.cycle)
+
+            pairwise_count = 0
+            local_structure_count = 0
+            packet_temporal_count = 0
+
+            if hasattr(self.cycle, "judgment_history"):
+                pairwise_count = len(self.cycle.judgment_history.pairwise_observations)
+                local_structure_count = len(
+                    self.cycle.judgment_history.local_structure_observations
+                )
+                packet_temporal_count = len(
+                    self.cycle.judgment_history.discrete_packet_temporal_observations
+                )
+
+            completion_count = 0
+            if hasattr(self.cycle, "completion_decisions"):
+                completion_count = len(self.cycle.completion_decisions)
+
+        except Exception as exc:
+            return (
+                "HIERARCHY STABILIZATION SNAPSHOT\n"
+                "--------------------------------\n"
+                f"Hierarchy stabilization snapshot failed: {exc}"
+            )
+
+        lines = [
+            "HIERARCHY STABILIZATION SNAPSHOT",
+            "--------------------------------",
+            "Read-only V4.6 structural review checkpoint.",
+            "This snapshot does not mutate live runtime state.",
+            "",
+            "STACK STATUS",
+            "------------",
+            f"ObjectiveTree Valid: {tree_validation.is_valid}",
+            f"TriadRegistry Valid: {registry_validation.is_valid}",
+            f"Objective Integrity Consistent: {integrity.is_consistent}",
+            f"Objective Quality State: {quality.quality_state}",
+            f"Hierarchy Rollup Child Count: {root_rollup.total_child_count}",
+            f"Decomposition Proposal Available: {proposal_available}",
+            f"Approval Preview Status: {approval_preview_status}",
+            "",
+            "BOUNDARY CHECK",
+            "--------------",
+            "Judgment remains read-only.",
+            "Completion retains stop/continue authority.",
+            "Hierarchy preview does not spawn triads.",
+            "Hierarchy preview does not route work.",
+            "Hierarchy preview does not mutate persistent live structure.",
+            "",
+            "CURRENT COUNTS",
+            "--------------",
+            f"ObjectiveTree Nodes: {len(tree.nodes_by_id)}",
+            f"Registered Triads: {len(registry.triads_by_ref)}",
+            f"Completion Decisions: {completion_count}",
+            f"Pairwise Judgment Observations: {pairwise_count}",
+            f"Local-Structure Judgment Observations: {local_structure_count}",
+            f"Packet-Temporal Judgment Observations: {packet_temporal_count}",
+            "",
+            "OBJECTIVE TREE VALIDATION",
+            "-------------------------",
+            format_objective_tree_validation_result(tree_validation),
+            "",
+            "TRIAD REGISTRY VALIDATION",
+            "-------------------------",
+            format_triad_registry_validation_result(registry_validation),
+            "",
+            "ROOT HIERARCHY ROLLUP",
+            "---------------------",
+            format_parent_objective_rollup(root_rollup),
+            "",
+            "OBJECTIVE INTEGRITY STATUS",
+            "--------------------------",
+            f"Consistent: {integrity.is_consistent}",
+            f"Warnings: {', '.join(integrity.warning_flags) if integrity.warning_flags else 'none'}",
+            "",
+            "OBJECTIVE QUALITY STATUS",
+            "------------------------",
+            f"Quality State: {quality.quality_state}",
+            f"Issue Flags: {', '.join(quality.issue_flags) if quality.issue_flags else 'none'}",
+        ]
+
+        return "\n".join(lines)
 
     def _format_judgment_calibration_preview(self) -> str:
         """
