@@ -23,6 +23,11 @@ from objective_tree import (
     validate_objective_tree,
 )
 
+from objective_decomposer import (
+    build_objective_decomposition_proposal_from_cycle,
+    format_objective_decomposition_proposal,
+)
+
 from triad_registry import build_triad_registry_from_cycle
 
 from hierarchy_reporting import (
@@ -1056,6 +1061,8 @@ class CrankshaftUIShell:
             "",
             self._format_hierarchy_reporting_preview(),
             "",
+            self._format_objective_decomposition_draft_preview(),
+            "",
             self._format_judgment_calibration_preview(),
             "",
             "RAW JUDGMENT VIEW",
@@ -1402,6 +1409,44 @@ class CrankshaftUIShell:
                 "ROOT PARENT ROLLUP",
                 "------------------",
                 format_parent_objective_rollup(root_rollup),
+            ]
+        )
+
+    def _format_objective_decomposition_draft_preview(self) -> str:
+        """
+        V4.4 objective decomposition draft preview.
+
+        Shows an AI-assisted draft decomposition proposal generated from the
+        current runtime objective.
+
+        This is read-only diagnostic visibility.
+        It does not mutate ObjectiveTree, create triads, route work, approve
+        proposals, rewrite objectives, or affect Completion/Judgment.
+        """
+
+        try:
+            proposal = build_objective_decomposition_proposal_from_cycle(
+                self.cycle,
+                notes=(
+                    "UI diagnostic preview only. This proposal has not been "
+                    "approved and has not mutated the live ObjectiveTree."
+                ),
+            )
+        except Exception as exc:
+            return (
+                "OBJECTIVE DECOMPOSITION DRAFT PREVIEW\n"
+                "-------------------------------------\n"
+                f"Decomposition draft preview failed: {exc}"
+            )
+
+        return "\n\n".join(
+            [
+                "OBJECTIVE DECOMPOSITION DRAFT PREVIEW",
+                "-------------------------------------",
+                "Read-only V4.4 proposal view built from the current runtime objective.",
+                "This draft does not mutate the live ObjectiveTree.",
+                "",
+                format_objective_decomposition_proposal(proposal),
             ]
         )
 
