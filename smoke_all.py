@@ -18,6 +18,8 @@ SMOKE_TESTS = [
     ("V4.1 manual objective assignment", "v4_1_manual_objective_assignment_smoke_tests.py"),
     ("V4.2 triad registry", "v4_2_triad_registry_smoke_tests.py"),
     ("V4.2 triad registry bridge", "v4_2_triad_registry_bridge_smoke_tests.py"),
+    ("V4.3 hierarchy reporting", "v4_3_hierarchy_reporting_smoke_tests.py"),
+    ("V4.3 hierarchy reporting bridge", "v4_3_hierarchy_reporting_bridge_smoke_tests.py"),
 ]
 
 
