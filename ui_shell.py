@@ -11,6 +11,13 @@ from objective_integrity import (
     format_objective_field_summary,
 )
 
+from runtime_topology import (
+    build_runtime_topology_from_cycle,
+    validate_runtime_topology,
+    format_runtime_topology,
+    format_runtime_topology_validation_result,
+)
+
 from objective_quality import (
     build_objective_quality_assessment,
     format_objective_quality_assessment,
@@ -1520,6 +1527,52 @@ class CrankshaftUIShell:
             ]
         )
     
+    def _format_runtime_topology_preview(self, tree=None) -> str:
+        """
+        V4.8 runtime topology preview.
+
+        Shows the read-only RuntimeTopology snapshot built from the current
+        Microcycle. This is the backend structure that future manual structure
+        buttons will eventually act on.
+
+        This does not mutate Microcycle, spawn agents, route work, run multiple
+        triads, or affect Completion/Judgment.
+        """
+
+        try:
+            if tree is None:
+                tree = build_objective_tree_from_cycle(self.cycle)
+
+            topology = build_runtime_topology_from_cycle(
+                self.cycle,
+                objective_tree=tree,
+            )
+
+            validation = validate_runtime_topology(
+                topology,
+                objective_tree=tree,
+            )
+
+        except Exception as exc:
+            return (
+                "RUNTIME TOPOLOGY PREVIEW\n"
+                "------------------------\n"
+                f"Runtime topology preview failed: {exc}"
+            )
+
+        return "\n\n".join(
+            [
+                "RUNTIME TOPOLOGY PREVIEW",
+                "------------------------",
+                "Read-only V4.8 runtime/node topology snapshot.",
+                "This is separate from ObjectiveTree and does not mutate live runtime.",
+                "",
+                format_runtime_topology(topology),
+                "",
+                format_runtime_topology_validation_result(validation),
+            ]
+        )
+
     def _format_objective_hierarchy_window(self) -> str:
         """
         V4.7 dedicated objective hierarchy view.
@@ -1628,6 +1681,8 @@ class CrankshaftUIShell:
             "OBJECTIVE TREE",
             "--------------",
             format_objective_tree(tree),
+            "",
+            self._format_runtime_topology_preview(tree),
             "",
             "SELECTED / ACTIVE OBJECTIVE PATH",
             "--------------------------------",
