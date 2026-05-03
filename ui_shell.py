@@ -1787,7 +1787,9 @@ class CrankshaftUIShell:
         """
 
         try:
-            tree = build_objective_tree_from_cycle(self.cycle)
+            tree = self._get_objective_tree_state()
+            topology = self._get_runtime_topology_state()
+
             registry = build_triad_registry_from_cycle(
                 self.cycle,
                 objective_tree=tree,
@@ -1796,6 +1798,10 @@ class CrankshaftUIShell:
             tree_validation = validate_objective_tree(tree)
             registry_validation = validate_triad_registry(
                 registry,
+                objective_tree=tree,
+            )
+            topology_validation = validate_runtime_topology(
+                topology,
                 objective_tree=tree,
             )
 
@@ -1877,6 +1883,7 @@ class CrankshaftUIShell:
             f"Triad: {self.cycle.triad.triad_id}",
             f"Tree Valid: {tree_validation.is_valid}",
             f"Registry Valid: {registry_validation.is_valid}",
+            f"Runtime Topology Valid: {topology_validation.is_valid}",
             f"Objective Integrity Consistent: {integrity.is_consistent}",
             f"Objective Quality State: {quality.quality_state}",
             "",
