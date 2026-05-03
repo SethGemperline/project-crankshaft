@@ -697,6 +697,265 @@ class CrankshaftUIShell:
     # V4.8 MANUAL STRUCTURE STATE HELPERS
     # ============================================================
 
+    def _make_next_manual_agent_ref(self) -> str:
+        """
+        Generate a stable manual agent ref for the persistent RuntimeTopology.
+
+        This avoids collisions with existing imported runtime nodes like:
+        node_a, node_b, node_c.
+        """
+
+        topology = self._get_runtime_topology_state()
+
+        index = 1
+        while True:
+            candidate = f"manual_agent_{index:03d}"
+            if not topology.has_agent_node(candidate):
+                return candidate
+            index += 1
+
+    def _get_objective_node_options_for_dialog(self) -> list[tuple[str, str]]:
+        """
+        Return display/value pairs for objective-node selection dialogs.
+        """
+
+        tree = self._get_objective_tree_state()
+        options: list[tuple[str, str]] = [("none", "")]
+
+        for node in tree.nodes_by_id.values():
+            display = (
+                f"{node.label} "
+                f"[depth={node.depth}, id={node.objective_node_id}]"
+            )
+            options.append((display, node.objective_node_id))
+
+        return options
+
+    def _get_triad_options_for_dialog(self) -> list[tuple[str, str]]:
+        """
+        Return display/value pairs for runtime triad selection dialogs.
+        """
+
+        topology = self._get_runtime_topology_state()
+        options: list[tuple[str, str]] = [("none", "")]
+
+        for triad in topology.triads_by_ref.values():
+            display = f"{triad.label} [ref={triad.triad_ref}]"
+            options.append((display, triad.triad_ref))
+
+        return options
+    
+
+    def open_add_agent_node_dialog(self) -> None:
+        """
+        V4.8 manual Add Agent Node dialog.
+
+        Creates a topology-only RuntimeAgentNode in the persistent
+        runtime_topology_state.
+
+        Boundary:
+        - Does not spawn a live model agent.
+        - Does not run work.
+        - Does not route.
+        - Does not affect Completion or Judgment.
+        """
+
+        topology = self._get_runtime_topology_state()
+
+        window = tk.Toplevel(self.root)
+        window.title("Add Agent Node")
+        window.geometry("640x520")
+        window.minsize(560, 460)
+        window.configure(bg=self.colors["bg_main"])
+        window.transient(self.root)
+        window.grab_set()
+
+        window.columnconfigure(0, weight=1)
+        window.rowconfigure(0, weight=1)
+
+        frame = ttk.Frame(window, padding=12, style="Dark.TFrame")
+        frame.grid(row=0, column=0, sticky="nsew")
+        frame.columnconfigure(0, weight=1)
+        frame.rowconfigure(11, weight=1)
+
+        ttk.Label(frame, text="Agent Node Ref", style="Dark.TLabel").grid(
+            row=0, column=0, sticky="w"
+        )
+        node_ref_entry = ttk.Entry(frame, style="Dark.TEntry")
+        node_ref_entry.grid(row=1, column=0, sticky="ew", pady=(0, 8))
+        node_ref_entry.insert(0, self._make_next_manual_agent_ref())
+
+        ttk.Label(frame, text="Label", style="Dark.TLabel").grid(
+            row=2, column=0, sticky="w"
+        )
+        label_entry = ttk.Entry(frame, style="Dark.TEntry")
+        label_entry.grid(row=3, column=0, sticky="ew", pady=(0, 8))
+        label_entry.insert(0, "New Agent Node")
+
+        ttk.Label(frame, text="Role Name", style="Dark.TLabel").grid(
+            row=4, column=0, sticky="w"
+        )
+        role_entry = ttk.Entry(frame, style="Dark.TEntry")
+        role_entry.grid(row=5, column=0, sticky="ew", pady=(0, 8))
+        role_entry.insert(0, "Conversation Agent")
+
+        ttk.Label(frame, text="Agent Kind", style="Dark.TLabel").grid(
+            row=6, column=0, sticky="w"
+        )
+        kind_entry = ttk.Entry(frame, style="Dark.TEntry")
+        kind_entry.grid(row=7, column=0, sticky="ew", pady=(0, 8))
+        kind_entry.insert(0, "conversation_agent")
+
+        triad_options = self._get_triad_options_for_dialog()
+        triad_display_values = [display for display, value in triad_options]
+        triad_lookup = dict(triad_options)
+
+        ttk.Label(frame, text="Assign to Runtime Triad", style="Dark.TLabel").grid(
+            row=8, column=0, sticky="w"
+        )
+        triad_combo = ttk.Combobox(
+            frame,
+            values=triad_display_values,
+            state="readonly",
+        )
+        triad_combo.grid(row=9, column=0, sticky="ew", pady=(0, 8))
+        if len(triad_display_values) > 1:
+            triad_combo.set(triad_display_values[1])
+        else:
+            triad_combo.set("none")
+
+        objective_options = self._get_objective_node_options_for_dialog()
+        objective_display_values = [display for display, value in objective_options]
+        objective_lookup = dict(objective_options)
+
+        ttk.Label(frame, text="Assign to Objective Node", style="Dark.TLabel").grid(
+            row=10, column=0, sticky="w"
+        )
+        objective_combo = ttk.Combobox(
+            frame,
+            values=objective_display_values,
+            state="readonly",
+        )
+        objective_combo.grid(row=11, column=0, sticky="ew", pady=(0, 8))
+        if len(objective_display_values) > 1:
+            objective_combo.set(objective_display_values[1])
+        else:
+            objective_combo.set("none")
+
+        ttk.Label(frame, text="Notes", style="Dark.TLabel").grid(
+            row=12, column=0, sticky="w"
+        )
+        notes_text = ScrolledText(
+            frame,
+            wrap="word",
+            bg="#07111c",
+            fg=self.colors["fg_main"],
+            insertbackground=self.colors["fg_main"],
+            relief="flat",
+            borderwidth=0,
+            font=("Consolas", 10),
+            padx=8,
+            pady=8,
+            height=6,
+        )
+        notes_text.grid(row=13, column=0, sticky="nsew", pady=(0, 12))
+        notes_text.insert(
+            "1.0",
+            "Topology-only manual agent node. Does not spawn a live model agent.",
+        )
+
+        button_frame = ttk.Frame(frame, style="Dark.TFrame")
+        button_frame.grid(row=14, column=0, sticky="ew")
+        button_frame.columnconfigure(0, weight=1)
+
+        def add_agent() -> None:
+            node_ref = node_ref_entry.get().strip()
+            label = label_entry.get().strip()
+            role_name = role_entry.get().strip()
+            agent_kind = kind_entry.get().strip()
+            selected_triad_display = triad_combo.get().strip()
+            selected_objective_display = objective_combo.get().strip()
+            notes = notes_text.get("1.0", "end").strip()
+
+            assigned_triad_ref = triad_lookup.get(selected_triad_display) or None
+            assigned_objective_node_id = (
+                objective_lookup.get(selected_objective_display) or None
+            )
+
+            if not node_ref:
+                messagebox.showinfo(
+                    "Agent Ref Required",
+                    "Please enter an agent node ref.",
+                )
+                return
+
+            if not label:
+                messagebox.showinfo(
+                    "Agent Label Required",
+                    "Please enter an agent node label.",
+                )
+                return
+
+            try:
+                topology.add_agent_node(
+                    node_ref=node_ref,
+                    label=label,
+                    role_name=role_name,
+                    agent_kind=agent_kind or "conversation_agent",
+                    assigned_triad_ref=assigned_triad_ref,
+                    assigned_objective_node_id=assigned_objective_node_id,
+                    notes=notes,
+                    metadata={
+                        "source": "v4_8_ui_add_agent_node_dialog",
+                        "topology_only": True,
+                    },
+                )
+
+                tree = self._get_objective_tree_state()
+                validation = validate_runtime_topology(
+                    topology,
+                    objective_tree=tree,
+                )
+
+                if not validation.is_valid:
+                    messagebox.showinfo(
+                        "Agent Added With Validation Warnings",
+                        (
+                            "Agent node was added, but runtime topology validation "
+                            f"reported warnings: {validation.warning_flags}"
+                        ),
+                    )
+                else:
+                    messagebox.showinfo(
+                        "Agent Node Added",
+                        f"Added topology-only agent node: {node_ref}",
+                    )
+
+                self.refresh_views(f"Added runtime agent node: {node_ref}")
+                window.destroy()
+
+            except Exception as exc:
+                messagebox.showinfo(
+                    "Add Agent Node Failed",
+                    str(exc),
+                )
+
+        ttk.Button(
+            button_frame,
+            text="Add Agent Node",
+            command=add_agent,
+            style="Dark.TButton",
+        ).grid(row=0, column=1, padx=(8, 0), sticky="e")
+
+        ttk.Button(
+            button_frame,
+            text="Cancel",
+            command=window.destroy,
+            style="Dark.TButton",
+        ).grid(row=0, column=2, padx=(8, 0), sticky="e")
+
+        label_entry.focus_set()
+
     def reset_manual_runtime_topology_from_menu(self) -> None:
         self._reset_manual_structure_state_from_cycle()
         self.refresh_views("Manual runtime topology reset from current cycle.")
@@ -3531,10 +3790,7 @@ class CrankshaftUIShell:
         ttk.Button(
             structure_tools,
             text="Add Agent Node",
-            command=lambda: self._show_placeholder(
-                "Add Agent Node",
-                "Manual agent-node creation belongs to the future runtime topology layer.",
-            ),
+            command=self.open_add_agent_node_dialog,
             style="Dark.TButton",
         ).grid(row=2, column=0, sticky="ew", pady=2)
 
