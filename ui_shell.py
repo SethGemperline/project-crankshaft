@@ -120,11 +120,15 @@ class CrankshaftUIShell:
         self.runtime_topology_window: Optional[tk.Toplevel] = None
         self.runtime_topology_text: Optional[ScrolledText] = None
 
+        self.objective_tree_state = None
+        self.runtime_topology_state = None
+
         self.node_canvas_refs: dict[str, tuple[int, int]] = {}
         self.selection.select_node("node_a")
 
         self._configure_styles()
         self._build_ui()
+        self._reset_manual_structure_state_from_cycle()
         self.refresh_views("UI shell initialized.")
 
     # ============================================================
@@ -313,6 +317,10 @@ class CrankshaftUIShell:
         view_menu.add_command(
             label="Runtime Topology",
             command=self.open_runtime_topology_window,
+        )
+        view_menu.add_command(
+            label="Reset Manual Runtime Topology From Current Cycle",
+            command=self.reset_manual_runtime_topology_from_menu,
         )
         view_menu.add_command(
             label="Judgment Diagnostics",
@@ -686,6 +694,67 @@ class CrankshaftUIShell:
         ).grid(row=0, column=3)
 
     # ============================================================
+    # V4.8 MANUAL STRUCTURE STATE HELPERS
+    # ============================================================
+
+    def reset_manual_runtime_topology_from_menu(self) -> None:
+        self._reset_manual_structure_state_from_cycle()
+        self.refresh_views("Manual runtime topology reset from current cycle.")
+        messagebox.showinfo(
+            "Runtime Topology Reset",
+            "Manual runtime topology state was reset from the current cycle.",
+        )
+
+    def _reset_manual_structure_state_from_cycle(self) -> None:
+        """
+        V4.8 persistent manual structure state.
+
+        Builds the editable/manual structure baseline from the current single
+        Microcycle once, then stores it on the UI shell.
+
+        This is the state future Structure Tools buttons should act on.
+
+        Important:
+        ObjectiveTree and RuntimeTopology are reset together so topology
+        objective assignments point to the same objective node IDs that the
+        persisted ObjectiveTree uses.
+        """
+
+        self.objective_tree_state = build_objective_tree_from_cycle(self.cycle)
+        self.runtime_topology_state = build_runtime_topology_from_cycle(
+            self.cycle,
+            objective_tree=self.objective_tree_state,
+        )
+
+    def _get_objective_tree_state(self):
+        if self.objective_tree_state is None:
+            self._reset_manual_structure_state_from_cycle()
+
+        return self.objective_tree_state
+
+    def _get_runtime_topology_state(self):
+        if self.runtime_topology_state is None:
+            self._reset_manual_structure_state_from_cycle()
+
+        return self.runtime_topology_state
+
+    def _validate_manual_structure_state(self):
+        """
+        Validate the persisted ObjectiveTree + RuntimeTopology pair.
+        """
+
+        tree = self._get_objective_tree_state()
+        topology = self._get_runtime_topology_state()
+
+        tree_validation = validate_objective_tree(tree)
+        topology_validation = validate_runtime_topology(
+            topology,
+            objective_tree=tree,
+        )
+
+        return tree, topology, tree_validation, topology_validation
+
+    # ============================================================
     # BASIC TEXT HELPERS
     # ============================================================
 
@@ -978,16 +1047,8 @@ class CrankshaftUIShell:
         """
 
         try:
-            tree = build_objective_tree_from_cycle(self.cycle)
-
-            topology = build_runtime_topology_from_cycle(
-                self.cycle,
-                objective_tree=tree,
-            )
-
-            validation = validate_runtime_topology(
-                topology,
-                objective_tree=tree,
+            tree, topology, tree_validation, validation = (
+                self._validate_manual_structure_state()
             )
 
         except Exception as exc:
@@ -1679,10 +1740,13 @@ class CrankshaftUIShell:
 
         try:
             if tree is None:
-                tree = build_objective_tree_from_cycle(self.cycle)
+                tree = self._get_objective_tree_state()
+                topology = self._get_runtime_topology_state()
+            else:
+                topology = self._get_runtime_topology_state()
 
-            topology = build_runtime_topology_from_cycle(
-                self.cycle,
+            validation = validate_runtime_topology(
+                topology,
                 objective_tree=tree,
             )
 
@@ -3661,6 +3725,8 @@ class CrankshaftUIShell:
             artifact_target=artifact or "Usable text artifact",
             constraints=constraints or None,
         )
+
+        self._reset_manual_structure_state_from_cycle()
 
         self.selection.select_node("node_a")
         self.selection_mode = "node"
