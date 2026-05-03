@@ -117,6 +117,9 @@ class CrankshaftUIShell:
         self.objective_hierarchy_window: Optional[tk.Toplevel] = None
         self.objective_hierarchy_text: Optional[ScrolledText] = None
 
+        self.runtime_topology_window: Optional[tk.Toplevel] = None
+        self.runtime_topology_text: Optional[ScrolledText] = None
+
         self.node_canvas_refs: dict[str, tuple[int, int]] = {}
         self.selection.select_node("node_a")
 
@@ -306,6 +309,10 @@ class CrankshaftUIShell:
         view_menu.add_command(
             label="Objective Hierarchy",
             command=self.open_objective_hierarchy_window,
+        )
+        view_menu.add_command(
+            label="Runtime Topology",
+            command=self.open_runtime_topology_window,
         )
         view_menu.add_command(
             label="Judgment Diagnostics",
@@ -842,6 +849,7 @@ class CrankshaftUIShell:
         self._refresh_drawer()
         self._refresh_judgment_diagnostics_window()
         self._refresh_objective_hierarchy_window()
+        self._refresh_runtime_topology_window()
         self._draw_triad_map()
 
         self.status_var.set(status_message)
@@ -893,6 +901,136 @@ class CrankshaftUIShell:
             ]
 
         self._set_text(self.drawer_text, "\n".join(self.drawer_lines))
+
+    # ============================================================
+    # V4.8 RUNTIME TOPOLOGY WINDOW
+    # ============================================================
+
+    def open_runtime_topology_window(self) -> None:
+        """
+        V4.8 standalone Runtime Topology window.
+
+        This view shows the runtime/node/triad topology separately from the
+        ObjectiveTree. It is read-only and does not mutate runtime state.
+        """
+
+        if (
+            self.runtime_topology_window is not None
+            and self.runtime_topology_window.winfo_exists()
+        ):
+            self.runtime_topology_window.lift()
+            self._refresh_runtime_topology_window()
+            return
+
+        window = tk.Toplevel(self.root)
+        window.title("Project Crankshaft — Runtime Topology")
+        window.geometry("1150x850")
+        window.minsize(900, 650)
+        window.configure(bg=self.colors["bg_main"])
+
+        frame = ttk.Frame(window, padding=10, style="Dark.TFrame")
+        frame.grid(row=0, column=0, sticky="nsew")
+        frame.columnconfigure(0, weight=1)
+        frame.rowconfigure(0, weight=1)
+
+        window.columnconfigure(0, weight=1)
+        window.rowconfigure(0, weight=1)
+
+        text = self._make_text_widget(frame, height=32)
+
+        self.runtime_topology_window = window
+        self.runtime_topology_text = text
+
+        def _on_close() -> None:
+            self.runtime_topology_window = None
+            self.runtime_topology_text = None
+            window.destroy()
+
+        window.protocol("WM_DELETE_WINDOW", _on_close)
+
+        self._refresh_runtime_topology_window()
+
+    def _refresh_runtime_topology_window(self) -> None:
+        if (
+            self.runtime_topology_window is None
+            or not self.runtime_topology_window.winfo_exists()
+            or self.runtime_topology_text is None
+        ):
+            return
+
+        self._set_text(
+            self.runtime_topology_text,
+            self._format_runtime_topology_window(),
+        )
+
+    def _format_runtime_topology_window(self) -> str:
+        """
+        V4.8 dedicated runtime topology view.
+
+        RuntimeTopology answers:
+            What runtime structure exists to do the work?
+
+        ObjectiveTree answers:
+            What work exists?
+
+        This view does not spawn agents, run multiple triads, route work,
+        mutate Microcycle, or affect Completion/Judgment.
+        """
+
+        try:
+            tree = build_objective_tree_from_cycle(self.cycle)
+
+            topology = build_runtime_topology_from_cycle(
+                self.cycle,
+                objective_tree=tree,
+            )
+
+            validation = validate_runtime_topology(
+                topology,
+                objective_tree=tree,
+            )
+
+        except Exception as exc:
+            return (
+                "PROJECT CRANKSHAFT — RUNTIME TOPOLOGY\n"
+                "=====================================\n\n"
+                f"Runtime topology view failed: {exc}"
+            )
+
+        lines = [
+            "PROJECT CRANKSHAFT — RUNTIME TOPOLOGY",
+            "=====================================",
+            "",
+            "WINDOW PURPOSE",
+            "--------------",
+            "Read-only V4.8 runtime/node/triad topology view.",
+            "This window separates runtime structure from objective hierarchy.",
+            "It does not spawn agents, route work, run multiple triads, mutate Microcycle, or affect Completion/Judgment.",
+            "",
+            "ARCHITECTURE DISTINCTION",
+            "------------------------",
+            "ObjectiveTree = what work exists.",
+            "RuntimeTopology = what runtime structure exists to do the work.",
+            "",
+            "RUNTIME SNAPSHOT",
+            "----------------",
+            f"Cycle: {self.cycle.cycle_state.cycle_id}",
+            f"Stage: {self.cycle.cycle_state.stage.value}",
+            f"Triad: {self.cycle.triad.triad_id}",
+            f"Triad Status: {self.cycle.triad.status}",
+            "",
+            format_runtime_topology(topology),
+            "",
+            format_runtime_topology_validation_result(validation),
+            "",
+            "BOUNDARY NOTE",
+            "-------------",
+            "This topology is currently a snapshot representation.",
+            "It is not yet a live multi-triad runtime.",
+            "Manual structure-tool buttons should eventually act on this layer, but they are not wired yet.",
+        ]
+
+        return "\n".join(lines)
 
     # ============================================================
     # V4.7 OBJECTIVE HIERARCHY WINDOW
