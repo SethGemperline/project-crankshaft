@@ -714,6 +714,22 @@ class CrankshaftUIShell:
                 return candidate
             index += 1
 
+    def _make_next_manual_triad_ref(self) -> str:
+        """
+        Generate a stable manual triad ref for the persistent RuntimeTopology.
+
+        This avoids collisions with imported triads like triad_001.
+        """
+
+        topology = self._get_runtime_topology_state()
+
+        index = 1
+        while True:
+            candidate = f"manual_triad_{index:03d}"
+            if not topology.has_triad_cell(candidate):
+                return candidate
+            index += 1
+
     def _get_objective_node_options_for_dialog(self) -> list[tuple[str, str]]:
         """
         Return display/value pairs for objective-node selection dialogs.
@@ -944,6 +960,232 @@ class CrankshaftUIShell:
             button_frame,
             text="Add Agent Node",
             command=add_agent,
+            style="Dark.TButton",
+        ).grid(row=0, column=1, padx=(8, 0), sticky="e")
+
+        ttk.Button(
+            button_frame,
+            text="Cancel",
+            command=window.destroy,
+            style="Dark.TButton",
+        ).grid(row=0, column=2, padx=(8, 0), sticky="e")
+
+        label_entry.focus_set()
+
+    def open_add_triad_dialog(self) -> None:
+        """
+        V4.8 manual Add Triad dialog.
+
+        Creates a topology-only RuntimeTriadCell in the persistent
+        runtime_topology_state.
+
+        Boundary:
+        - Does not spawn a live triad.
+        - Does not create runnable agents.
+        - Does not route work.
+        - Does not affect Completion or Judgment.
+        """
+
+        topology = self._get_runtime_topology_state()
+
+        window = tk.Toplevel(self.root)
+        window.title("Add Runtime Triad")
+        window.geometry("680x560")
+        window.minsize(580, 480)
+        window.configure(bg=self.colors["bg_main"])
+        window.transient(self.root)
+        window.grab_set()
+
+        window.columnconfigure(0, weight=1)
+        window.rowconfigure(0, weight=1)
+
+        frame = ttk.Frame(window, padding=12, style="Dark.TFrame")
+        frame.grid(row=0, column=0, sticky="nsew")
+        frame.columnconfigure(0, weight=1)
+        frame.rowconfigure(13, weight=1)
+
+        ttk.Label(frame, text="Triad Ref", style="Dark.TLabel").grid(
+            row=0, column=0, sticky="w"
+        )
+        triad_ref_entry = ttk.Entry(frame, style="Dark.TEntry")
+        triad_ref_entry.grid(row=1, column=0, sticky="ew", pady=(0, 8))
+        triad_ref_entry.insert(0, self._make_next_manual_triad_ref())
+
+        ttk.Label(frame, text="Label", style="Dark.TLabel").grid(
+            row=2, column=0, sticky="w"
+        )
+        label_entry = ttk.Entry(frame, style="Dark.TEntry")
+        label_entry.grid(row=3, column=0, sticky="ew", pady=(0, 8))
+        label_entry.insert(0, "New Runtime Triad")
+
+        ttk.Label(frame, text="Purpose", style="Dark.TLabel").grid(
+            row=4, column=0, sticky="w"
+        )
+        purpose_entry = ttk.Entry(frame, style="Dark.TEntry")
+        purpose_entry.grid(row=5, column=0, sticky="ew", pady=(0, 8))
+        purpose_entry.insert(0, "Topology-only manual triad / work cell.")
+
+        parent_options = self._get_triad_options_for_dialog()
+        parent_display_values = [display for display, value in parent_options]
+        parent_lookup = dict(parent_options)
+
+        ttk.Label(frame, text="Parent Triad", style="Dark.TLabel").grid(
+            row=6, column=0, sticky="w"
+        )
+        parent_combo = ttk.Combobox(
+            frame,
+            values=parent_display_values,
+            state="readonly",
+        )
+        parent_combo.grid(row=7, column=0, sticky="ew", pady=(0, 8))
+
+        if len(parent_display_values) > 1:
+            parent_combo.set(parent_display_values[1])
+        else:
+            parent_combo.set("none")
+
+        objective_options = self._get_objective_node_options_for_dialog()
+        objective_display_values = [display for display, value in objective_options]
+        objective_lookup = dict(objective_options)
+
+        ttk.Label(frame, text="Assign to Objective Node", style="Dark.TLabel").grid(
+            row=8, column=0, sticky="w"
+        )
+        objective_combo = ttk.Combobox(
+            frame,
+            values=objective_display_values,
+            state="readonly",
+        )
+        objective_combo.grid(row=9, column=0, sticky="ew", pady=(0, 8))
+
+        if len(objective_display_values) > 1:
+            objective_combo.set(objective_display_values[1])
+        else:
+            objective_combo.set("none")
+
+        ttk.Label(frame, text="Status", style="Dark.TLabel").grid(
+            row=10, column=0, sticky="w"
+        )
+        status_combo = ttk.Combobox(
+            frame,
+            values=[
+                "proposed",
+                "active",
+                "paused",
+                "blocked",
+                "complete",
+                "archived",
+            ],
+            state="readonly",
+        )
+        status_combo.grid(row=11, column=0, sticky="ew", pady=(0, 8))
+        status_combo.set("proposed")
+
+        ttk.Label(frame, text="Notes", style="Dark.TLabel").grid(
+            row=12, column=0, sticky="w"
+        )
+        notes_text = ScrolledText(
+            frame,
+            wrap="word",
+            bg="#07111c",
+            fg=self.colors["fg_main"],
+            insertbackground=self.colors["fg_main"],
+            relief="flat",
+            borderwidth=0,
+            font=("Consolas", 10),
+            padx=8,
+            pady=8,
+            height=7,
+        )
+        notes_text.grid(row=13, column=0, sticky="nsew", pady=(0, 12))
+        notes_text.insert(
+            "1.0",
+            (
+                "Topology-only manual triad. This does not create a live "
+                "Microcycle, run agents, or route work."
+            ),
+        )
+
+        button_frame = ttk.Frame(frame, style="Dark.TFrame")
+        button_frame.grid(row=14, column=0, sticky="ew")
+        button_frame.columnconfigure(0, weight=1)
+
+        def add_triad() -> None:
+            triad_ref = triad_ref_entry.get().strip()
+            label = label_entry.get().strip()
+            purpose = purpose_entry.get().strip()
+            selected_parent_display = parent_combo.get().strip()
+            selected_objective_display = objective_combo.get().strip()
+            status = status_combo.get().strip()
+            notes = notes_text.get("1.0", "end").strip()
+
+            parent_triad_ref = parent_lookup.get(selected_parent_display) or None
+            assigned_objective_node_id = (
+                objective_lookup.get(selected_objective_display) or None
+            )
+
+            if not triad_ref:
+                messagebox.showinfo(
+                    "Triad Ref Required",
+                    "Please enter a triad ref.",
+                )
+                return
+
+            if not label:
+                messagebox.showinfo(
+                    "Triad Label Required",
+                    "Please enter a triad label.",
+                )
+                return
+
+            try:
+                topology.register_triad_cell(
+                    triad_ref=triad_ref,
+                    label=label,
+                    assigned_objective_node_id=assigned_objective_node_id,
+                    status=status or "proposed",
+                    purpose=purpose,
+                    parent_triad_ref=parent_triad_ref,
+                    notes=notes,
+                    metadata={
+                        "source": "v4_8_ui_add_triad_dialog",
+                        "topology_only": True,
+                    },
+                )
+
+                tree = self._get_objective_tree_state()
+                validation = validate_runtime_topology(
+                    topology,
+                    objective_tree=tree,
+                )
+
+                if not validation.is_valid:
+                    messagebox.showinfo(
+                        "Triad Added With Validation Warnings",
+                        (
+                            "Triad was added, but runtime topology validation "
+                            f"reported warnings: {validation.warning_flags}"
+                        ),
+                    )
+                else:
+                    messagebox.showinfo(
+                        "Runtime Triad Added",
+                        f"Added topology-only runtime triad: {triad_ref}",
+                    )
+
+                self.refresh_views(f"Added runtime triad: {triad_ref}")
+                window.destroy()
+
+            except Exception as exc:
+                messagebox.showinfo(
+                    "Add Triad Failed",
+                    str(exc),
+                )
+
+        ttk.Button(
+            button_frame,
+            text="Add Triad",
+            command=add_triad,
             style="Dark.TButton",
         ).grid(row=0, column=1, padx=(8, 0), sticky="e")
 
@@ -3780,10 +4022,7 @@ class CrankshaftUIShell:
         ttk.Button(
             structure_tools,
             text="Add Triad",
-            command=lambda: self._show_placeholder(
-                "Add Triad",
-                "Manual triad creation is not wired into the runtime yet.",
-            ),
+            command=self.open_add_triad_dialog,
             style="Dark.TButton",
         ).grid(row=1, column=0, sticky="ew", pady=2)
 
