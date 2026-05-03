@@ -26,6 +26,7 @@ SMOKE_TESTS = [
     ("V4.5 operator-approved decomposition bridge", "v4_5_operator_approved_decomposition_bridge_tests.py"),
     ("V4.6 hierarchy stabilization", "v4_6_hierarchy_stabilization_tests.py"),
     ("V4.8 runtime topology", "v4_8_runtime_topology_smoke_tests.py"),
+    ("V4.8 runtime topology bridge", "v4_8_runtime_topology_bridge_tests.py"),
 ]
 
 
