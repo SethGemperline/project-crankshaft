@@ -27,6 +27,7 @@ SMOKE_TESTS = [
     ("V4.6 hierarchy stabilization", "v4_6_hierarchy_stabilization_tests.py"),
     ("V4.8 runtime topology", "v4_8_runtime_topology_smoke_tests.py"),
     ("V4.8 runtime topology bridge", "v4_8_runtime_topology_bridge_tests.py"),
+    ("V4.8 project workspace persistence plan", "v4_8_project_workspace_plan_smoke_tests.py"),
 ]
 
 

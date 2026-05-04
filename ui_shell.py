@@ -1655,6 +1655,45 @@ class CrankshaftUIShell:
         )
 
         return tree, topology, tree_validation, topology_validation
+        
+    def _format_runtime_topology_validation_summary(self, validation) -> str:
+        """
+        Compact V4.8 runtime topology validation summary.
+
+        The full validation check list is useful for smoke tests, but too noisy
+        for normal operator inspection.
+        """
+
+        failed_checks = [
+            check
+            for check in validation.checks
+            if not check.passed
+        ]
+
+        lines = [
+            "RUNTIME TOPOLOGY VALIDATION SUMMARY",
+            "===================================",
+            f"Valid: {validation.is_valid}",
+            f"Warnings: {', '.join(validation.warning_flags) if validation.warning_flags else 'none'}",
+            f"Checks Passed: {len(validation.checks) - len(failed_checks)}",
+            f"Checks Failed: {len(failed_checks)}",
+        ]
+
+        if failed_checks:
+            lines.extend(
+                [
+                    "",
+                    "FAILED CHECKS",
+                    "-------------",
+                ]
+            )
+
+            for check in failed_checks:
+                lines.append(f"- {check.check_name}")
+                if check.notes:
+                    lines.append(f"  notes={check.notes}")
+
+        return "\n".join(lines)
 
     # ============================================================
     # BASIC TEXT HELPERS
@@ -1984,13 +2023,15 @@ class CrankshaftUIShell:
             "",
             format_runtime_topology(topology),
             "",
-            format_runtime_topology_validation_result(validation),
+            self._format_runtime_topology_validation_summary(validation),
             "",
             "BOUNDARY NOTE",
             "-------------",
-            "This topology is currently a snapshot representation.",
-            "It is not yet a live multi-triad runtime.",
-            "Manual structure-tool buttons should eventually act on this layer, but they are not wired yet.",
+            "This topology is now persistent manual UI state, initialized from the current Microcycle.",
+            "Manual structure-tool buttons can create topology-only agents, triads, links, and assignments.",
+            "These tools do not create live runtime execution yet.",
+            "This is not yet a live multi-triad runtime.",
+            "No routing, autonomous spawning, Completion changes, or Judgment control are performed here.",
         ]
 
         return "\n".join(lines)
