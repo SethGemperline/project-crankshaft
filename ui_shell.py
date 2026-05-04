@@ -75,10 +75,28 @@ from judgment_visual_signals import (
     format_judgment_visual_signals_compact,
 )
 
+from runtime_task import (
+    OPERATOR_REVIEW_APPROVE,
+    OPERATOR_REVIEW_BLOCK,
+    OPERATOR_REVIEW_FOLLOW_UP,
+    OPERATOR_REVIEW_REVISE,
+    RuntimeTask,
+    apply_operator_review_decision,
+    create_runtime_task,
+    format_runtime_task,
+    format_runtime_task_validation_result,
+    validate_runtime_task,
+)
+from runtime_execution_bridge import (
+    RuntimeExecutionBridgeResult,
+    execute_runtime_task_with_microcycle,
+    format_runtime_execution_bridge_result,
+)
+
 class CrankshaftUIShell:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
-        self.root.title("Project Crankshaft V4.7 - Dashboard Shell")
+        self.root.title("Project Crankshaft V4.9 - Scoped Runtime Dashboard")
         self.root.geometry("1650x980")
         self.root.minsize(1380, 860)
 
@@ -106,6 +124,7 @@ class CrankshaftUIShell:
         self.stage_var = tk.StringVar(value="")
         self.cycle_var = tk.StringVar(value="")
         self.drawer_target_var = tk.StringVar(value="Target: Agent A")
+        self.task_var = tk.StringVar(value="Task: none")
 
         self.map_canvas: Optional[tk.Canvas] = None
         self.artifact_text: Optional[ScrolledText] = None
@@ -121,6 +140,12 @@ class CrankshaftUIShell:
 
         self.runtime_topology_window: Optional[tk.Toplevel] = None
         self.runtime_topology_text: Optional[ScrolledText] = None
+
+        self.runtime_task_window: Optional[tk.Toplevel] = None
+        self.runtime_task_text: Optional[ScrolledText] = None
+        self.runtime_tasks: list[RuntimeTask] = []
+        self.active_runtime_task: Optional[RuntimeTask] = None
+        self.latest_runtime_bridge_result: Optional[RuntimeExecutionBridgeResult] = None
 
         self.objective_tree_state = None
         self.runtime_topology_state = None
@@ -317,8 +342,8 @@ class CrankshaftUIShell:
             command=self.open_objective_hierarchy_window,
         )
         view_menu.add_command(
-            label="Runtime Topology",
-            command=self.open_runtime_topology_window,
+            label="Runtime Task / Checkpoint",
+            command=self.open_runtime_task_window,
         )
         view_menu.add_command(
             label="Reset Manual Runtime Topology From Current Cycle",
@@ -339,6 +364,36 @@ class CrankshaftUIShell:
         runtime_menu.add_command(label="Run", command=self.run_full_cycle)
         runtime_menu.add_command(label="Step", command=self.step_once)
         runtime_menu.add_command(label="Resume", command=self.resume_system)
+        runtime_menu.add_separator()
+        runtime_menu.add_command(
+            label="New Scoped Runtime Task...",
+            command=self.open_new_scoped_runtime_task_dialog,
+        )
+        runtime_menu.add_command(
+            label="Open Runtime Task / Checkpoint",
+            command=self.open_runtime_task_window,
+        )
+        runtime_menu.add_command(
+            label="Run Active Scoped Task",
+            command=self.run_active_scoped_runtime_task,
+        )
+        runtime_menu.add_separator()
+        runtime_menu.add_command(
+            label="Approve Active Scoped Task",
+            command=lambda: self.review_active_scoped_runtime_task(OPERATOR_REVIEW_APPROVE),
+        )
+        runtime_menu.add_command(
+            label="Revise Active Scoped Task",
+            command=lambda: self.review_active_scoped_runtime_task(OPERATOR_REVIEW_REVISE),
+        )
+        runtime_menu.add_command(
+            label="Block Active Scoped Task",
+            command=lambda: self.review_active_scoped_runtime_task(OPERATOR_REVIEW_BLOCK),
+        )
+        runtime_menu.add_command(
+            label="Create Follow-Up From Active Task",
+            command=lambda: self.review_active_scoped_runtime_task(OPERATOR_REVIEW_FOLLOW_UP),
+        )
         runtime_menu.add_separator()
         runtime_menu.add_command(
             label="Request Maintenance",
@@ -375,7 +430,7 @@ class CrankshaftUIShell:
 
         ttk.Label(
             title_strip,
-            text="Project Crankshaft V4.7 — Dashboard Shell",
+            text="Project Crankshaft V4.9 — Scoped Runtime Dashboard",
             style="Dark.TLabel",
         ).grid(row=0, column=0, sticky="e")
 
@@ -449,7 +504,13 @@ class CrankshaftUIShell:
             info_frame,
             textvariable=self.selected_target_var,
             style="Dark.TLabel",
-        ).grid(row=0, column=3, sticky="e")
+        ).grid(row=0, column=3, padx=(0, 16), sticky="e")
+
+        ttk.Label(
+            info_frame,
+            textvariable=self.task_var,
+            style="Dark.TLabel",
+        ).grid(row=0, column=4, sticky="e")
 
     def _build_main_body(self) -> None:
         main_frame = ttk.Frame(self.root, padding=(10, 0, 10, 8), style="Dark.TFrame")
@@ -555,6 +616,57 @@ class CrankshaftUIShell:
             command=self.open_assign_triad_to_objective_dialog,
             style="Dark.TButton",
         ).grid(row=4, column=0, sticky="ew", pady=2)
+
+        runtime_task_tools = ttk.LabelFrame(
+            left_frame,
+            text="Scoped Runtime Task",
+            padding=6,
+            style="DarkAlt.TLabelframe",
+        )
+        runtime_task_tools.grid(row=2, column=0, sticky="ew", pady=(0, 8))
+        runtime_task_tools.columnconfigure(0, weight=1)
+
+        ttk.Button(
+            runtime_task_tools,
+            text="New Scoped Task",
+            command=self.open_new_scoped_runtime_task_dialog,
+            style="Dark.TButton",
+        ).grid(row=0, column=0, sticky="ew", pady=2)
+
+        ttk.Button(
+            runtime_task_tools,
+            text="Task / Checkpoint Window",
+            command=self.open_runtime_task_window,
+            style="Dark.TButton",
+        ).grid(row=1, column=0, sticky="ew", pady=2)
+
+        ttk.Button(
+            runtime_task_tools,
+            text="Run Active Task",
+            command=self.run_active_scoped_runtime_task,
+            style="Dark.TButton",
+        ).grid(row=2, column=0, sticky="ew", pady=2)
+
+        ttk.Button(
+            runtime_task_tools,
+            text="Approve Task",
+            command=lambda: self.review_active_scoped_runtime_task(OPERATOR_REVIEW_APPROVE),
+            style="Dark.TButton",
+        ).grid(row=3, column=0, sticky="ew", pady=2)
+
+        ttk.Button(
+            runtime_task_tools,
+            text="Revise Task",
+            command=lambda: self.review_active_scoped_runtime_task(OPERATOR_REVIEW_REVISE),
+            style="Dark.TButton",
+        ).grid(row=4, column=0, sticky="ew", pady=2)
+
+        ttk.Button(
+            runtime_task_tools,
+            text="Block Task",
+            command=lambda: self.review_active_scoped_runtime_task(OPERATOR_REVIEW_BLOCK),
+            style="Dark.TButton",
+        ).grid(row=5, column=0, sticky="ew", pady=2)
 
 
     def _build_center_map(self, parent: ttk.Frame) -> None:
@@ -1860,6 +1972,7 @@ class CrankshaftUIShell:
         self._refresh_judgment_diagnostics_window()
         self._refresh_objective_hierarchy_window()
         self._refresh_runtime_topology_window()
+        self._refresh_runtime_task_window()
         self._draw_triad_map()
 
         self.status_var.set(status_message)
@@ -1876,6 +1989,12 @@ class CrankshaftUIShell:
             target_text = f"Target: {selected_label}"
         self.selected_target_var.set(target_text)
         self.drawer_target_var.set(target_text)
+        if self.active_runtime_task is None:
+            self.task_var.set("Task: none")
+        else:
+            self.task_var.set(
+                f"Task: {self.active_runtime_task.state} | {self.active_runtime_task.label}"
+            )
 
     def _refresh_artifact_panel(self, triad_workspace, node_workspace) -> None:
         if self.artifact_text is None:
@@ -4693,6 +4812,587 @@ class CrankshaftUIShell:
             }
 
         self._start_runtime_task("Executing one step...", worker)
+
+    # ============================================================
+    # V4.9 SCOPED RUNTIME TASK / CHECKPOINT UI
+    # ============================================================
+
+    def open_runtime_task_window(self) -> None:
+        """
+        V4.9 Runtime Task / Checkpoint window.
+
+        Operator-facing visibility for scoped runtime tasks.
+        This does not overhaul the center map and does not create autonomous routing.
+        """
+
+        if (
+            self.runtime_task_window is not None
+            and self.runtime_task_window.winfo_exists()
+        ):
+            self.runtime_task_window.lift()
+            self._refresh_runtime_task_window()
+            return
+
+        window = tk.Toplevel(self.root)
+        window.title("Project Crankshaft — Runtime Task / Checkpoint")
+        window.geometry("1180x860")
+        window.minsize(900, 650)
+        window.configure(bg=self.colors["bg_main"])
+
+        window.columnconfigure(0, weight=1)
+        window.rowconfigure(0, weight=1)
+
+        frame = ttk.Frame(window, padding=10, style="Dark.TFrame")
+        frame.grid(row=0, column=0, sticky="nsew")
+        frame.columnconfigure(0, weight=1)
+        frame.rowconfigure(1, weight=1)
+
+        button_frame = ttk.Frame(frame, style="Dark.TFrame")
+        button_frame.grid(row=0, column=0, sticky="ew", pady=(0, 8))
+
+        ttk.Button(
+            button_frame,
+            text="New Scoped Task",
+            command=self.open_new_scoped_runtime_task_dialog,
+            style="Dark.TButton",
+        ).grid(row=0, column=0, padx=(0, 6))
+
+        ttk.Button(
+            button_frame,
+            text="Run Active Task",
+            command=self.run_active_scoped_runtime_task,
+            style="Dark.TButton",
+        ).grid(row=0, column=1, padx=(0, 6))
+
+        ttk.Button(
+            button_frame,
+            text="Approve",
+            command=lambda: self.review_active_scoped_runtime_task(OPERATOR_REVIEW_APPROVE),
+            style="Dark.TButton",
+        ).grid(row=0, column=2, padx=(0, 6))
+
+        ttk.Button(
+            button_frame,
+            text="Revise",
+            command=lambda: self.review_active_scoped_runtime_task(OPERATOR_REVIEW_REVISE),
+            style="Dark.TButton",
+        ).grid(row=0, column=3, padx=(0, 6))
+
+        ttk.Button(
+            button_frame,
+            text="Block",
+            command=lambda: self.review_active_scoped_runtime_task(OPERATOR_REVIEW_BLOCK),
+            style="Dark.TButton",
+        ).grid(row=0, column=4, padx=(0, 6))
+
+        ttk.Button(
+            button_frame,
+            text="Follow-Up",
+            command=lambda: self.review_active_scoped_runtime_task(OPERATOR_REVIEW_FOLLOW_UP),
+            style="Dark.TButton",
+        ).grid(row=0, column=5, padx=(0, 6))
+
+        ttk.Button(
+            button_frame,
+            text="Refresh",
+            command=lambda: self.refresh_views("Runtime task window refreshed."),
+            style="Dark.TButton",
+        ).grid(row=0, column=6, padx=(0, 6))
+
+        text = self._make_text_widget(frame, height=34)
+        text.grid(row=1, column=0, sticky="nsew")
+
+        self.runtime_task_window = window
+        self.runtime_task_text = text
+
+        def _on_close() -> None:
+            self.runtime_task_window = None
+            self.runtime_task_text = None
+            window.destroy()
+
+        window.protocol("WM_DELETE_WINDOW", _on_close)
+
+        self._refresh_runtime_task_window()
+
+    def _refresh_runtime_task_window(self) -> None:
+        if (
+            self.runtime_task_window is None
+            or not self.runtime_task_window.winfo_exists()
+            or self.runtime_task_text is None
+        ):
+            return
+
+        self._set_text(
+            self.runtime_task_text,
+            self._format_runtime_task_window_content(),
+        )
+
+    def _format_runtime_task_window_content(self) -> str:
+        lines = [
+            "PROJECT CRANKSHAFT — RUNTIME TASK / CHECKPOINT",
+            "================================================",
+            "",
+            "WINDOW PURPOSE",
+            "--------------",
+            "V4.9 operator-facing scoped task visibility.",
+            "This window shows RuntimeTask state, captured attempts, checkpoints, and operator review decisions.",
+            "It does not mutate RuntimeTopology, spawn agents, route work, override Completion, or give Judgment control authority.",
+            "",
+            "LIVE RUNTIME",
+            "------------",
+            f"Cycle: {self.cycle.cycle_state.cycle_id}",
+            f"Stage: {self.cycle.cycle_state.stage.value}",
+            f"Triad: {self.cycle.triad.triad_id}",
+            f"Runtime Status: {self.cycle.cycle_state.status}",
+            "",
+            "TASK SUMMARY",
+            "------------",
+            f"Task Count: {len(self.runtime_tasks)}",
+            f"Active Task: {self.active_runtime_task.task_id if self.active_runtime_task else 'none'}",
+            f"Active Task State: {self.active_runtime_task.state if self.active_runtime_task else 'none'}",
+            "",
+        ]
+
+        if self.active_runtime_task is None:
+            lines.extend(
+                [
+                    "NO ACTIVE RUNTIME TASK",
+                    "----------------------",
+                    "Create a scoped task with New Scoped Task.",
+                    "Recommended first target is the live triad: triad_001.",
+                    "Topology-only agents may exist structurally, but V4.9 bridge execution will reject them as non-live targets.",
+                ]
+            )
+            return "\n".join(lines)
+
+        task = self.active_runtime_task
+
+        try:
+            topology = self._get_runtime_topology_state()
+            validation = validate_runtime_task(
+                task,
+                runtime_topology=topology,
+            )
+            validation_text = format_runtime_task_validation_result(validation)
+        except Exception as exc:
+            validation_text = f"Runtime task validation failed: {exc}"
+
+        lines.extend(
+            [
+                "ACTIVE TASK DETAIL",
+                "------------------",
+                format_runtime_task(task),
+                "",
+                validation_text,
+                "",
+                "LATEST BRIDGE RESULT",
+                "--------------------",
+            ]
+        )
+
+        if self.latest_runtime_bridge_result is None:
+            lines.append("No bridge execution result has been captured yet.")
+        else:
+            lines.append(format_runtime_execution_bridge_result(self.latest_runtime_bridge_result))
+
+        lines.extend(
+            [
+                "",
+                "RECENT TASKS",
+                "------------",
+            ]
+        )
+
+        for task_item in self.runtime_tasks[-6:]:
+            marker = "*" if self.active_runtime_task is task_item else "-"
+            lines.append(
+                f"{marker} {task_item.task_id} | state={task_item.state} | "
+                f"target={task_item.runtime_target_ref} | label={task_item.label}"
+            )
+
+        return "\n".join(lines)
+
+    def open_new_scoped_runtime_task_dialog(self) -> None:
+        """
+        V4.9 New Scoped Task dialog.
+
+        Creates a RuntimeTask only. It does not execute until the operator clicks
+        Run Active Task.
+        """
+
+        topology = self._get_runtime_topology_state()
+
+        window = tk.Toplevel(self.root)
+        window.title("New Scoped Runtime Task")
+        window.geometry("760x720")
+        window.minsize(640, 560)
+        window.configure(bg=self.colors["bg_main"])
+        window.transient(self.root)
+        window.grab_set()
+
+        window.columnconfigure(0, weight=1)
+        window.rowconfigure(0, weight=1)
+
+        frame = ttk.Frame(window, padding=12, style="Dark.TFrame")
+        frame.grid(row=0, column=0, sticky="nsew")
+        frame.columnconfigure(0, weight=1)
+        frame.rowconfigure(11, weight=1)
+        frame.rowconfigure(13, weight=1)
+
+        ttk.Label(frame, text="Task Label", style="Dark.TLabel").grid(
+            row=0,
+            column=0,
+            sticky="w",
+        )
+        label_entry = ttk.Entry(frame, style="Dark.TEntry")
+        label_entry.grid(row=1, column=0, sticky="ew", pady=(0, 8))
+        label_entry.insert(0, "Draft one scoped runtime artifact")
+
+        target_options = self._get_runtime_topology_object_options_for_dialog()
+        target_display_values = [display for display, value in target_options]
+        target_lookup = dict(target_options)
+
+        ttk.Label(frame, text="Runtime Target", style="Dark.TLabel").grid(
+            row=2,
+            column=0,
+            sticky="w",
+        )
+        target_combo = ttk.Combobox(
+            frame,
+            values=target_display_values,
+            state="readonly",
+        )
+        target_combo.grid(row=3, column=0, sticky="ew", pady=(0, 8))
+
+        live_triad_ref = self.cycle.triad.triad_id
+        default_target_display = ""
+
+        for display, value in target_options:
+            if value == live_triad_ref:
+                default_target_display = display
+                break
+
+        if default_target_display:
+            target_combo.set(default_target_display)
+        elif target_display_values:
+            target_combo.set(target_display_values[0])
+
+        ttk.Label(frame, text="Objective Ref", style="Dark.TLabel").grid(
+            row=4,
+            column=0,
+            sticky="w",
+        )
+        objective_entry = ttk.Entry(frame, style="Dark.TEntry")
+        objective_entry.grid(row=5, column=0, sticky="ew", pady=(0, 8))
+        objective_entry.insert(0, self.cycle.job.local_objective_field.field_id)
+
+        ttk.Label(frame, text="Instructions", style="Dark.TLabel").grid(
+            row=6,
+            column=0,
+            sticky="w",
+        )
+        instructions_text = ScrolledText(
+            frame,
+            wrap="word",
+            bg="#07111c",
+            fg=self.colors["fg_main"],
+            insertbackground=self.colors["fg_main"],
+            relief="flat",
+            borderwidth=0,
+            font=("Consolas", 10),
+            padx=8,
+            pady=8,
+            height=10,
+        )
+        instructions_text.grid(row=7, column=0, sticky="nsew", pady=(0, 8))
+        instructions_text.insert(
+            "1.0",
+            (
+                "Run one bounded scoped task through the current live triad. "
+                "Produce a compact output that can be reviewed at an operator checkpoint. "
+                "Do not expand into broad autonomous orchestration."
+            ),
+        )
+
+        ttk.Label(frame, text="Scope Notes", style="Dark.TLabel").grid(
+            row=8,
+            column=0,
+            sticky="w",
+        )
+        scope_text = ScrolledText(
+            frame,
+            wrap="word",
+            bg="#07111c",
+            fg=self.colors["fg_main"],
+            insertbackground=self.colors["fg_main"],
+            relief="flat",
+            borderwidth=0,
+            font=("Consolas", 10),
+            padx=8,
+            pady=8,
+            height=8,
+        )
+        scope_text.grid(row=9, column=0, sticky="nsew", pady=(0, 12))
+        scope_text.insert(
+            "1.0",
+            (
+                "V4.9 manual scope rule: keep this small. "
+                "Example: draft one scene outline, one character profile, one brief, "
+                "or one review pass."
+            ),
+        )
+
+        boundary_label = ttk.Label(
+            frame,
+            text=(
+                "Boundary: creating this task does not run it. "
+                "Only the live triad can execute in V4.9 bridge mode."
+            ),
+            style="Dark.TLabel",
+        )
+        boundary_label.grid(row=10, column=0, sticky="w", pady=(0, 8))
+
+        button_frame = ttk.Frame(frame, style="Dark.TFrame")
+        button_frame.grid(row=14, column=0, sticky="ew")
+        button_frame.columnconfigure(0, weight=1)
+
+        def create_task_from_dialog() -> None:
+            label = label_entry.get().strip()
+            selected_target_display = target_combo.get().strip()
+            runtime_target_ref = target_lookup.get(selected_target_display, "").strip()
+            objective_ref = objective_entry.get().strip()
+            instructions = instructions_text.get("1.0", "end").strip()
+            scope_notes = scope_text.get("1.0", "end").strip()
+
+            if not runtime_target_ref:
+                messagebox.showinfo(
+                    "Runtime Target Required",
+                    "Please select a runtime target.",
+                )
+                return
+
+            try:
+                task = create_runtime_task(
+                    label=label,
+                    runtime_target_ref=runtime_target_ref,
+                    objective_ref=objective_ref,
+                    instructions=instructions,
+                    scope_notes=scope_notes,
+                    created_by="operator_ui",
+                    metadata={
+                        "source": "v4_9_ui_new_scoped_runtime_task_dialog",
+                    },
+                )
+
+                validation = validate_runtime_task(
+                    task,
+                    runtime_topology=topology,
+                )
+
+                if not validation.is_valid:
+                    messagebox.showinfo(
+                        "Task Created With Validation Warnings",
+                        (
+                            "Task was created, but validation reported warnings: "
+                            f"{validation.warning_flags}"
+                        ),
+                    )
+
+                self.runtime_tasks.append(task)
+                self.active_runtime_task = task
+                self.latest_runtime_bridge_result = None
+
+                self._append_drawer_line(
+                    f"[runtime-task] Created scoped task {task.task_id}: {task.label}"
+                )
+
+                self.open_runtime_task_window()
+                self.refresh_views(f"Created scoped runtime task: {task.label}")
+                window.destroy()
+
+            except Exception as exc:
+                messagebox.showinfo(
+                    "Create Scoped Task Failed",
+                    str(exc),
+                )
+
+        ttk.Button(
+            button_frame,
+            text="Create Scoped Task",
+            command=create_task_from_dialog,
+            style="Dark.TButton",
+        ).grid(row=0, column=1, padx=(8, 0), sticky="e")
+
+        ttk.Button(
+            button_frame,
+            text="Cancel",
+            command=window.destroy,
+            style="Dark.TButton",
+        ).grid(row=0, column=2, padx=(8, 0), sticky="e")
+
+        label_entry.focus_set()
+
+    def run_active_scoped_runtime_task(self) -> None:
+        """
+        Execute the active RuntimeTask through the current live Microcycle bridge.
+
+        V4.9 cleanup:
+        - No operator-note popup by default.
+        - The task/checkpoint window already records and displays the result.
+        """
+
+        if self.active_runtime_task is None:
+            messagebox.showinfo(
+                "No Active Scoped Task",
+                "Create a scoped runtime task first.",
+            )
+            return
+
+        task = self.active_runtime_task
+        operator_note = ""
+
+        def worker() -> dict:
+            result = execute_runtime_task_with_microcycle(
+                task=task,
+                cycle=self.cycle,
+                runtime_topology=self._get_runtime_topology_state(),
+                operator_note=operator_note,
+                create_checkpoint=True,
+            )
+
+            self.latest_runtime_bridge_result = result
+
+            self._queue_drawer_progress(
+                (
+                    f"[runtime-task] Captured attempt {result.attempt_ref} "
+                    f"for task {task.task_id}; checkpoint={result.checkpoint_ref}"
+                ),
+                "Scoped runtime task captured and checkpointed.",
+            )
+
+            return {
+                "status_message": "Scoped runtime task captured; operator checkpoint review pending.",
+            }
+
+        self.open_runtime_task_window()
+        self._start_runtime_task("Running scoped runtime task...", worker)
+
+        def worker() -> dict:
+            result = execute_runtime_task_with_microcycle(
+                task=task,
+                cycle=self.cycle,
+                runtime_topology=self._get_runtime_topology_state(),
+                operator_note=operator_note,
+                create_checkpoint=True,
+            )
+
+            self.latest_runtime_bridge_result = result
+
+            self._queue_drawer_progress(
+                (
+                    f"[runtime-task] Captured attempt {result.attempt_ref} "
+                    f"for task {task.task_id}; checkpoint={result.checkpoint_ref}"
+                ),
+                "Scoped runtime task captured and checkpointed.",
+            )
+
+            return {
+                "status_message": "Scoped runtime task captured; operator checkpoint review pending.",
+            }
+
+        self.open_runtime_task_window()
+        self._start_runtime_task("Running scoped runtime task...", worker)
+
+    def review_active_scoped_runtime_task(self, decision_type: str) -> None:
+        """
+        Apply an operator review decision to the active RuntimeTask checkpoint.
+        """
+
+        if self.active_runtime_task is None:
+            messagebox.showinfo(
+                "No Active Scoped Task",
+                "Create or select a scoped runtime task first.",
+            )
+            return
+
+        task = self.active_runtime_task
+
+        if not task.latest_checkpoint_ref:
+            messagebox.showinfo(
+                "No Runtime Checkpoint",
+                "Run the active scoped task before applying a review decision.",
+            )
+            return
+
+        note = ""
+        follow_up_label = ""
+        follow_up_instructions = ""
+
+        if decision_type == OPERATOR_REVIEW_BLOCK:
+            note = simpledialog.askstring(
+                "Block Scoped Task",
+                "Optional reason for blocking this task:",
+                parent=self.root,
+            ) or ""
+
+        elif decision_type == OPERATOR_REVIEW_REVISE:
+            note = simpledialog.askstring(
+                "Revise Scoped Task",
+                "Optional revision note:",
+                parent=self.root,
+            ) or ""
+
+        if decision_type == OPERATOR_REVIEW_FOLLOW_UP:
+            follow_up_label = simpledialog.askstring(
+                "Follow-Up Task Label",
+                "Enter a manual follow-up task label:",
+                parent=self.root,
+            ) or ""
+
+            follow_up_instructions = simpledialog.askstring(
+                "Follow-Up Instructions",
+                "Enter follow-up instructions:",
+                parent=self.root,
+            ) or ""
+
+        try:
+            decision = apply_operator_review_decision(
+                task,
+                decision_type=decision_type,
+                operator_note=note,
+                follow_up_label=follow_up_label,
+                follow_up_instructions=follow_up_instructions,
+                metadata={
+                    "source": "v4_9_ui_runtime_task_review",
+                },
+            )
+
+            self._append_drawer_line(
+                (
+                    f"[runtime-task] Review decision={decision.decision_type} "
+                    f"task={task.task_id} state={decision.state_before}->{decision.state_after}"
+                )
+            )
+
+            if decision_type == OPERATOR_REVIEW_FOLLOW_UP:
+                self._append_drawer_line(
+                    (
+                        "[runtime-task] Follow-up recorded manually: "
+                        f"{decision.follow_up_label or 'no label'}"
+                    )
+                )
+
+            self.open_runtime_task_window()
+            self.refresh_views(
+                f"Runtime task review applied: {decision.decision_type}"
+            )
+
+        except Exception as exc:
+            messagebox.showinfo(
+                "Runtime Task Review Failed",
+                str(exc),
+            )
+            self.refresh_views("Runtime task review failed.")
 
     # ============================================================
     # MAINTENANCE ACTIONS
