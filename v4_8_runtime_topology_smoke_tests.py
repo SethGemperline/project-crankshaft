@@ -340,6 +340,40 @@ def test_building_topology_does_not_mutate_microcycle() -> None:
     print(f"Packet temporal observations unchanged: {temporal_count_before}")
     print()
 
+def test_reassign_triad_to_objective_replaces_stale_assignment_link() -> None:
+    tree, root, combat, world = build_sample_objective_tree()
+    topology = make_runtime_topology(label="Reassignment Test")
+
+    topology.register_triad_cell(
+        triad_ref="triad_reassign",
+        label="Reassignment Triad",
+        assigned_objective_node_id=combat.objective_node_id,
+    )
+
+    topology.assign_triad_to_objective_node(
+        triad_ref="triad_reassign",
+        objective_node_id=world.objective_node_id,
+    )
+
+    triad = topology.get_triad_cell("triad_reassign")
+
+    assert triad.assigned_objective_node_id == world.objective_node_id
+
+    assignment_links = [
+        link
+        for link in topology.links_by_id.values()
+        if link.source_ref == "triad_reassign"
+        and link.link_type == "assignment"
+    ]
+
+    assert len(assignment_links) == 1
+    assert assignment_links[0].target_ref == world.objective_node_id
+
+    assert_topology_valid(
+        topology,
+        label="reassign_triad_to_objective_replaces_stale_assignment_link",
+        objective_tree=tree,
+    )
 
 def run_smoke_tests() -> None:
     print("=" * 80)
@@ -350,6 +384,7 @@ def run_smoke_tests() -> None:
     test_add_agent_to_existing_triad()
     test_parent_child_triad_linking()
     test_assign_triad_to_objective_node()
+    test_reassign_triad_to_objective_replaces_stale_assignment_link()
     test_build_topology_from_current_cycle()
     test_validation_catches_missing_agent_ref()
     test_validation_catches_missing_objective_assignment()

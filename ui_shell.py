@@ -463,14 +463,15 @@ class CrankshaftUIShell:
 
     def _build_left_rail(self, parent: ttk.Frame) -> None:
         """
-        V4.7 left rail cleanup.
+        V4.7 / V4.8 left rail cleanup.
 
         The left rail is no longer the permanent objective-entry form or
         duplicate Agent A/B/C selection area. Objective creation moved to
         File > New Objective / Job. Node selection should increasingly happen
         through the map.
 
-        This rail now becomes an early structure/tool palette.
+        This rail is now the manual structure-tool palette for topology-only
+        V4.8 actions.
         """
 
         left_frame = ttk.LabelFrame(
@@ -528,20 +529,14 @@ class CrankshaftUIShell:
         ttk.Button(
             structure_tools,
             text="Add Triad",
-            command=lambda: self._show_placeholder(
-                "Add Triad",
-                "Manual triad creation is not wired into the runtime yet.",
-            ),
+            command=self.open_add_triad_dialog,
             style="Dark.TButton",
         ).grid(row=1, column=0, sticky="ew", pady=2)
 
         ttk.Button(
             structure_tools,
             text="Add Agent Node",
-            command=lambda: self._show_placeholder(
-                "Add Agent Node",
-                "Manual agent-node creation belongs to the future runtime topology layer.",
-            ),
+            command=self.open_add_agent_node_dialog,
             style="Dark.TButton",
         ).grid(row=2, column=0, sticky="ew", pady=2)
 
@@ -558,42 +553,10 @@ class CrankshaftUIShell:
         ttk.Button(
             structure_tools,
             text="Assign Triad to Objective",
-            command=lambda: self._show_placeholder(
-                "Assign Triad to Objective",
-                "Manual triad/objective assignment UI is not implemented yet.",
-            ),
+            command=self.open_assign_triad_to_objective_dialog,
             style="Dark.TButton",
         ).grid(row=4, column=0, sticky="ew", pady=2)
 
-        developer_views = ttk.LabelFrame(
-            left_frame,
-            text="Developer Views",
-            padding=6,
-            style="DarkAlt.TLabelframe",
-        )
-        developer_views.grid(row=2, column=0, sticky="ew", pady=(0, 8))
-        developer_views.columnconfigure(0, weight=1)
-
-        ttk.Button(
-            developer_views,
-            text="Judgment Diagnostics",
-            command=self.open_judgment_diagnostics_window,
-            style="Dark.TButton",
-        ).grid(row=0, column=0, sticky="ew", pady=2)
-
-        ttk.Button(
-            developer_views,
-            text="Inspect Selected",
-            command=self.inspect_selected_node,
-            style="Dark.TButton",
-        ).grid(row=1, column=0, sticky="ew", pady=2)
-
-        ttk.Button(
-            developer_views,
-            text="Inspect Triad",
-            command=self.inspect_triad,
-            style="Dark.TButton",
-        ).grid(row=2, column=0, sticky="ew", pady=2)
 
     def _build_center_map(self, parent: ttk.Frame) -> None:
         center_frame = ttk.LabelFrame(
@@ -1197,6 +1160,202 @@ class CrankshaftUIShell:
         ).grid(row=0, column=2, padx=(8, 0), sticky="e")
 
         label_entry.focus_set()
+
+    def open_assign_triad_to_objective_dialog(self) -> None:
+        """
+        V4.8 manual Assign Triad to Objective dialog.
+
+        Reassigns a topology-only RuntimeTriadCell to an ObjectiveTree node
+        inside the persistent manual structure state.
+
+        Boundary:
+        - Does not route work.
+        - Does not start a triad.
+        - Does not spawn agents.
+        - Does not affect Completion or Judgment.
+        """
+
+        topology = self._get_runtime_topology_state()
+
+        window = tk.Toplevel(self.root)
+        window.title("Assign Triad to Objective")
+        window.geometry("660x360")
+        window.minsize(560, 320)
+        window.configure(bg=self.colors["bg_main"])
+        window.transient(self.root)
+        window.grab_set()
+
+        window.columnconfigure(0, weight=1)
+        window.rowconfigure(0, weight=1)
+
+        frame = ttk.Frame(window, padding=12, style="Dark.TFrame")
+        frame.grid(row=0, column=0, sticky="nsew")
+        frame.columnconfigure(0, weight=1)
+
+        triad_options = self._get_triad_options_for_dialog()
+        triad_display_values = [
+            display
+            for display, value in triad_options
+            if value
+        ]
+        triad_lookup = dict(triad_options)
+
+        objective_options = self._get_objective_node_options_for_dialog()
+        objective_display_values = [
+            display
+            for display, value in objective_options
+            if value
+        ]
+        objective_lookup = dict(objective_options)
+
+        ttk.Label(frame, text="Runtime Triad", style="Dark.TLabel").grid(
+            row=0, column=0, sticky="w"
+        )
+        triad_combo = ttk.Combobox(
+            frame,
+            values=triad_display_values,
+            state="readonly",
+        )
+        triad_combo.grid(row=1, column=0, sticky="ew", pady=(0, 10))
+
+        if triad_display_values:
+            triad_combo.set(triad_display_values[0])
+
+        ttk.Label(frame, text="Objective Node", style="Dark.TLabel").grid(
+            row=2, column=0, sticky="w"
+        )
+        objective_combo = ttk.Combobox(
+            frame,
+            values=objective_display_values,
+            state="readonly",
+        )
+        objective_combo.grid(row=3, column=0, sticky="ew", pady=(0, 10))
+
+        if objective_display_values:
+            objective_combo.set(objective_display_values[0])
+
+        current_assignment_label = ttk.Label(
+            frame,
+            text="Current assignment: select a triad.",
+            style="Dark.TLabel",
+        )
+        current_assignment_label.grid(row=4, column=0, sticky="w", pady=(0, 12))
+
+        def update_current_assignment_label(event=None) -> None:
+            selected_triad_display = triad_combo.get().strip()
+            triad_ref = triad_lookup.get(selected_triad_display)
+
+            if not triad_ref:
+                current_assignment_label.configure(
+                    text="Current assignment: none"
+                )
+                return
+
+            try:
+                triad = topology.get_triad_cell(triad_ref)
+                current_assignment_label.configure(
+                    text=(
+                        "Current assignment: "
+                        f"{triad.assigned_objective_node_id or 'none'}"
+                    )
+                )
+            except Exception as exc:
+                current_assignment_label.configure(
+                    text=f"Current assignment unavailable: {exc}"
+                )
+
+        triad_combo.bind("<<ComboboxSelected>>", update_current_assignment_label)
+        update_current_assignment_label()
+
+        boundary_text = (
+            "This changes topology assignment only. It does not route work, "
+            "start a triad, spawn agents, or change Completion/Judgment."
+        )
+        ttk.Label(
+            frame,
+            text=boundary_text,
+            style="Dark.TLabel",
+            wraplength=600,
+        ).grid(row=5, column=0, sticky="w", pady=(0, 12))
+
+        button_frame = ttk.Frame(frame, style="Dark.TFrame")
+        button_frame.grid(row=6, column=0, sticky="ew")
+        button_frame.columnconfigure(0, weight=1)
+
+        def assign_triad() -> None:
+            selected_triad_display = triad_combo.get().strip()
+            selected_objective_display = objective_combo.get().strip()
+
+            triad_ref = triad_lookup.get(selected_triad_display)
+            objective_node_id = objective_lookup.get(selected_objective_display)
+
+            if not triad_ref:
+                messagebox.showinfo(
+                    "Triad Required",
+                    "Please select a runtime triad.",
+                )
+                return
+
+            if not objective_node_id:
+                messagebox.showinfo(
+                    "Objective Required",
+                    "Please select an objective node.",
+                )
+                return
+
+            try:
+                topology.assign_triad_to_objective_node(
+                    triad_ref=triad_ref,
+                    objective_node_id=objective_node_id,
+                )
+
+                tree = self._get_objective_tree_state()
+                validation = validate_runtime_topology(
+                    topology,
+                    objective_tree=tree,
+                )
+
+                if not validation.is_valid:
+                    messagebox.showinfo(
+                        "Assignment Updated With Validation Warnings",
+                        (
+                            "Assignment was updated, but runtime topology "
+                            f"validation reported warnings: {validation.warning_flags}"
+                        ),
+                    )
+                else:
+                    messagebox.showinfo(
+                        "Triad Assignment Updated",
+                        (
+                            f"Assigned {triad_ref} to objective node "
+                            f"{objective_node_id}."
+                        ),
+                    )
+
+                self.refresh_views(
+                    f"Assigned runtime triad {triad_ref} to objective node {objective_node_id}"
+                )
+                window.destroy()
+
+            except Exception as exc:
+                messagebox.showinfo(
+                    "Assign Triad Failed",
+                    str(exc),
+                )
+
+        ttk.Button(
+            button_frame,
+            text="Assign",
+            command=assign_triad,
+            style="Dark.TButton",
+        ).grid(row=0, column=1, padx=(8, 0), sticky="e")
+
+        ttk.Button(
+            button_frame,
+            text="Cancel",
+            command=window.destroy,
+            style="Dark.TButton",
+        ).grid(row=0, column=2, padx=(8, 0), sticky="e")
 
     def reset_manual_runtime_topology_from_menu(self) -> None:
         self._reset_manual_structure_state_from_cycle()
@@ -3955,103 +4114,6 @@ class CrankshaftUIShell:
     # RUNTIME ACTIONS
     # ============================================================
 
-    def _build_left_rail(self, parent: ttk.Frame) -> None:
-        """
-        V4.7 left rail cleanup.
-
-        The left rail is no longer the permanent objective-entry form or
-        duplicate Agent A/B/C selection area. Objective creation moved to
-        File > New Objective / Job. Node selection should increasingly happen
-        through the map.
-
-        This rail now becomes an early structure/tool palette.
-        """
-
-        left_frame = ttk.LabelFrame(
-            parent,
-            text="Structure Tools",
-            padding=8,
-            style="Dark.TLabelframe",
-        )
-        left_frame.grid(row=0, column=0, sticky="ns", padx=(0, 8))
-        left_frame.configure(width=260)
-        left_frame.columnconfigure(0, weight=1)
-
-        objective_tools = ttk.LabelFrame(
-            left_frame,
-            text="Objective / Project",
-            padding=6,
-            style="DarkAlt.TLabelframe",
-        )
-        objective_tools.grid(row=0, column=0, sticky="ew", pady=(0, 8))
-        objective_tools.columnconfigure(0, weight=1)
-
-        ttk.Button(
-            objective_tools,
-            text="New Objective / Job",
-            command=self.open_new_objective_dialog,
-            style="Dark.TButton",
-        ).grid(row=0, column=0, sticky="ew", pady=2)
-
-        ttk.Button(
-            objective_tools,
-            text="Objective Hierarchy",
-            command=self.open_objective_hierarchy_window,
-            style="Dark.TButton",
-        ).grid(row=1, column=0, sticky="ew", pady=2)
-
-        structure_tools = ttk.LabelFrame(
-            left_frame,
-            text="Manual Structure Tools",
-            padding=6,
-            style="DarkAlt.TLabelframe",
-        )
-        structure_tools.grid(row=1, column=0, sticky="ew", pady=(0, 8))
-        structure_tools.columnconfigure(0, weight=1)
-
-        ttk.Button(
-            structure_tools,
-            text="Add Objective Node",
-            command=lambda: self._show_placeholder(
-                "Add Objective Node",
-                "Manual objective-node creation is not wired into the UI yet.",
-            ),
-            style="Dark.TButton",
-        ).grid(row=0, column=0, sticky="ew", pady=2)
-
-        ttk.Button(
-            structure_tools,
-            text="Add Triad",
-            command=self.open_add_triad_dialog,
-            style="Dark.TButton",
-        ).grid(row=1, column=0, sticky="ew", pady=2)
-
-        ttk.Button(
-            structure_tools,
-            text="Add Agent Node",
-            command=self.open_add_agent_node_dialog,
-            style="Dark.TButton",
-        ).grid(row=2, column=0, sticky="ew", pady=2)
-
-        ttk.Button(
-            structure_tools,
-            text="Link Selected",
-            command=lambda: self._show_placeholder(
-                "Link Selected",
-                "Manual graph linking is not implemented yet.",
-            ),
-            style="Dark.TButton",
-        ).grid(row=3, column=0, sticky="ew", pady=2)
-
-        ttk.Button(
-            structure_tools,
-            text="Assign Triad to Objective",
-            command=lambda: self._show_placeholder(
-                "Assign Triad to Objective",
-                "Manual triad/objective assignment UI is not implemented yet.",
-            ),
-            style="Dark.TButton",
-        ).grid(row=4, column=0, sticky="ew", pady=2)
 
     def start_new_job_from_ui(self) -> None:
         """

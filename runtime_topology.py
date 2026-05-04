@@ -463,6 +463,42 @@ class RuntimeTopology:
         triad_ref: str,
         objective_node_id: str,
     ) -> None:
+        """
+        Assign a runtime triad cell to an ObjectiveTree node.
+
+        This updates the triad's current assigned_objective_node_id and keeps
+        assignment links non-stale by removing older assignment links from this
+        triad before adding the new one.
+
+        This is topology structure only.
+        It does not route work or start runtime execution.
+        """
+
+        triad = self.get_triad_cell(triad_ref)
+        objective_node_id = _clean_text(objective_node_id)
+
+        if not objective_node_id:
+            raise ValueError("objective_node_id cannot be empty.")
+
+        triad.assigned_objective_node_id = objective_node_id
+
+        stale_assignment_link_ids = [
+            link_id
+            for link_id, link in self.links_by_id.items()
+            if link.source_ref == triad.triad_ref
+            and link.link_type == TOPOLOGY_LINK_TYPE_ASSIGNMENT
+        ]
+
+        for link_id in stale_assignment_link_ids:
+            del self.links_by_id[link_id]
+
+        self.add_link(
+            source_ref=triad.triad_ref,
+            target_ref=objective_node_id,
+            link_type=TOPOLOGY_LINK_TYPE_ASSIGNMENT,
+            label="triad_assigned_to_objective",
+            allow_external_target=True,
+        )
         triad = self.get_triad_cell(triad_ref)
         objective_node_id = _clean_text(objective_node_id)
 
