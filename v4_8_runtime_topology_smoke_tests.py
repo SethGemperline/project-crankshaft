@@ -11,6 +11,7 @@ from objective_tree import (
 from runtime_topology import (
     RUNTIME_TRIAD_STATUS_ACTIVE,
     RUNTIME_TRIAD_STATUS_PROPOSED,
+    TOPOLOGY_LINK_TYPE_REFERENCE,
     build_runtime_topology_from_cycle,
     format_runtime_topology,
     format_runtime_topology_validation_result,
@@ -375,6 +376,41 @@ def test_reassign_triad_to_objective_replaces_stale_assignment_link() -> None:
         objective_tree=tree,
     )
 
+def test_add_reference_link_between_runtime_objects() -> None:
+    topology = make_runtime_topology(label="Manual Reference Link Test")
+
+    topology.add_agent_node(
+        node_ref="agent_story_architect",
+        label="Story Architect",
+        role_name="Story Architect",
+    )
+
+    topology.add_agent_node(
+        node_ref="agent_continuity_checker",
+        label="Continuity Checker",
+        role_name="Continuity Checker",
+    )
+
+    link = topology.add_link(
+        source_ref="agent_story_architect",
+        target_ref="agent_continuity_checker",
+        link_type=TOPOLOGY_LINK_TYPE_REFERENCE,
+        label="story_architect_references_continuity_checker",
+        notes="Manual topology-only reference link.",
+    )
+
+    assert link.link_id in topology.links_by_id
+    assert topology.has_link_between(
+        source_ref="agent_story_architect",
+        target_ref="agent_continuity_checker",
+        link_type=TOPOLOGY_LINK_TYPE_REFERENCE,
+    )
+
+    assert_topology_valid(
+        topology,
+        label="add_reference_link_between_runtime_objects",
+    )
+
 def run_smoke_tests() -> None:
     print("=" * 80)
     print("V4.8 RUNTIME TOPOLOGY SMOKE TESTS")
@@ -385,6 +421,7 @@ def run_smoke_tests() -> None:
     test_parent_child_triad_linking()
     test_assign_triad_to_objective_node()
     test_reassign_triad_to_objective_replaces_stale_assignment_link()
+    test_add_reference_link_between_runtime_objects()
     test_build_topology_from_current_cycle()
     test_validation_catches_missing_agent_ref()
     test_validation_catches_missing_objective_assignment()

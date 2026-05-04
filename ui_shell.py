@@ -12,6 +12,8 @@ from objective_integrity import (
 )
 
 from runtime_topology import (
+    TOPOLOGY_LINK_TYPE_REFERENCE,
+    TOPOLOGY_LINK_TYPE_SEQUENCE,
     build_runtime_topology_from_cycle,
     validate_runtime_topology,
     format_runtime_topology,
@@ -543,10 +545,7 @@ class CrankshaftUIShell:
         ttk.Button(
             structure_tools,
             text="Link Selected",
-            command=lambda: self._show_placeholder(
-                "Link Selected",
-                "Manual graph linking is not implemented yet.",
-            ),
+            command=self.open_link_selected_dialog,
             style="Dark.TButton",
         ).grid(row=3, column=0, sticky="ew", pady=2)
 
@@ -723,7 +722,29 @@ class CrankshaftUIShell:
             options.append((display, triad.triad_ref))
 
         return options
-    
+
+    def _get_runtime_topology_object_options_for_dialog(self) -> list[tuple[str, str]]:
+        """
+        Return display/value pairs for runtime topology object selection.
+
+        Includes runtime triads and runtime agent nodes.
+        Does not include ObjectiveTree nodes; triad/objective assignment has
+        its own dedicated workflow.
+        """
+
+        topology = self._get_runtime_topology_state()
+        options: list[tuple[str, str]] = []
+
+        for triad in topology.triads_by_ref.values():
+            display = f"Triad: {triad.label} [ref={triad.triad_ref}]"
+            options.append((display, triad.triad_ref))
+
+        for node in topology.agent_nodes_by_ref.values():
+            display = f"Agent: {node.label} [ref={node.node_ref}]"
+            options.append((display, node.node_ref))
+
+        return options
+
 
     def open_add_agent_node_dialog(self) -> None:
         """
@@ -1347,6 +1368,227 @@ class CrankshaftUIShell:
             button_frame,
             text="Assign",
             command=assign_triad,
+            style="Dark.TButton",
+        ).grid(row=0, column=1, padx=(8, 0), sticky="e")
+
+        ttk.Button(
+            button_frame,
+            text="Cancel",
+            command=window.destroy,
+            style="Dark.TButton",
+        ).grid(row=0, column=2, padx=(8, 0), sticky="e")
+
+    def open_link_selected_dialog(self) -> None:
+        """
+        V4.8 manual Link Selected dialog.
+
+        First-pass manual topology link workflow.
+
+        This creates generic topology-only links between runtime topology
+        objects. It intentionally exposes only non-structural link types:
+        reference and sequence.
+
+        Boundary:
+        - Does not route work.
+        - Does not spawn agents or triads.
+        - Does not update parent/child triad refs.
+        - Does not assign triads to objectives.
+        - Does not affect Completion or Judgment.
+        """
+
+        topology = self._get_runtime_topology_state()
+
+        window = tk.Toplevel(self.root)
+        window.title("Link Runtime Topology Objects")
+        window.geometry("700x460")
+        window.minsize(600, 380)
+        window.configure(bg=self.colors["bg_main"])
+        window.transient(self.root)
+        window.grab_set()
+
+        window.columnconfigure(0, weight=1)
+        window.rowconfigure(0, weight=1)
+
+        frame = ttk.Frame(window, padding=12, style="Dark.TFrame")
+        frame.grid(row=0, column=0, sticky="nsew")
+        frame.columnconfigure(0, weight=1)
+        frame.rowconfigure(11, weight=1)
+
+        object_options = self._get_runtime_topology_object_options_for_dialog()
+        object_display_values = [display for display, value in object_options]
+        object_lookup = dict(object_options)
+
+        if len(object_display_values) < 2:
+            messagebox.showinfo(
+                "Not Enough Runtime Objects",
+                "Create at least two runtime topology objects before linking.",
+            )
+            window.destroy()
+            return
+
+        ttk.Label(frame, text="Source Runtime Object", style="Dark.TLabel").grid(
+            row=0, column=0, sticky="w"
+        )
+        source_combo = ttk.Combobox(
+            frame,
+            values=object_display_values,
+            state="readonly",
+        )
+        source_combo.grid(row=1, column=0, sticky="ew", pady=(0, 10))
+        source_combo.set(object_display_values[0])
+
+        ttk.Label(frame, text="Target Runtime Object", style="Dark.TLabel").grid(
+            row=2, column=0, sticky="w"
+        )
+        target_combo = ttk.Combobox(
+            frame,
+            values=object_display_values,
+            state="readonly",
+        )
+        target_combo.grid(row=3, column=0, sticky="ew", pady=(0, 10))
+        target_combo.set(object_display_values[1])
+
+        ttk.Label(frame, text="Link Type", style="Dark.TLabel").grid(
+            row=4, column=0, sticky="w"
+        )
+        link_type_combo = ttk.Combobox(
+            frame,
+            values=[
+                TOPOLOGY_LINK_TYPE_REFERENCE,
+                TOPOLOGY_LINK_TYPE_SEQUENCE,
+            ],
+            state="readonly",
+        )
+        link_type_combo.grid(row=5, column=0, sticky="ew", pady=(0, 10))
+        link_type_combo.set(TOPOLOGY_LINK_TYPE_REFERENCE)
+
+        ttk.Label(frame, text="Label", style="Dark.TLabel").grid(
+            row=6, column=0, sticky="w"
+        )
+        label_entry = ttk.Entry(frame, style="Dark.TEntry")
+        label_entry.grid(row=7, column=0, sticky="ew", pady=(0, 10))
+        label_entry.insert(0, "manual_topology_link")
+
+        ttk.Label(frame, text="Notes", style="Dark.TLabel").grid(
+            row=8, column=0, sticky="w"
+        )
+        notes_text = ScrolledText(
+            frame,
+            wrap="word",
+            bg="#07111c",
+            fg=self.colors["fg_main"],
+            insertbackground=self.colors["fg_main"],
+            relief="flat",
+            borderwidth=0,
+            font=("Consolas", 10),
+            padx=8,
+            pady=8,
+            height=6,
+        )
+        notes_text.grid(row=9, column=0, sticky="nsew", pady=(0, 12))
+        notes_text.insert(
+            "1.0",
+            (
+                "Topology-only manual link. This does not route work or change "
+                "runtime execution."
+            ),
+        )
+
+        boundary_text = (
+            "Use this for lightweight reference/sequence links only. "
+            "Triad membership, parent/child triads, and objective assignment "
+            "use dedicated workflows."
+        )
+        ttk.Label(
+            frame,
+            text=boundary_text,
+            style="Dark.TLabel",
+            wraplength=640,
+        ).grid(row=10, column=0, sticky="w", pady=(0, 12))
+
+        button_frame = ttk.Frame(frame, style="Dark.TFrame")
+        button_frame.grid(row=11, column=0, sticky="ew")
+        button_frame.columnconfigure(0, weight=1)
+
+        def add_link() -> None:
+            source_display = source_combo.get().strip()
+            target_display = target_combo.get().strip()
+            link_type = link_type_combo.get().strip()
+            label = label_entry.get().strip()
+            notes = notes_text.get("1.0", "end").strip()
+
+            source_ref = object_lookup.get(source_display)
+            target_ref = object_lookup.get(target_display)
+
+            if not source_ref:
+                messagebox.showinfo(
+                    "Source Required",
+                    "Please select a source runtime object.",
+                )
+                return
+
+            if not target_ref:
+                messagebox.showinfo(
+                    "Target Required",
+                    "Please select a target runtime object.",
+                )
+                return
+
+            if source_ref == target_ref:
+                messagebox.showinfo(
+                    "Invalid Link",
+                    "Source and target cannot be the same runtime object.",
+                )
+                return
+
+            try:
+                topology.add_link(
+                    source_ref=source_ref,
+                    target_ref=target_ref,
+                    link_type=link_type,
+                    label=label or "manual_topology_link",
+                    notes=notes,
+                    metadata={
+                        "source": "v4_8_ui_link_selected_dialog",
+                        "topology_only": True,
+                    },
+                )
+
+                tree = self._get_objective_tree_state()
+                validation = validate_runtime_topology(
+                    topology,
+                    objective_tree=tree,
+                )
+
+                if not validation.is_valid:
+                    messagebox.showinfo(
+                        "Link Added With Validation Warnings",
+                        (
+                            "Link was added, but runtime topology validation "
+                            f"reported warnings: {validation.warning_flags}"
+                        ),
+                    )
+                else:
+                    messagebox.showinfo(
+                        "Runtime Topology Link Added",
+                        f"Added {link_type} link: {source_ref} -> {target_ref}",
+                    )
+
+                self.refresh_views(
+                    f"Added runtime topology link: {source_ref} -> {target_ref}"
+                )
+                window.destroy()
+
+            except Exception as exc:
+                messagebox.showinfo(
+                    "Add Runtime Link Failed",
+                    str(exc),
+                )
+
+        ttk.Button(
+            button_frame,
+            text="Add Link",
+            command=add_link,
             style="Dark.TButton",
         ).grid(row=0, column=1, padx=(8, 0), sticky="e")
 
