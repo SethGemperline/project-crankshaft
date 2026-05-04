@@ -16,6 +16,10 @@ class ValidationAdapterResult:
     recommended_action: str = "continue_and_observe"
 
 
+# ============================================================
+# SMALL TEXT HELPERS
+# ============================================================
+
 def _normalize_text(value: str | None) -> str:
     return (value or "").strip().lower()
 
@@ -24,24 +28,25 @@ def _contains_any(text: str, phrases: Sequence[str]) -> bool:
     return any(phrase in text for phrase in phrases)
 
 
+def _clamp_01(value: float) -> float:
+    return max(0.0, min(1.0, value))
+
+
 def _join_objective_text(field_obj: ObjectiveField) -> str:
     parts = [field_obj.label]
     parts.extend(field_obj.formulations)
+
     if field_obj.description:
         parts.append(field_obj.description)
+
     if field_obj.success_notes:
         parts.append(field_obj.success_notes)
+
     return " ".join(parts).lower()
 
 
-def _score_task_alignment(
-    report: NodeTurnReport,
-    root_field: ObjectiveField,
-    local_field: ObjectiveField,
-) -> tuple[float, List[str]]:
-    warnings: List[str] = []
-
-    report_text = " ".join(
+def _join_report_text(report: NodeTurnReport) -> str:
+    return " ".join(
         [
             _normalize_text(report.current_task_interpretation),
             _normalize_text(report.turn_contribution),
@@ -52,7 +57,42 @@ def _score_task_alignment(
         ]
     )
 
-    objective_text = _join_objective_text(root_field) + " " + _join_objective_text(local_field)
+
+def _dedupe_preserve_order(values: Sequence[str]) -> List[str]:
+    result: List[str] = []
+
+    for value in values:
+        if value not in result:
+            result.append(value)
+
+    return result
+
+
+# ============================================================
+# SIGNAL SCORING
+# ============================================================
+
+def _score_task_alignment(
+    report: NodeTurnReport,
+    root_field: ObjectiveField,
+    local_field: ObjectiveField,
+) -> tuple[float, List[str]]:
+    """
+    Lightweight V1 validation alignment signal.
+
+    This remains intentionally simple and heuristic-like because this adapter
+    predates the newer Judgment layers. It is still runtime validation support,
+    not the Artificial Judgment Engine.
+    """
+
+    warnings: List[str] = []
+
+    report_text = _join_report_text(report)
+    objective_text = (
+        _join_objective_text(root_field)
+        + " "
+        + _join_objective_text(local_field)
+    )
 
     score = 0.88
 
@@ -66,7 +106,12 @@ def _score_task_alignment(
         "dialogue",
         "interaction",
     ]
-    strong_hits = sum(1 for term in strong_objective_terms if term in report_text and term in objective_text)
+
+    strong_hits = sum(
+        1
+        for term in strong_objective_terms
+        if term in report_text and term in objective_text
+    )
 
     if strong_hits >= 5:
         score += 0.04
@@ -82,6 +127,7 @@ def _score_task_alignment(
         "fails objective",
         "wrong objective",
     ]
+
     if _contains_any(report_text, severe_alignment_phrases):
         score -= 0.22
         warnings.append("explicit_alignment_risk")
@@ -93,6 +139,7 @@ def _score_task_alignment(
         "not usable",
         "broken handoff",
     ]
+
     if _contains_any(report_text, truly_structural_phrases):
         score -= 0.20
         warnings.append("major_structural_issue")
@@ -104,60 +151,16 @@ def _score_task_alignment(
         "prototype-usable",
         "acceptable for prototype use",
     ]
+
     if _contains_any(report_text, positive_phrases):
         score += 0.03
 
-    return max(0.0, min(1.0, score)), warnings
-
-    report_text = " ".join(
-        [
-            _normalize_text(report.current_task_interpretation),
-            _normalize_text(report.turn_contribution),
-            _normalize_text(report.state_update),
-            _normalize_text(report.handoff_to_next_node),
-            _normalize_text(report.risks_uncertainties),
-            _normalize_text(report.self_assessment),
-        ]
-    )
-
-    objective_text = _join_objective_text(root_field) + " " + _join_objective_text(local_field)
-
-    score = 0.86
-
-    strong_objective_terms = [
-        "herbalist",
-        "satchel",
-        "quest",
-        "player",
-        "forest",
-        "ruin",
-        "dialogue",
-        "interaction",
-    ]
-    strong_hits = sum(1 for term in strong_objective_terms if term in report_text and term in objective_text)
-
-    if strong_hits >= 5:
-        score += 0.05
-    elif strong_hits <= 2:
-        score -= 0.10
-        warnings.append("weak_objective_term_overlap")
-
-    if _contains_any(report_text, ["drift", "off track", "unclear objective", "misaligned"]):
-        score -= 0.20
-        warnings.append("explicit_alignment_risk")
-
-    if _contains_any(report_text, ["major rework", "structural issue", "contradiction", "fails objective"]):
-        score -= 0.18
-        warnings.append("major_structural_issue")
-
-    if _contains_any(report_text, ["aligned", "usable", "clear task handoff"]):
-        score += 0.03
-
-    return max(0.0, min(1.0, score)), warnings
+    return _clamp_01(score), warnings
 
 
 def _score_internal_coherence(report: NodeTurnReport) -> tuple[float, List[str]]:
     warnings: List[str] = []
+
     text = " ".join(
         [
             _normalize_text(report.turn_contribution),
@@ -168,7 +171,10 @@ def _score_internal_coherence(report: NodeTurnReport) -> tuple[float, List[str]]
     )
 
     role_text = _normalize_text(report.role_name)
-    is_reviewer = any(term in role_text for term in ["review", "reviewer", "consistency"])
+    is_reviewer = any(
+        term in role_text
+        for term in ["review", "reviewer", "consistency"]
+    )
 
     score = 0.87
 
@@ -192,7 +198,14 @@ def _score_internal_coherence(report: NodeTurnReport) -> tuple[float, List[str]]
             score -= 0.05
             warnings.append("mild_instability")
 
-    if _contains_any(text, ["acceptable for prototype use", "prototype-usable", "low risk", "clear task handoff"]):
+    positive_phrases = [
+        "acceptable for prototype use",
+        "prototype-usable",
+        "low risk",
+        "clear task handoff",
+    ]
+
+    if _contains_any(text, positive_phrases):
         score += 0.05
 
     true_coherence_risk_phrases = [
@@ -202,6 +215,7 @@ def _score_internal_coherence(report: NodeTurnReport) -> tuple[float, List[str]]
         "unclear handoff",
         "broken handoff",
     ]
+
     if _contains_any(text, true_coherence_risk_phrases):
         score -= 0.18
         warnings.append("coherence_risk")
@@ -213,51 +227,17 @@ def _score_internal_coherence(report: NodeTurnReport) -> tuple[float, List[str]]
         "structural issue",
         "cannot proceed normally",
     ]
+
     if _contains_any(text, true_critical_phrases):
         score -= 0.24
         warnings.append("critical_flag_present")
 
-    return max(0.0, min(1.0, score)), warnings
-
-    role_text = _normalize_text(report.role_name)
-    is_reviewer = any(term in role_text for term in ["review", "reviewer", "consistency"])
-
-    score = 0.84
-
-    soft_review_phrases = [
-        "slightly dense",
-        "wordy",
-        "tightening line length",
-        "could become slightly more concise",
-        "minor refinement",
-        "prototype-usable",
-        "acceptable for prototype use",
-        "low risk",
-        "polish-level",
-    ]
-
-    if _contains_any(text, soft_review_phrases):
-        if is_reviewer:
-            score -= 0.03
-        else:
-            score -= 0.08
-            warnings.append("mild_instability")
-
-    if _contains_any(text, ["acceptable for prototype use", "prototype-usable", "low risk"]):
-        score += 0.04
-
-    if _contains_any(text, ["contradiction", "confusing", "inconsistent", "unclear handoff"]):
-        score -= 0.18
-        warnings.append("coherence_risk")
-
-    if _contains_any(text, ["major rework", "not usable", "fails objective", "structural issue"]):
-        score -= 0.22
-        warnings.append("critical_flag_present")
-
-    return max(0.0, min(1.0, score)), warnings
+    return _clamp_01(score), warnings
 
 
-def _score_cross_report_continuity(reports: Sequence[NodeTurnReport]) -> tuple[float, List[str]]:
+def _score_cross_report_continuity(
+    reports: Sequence[NodeTurnReport],
+) -> tuple[float, List[str]]:
     warnings: List[str] = []
 
     if len(reports) != 3:
@@ -272,11 +252,33 @@ def _score_cross_report_continuity(reports: Sequence[NodeTurnReport]) -> tuple[f
 
     score = 0.86
 
-    continuity_terms_ab = ["dialogue", "quest", "player", "herbalist", "satchel"]
-    continuity_terms_bc = ["review", "clarity", "coherence", "prototype", "handoff"]
+    continuity_terms_ab = [
+        "dialogue",
+        "quest",
+        "player",
+        "herbalist",
+        "satchel",
+    ]
 
-    ab_hits = sum(1 for term in continuity_terms_ab if term in a_handoff and term in b_task)
-    bc_hits = sum(1 for term in continuity_terms_bc if term in b_handoff and term in c_task)
+    continuity_terms_bc = [
+        "review",
+        "clarity",
+        "coherence",
+        "prototype",
+        "handoff",
+    ]
+
+    ab_hits = sum(
+        1
+        for term in continuity_terms_ab
+        if term in a_handoff and term in b_task
+    )
+
+    bc_hits = sum(
+        1
+        for term in continuity_terms_bc
+        if term in b_handoff and term in c_task
+    )
 
     if ab_hits <= 1:
         score -= 0.08
@@ -297,27 +299,36 @@ def _score_cross_report_continuity(reports: Sequence[NodeTurnReport]) -> tuple[f
         ]
     )
 
-    if _contains_any(joined_text, ["operator guidance was applied", "guidance was provided during maintenance"]):
+    operator_guidance_phrases = [
+        "operator guidance was applied",
+        "guidance was provided during maintenance",
+    ]
+
+    if _contains_any(joined_text, operator_guidance_phrases):
         score += 0.03
 
-    if _contains_any(joined_text, ["unclear next step", "missing handoff", "no next action", "broken handoff"]):
+    handoff_risk_phrases = [
+        "unclear next step",
+        "missing handoff",
+        "no next action",
+        "broken handoff",
+    ]
+
+    if _contains_any(joined_text, handoff_risk_phrases):
         score -= 0.16
         warnings.append("handoff_continuity_risk")
 
-    return max(0.0, min(1.0, score)), warnings
+    return _clamp_01(score), warnings
+
+
+# ============================================================
+# STATE DETECTION
+# ============================================================
 
 def _detect_blocked_state(reports: Sequence[NodeTurnReport]) -> bool:
     joined_text = " ".join(
         [
-            _normalize_text(report.current_task_interpretation)
-            + " "
-            + _normalize_text(report.turn_contribution)
-            + " "
-            + _normalize_text(report.state_update)
-            + " "
-            + _normalize_text(report.handoff_to_next_node)
-            + " "
-            + _normalize_text(report.risks_uncertainties)
+            _join_report_text(report)
             for report in reports
         ]
     )
@@ -334,6 +345,7 @@ def _detect_blocked_state(reports: Sequence[NodeTurnReport]) -> bool:
 
     return _contains_any(joined_text, blocked_phrases)
 
+
 def _detect_handoff_ready_state(
     alignment: float,
     coherence: float,
@@ -341,6 +353,12 @@ def _detect_handoff_ready_state(
     warning_flags: Sequence[str],
     reports: Sequence[NodeTurnReport],
 ) -> bool:
+    """
+    Kept as a small reusable helper even though current action derivation mainly
+    uses _detect_clean_cycle. This gives future validation cleanup an explicit
+    readiness predicate without changing current behavior.
+    """
+
     if alignment < 0.78 or coherence < 0.78 or continuity < 0.76:
         return False
 
@@ -353,6 +371,7 @@ def _detect_handoff_ready_state(
         "explicit_alignment_risk",
         "blocked",
     ]
+
     if any(flag in warning_flags for flag in disqualifying_flags):
         return False
 
@@ -382,21 +401,10 @@ def _detect_handoff_ready_state(
     return _contains_any(joined_text, positive_markers)
 
 
-
 def _detect_clean_cycle(reports: Sequence[NodeTurnReport]) -> bool:
     joined_text = " ".join(
         [
-            _normalize_text(report.current_task_interpretation)
-            + " "
-            + _normalize_text(report.turn_contribution)
-            + " "
-            + _normalize_text(report.state_update)
-            + " "
-            + _normalize_text(report.handoff_to_next_node)
-            + " "
-            + _normalize_text(report.risks_uncertainties)
-            + " "
-            + _normalize_text(report.self_assessment)
+            _join_report_text(report)
             for report in reports
         ]
     )
@@ -423,10 +431,17 @@ def _detect_clean_cycle(reports: Sequence[NodeTurnReport]) -> bool:
         "dependency unresolved",
     ]
 
-    has_positive = sum(1 for marker in required_positive_markers if marker in joined_text) >= 2
+    has_positive = (
+        sum(1 for marker in required_positive_markers if marker in joined_text) >= 2
+    )
     has_hard_negative = _contains_any(joined_text, hard_negative_markers)
 
     return has_positive and not has_hard_negative
+
+
+# ============================================================
+# ACTION / EXPLANATION DERIVATION
+# ============================================================
 
 def _derive_recommended_action(
     alignment: float,
@@ -441,7 +456,10 @@ def _derive_recommended_action(
     if _detect_clean_cycle(reports):
         return "handoff_ready"
 
-    if "critical_flag_present" in warning_flags or "major_structural_issue" in warning_flags:
+    if "critical_flag_present" in warning_flags:
+        return "pause_and_review"
+
+    if "major_structural_issue" in warning_flags:
         return "pause_and_review"
 
     if alignment < 0.55 or coherence < 0.55:
@@ -461,13 +479,28 @@ def _derive_explanation(
     reports: Sequence[NodeTurnReport],
 ) -> str:
     if _detect_blocked_state(reports):
-        return "The triad appears blocked by an unresolved dependency or missing required input."
+        return (
+            "The triad appears blocked by an unresolved dependency or missing "
+            "required input."
+        )
 
     if _detect_clean_cycle(reports):
-        return "The triad output appears clean enough for prototype handoff or upward review."
+        return (
+            "The triad output appears clean enough for prototype handoff or "
+            "upward review."
+        )
 
-    if "critical_flag_present" in warning_flags or "major_structural_issue" in warning_flags:
-        return "A critical or structural issue was detected in the cycle reports; pause and review is advised."
+    if "critical_flag_present" in warning_flags:
+        return (
+            "A critical issue was detected in the cycle reports; pause and "
+            "review is advised."
+        )
+
+    if "major_structural_issue" in warning_flags:
+        return (
+            "A structural issue was detected in the cycle reports; pause and "
+            "review is advised."
+        )
 
     if continuity < 0.58:
         return "Handoff continuity appears weakened and should be reviewed."
@@ -478,29 +511,49 @@ def _derive_explanation(
     return "The cycle completed with only mild caution signals."
 
 
+# ============================================================
+# PUBLIC VALIDATION ENTRYPOINT
+# ============================================================
+
 def validate_triad_cycle(
     root_field: ObjectiveField,
     local_field: ObjectiveField,
     reports: Sequence[NodeTurnReport],
 ) -> ValidationAdapterResult:
+    """
+    Validate one completed A/B/C triad cycle.
+
+    Boundary:
+    - This is runtime validation support.
+    - This is not Completion.
+    - This is not Judgment.
+    - This does not mutate runtime state.
+    """
+
     if len(reports) != 3:
         return ValidationAdapterResult(
             alignment_signal=0.40,
             coherence_signal=0.40,
             continuity_signal=0.40,
             warning_flags=["invalid_report_count"],
-            explanation_summary="Validation adapter expected exactly 3 reports for the triad cycle.",
+            explanation_summary=(
+                "Validation adapter expected exactly 3 reports for the triad cycle."
+            ),
             recommended_action="pause_and_review",
         )
 
-    ordered_reports = sorted(reports, key=lambda r: r.node_ref)
+    ordered_reports = sorted(reports, key=lambda report: report.node_ref)
 
     alignment_scores: List[float] = []
     coherence_scores: List[float] = []
     warning_flags: List[str] = []
 
     for report in ordered_reports:
-        alignment_score, alignment_warnings = _score_task_alignment(report, root_field, local_field)
+        alignment_score, alignment_warnings = _score_task_alignment(
+            report,
+            root_field,
+            local_field,
+        )
         coherence_score, coherence_warnings = _score_internal_coherence(report)
 
         alignment_scores.append(alignment_score)
@@ -508,17 +561,16 @@ def validate_triad_cycle(
         warning_flags.extend(alignment_warnings)
         warning_flags.extend(coherence_warnings)
 
-    continuity_score, continuity_warnings = _score_cross_report_continuity(ordered_reports)
+    continuity_score, continuity_warnings = _score_cross_report_continuity(
+        ordered_reports,
+    )
     warning_flags.extend(continuity_warnings)
 
     alignment_signal = sum(alignment_scores) / len(alignment_scores)
     coherence_signal = sum(coherence_scores) / len(coherence_scores)
     continuity_signal = continuity_score
 
-    deduped_flags: List[str] = []
-    for flag in warning_flags:
-        if flag not in deduped_flags:
-            deduped_flags.append(flag)
+    deduped_flags = _dedupe_preserve_order(warning_flags)
 
     recommended_action = _derive_recommended_action(
         alignment_signal,
@@ -541,6 +593,7 @@ def validate_triad_cycle(
         deduped_flags,
         ordered_reports,
     )
+
     return ValidationAdapterResult(
         alignment_signal=alignment_signal,
         coherence_signal=coherence_signal,
