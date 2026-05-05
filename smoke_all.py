@@ -31,6 +31,7 @@ SMOKE_TESTS = [
     ("V4.9 runtime task", "v4_9_runtime_task_smoke_tests.py"),
     ("V4.9 runtime execution bridge", "v4_9_runtime_execution_bridge_tests.py"),
     ("V4.9.1 runtime task output persistence", "v4_9_1_runtime_task_output_persistence_tests.py"),
+    ("V4.10 parent orchestration skeleton", "v4_10_parent_orchestration_smoke_tests.py"),
 ]
 
 
