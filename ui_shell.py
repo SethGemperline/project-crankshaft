@@ -100,6 +100,33 @@ from runtime_task_output_persistence import (
     save_accepted_runtime_task_output,
 )
 
+from parent_orchestration import (
+    CHILD_ASSIGNMENT_STATUS_ACTIVE,
+    CHILD_ASSIGNMENT_STATUS_BLOCKED,
+    CHILD_ASSIGNMENT_STATUS_COMPLETE,
+    CHILD_ASSIGNMENT_STATUS_PROPOSED,
+    CHILD_ASSIGNMENT_STATUS_READY,
+    CHILD_ASSIGNMENT_STATUS_REVIEW_PENDING,
+    ChildWorkAssignment,
+    ParentOrchestrationRollup,
+    ParentOrchestrationUnit,
+    add_child_work_assignment,
+    build_parent_orchestration_rollup,
+    create_parent_orchestration_unit,
+    format_parent_orchestration_rollup,
+    format_parent_orchestration_unit,
+    format_parent_orchestration_validation_result,
+    get_child_assignment,
+    validate_parent_orchestration_unit,
+)
+from parent_orchestration_bridge import (
+    ChildAssignmentRuntimeExecutionResult,
+    build_runtime_task_from_child_assignment,
+    complete_child_assignment_from_approved_runtime_task,
+    execute_child_assignment_with_microcycle,
+    format_child_assignment_runtime_execution_result,
+)
+
 class CrankshaftUIShell:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
@@ -156,6 +183,13 @@ class CrankshaftUIShell:
 
         self.runtime_task_output_dir = DEFAULT_RUNTIME_TASK_OUTPUT_DIR
         self.latest_runtime_task_output_save_result: Optional[RuntimeTaskOutputSaveResult] = None
+
+        self.parent_orchestration_window: Optional[tk.Toplevel] = None
+        self.parent_orchestration_text: Optional[ScrolledText] = None
+        self.parent_orchestration_unit: Optional[ParentOrchestrationUnit] = None
+        self.selected_child_assignment_ref: Optional[str] = None
+        self.latest_parent_rollup: Optional[ParentOrchestrationRollup] = None
+        self.latest_child_execution_result: Optional[ChildAssignmentRuntimeExecutionResult] = None
 
         self.objective_tree_state = None
         self.runtime_topology_state = None
@@ -356,6 +390,10 @@ class CrankshaftUIShell:
             command=self.open_runtime_task_window,
         )
         view_menu.add_command(
+            label="Parent Orchestration",
+            command=self.open_parent_orchestration_window,
+        )
+        view_menu.add_command(
             label="Reset Manual Runtime Topology From Current Cycle",
             command=self.reset_manual_runtime_topology_from_menu,
         )
@@ -403,6 +441,23 @@ class CrankshaftUIShell:
         runtime_menu.add_command(
             label="Block Active Scoped Task",
             command=lambda: self.review_active_scoped_runtime_task(OPERATOR_REVIEW_BLOCK),
+        )
+        runtime_menu.add_separator()
+        runtime_menu.add_command(
+            label="Open Parent Orchestration",
+            command=self.open_parent_orchestration_window,
+        )
+        runtime_menu.add_command(
+            label="Create Demo Parent Orchestration",
+            command=self.create_demo_parent_orchestration_unit,
+        )
+        runtime_menu.add_command(
+            label="Run Selected Parent Child Assignment",
+            command=self.run_selected_parent_child_assignment,
+        )
+        runtime_menu.add_command(
+            label="Complete Parent Child From Approved Task",
+            command=self.complete_selected_parent_child_from_approved_task,
         )
         runtime_menu.add_command(
             label="Create Follow-Up From Active Task",
@@ -1987,6 +2042,7 @@ class CrankshaftUIShell:
         self._refresh_objective_hierarchy_window()
         self._refresh_runtime_topology_window()
         self._refresh_runtime_task_window()
+        self._refresh_parent_orchestration_window()
         self._draw_triad_map()
 
         self.status_var.set(status_message)
@@ -5488,6 +5544,727 @@ class CrankshaftUIShell:
                 str(exc),
             )
             self.refresh_views("Runtime task review failed.")
+
+    # ============================================================
+    # V4.10.4 PARENT ORCHESTRATION UI PREVIEW
+    # ============================================================
+
+    def open_parent_orchestration_window(self) -> None:
+        """
+        V4.10.4 Parent Orchestration UI preview.
+
+        This is an operator/developer-facing text window.
+        It does not redraw the center map and does not create multi-triad execution.
+        """
+
+        if (
+            self.parent_orchestration_window is not None
+            and self.parent_orchestration_window.winfo_exists()
+        ):
+            self.parent_orchestration_window.lift()
+            self._refresh_parent_orchestration_window()
+            return
+
+        window = tk.Toplevel(self.root)
+        window.title("Project Crankshaft — Parent Orchestration")
+        window.geometry("1220x880")
+        window.minsize(920, 680)
+        window.configure(bg=self.colors["bg_main"])
+
+        window.columnconfigure(0, weight=1)
+        window.rowconfigure(0, weight=1)
+
+        frame = ttk.Frame(window, padding=10, style="Dark.TFrame")
+        frame.grid(row=0, column=0, sticky="nsew")
+        frame.columnconfigure(0, weight=1)
+        frame.rowconfigure(1, weight=1)
+
+        button_frame = ttk.Frame(frame, style="Dark.TFrame")
+        button_frame.grid(row=0, column=0, sticky="ew", pady=(0, 8))
+
+        ttk.Button(
+            button_frame,
+            text="Create Demo Parent",
+            command=self.create_demo_parent_orchestration_unit,
+            style="Dark.TButton",
+        ).grid(row=0, column=0, padx=(0, 6))
+
+        ttk.Button(
+            button_frame,
+            text="New Child Assignment",
+            command=self.open_new_parent_child_assignment_dialog,
+            style="Dark.TButton",
+        ).grid(row=0, column=1, padx=(0, 6))
+
+        ttk.Button(
+            button_frame,
+            text="Build RuntimeTask",
+            command=self.build_runtime_task_for_selected_parent_child,
+            style="Dark.TButton",
+        ).grid(row=0, column=2, padx=(0, 6))
+
+        ttk.Button(
+            button_frame,
+            text="Run Child Through Live Triad",
+            command=self.run_selected_parent_child_assignment,
+            style="Dark.TButton",
+        ).grid(row=0, column=3, padx=(0, 6))
+
+        ttk.Button(
+            button_frame,
+            text="Complete Child From Approved Task",
+            command=self.complete_selected_parent_child_from_approved_task,
+            style="Dark.TButton",
+        ).grid(row=0, column=4, padx=(0, 6))
+
+        ttk.Button(
+            button_frame,
+            text="Refresh Rollup",
+            command=lambda: self.refresh_views("Parent orchestration refreshed."),
+            style="Dark.TButton",
+        ).grid(row=0, column=5, padx=(0, 6))
+
+        text = self._make_text_widget(frame, height=36)
+        text.grid(row=1, column=0, sticky="nsew")
+
+        self.parent_orchestration_window = window
+        self.parent_orchestration_text = text
+
+        def _on_close() -> None:
+            self.parent_orchestration_window = None
+            self.parent_orchestration_text = None
+            window.destroy()
+
+        window.protocol("WM_DELETE_WINDOW", _on_close)
+
+        self._refresh_parent_orchestration_window()
+
+    def _refresh_parent_orchestration_window(self) -> None:
+        if (
+            self.parent_orchestration_window is None
+            or not self.parent_orchestration_window.winfo_exists()
+            or self.parent_orchestration_text is None
+        ):
+            return
+
+        self._set_text(
+            self.parent_orchestration_text,
+            self._format_parent_orchestration_window_content(),
+        )
+
+    def _format_parent_orchestration_window_content(self) -> str:
+        lines = [
+            "PROJECT CRANKSHAFT — PARENT ORCHESTRATION",
+            "==========================================",
+            "",
+            "WINDOW PURPOSE",
+            "--------------",
+            "V4.10.4 minimal parent orchestration preview.",
+            "This window shows parent units, child assignments, child execution status, and parent rollup.",
+            "It does not redraw the center map, spawn triads, route work autonomously, or execute topology-only targets.",
+            "",
+            "LIVE RUNTIME",
+            "------------",
+            f"Cycle: {self.cycle.cycle_state.cycle_id}",
+            f"Stage: {self.cycle.cycle_state.stage.value}",
+            f"Live Triad: {self.cycle.triad.triad_id}",
+            f"Runtime Status: {self.cycle.cycle_state.status}",
+            "",
+        ]
+
+        parent = self.parent_orchestration_unit
+
+        if parent is None:
+            lines.extend(
+                [
+                    "NO PARENT ORCHESTRATION UNIT",
+                    "----------------------------",
+                    "Click Create Demo Parent to create a book-writing parent unit with child assignments.",
+                    "",
+                    "Recommended first test flow:",
+                    "1. Create Demo Parent",
+                    "2. Run Child Through Live Triad",
+                    "3. Approve the RuntimeTask in the Runtime Task / Checkpoint window",
+                    "4. Complete Child From Approved Task",
+                    "5. Refresh Rollup",
+                ]
+            )
+            return "\n".join(lines)
+
+        try:
+            validation = validate_parent_orchestration_unit(parent)
+            validation_text = format_parent_orchestration_validation_result(validation)
+        except Exception as exc:
+            validation_text = f"Parent orchestration validation failed: {exc}"
+
+        try:
+            rollup = build_parent_orchestration_rollup(parent)
+            self.latest_parent_rollup = rollup
+            rollup_text = format_parent_orchestration_rollup(rollup)
+        except Exception as exc:
+            rollup_text = f"Parent rollup failed: {exc}"
+
+        lines.extend(
+            [
+                "PARENT UNIT",
+                "-----------",
+                format_parent_orchestration_unit(parent),
+                "",
+                validation_text,
+                "",
+                "SELECTED CHILD",
+                "--------------",
+                f"Selected Child Assignment Ref: {self.selected_child_assignment_ref or 'none'}",
+            ]
+        )
+
+        selected_child = self._get_selected_parent_child_assignment()
+
+        if selected_child is None:
+            lines.append("No selected child assignment.")
+        else:
+            lines.extend(
+                [
+                    f"Label: {selected_child.label}",
+                    f"Status: {selected_child.status}",
+                    f"Objective Ref: {selected_child.objective_ref}",
+                    f"Runtime Target Ref: {selected_child.runtime_target_ref}",
+                    f"Runtime Task Ref: {selected_child.runtime_task_ref or 'none'}",
+                    f"Accepted Output Artifact: {selected_child.accepted_output_artifact_path or 'none'}",
+                    f"Result Summary Ref: {selected_child.result_summary_ref or 'none'}",
+                ]
+            )
+
+        lines.extend(
+            [
+                "",
+                "LATEST CHILD EXECUTION RESULT",
+                "-----------------------------",
+            ]
+        )
+
+        if self.latest_child_execution_result is None:
+            lines.append("No child assignment has been executed through the live triad yet.")
+        else:
+            lines.append(
+                format_child_assignment_runtime_execution_result(
+                    self.latest_child_execution_result
+                )
+            )
+
+        lines.extend(
+            [
+                "",
+                "PARENT ROLLUP",
+                "-------------",
+                rollup_text,
+                "",
+                "OPERATOR FLOW",
+                "-------------",
+                "Create/select a child assignment, run it through the live triad, approve the RuntimeTask, then complete the child upward into the parent rollup.",
+            ]
+        )
+
+        return "\n".join(lines)
+
+    def create_demo_parent_orchestration_unit(self) -> None:
+        """
+        Create a demo parent orchestration unit using the book-writing scenario.
+
+        The current live triad remains the only execution target.
+        """
+
+        parent = create_parent_orchestration_unit(
+            label="Novel Concept Parent Unit",
+            parent_objective_ref="objective_write_short_fantasy_novel_concept_package",
+            notes=(
+                "Demo V4.10 parent unit. This parent coordinates child assignments; "
+                "the existing live triad executes one child assignment at a time."
+            ),
+            metadata={
+                "source": "ui_shell_v4_10_4_demo_parent",
+            },
+        )
+
+        child_specs = [
+            (
+                "Create premise and genre definition",
+                "objective_premise_genre",
+                "Define the premise, genre, audience promise, and tonal lane.",
+            ),
+            (
+                "Create protagonist profile",
+                "objective_protagonist_profile",
+                "Create one protagonist profile with motivation, weakness, external goal, internal need, and arc seed.",
+            ),
+            (
+                "Create antagonist profile",
+                "objective_antagonist_profile",
+                "Create one antagonist profile with pressure, goal, and thematic opposition.",
+            ),
+            (
+                "Create setting seed",
+                "objective_setting_seed",
+                "Create a compact world/setting seed with constraints and story pressure.",
+            ),
+            (
+                "Create act structure",
+                "objective_act_structure",
+                "Outline the major act movements without drafting the whole book.",
+            ),
+            (
+                "Draft first scene outline",
+                "objective_first_scene_outline",
+                "Draft one first-scene outline with goal, conflict, and handoff notes.",
+            ),
+            (
+                "Review continuity across accepted outputs",
+                "objective_continuity_review",
+                "Review accepted child outputs for consistency and contradictions.",
+            ),
+        ]
+
+        first_assignment_ref = None
+
+        for label, objective_ref, instructions in child_specs:
+            assignment = add_child_work_assignment(
+                parent,
+                label=label,
+                objective_ref=objective_ref,
+                runtime_target_ref=self.cycle.triad.triad_id,
+                instructions=instructions,
+                scope_notes=(
+                    "V4.10.4 demo child assignment. Execute only through the current live triad. "
+                    "Do not expand into autonomous multi-triad orchestration."
+                ),
+                metadata={
+                    "source": "ui_shell_v4_10_4_demo_child",
+                },
+            )
+
+            if first_assignment_ref is None:
+                first_assignment_ref = assignment.assignment_id
+
+        self.parent_orchestration_unit = parent
+        self.selected_child_assignment_ref = first_assignment_ref
+        self.latest_parent_rollup = build_parent_orchestration_rollup(parent)
+        self.latest_child_execution_result = None
+
+        self._append_drawer_line(
+            f"[parent-orchestration] Created demo parent unit {parent.parent_unit_id} with {len(parent.child_assignments)} child assignments."
+        )
+
+        self.open_parent_orchestration_window()
+        self.refresh_views("Created demo parent orchestration unit.")
+
+    def open_new_parent_child_assignment_dialog(self) -> None:
+        parent = self.parent_orchestration_unit
+
+        if parent is None:
+            messagebox.showinfo(
+                "No Parent Orchestration Unit",
+                "Create a parent orchestration unit first.",
+            )
+            return
+
+        window = tk.Toplevel(self.root)
+        window.title("New Parent Child Assignment")
+        window.geometry("760x700")
+        window.minsize(640, 560)
+        window.configure(bg=self.colors["bg_main"])
+        window.transient(self.root)
+        window.grab_set()
+
+        window.columnconfigure(0, weight=1)
+        window.rowconfigure(0, weight=1)
+
+        frame = ttk.Frame(window, padding=12, style="Dark.TFrame")
+        frame.grid(row=0, column=0, sticky="nsew")
+        frame.columnconfigure(0, weight=1)
+        frame.rowconfigure(7, weight=1)
+        frame.rowconfigure(9, weight=1)
+
+        ttk.Label(frame, text="Child Assignment Label", style="Dark.TLabel").grid(
+            row=0,
+            column=0,
+            sticky="w",
+        )
+        label_entry = ttk.Entry(frame, style="Dark.TEntry")
+        label_entry.grid(row=1, column=0, sticky="ew", pady=(0, 8))
+        label_entry.insert(0, "Create one child artifact")
+
+        ttk.Label(frame, text="Objective Ref", style="Dark.TLabel").grid(
+            row=2,
+            column=0,
+            sticky="w",
+        )
+        objective_entry = ttk.Entry(frame, style="Dark.TEntry")
+        objective_entry.grid(row=3, column=0, sticky="ew", pady=(0, 8))
+        objective_entry.insert(0, self.cycle.job.local_objective_field.field_id)
+
+        ttk.Label(frame, text="Runtime Target Ref", style="Dark.TLabel").grid(
+            row=4,
+            column=0,
+            sticky="w",
+        )
+        target_entry = ttk.Entry(frame, style="Dark.TEntry")
+        target_entry.grid(row=5, column=0, sticky="ew", pady=(0, 8))
+        target_entry.insert(0, self.cycle.triad.triad_id)
+
+        ttk.Label(frame, text="Instructions", style="Dark.TLabel").grid(
+            row=6,
+            column=0,
+            sticky="w",
+        )
+        instructions_text = ScrolledText(
+            frame,
+            wrap="word",
+            bg="#07111c",
+            fg=self.colors["fg_main"],
+            insertbackground=self.colors["fg_main"],
+            relief="flat",
+            borderwidth=0,
+            font=("Consolas", 10),
+            padx=8,
+            pady=8,
+            height=10,
+        )
+        instructions_text.grid(row=7, column=0, sticky="nsew", pady=(0, 8))
+        instructions_text.insert(
+            "1.0",
+            "Create one compact child assignment output that can roll up to the parent objective.",
+        )
+
+        ttk.Label(frame, text="Scope Notes", style="Dark.TLabel").grid(
+            row=8,
+            column=0,
+            sticky="w",
+        )
+        scope_text = ScrolledText(
+            frame,
+            wrap="word",
+            bg="#07111c",
+            fg=self.colors["fg_main"],
+            insertbackground=self.colors["fg_main"],
+            relief="flat",
+            borderwidth=0,
+            font=("Consolas", 10),
+            padx=8,
+            pady=8,
+            height=8,
+        )
+        scope_text.grid(row=9, column=0, sticky="nsew", pady=(0, 12))
+        scope_text.insert(
+            "1.0",
+            "Keep this child assignment small. V4.10.4 still executes only through the current live triad.",
+        )
+
+        button_frame = ttk.Frame(frame, style="Dark.TFrame")
+        button_frame.grid(row=10, column=0, sticky="ew")
+        button_frame.columnconfigure(0, weight=1)
+
+        def create_child_from_dialog() -> None:
+            try:
+                assignment = add_child_work_assignment(
+                    parent,
+                    label=label_entry.get().strip(),
+                    objective_ref=objective_entry.get().strip(),
+                    runtime_target_ref=target_entry.get().strip(),
+                    instructions=instructions_text.get("1.0", "end").strip(),
+                    scope_notes=scope_text.get("1.0", "end").strip(),
+                    metadata={
+                        "source": "ui_shell_v4_10_4_new_child_dialog",
+                    },
+                )
+
+                self.selected_child_assignment_ref = assignment.assignment_id
+                self.latest_parent_rollup = build_parent_orchestration_rollup(parent)
+
+                self._append_drawer_line(
+                    f"[parent-orchestration] Created child assignment {assignment.assignment_id}: {assignment.label}"
+                )
+
+                self.open_parent_orchestration_window()
+                self.refresh_views(f"Created child assignment: {assignment.label}")
+                window.destroy()
+
+            except Exception as exc:
+                messagebox.showinfo(
+                    "Create Child Assignment Failed",
+                    str(exc),
+                )
+
+        ttk.Button(
+            button_frame,
+            text="Create Child Assignment",
+            command=create_child_from_dialog,
+            style="Dark.TButton",
+        ).grid(row=0, column=1, padx=(8, 0), sticky="e")
+
+        ttk.Button(
+            button_frame,
+            text="Cancel",
+            command=window.destroy,
+            style="Dark.TButton",
+        ).grid(row=0, column=2, padx=(8, 0), sticky="e")
+
+        label_entry.focus_set()
+
+    def _get_selected_parent_child_assignment(self) -> Optional[ChildWorkAssignment]:
+        parent = self.parent_orchestration_unit
+
+        if parent is None or not self.selected_child_assignment_ref:
+            return None
+
+        return get_child_assignment(
+            parent,
+            self.selected_child_assignment_ref,
+        )
+
+    def _select_next_parent_child_assignment(
+        self,
+        *,
+        allowed_statuses: Optional[set[str]] = None,
+    ) -> Optional[ChildWorkAssignment]:
+        parent = self.parent_orchestration_unit
+
+        if parent is None:
+            return None
+
+        selected = self._get_selected_parent_child_assignment()
+
+        if selected is not None:
+            if allowed_statuses is None or selected.status in allowed_statuses:
+                return selected
+
+        for assignment in parent.child_assignments:
+            if allowed_statuses is None or assignment.status in allowed_statuses:
+                self.selected_child_assignment_ref = assignment.assignment_id
+                return assignment
+
+        return None
+
+    def build_runtime_task_for_selected_parent_child(self) -> None:
+        parent = self.parent_orchestration_unit
+
+        if parent is None:
+            messagebox.showinfo(
+                "No Parent Orchestration Unit",
+                "Create a parent orchestration unit first.",
+            )
+            return
+
+        assignment = self._select_next_parent_child_assignment(
+            allowed_statuses={
+                CHILD_ASSIGNMENT_STATUS_PROPOSED,
+                CHILD_ASSIGNMENT_STATUS_READY,
+            }
+        )
+
+        if assignment is None:
+            messagebox.showinfo(
+                "No Buildable Child Assignment",
+                "No proposed or ready child assignment is available.",
+            )
+            return
+
+        try:
+            task, bridge_result = build_runtime_task_from_child_assignment(
+                parent_unit=parent,
+                assignment_id=assignment.assignment_id,
+                runtime_topology=self._get_runtime_topology_state(),
+                metadata={
+                    "source": "ui_shell_v4_10_4_build_runtime_task",
+                },
+            )
+
+            self.active_runtime_task = task
+            self.latest_runtime_bridge_result = None
+            self.latest_runtime_task_output_save_result = None
+            self.selected_child_assignment_ref = assignment.assignment_id
+            self.latest_parent_rollup = build_parent_orchestration_rollup(parent)
+
+            self._append_drawer_line(
+                f"[parent-orchestration] Built RuntimeTask {task.task_id} for child assignment {assignment.assignment_id}."
+            )
+
+            self.open_parent_orchestration_window()
+            self.open_runtime_task_window()
+            self.refresh_views("Built RuntimeTask from parent child assignment.")
+
+        except Exception as exc:
+            messagebox.showinfo(
+                "Build RuntimeTask Failed",
+                str(exc),
+            )
+            self.refresh_views("Build RuntimeTask from child assignment failed.")
+
+    def run_selected_parent_child_assignment(self) -> None:
+        parent = self.parent_orchestration_unit
+
+        if parent is None:
+            messagebox.showinfo(
+                "No Parent Orchestration Unit",
+                "Create a parent orchestration unit first.",
+            )
+            return
+
+        assignment = self._select_next_parent_child_assignment(
+            allowed_statuses={
+                CHILD_ASSIGNMENT_STATUS_PROPOSED,
+                CHILD_ASSIGNMENT_STATUS_READY,
+            }
+        )
+
+        if assignment is None:
+            messagebox.showinfo(
+                "No Runnable Child Assignment",
+                "No proposed or ready child assignment is available.",
+            )
+            return
+
+        runtime_task = None
+
+        if (
+            assignment.runtime_task_ref
+            and self.active_runtime_task is not None
+            and self.active_runtime_task.task_id == assignment.runtime_task_ref
+        ):
+            runtime_task = self.active_runtime_task
+
+        elif assignment.runtime_task_ref:
+            messagebox.showinfo(
+                "RuntimeTask Object Not Active",
+                (
+                    "This child assignment already has a runtime_task_ref, but the matching "
+                    "RuntimeTask object is not the active in-memory task. Build or run a different "
+                    "child assignment for this first UI pass."
+                ),
+            )
+            return
+
+        def worker() -> dict:
+            task, execution_result = execute_child_assignment_with_microcycle(
+                parent_unit=parent,
+                assignment_id=assignment.assignment_id,
+                cycle=self.cycle,
+                runtime_topology=self._get_runtime_topology_state(),
+                runtime_task=runtime_task,
+                operator_note="V4.10.4 parent orchestration UI child execution.",
+                create_checkpoint=True,
+            )
+
+            self.active_runtime_task = task
+            self.latest_runtime_bridge_result = None
+            self.latest_runtime_task_output_save_result = None
+            self.latest_child_execution_result = execution_result
+            self.latest_parent_rollup = build_parent_orchestration_rollup(parent)
+            self.selected_child_assignment_ref = assignment.assignment_id
+
+            self._queue_drawer_progress(
+                (
+                    f"[parent-orchestration] Ran child assignment {assignment.assignment_id}; "
+                    f"RuntimeTask={task.task_id}; checkpoint={execution_result.runtime_checkpoint_ref}"
+                ),
+                "Parent child assignment captured; approve RuntimeTask next.",
+            )
+
+            return {
+                "status_message": "Parent child assignment captured; approve RuntimeTask next.",
+            }
+
+        self.open_parent_orchestration_window()
+        self.open_runtime_task_window()
+        self._start_runtime_task("Running parent child assignment...", worker)
+
+    def complete_selected_parent_child_from_approved_task(self) -> None:
+        parent = self.parent_orchestration_unit
+
+        if parent is None:
+            messagebox.showinfo(
+                "No Parent Orchestration Unit",
+                "Create a parent orchestration unit first.",
+            )
+            return
+
+        assignment = self._select_next_parent_child_assignment(
+            allowed_statuses={
+                CHILD_ASSIGNMENT_STATUS_REVIEW_PENDING,
+            }
+        )
+
+        if assignment is None:
+            messagebox.showinfo(
+                "No Review-Pending Child Assignment",
+                "Run a child assignment and approve its RuntimeTask before completing it upward.",
+            )
+            return
+
+        task = self.active_runtime_task
+
+        if task is None:
+            messagebox.showinfo(
+                "No Active RuntimeTask",
+                "The selected child assignment needs its approved RuntimeTask to be active in memory.",
+            )
+            return
+
+        if assignment.runtime_task_ref != task.task_id:
+            messagebox.showinfo(
+                "RuntimeTask Mismatch",
+                (
+                    "The active RuntimeTask does not match the selected child assignment.\n\n"
+                    f"Child runtime_task_ref: {assignment.runtime_task_ref}\n"
+                    f"Active RuntimeTask: {task.task_id}"
+                ),
+            )
+            return
+
+        if task.state != "complete":
+            messagebox.showinfo(
+                "RuntimeTask Not Approved",
+                (
+                    "Approve the RuntimeTask in the Runtime Task / Checkpoint window first. "
+                    "Then complete the child assignment upward into the parent rollup."
+                ),
+            )
+            return
+
+        try:
+            artifact_path = task.metadata.get("latest_output_artifact_file_path", "")
+
+            if not artifact_path:
+                save_result = self._save_runtime_task_output(task)
+                artifact_path = save_result.file_path
+
+            summary = complete_child_assignment_from_approved_runtime_task(
+                parent_unit=parent,
+                assignment_id=assignment.assignment_id,
+                runtime_task=task,
+                artifact_path=artifact_path,
+                metadata={
+                    "source": "ui_shell_v4_10_4_complete_child",
+                },
+            )
+
+            self.latest_parent_rollup = build_parent_orchestration_rollup(parent)
+
+            self._append_drawer_line(
+                (
+                    f"[parent-orchestration] Completed child assignment {assignment.assignment_id}; "
+                    f"summary={summary.result_summary_id}"
+                )
+            )
+
+            self.open_parent_orchestration_window()
+            self.refresh_views("Completed parent child assignment from approved RuntimeTask.")
+
+        except Exception as exc:
+            messagebox.showinfo(
+                "Complete Parent Child Failed",
+                str(exc),
+            )
+            self.refresh_views("Complete parent child assignment failed.")
 
     # ============================================================
     # MAINTENANCE ACTIONS
