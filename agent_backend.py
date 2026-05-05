@@ -218,11 +218,17 @@ Keep the writing concrete, grounded, and useful.
 
 CRITICAL CONTINUITY RULES:
 - If the shared context contains a CONTINUITY STATE, you are NOT starting from scratch.
-- Continue from the latest artifact.
-- Use the latest reviewer judgment.
-- Follow the next-cycle focus.
+- Continue from the latest artifact unless a scoped task override is active.
+- Use the latest reviewer judgment unless a scoped task override is active.
+- Follow the next-cycle focus unless a scoped task override is active.
 - Apply operator guidance when present.
 - Your turn should advance the existing work, not merely restate the original objective.
+
+SCOPED TASK OVERRIDE RULE:
+- If shared context or operator guidance contains ACTIVE SCOPED RUNTIME TASK OVERRIDE, that scoped task is the controlling objective for this turn.
+- In scoped task mode, do NOT continue an older artifact unless it is directly relevant to the scoped task.
+- In scoped task mode, the Producer / Builder must produce the scoped task artifact, not the older project artifact.
+- In scoped task mode, prior reports are context only; they do not override the active scoped task.
 
 READINESS VOTE RULE:
 - readiness_vote must be one of: ready, revise, blocked.

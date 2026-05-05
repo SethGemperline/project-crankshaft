@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, asdict, field
 from datetime import datetime
 from typing import Any, Dict, Optional
+from agent_runtime import ObjectiveField
 
 from parent_orchestration import (
     CHILD_ASSIGNMENT_STATUS_ACTIVE,
@@ -150,6 +151,150 @@ def _preview(value: Any, limit: int = 260) -> str:
 
     return text[: max(0, limit - 3)].rstrip() + "..."
 
+def _build_scoped_runtime_override_text(
+    *,
+    runtime_task: RuntimeTask,
+    operator_note: str = "",
+) -> str:
+    note = _clean_text(operator_note)
+
+    parts = [
+        "ACTIVE SCOPED RUNTIME TASK OVERRIDE",
+        "===================================",
+        "",
+        "This execution attempt is controlled by the RuntimeTask below.",
+        "The live triad must treat this RuntimeTask as the active objective for this pass.",
+        "Older artifacts, old concept-brief work, and retained project context are background only.",
+        "Do not continue an older artifact unless it directly helps this RuntimeTask.",
+        "",
+        f"RuntimeTask ID: {runtime_task.task_id}",
+        f"RuntimeTask Label: {runtime_task.label}",
+        f"Runtime Target Ref: {runtime_task.runtime_target_ref}",
+        f"Objective Ref: {runtime_task.objective_ref}",
+        "",
+        "RuntimeTask Instructions:",
+        runtime_task.instructions or "none",
+        "",
+        "RuntimeTask Scope Notes:",
+        runtime_task.scope_notes or "none",
+    ]
+
+    if note:
+        parts.extend(
+            [
+                "",
+                "Operator Note For This Attempt:",
+                note,
+            ]
+        )
+
+    parts.extend(
+        [
+            "",
+            "Node behavior requirement:",
+            "- Agent A plans this scoped task.",
+            "- Agent B produces this scoped task artifact.",
+            "- Agent C reviews this scoped task artifact.",
+            "- The triad must not drift back to the older default Project Crankshaft concept brief unless that is the scoped task.",
+        ]
+    )
+
+    return "\n".join(parts)
+
+
+def _apply_scoped_runtime_context_override(
+    *,
+    cycle: Any,
+    runtime_task: RuntimeTask,
+    operator_note: str = "",
+) -> dict[str, Any]:
+    """
+    Temporarily make RuntimeTask the controlling job context for live triad execution.
+
+    This does not mutate ObjectiveTree or RuntimeTopology.
+    The original cycle.job fields are restored after execution.
+    """
+
+    job = getattr(cycle, "job", None)
+
+    if job is None:
+        raise ValueError("Cannot apply scoped runtime context override without cycle.job.")
+
+    original_state = {
+        "root_objective_field": job.root_objective_field,
+        "local_objective_field": job.local_objective_field,
+        "shared_context": job.shared_context,
+        "last_operator_guidance": job.last_operator_guidance,
+    }
+
+    override_text = _build_scoped_runtime_override_text(
+        runtime_task=runtime_task,
+        operator_note=operator_note,
+    )
+
+    scoped_root_field = ObjectiveField(
+        field_id=f"field_root_scoped_{runtime_task.task_id}",
+        label=f"Scoped Runtime Task: {runtime_task.label}",
+        formulations=[
+            f"Execute scoped runtime task: {runtime_task.label}",
+            runtime_task.instructions or "Use the scoped runtime task instructions.",
+            "Keep this run bounded to the active RuntimeTask.",
+        ],
+        description=(
+            "Temporary root objective for one scoped RuntimeTask execution attempt. "
+            "This field exists only to keep the live triad aligned during the run."
+        ),
+        success_notes=(
+            "Agent A plans the scoped task, Agent B produces the scoped task artifact, "
+            "and Agent C reviews the scoped task artifact."
+        ),
+    )
+
+    scoped_local_field = ObjectiveField(
+        field_id=runtime_task.objective_ref or f"field_local_scoped_{runtime_task.task_id}",
+        label=runtime_task.label,
+        formulations=[
+            runtime_task.label,
+            runtime_task.instructions or "Produce the requested scoped task output.",
+            runtime_task.scope_notes or "Keep the scoped task bounded and reviewable.",
+        ],
+        description=override_text,
+        success_notes=(
+            "The accepted output should directly satisfy the RuntimeTask instructions. "
+            "Do not satisfy an older carried-over objective instead."
+        ),
+        parent_field_id=scoped_root_field.field_id,
+    )
+
+    original_shared_context = _clean_text(job.shared_context)
+
+    job.root_objective_field = scoped_root_field
+    job.local_objective_field = scoped_local_field
+    job.shared_context = (
+        f"{override_text}\n\n"
+        "ORIGINAL BACKGROUND CONTEXT BELOW — DO NOT LET IT OVERRIDE THE ACTIVE SCOPED TASK\n"
+        "--------------------------------------------------------------------------\n"
+        f"{original_shared_context or 'No original background context.'}"
+    )
+    job.last_operator_guidance = override_text
+
+    return original_state
+
+
+def _restore_scoped_runtime_context_override(
+    *,
+    cycle: Any,
+    original_state: dict[str, Any],
+) -> None:
+    job = getattr(cycle, "job", None)
+
+    if job is None:
+        return
+
+    job.root_objective_field = original_state["root_objective_field"]
+    job.local_objective_field = original_state["local_objective_field"]
+    job.shared_context = original_state["shared_context"]
+    job.last_operator_guidance = original_state["last_operator_guidance"]
 
 def _assignment_can_build_runtime_task(assignment: ChildWorkAssignment) -> bool:
     """
@@ -479,13 +624,25 @@ def execute_child_assignment_with_microcycle(
             f"Current status: {assignment.status}"
         )
 
-    runtime_bridge_result: RuntimeExecutionBridgeResult = execute_runtime_task_with_microcycle(
-        task=runtime_task,
+    scoped_context_state = _apply_scoped_runtime_context_override(
         cycle=cycle,
-        runtime_topology=runtime_topology,
+        runtime_task=runtime_task,
         operator_note=operator_note,
-        create_checkpoint=create_checkpoint,
     )
+
+    try:
+        runtime_bridge_result: RuntimeExecutionBridgeResult = execute_runtime_task_with_microcycle(
+            task=runtime_task,
+            cycle=cycle,
+            runtime_topology=runtime_topology,
+            operator_note=operator_note,
+            create_checkpoint=create_checkpoint,
+        )
+    finally:
+        _restore_scoped_runtime_context_override(
+            cycle=cycle,
+            original_state=scoped_context_state,
+        )
 
     mark_child_assignment_review_pending_from_runtime_task(
         parent_unit=parent_unit,
