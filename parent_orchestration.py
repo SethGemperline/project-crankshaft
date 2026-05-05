@@ -8,14 +8,15 @@ import uuid
 
 # ============================================================
 # PROJECT CRANKSHAFT V4.10
-# PARENT ORCHESTRATION SKELETON
+# PARENT ORCHESTRATION SKELETON + ROLLUP
 # ============================================================
 #
 # Purpose:
 # - Represent a parent orchestration unit above the current live worker triad.
 # - Represent child work assignments under that parent.
 # - Track simple parent/child assignment states.
-# - Validate and format the structure before adding execution bridge behavior.
+# - Record accepted child result summaries.
+# - Produce compact parent-facing rollups.
 #
 # Boundary:
 # - This does NOT create live multi-triad execution.
@@ -28,9 +29,10 @@ import uuid
 # - This does NOT give Judgment control authority.
 # - This does NOT redraw the center map.
 #
-# V4.10.0 question:
+# V4.10 question:
 #   Can Project Crankshaft represent a parent objective with child work
-#   assignments before those assignments become executable?
+#   assignments and compact upward rollups before those assignments become
+#   executable through multiple live triads?
 
 
 PARENT_ORCHESTRATION_VERSION = "v4_10_parent_orchestration_skeleton"
@@ -127,6 +129,31 @@ _ALLOWED_CHILD_ASSIGNMENT_TRANSITIONS = {
 
 
 # ============================================================
+# CHILD RESULT SUMMARY STATES
+# ============================================================
+
+CHILD_RESULT_SUMMARY_STATUS_ACCEPTED = "accepted"
+
+_ALLOWED_CHILD_RESULT_SUMMARY_STATUSES = {
+    CHILD_RESULT_SUMMARY_STATUS_ACCEPTED,
+}
+
+
+# ============================================================
+# ROLLUP RECOMMENDED ACTIONS
+# ============================================================
+
+PARENT_ROLLUP_ACTION_CREATE_CHILD_ASSIGNMENTS = "create_child_assignments"
+PARENT_ROLLUP_ACTION_REVIEW_BLOCKED_CHILDREN = "review_blocked_child_assignments"
+PARENT_ROLLUP_ACTION_REVIEW_PENDING_OUTPUTS = "review_pending_child_outputs"
+PARENT_ROLLUP_ACTION_MONITOR_ACTIVE_CHILDREN = "monitor_active_child_assignments"
+PARENT_ROLLUP_ACTION_PARENT_REVIEW_READY = "parent_review_ready"
+PARENT_ROLLUP_ACTION_START_READY_CHILD = "start_ready_child_assignment"
+PARENT_ROLLUP_ACTION_PROMOTE_OR_START_NEXT_CHILD = "promote_or_start_next_child_assignment"
+PARENT_ROLLUP_ACTION_REVIEW_PARENT_STATE = "review_parent_orchestration_state"
+
+
+# ============================================================
 # DATA MODELS
 # ============================================================
 
@@ -180,6 +207,36 @@ class ChildWorkAssignment:
 
 
 @dataclass
+class ChildResultSummary:
+    """
+    Compact upward result from a completed child assignment.
+
+    This is not a full report/packet dump.
+    It is the parent-facing summary of accepted child work.
+    """
+
+    result_summary_id: str
+    assignment_ref: str
+    parent_unit_ref: str
+
+    label: str
+    summary_text: str
+
+    runtime_task_ref: Optional[str] = None
+    artifact_path: str = ""
+    operator_decision_ref: Optional[str] = None
+
+    status: str = CHILD_RESULT_SUMMARY_STATUS_ACCEPTED
+
+    created_at: str = field(default_factory=lambda: datetime.utcnow().isoformat())
+
+    metadata: Dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+@dataclass
 class ParentOrchestrationUnit:
     """
     Parent coordination object above one or more child work assignments.
@@ -195,6 +252,7 @@ class ParentOrchestrationUnit:
     status: str = PARENT_ORCHESTRATION_STATUS_DRAFT
 
     child_assignments: List[ChildWorkAssignment] = field(default_factory=list)
+    child_result_summaries: List[ChildResultSummary] = field(default_factory=list)
 
     notes: str = ""
 
@@ -204,6 +262,52 @@ class ParentOrchestrationUnit:
     state_history: List[OrchestrationStateChange] = field(default_factory=list)
 
     orchestration_version: str = PARENT_ORCHESTRATION_VERSION
+    metadata: Dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+@dataclass
+class ParentRollupChildSummary:
+    assignment_ref: str
+    label: str
+    status: str
+    objective_ref: str
+    runtime_target_ref: str
+
+    runtime_task_ref: Optional[str] = None
+    artifact_path: str = ""
+    result_summary_ref: Optional[str] = None
+    summary_text: str = ""
+    blocked_reason: str = ""
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+@dataclass
+class ParentOrchestrationRollup:
+    rollup_id: str
+    parent_unit_ref: str
+    parent_label: str
+    parent_status: str
+
+    total_child_count: int
+    proposed_count: int
+    ready_count: int
+    active_count: int
+    review_pending_count: int
+    complete_count: int
+    blocked_count: int
+
+    child_summaries: List[ParentRollupChildSummary] = field(default_factory=list)
+
+    recommended_next_operator_action: str = PARENT_ROLLUP_ACTION_REVIEW_PARENT_STATE
+    rollup_summary: str = ""
+
+    created_at: str = field(default_factory=lambda: datetime.utcnow().isoformat())
+
     metadata: Dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict:
@@ -240,6 +344,14 @@ def make_parent_unit_id() -> str:
 
 def make_child_assignment_id() -> str:
     return f"child_assignment_{uuid.uuid4().hex[:8]}"
+
+
+def make_child_result_summary_id() -> str:
+    return f"child_result_{uuid.uuid4().hex[:8]}"
+
+
+def make_parent_rollup_id() -> str:
+    return f"parent_rollup_{uuid.uuid4().hex[:8]}"
 
 
 def _clean_text(value: Any) -> str:
@@ -418,6 +530,47 @@ def get_child_assignment_refs(
     ]
 
 
+def get_child_result_summary(
+    parent_unit: ParentOrchestrationUnit,
+    result_summary_id: str,
+) -> Optional[ChildResultSummary]:
+    result_summary_id = _clean_text(result_summary_id)
+
+    for summary in parent_unit.child_result_summaries:
+        if summary.result_summary_id == result_summary_id:
+            return summary
+
+    return None
+
+
+def get_child_result_summaries_for_assignment(
+    parent_unit: ParentOrchestrationUnit,
+    assignment_id: str,
+) -> List[ChildResultSummary]:
+    assignment_id = _clean_text(assignment_id)
+
+    return [
+        summary
+        for summary in parent_unit.child_result_summaries
+        if summary.assignment_ref == assignment_id
+    ]
+
+
+def get_latest_child_result_summary_for_assignment(
+    parent_unit: ParentOrchestrationUnit,
+    assignment_id: str,
+) -> Optional[ChildResultSummary]:
+    summaries = get_child_result_summaries_for_assignment(
+        parent_unit,
+        assignment_id,
+    )
+
+    if not summaries:
+        return None
+
+    return summaries[-1]
+
+
 # ============================================================
 # STATE HELPERS
 # ============================================================
@@ -441,6 +594,18 @@ def _ensure_allowed_child_assignment_status(status: str) -> str:
         raise ValueError(
             f"Unsupported child assignment status: {status}. "
             f"Allowed: {sorted(_ALLOWED_CHILD_ASSIGNMENT_STATUSES)}"
+        )
+
+    return status
+
+
+def _ensure_allowed_child_result_summary_status(status: str) -> str:
+    status = _clean_text(status)
+
+    if status not in _ALLOWED_CHILD_RESULT_SUMMARY_STATUSES:
+        raise ValueError(
+            f"Unsupported child result summary status: {status}. "
+            f"Allowed: {sorted(_ALLOWED_CHILD_RESULT_SUMMARY_STATUSES)}"
         )
 
     return status
@@ -572,7 +737,7 @@ def attach_output_artifact_path_to_child_assignment(
     """
     Attach an accepted output artifact path to a child assignment.
 
-    V4.10.0 does not create the artifact. V4.9.1 already handles output saving.
+    V4.9.1 handles output saving.
     This helper only records the path after another layer creates it.
     """
 
@@ -588,6 +753,218 @@ def attach_output_artifact_path_to_child_assignment(
     parent_unit.updated_at = datetime.utcnow().isoformat()
 
     return assignment
+
+
+# ============================================================
+# RESULT SUMMARY / ROLLUP HELPERS
+# ============================================================
+
+def record_child_result_summary(
+    parent_unit: ParentOrchestrationUnit,
+    assignment_id: str,
+    *,
+    summary_text: str,
+    artifact_path: str = "",
+    runtime_task_ref: Optional[str] = None,
+    operator_decision_ref: Optional[str] = None,
+    status: str = CHILD_RESULT_SUMMARY_STATUS_ACCEPTED,
+    metadata: Optional[Dict[str, Any]] = None,
+) -> ChildResultSummary:
+    """
+    Record the compact parent-facing result for a completed child assignment.
+
+    V4.10.1 rule:
+    result summaries are for accepted/complete child work only.
+    """
+
+    assignment = require_child_assignment(parent_unit, assignment_id)
+    status = _ensure_allowed_child_result_summary_status(status)
+
+    summary_text = _clean_text(summary_text)
+    artifact_path = _clean_text(artifact_path)
+    runtime_task_ref = _clean_text(runtime_task_ref) or assignment.runtime_task_ref
+    operator_decision_ref = _clean_text(operator_decision_ref) or None
+
+    if assignment.status != CHILD_ASSIGNMENT_STATUS_COMPLETE:
+        raise ValueError(
+            "Child result summary can only be recorded for complete child assignments. "
+            f"Current assignment status: {assignment.status}"
+        )
+
+    if not summary_text:
+        raise ValueError("Child result summary_text cannot be empty.")
+
+    if runtime_task_ref:
+        assignment.runtime_task_ref = runtime_task_ref
+
+    if artifact_path:
+        assignment.accepted_output_artifact_path = artifact_path
+
+    summary = ChildResultSummary(
+        result_summary_id=make_child_result_summary_id(),
+        assignment_ref=assignment.assignment_id,
+        parent_unit_ref=parent_unit.parent_unit_id,
+        label=assignment.label,
+        summary_text=summary_text,
+        runtime_task_ref=runtime_task_ref or None,
+        artifact_path=artifact_path,
+        operator_decision_ref=operator_decision_ref,
+        status=status,
+        metadata=metadata or {},
+    )
+
+    parent_unit.child_result_summaries.append(summary)
+
+    assignment.result_summary_ref = summary.result_summary_id
+    assignment.updated_at = datetime.utcnow().isoformat()
+    parent_unit.updated_at = datetime.utcnow().isoformat()
+
+    return summary
+
+
+def build_parent_orchestration_rollup(
+    parent_unit: ParentOrchestrationUnit,
+    *,
+    metadata: Optional[Dict[str, Any]] = None,
+) -> ParentOrchestrationRollup:
+    counts = _build_child_status_counts(parent_unit)
+
+    child_summaries = [
+        _build_rollup_child_summary(parent_unit, assignment)
+        for assignment in parent_unit.child_assignments
+    ]
+
+    recommended_action = _derive_parent_rollup_recommended_action(
+        total_child_count=len(parent_unit.child_assignments),
+        proposed_count=counts.get(CHILD_ASSIGNMENT_STATUS_PROPOSED, 0),
+        ready_count=counts.get(CHILD_ASSIGNMENT_STATUS_READY, 0),
+        active_count=counts.get(CHILD_ASSIGNMENT_STATUS_ACTIVE, 0),
+        review_pending_count=counts.get(CHILD_ASSIGNMENT_STATUS_REVIEW_PENDING, 0),
+        complete_count=counts.get(CHILD_ASSIGNMENT_STATUS_COMPLETE, 0),
+        blocked_count=counts.get(CHILD_ASSIGNMENT_STATUS_BLOCKED, 0),
+    )
+
+    rollup_summary = _build_parent_rollup_summary_text(
+        parent_unit=parent_unit,
+        counts=counts,
+        recommended_action=recommended_action,
+    )
+
+    return ParentOrchestrationRollup(
+        rollup_id=make_parent_rollup_id(),
+        parent_unit_ref=parent_unit.parent_unit_id,
+        parent_label=parent_unit.label,
+        parent_status=parent_unit.status,
+        total_child_count=len(parent_unit.child_assignments),
+        proposed_count=counts.get(CHILD_ASSIGNMENT_STATUS_PROPOSED, 0),
+        ready_count=counts.get(CHILD_ASSIGNMENT_STATUS_READY, 0),
+        active_count=counts.get(CHILD_ASSIGNMENT_STATUS_ACTIVE, 0),
+        review_pending_count=counts.get(CHILD_ASSIGNMENT_STATUS_REVIEW_PENDING, 0),
+        complete_count=counts.get(CHILD_ASSIGNMENT_STATUS_COMPLETE, 0),
+        blocked_count=counts.get(CHILD_ASSIGNMENT_STATUS_BLOCKED, 0),
+        child_summaries=child_summaries,
+        recommended_next_operator_action=recommended_action,
+        rollup_summary=rollup_summary,
+        metadata=metadata or {},
+    )
+
+
+def _build_rollup_child_summary(
+    parent_unit: ParentOrchestrationUnit,
+    assignment: ChildWorkAssignment,
+) -> ParentRollupChildSummary:
+    result_summary = get_latest_child_result_summary_for_assignment(
+        parent_unit,
+        assignment.assignment_id,
+    )
+
+    summary_text = ""
+
+    if result_summary is not None:
+        summary_text = result_summary.summary_text
+    elif assignment.status == CHILD_ASSIGNMENT_STATUS_COMPLETE:
+        summary_text = "Complete child assignment has no recorded result summary yet."
+    elif assignment.status == CHILD_ASSIGNMENT_STATUS_BLOCKED:
+        summary_text = f"Blocked: {assignment.blocked_reason or 'no blocked reason recorded'}"
+    elif assignment.status == CHILD_ASSIGNMENT_STATUS_REVIEW_PENDING:
+        summary_text = "Child output is waiting for operator review."
+    elif assignment.status == CHILD_ASSIGNMENT_STATUS_ACTIVE:
+        summary_text = "Child assignment is currently active."
+    elif assignment.status == CHILD_ASSIGNMENT_STATUS_READY:
+        summary_text = "Child assignment is ready to run."
+    else:
+        summary_text = "Child assignment is proposed but not started."
+
+    return ParentRollupChildSummary(
+        assignment_ref=assignment.assignment_id,
+        label=assignment.label,
+        status=assignment.status,
+        objective_ref=assignment.objective_ref,
+        runtime_target_ref=assignment.runtime_target_ref,
+        runtime_task_ref=assignment.runtime_task_ref,
+        artifact_path=(
+            result_summary.artifact_path
+            if result_summary is not None and result_summary.artifact_path
+            else assignment.accepted_output_artifact_path
+        ),
+        result_summary_ref=(
+            result_summary.result_summary_id
+            if result_summary is not None
+            else assignment.result_summary_ref
+        ),
+        summary_text=summary_text,
+        blocked_reason=assignment.blocked_reason,
+    )
+
+
+def _derive_parent_rollup_recommended_action(
+    *,
+    total_child_count: int,
+    proposed_count: int,
+    ready_count: int,
+    active_count: int,
+    review_pending_count: int,
+    complete_count: int,
+    blocked_count: int,
+) -> str:
+    if total_child_count == 0:
+        return PARENT_ROLLUP_ACTION_CREATE_CHILD_ASSIGNMENTS
+
+    if blocked_count > 0:
+        return PARENT_ROLLUP_ACTION_REVIEW_BLOCKED_CHILDREN
+
+    if review_pending_count > 0:
+        return PARENT_ROLLUP_ACTION_REVIEW_PENDING_OUTPUTS
+
+    if active_count > 0:
+        return PARENT_ROLLUP_ACTION_MONITOR_ACTIVE_CHILDREN
+
+    if complete_count == total_child_count:
+        return PARENT_ROLLUP_ACTION_PARENT_REVIEW_READY
+
+    if ready_count > 0:
+        return PARENT_ROLLUP_ACTION_START_READY_CHILD
+
+    if proposed_count > 0:
+        return PARENT_ROLLUP_ACTION_PROMOTE_OR_START_NEXT_CHILD
+
+    return PARENT_ROLLUP_ACTION_REVIEW_PARENT_STATE
+
+
+def _build_parent_rollup_summary_text(
+    *,
+    parent_unit: ParentOrchestrationUnit,
+    counts: Dict[str, int],
+    recommended_action: str,
+) -> str:
+    return (
+        f"{parent_unit.label}: {len(parent_unit.child_assignments)} child assignment(s); "
+        f"complete={counts.get(CHILD_ASSIGNMENT_STATUS_COMPLETE, 0)}, "
+        f"active={counts.get(CHILD_ASSIGNMENT_STATUS_ACTIVE, 0)}, "
+        f"review_pending={counts.get(CHILD_ASSIGNMENT_STATUS_REVIEW_PENDING, 0)}, "
+        f"blocked={counts.get(CHILD_ASSIGNMENT_STATUS_BLOCKED, 0)}. "
+        f"Recommended action: {recommended_action}."
+    )
 
 
 # ============================================================
@@ -659,6 +1036,37 @@ def validate_parent_orchestration_unit(
         _validate_child_assignment_against_parent(
             parent_unit,
             assignment,
+            checks,
+            warning_flags,
+        )
+
+    result_summary_ids = [
+        summary.result_summary_id
+        for summary in parent_unit.child_result_summaries
+    ]
+
+    duplicate_result_summary_ids = sorted(
+        {
+            summary_id
+            for summary_id in result_summary_ids
+            if result_summary_ids.count(summary_id) > 1
+        }
+    )
+
+    _add_check(
+        checks,
+        check_name="child_result_summary_ids_unique",
+        passed=not duplicate_result_summary_ids,
+        notes=f"duplicates={duplicate_result_summary_ids if duplicate_result_summary_ids else 'none'}",
+    )
+
+    if duplicate_result_summary_ids:
+        warning_flags.append("duplicate_child_result_summary_ids")
+
+    for summary in parent_unit.child_result_summaries:
+        _validate_child_result_summary_against_parent(
+            parent_unit,
+            summary,
             checks,
             warning_flags,
         )
@@ -750,6 +1158,82 @@ def _validate_child_assignment_against_parent(
         warning_flags.append("unsupported_child_assignment_status")
 
 
+def _validate_child_result_summary_against_parent(
+    parent_unit: ParentOrchestrationUnit,
+    summary: ChildResultSummary,
+    checks: List[ParentOrchestrationValidationCheck],
+    warning_flags: List[str],
+) -> None:
+    summary_label = summary.result_summary_id or "unknown_result_summary"
+
+    assignment = get_child_assignment(
+        parent_unit,
+        summary.assignment_ref,
+    )
+
+    _add_check(
+        checks,
+        check_name=f"result_summary_has_id:{summary_label}",
+        passed=bool(_clean_text(summary.result_summary_id)),
+        notes=f"result_summary_id={summary.result_summary_id}",
+    )
+
+    _add_check(
+        checks,
+        check_name=f"result_summary_parent_ref_matches:{summary_label}",
+        passed=summary.parent_unit_ref == parent_unit.parent_unit_id,
+        notes=(
+            f"summary.parent_unit_ref={summary.parent_unit_ref}, "
+            f"parent.parent_unit_id={parent_unit.parent_unit_id}"
+        ),
+    )
+
+    if summary.parent_unit_ref != parent_unit.parent_unit_id:
+        warning_flags.append("child_result_parent_ref_mismatch")
+
+    _add_check(
+        checks,
+        check_name=f"result_summary_assignment_exists:{summary_label}",
+        passed=assignment is not None,
+        notes=f"assignment_ref={summary.assignment_ref}",
+    )
+
+    if assignment is None:
+        warning_flags.append("child_result_assignment_missing")
+
+    _add_check(
+        checks,
+        check_name=f"result_summary_has_text:{summary_label}",
+        passed=bool(_clean_text(summary.summary_text)),
+        notes=f"summary_preview={_preview(summary.summary_text)}",
+    )
+
+    if not _clean_text(summary.summary_text):
+        warning_flags.append("child_result_missing_summary_text")
+
+    _add_check(
+        checks,
+        check_name=f"result_summary_has_artifact_path:{summary_label}",
+        passed=bool(_clean_text(summary.artifact_path)),
+        notes=f"artifact_path={summary.artifact_path}",
+    )
+
+    if not _clean_text(summary.artifact_path):
+        warning_flags.append("child_result_missing_artifact_path")
+
+    result_status_supported = summary.status in _ALLOWED_CHILD_RESULT_SUMMARY_STATUSES
+
+    _add_check(
+        checks,
+        check_name=f"result_summary_status_supported:{summary_label}",
+        passed=result_status_supported,
+        notes=f"status={summary.status}",
+    )
+
+    if not result_status_supported:
+        warning_flags.append("unsupported_child_result_summary_status")
+
+
 # ============================================================
 # FORMATTERS
 # ============================================================
@@ -795,6 +1279,29 @@ def format_child_work_assignment(
     return "\n".join(lines)
 
 
+def format_child_result_summary(
+    summary: ChildResultSummary,
+) -> str:
+    return "\n".join(
+        [
+            "CHILD RESULT SUMMARY",
+            "====================",
+            f"Result Summary ID: {summary.result_summary_id}",
+            f"Parent Unit Ref: {summary.parent_unit_ref}",
+            f"Assignment Ref: {summary.assignment_ref}",
+            f"Label: {summary.label}",
+            f"Status: {summary.status}",
+            f"Runtime Task Ref: {summary.runtime_task_ref or 'none'}",
+            f"Artifact Path: {summary.artifact_path or 'none'}",
+            f"Operator Decision Ref: {summary.operator_decision_ref or 'none'}",
+            "",
+            "SUMMARY TEXT",
+            "------------",
+            summary.summary_text or "none",
+        ]
+    )
+
+
 def format_parent_orchestration_unit(
     parent_unit: ParentOrchestrationUnit,
 ) -> str:
@@ -826,6 +1333,10 @@ def format_parent_orchestration_unit(
     lines.extend(
         [
             "",
+            "CHILD RESULT SUMMARIES",
+            "----------------------",
+            f"Total Result Summaries: {len(parent_unit.child_result_summaries)}",
+            "",
             "CHILD ASSIGNMENTS",
             "-----------------",
         ]
@@ -855,6 +1366,56 @@ def format_parent_orchestration_unit(
             lines.append(
                 f"- {change.from_state} -> {change.to_state}: "
                 f"{change.reason or 'no reason'}"
+            )
+
+    return "\n".join(lines)
+
+
+def format_parent_orchestration_rollup(
+    rollup: ParentOrchestrationRollup,
+) -> str:
+    lines = [
+        "PARENT ORCHESTRATION ROLLUP",
+        "===========================",
+        f"Rollup ID: {rollup.rollup_id}",
+        f"Parent Unit Ref: {rollup.parent_unit_ref}",
+        f"Parent Label: {rollup.parent_label}",
+        f"Parent Status: {rollup.parent_status}",
+        f"Created At: {rollup.created_at}",
+        "",
+        "COUNTS",
+        "------",
+        f"Total Children: {rollup.total_child_count}",
+        f"Proposed: {rollup.proposed_count}",
+        f"Ready: {rollup.ready_count}",
+        f"Active: {rollup.active_count}",
+        f"Review Pending: {rollup.review_pending_count}",
+        f"Complete: {rollup.complete_count}",
+        f"Blocked: {rollup.blocked_count}",
+        "",
+        "RECOMMENDED NEXT OPERATOR ACTION",
+        "--------------------------------",
+        rollup.recommended_next_operator_action,
+        "",
+        "ROLLUP SUMMARY",
+        "--------------",
+        rollup.rollup_summary or "none",
+        "",
+        "CHILD SUMMARIES",
+        "---------------",
+    ]
+
+    if not rollup.child_summaries:
+        lines.append("none")
+    else:
+        for child in rollup.child_summaries:
+            lines.extend(
+                [
+                    f"- {child.assignment_ref} | {child.status} | {child.label}",
+                    f"  target={child.runtime_target_ref}",
+                    f"  artifact={child.artifact_path or 'none'}",
+                    f"  summary={child.summary_text or 'none'}",
+                ]
             )
 
     return "\n".join(lines)
