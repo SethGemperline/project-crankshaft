@@ -8,17 +8,26 @@ from parent_orchestration import (
     CHILD_ASSIGNMENT_STATUS_ACTIVE,
     CHILD_ASSIGNMENT_STATUS_BLOCKED,
     CHILD_ASSIGNMENT_STATUS_COMPLETE,
+    CHILD_ASSIGNMENT_STATUS_PROPOSED,
     CHILD_ASSIGNMENT_STATUS_READY,
     CHILD_ASSIGNMENT_STATUS_REVIEW_PENDING,
+    ChildResultSummary,
     ChildWorkAssignment,
     ParentOrchestrationUnit,
     attach_runtime_task_ref_to_child_assignment,
+    record_child_result_summary,
     require_child_assignment,
     transition_child_assignment_status,
 )
 
+from runtime_execution_bridge import (
+    RuntimeExecutionBridgeResult,
+    execute_runtime_task_with_microcycle,
+)
+
 from runtime_task import (
     RuntimeTask,
+    RUNTIME_TASK_STATE_COMPLETE,
     RUNTIME_TASK_STATE_IDLE,
     create_runtime_task,
     validate_runtime_task,
@@ -26,31 +35,34 @@ from runtime_task import (
 
 
 # ============================================================
-# PROJECT CRANKSHAFT V4.10.2
-# PARENT ORCHESTRATION -> RUNTIME TASK BRIDGE
+# PROJECT CRANKSHAFT V4.10.3
+# PARENT ORCHESTRATION -> RUNTIME TASK -> LIVE TRIAD BRIDGE
 # ============================================================
 #
 # Purpose:
 # - Convert one ParentOrchestration child assignment into a V4.9 RuntimeTask.
-# - Attach the RuntimeTask reference back to the child assignment.
-# - Keep execution separate; this file does not run the task.
+# - Execute that RuntimeTask through the existing live single-triad Microcycle.
+# - Move the child assignment to review_pending after output capture.
+# - Complete the child assignment only after the RuntimeTask is operator-approved.
+# - Record a compact ChildResultSummary for parent rollup.
 #
 # Boundary:
-# - This does NOT run Microcycle.
-# - This does NOT call execute_runtime_task_with_microcycle.
-# - This does NOT approve/checkpoint/save task output.
+# - This only executes the current live Microcycle triad.
+# - This does NOT run multiple triads.
 # - This does NOT spawn triads.
 # - This does NOT route work autonomously.
 # - This does NOT mutate RuntimeTopology.
 # - This does NOT mutate ObjectiveTree.
+# - This does NOT approve output automatically.
+# - This does NOT save output by itself.
 # - This does NOT redraw the center map.
 #
-# V4.10.2 question:
-#   Can a parent child assignment become a concrete scoped RuntimeTask while
-#   preserving the parent/child relationship and operator authority?
+# V4.10.3 question:
+#   Can a parent child assignment run through the current live triad and return
+#   accepted output back upward into the parent orchestration layer?
 
 
-PARENT_ORCHESTRATION_BRIDGE_VERSION = "v4_10_2_child_assignment_to_runtime_task_bridge"
+PARENT_ORCHESTRATION_BRIDGE_VERSION = "v4_10_3_child_assignment_live_triad_bridge"
 
 
 @dataclass
@@ -82,6 +94,46 @@ class ChildAssignmentRuntimeTaskBridgeResult:
         return asdict(self)
 
 
+@dataclass
+class ChildAssignmentRuntimeExecutionResult:
+    """
+    Diagnostic result for running one child assignment through the live triad.
+    """
+
+    parent_unit_ref: str
+    assignment_ref: str
+    runtime_task_ref: str
+
+    assignment_status_before: str
+    assignment_status_after: str
+    runtime_task_state_after: str
+
+    runtime_target_ref: str
+    objective_ref: str
+
+    runtime_attempt_ref: Optional[str] = None
+    runtime_checkpoint_ref: Optional[str] = None
+    completed_cycle_id: Optional[str] = None
+
+    reports_created: int = 0
+    packets_created: int = 0
+    validations_created: int = 0
+    completion_decisions_created: int = 0
+
+    report_refs: list[str] = field(default_factory=list)
+    packet_refs: list[str] = field(default_factory=list)
+    completion_decision_refs: list[str] = field(default_factory=list)
+    judgment_observation_refs: list[str] = field(default_factory=list)
+
+    bridge_version: str = PARENT_ORCHESTRATION_BRIDGE_VERSION
+    created_at: str = field(default_factory=lambda: datetime.utcnow().isoformat())
+
+    metadata: Dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
 # ============================================================
 # SMALL HELPERS
 # ============================================================
@@ -101,15 +153,15 @@ def _preview(value: Any, limit: int = 260) -> str:
 
 def _assignment_can_build_runtime_task(assignment: ChildWorkAssignment) -> bool:
     """
-    V4.10.2 allows task creation from proposed/ready assignments only.
+    V4.10.2/V4.10.3 allows task creation from proposed/ready assignments only.
 
     Active/review/complete/blocked assignments are already in a lifecycle branch
     and should not silently create a new task in this first bridge pass.
     """
 
     return assignment.status in {
-        "proposed",
-        "ready",
+        CHILD_ASSIGNMENT_STATUS_PROPOSED,
+        CHILD_ASSIGNMENT_STATUS_READY,
     }
 
 
@@ -150,8 +202,30 @@ def _build_child_assignment_task_instructions(
     return "\n".join(parts)
 
 
+def _latest_operator_decision_ref(task: RuntimeTask) -> Optional[str]:
+    if not task.review_decisions:
+        return None
+
+    return task.review_decisions[-1].decision_id
+
+
+def _derive_child_result_summary_text(
+    *,
+    assignment: ChildWorkAssignment,
+    task: RuntimeTask,
+    limit: int = 700,
+) -> str:
+    if task.accepted_output:
+        return (
+            f"Accepted output for child assignment '{assignment.label}': "
+            f"{_preview(task.accepted_output, limit=limit)}"
+        )
+
+    return f"Child assignment '{assignment.label}' completed without accepted output preview."
+
+
 # ============================================================
-# PUBLIC BRIDGE HELPERS
+# PUBLIC BRIDGE HELPERS: CONSTRUCTION
 # ============================================================
 
 def build_runtime_task_from_child_assignment(
@@ -166,7 +240,7 @@ def build_runtime_task_from_child_assignment(
     """
     Create one RuntimeTask from one ChildWorkAssignment.
 
-    This is a construction bridge only:
+    This is a construction bridge:
     - creates RuntimeTask
     - validates RuntimeTask if RuntimeTopology is provided
     - attaches runtime_task_ref back to child assignment
@@ -180,7 +254,7 @@ def build_runtime_task_from_child_assignment(
     if not _assignment_can_build_runtime_task(assignment):
         raise ValueError(
             "RuntimeTask can only be built from proposed or ready child assignments "
-            f"in V4.10.2. Current child status: {assignment.status}"
+            f"in V4.10.3. Current child status: {assignment.status}"
         )
 
     instructions = _build_child_assignment_task_instructions(assignment)
@@ -260,9 +334,9 @@ def mark_child_assignment_active_for_runtime_task(
     assignment_id: str,
 ) -> ChildWorkAssignment:
     """
-    Prepare a child assignment for future runtime execution.
+    Prepare a child assignment for runtime execution.
 
-    This is still not execution. It only moves ready -> active.
+    This only moves ready -> active.
     """
 
     assignment = require_child_assignment(parent_unit, assignment_id)
@@ -293,8 +367,6 @@ def mark_child_assignment_review_pending_from_runtime_task(
 ) -> ChildWorkAssignment:
     """
     Mark that a child assignment's RuntimeTask has produced checkpoint output.
-
-    This is used by the later execution bridge.
     """
 
     assignment = require_child_assignment(parent_unit, assignment_id)
@@ -312,6 +384,228 @@ def mark_child_assignment_review_pending_from_runtime_task(
         reason="RuntimeTask output is waiting for operator checkpoint review.",
     )
 
+
+# ============================================================
+# PUBLIC BRIDGE HELPERS: LIVE TRIAD EXECUTION
+# ============================================================
+
+def execute_child_assignment_with_microcycle(
+    *,
+    parent_unit: ParentOrchestrationUnit,
+    assignment_id: str,
+    cycle: Any,
+    runtime_topology: Any = None,
+    runtime_task: Optional[RuntimeTask] = None,
+    operator_note: str = "",
+    create_checkpoint: bool = True,
+) -> tuple[RuntimeTask, ChildAssignmentRuntimeExecutionResult]:
+    """
+    Execute one parent child assignment through the existing live Microcycle.
+
+    This is V4.10.3's first parent/child/live-triad bridge:
+    - build RuntimeTask if one is not provided
+    - mark child assignment active
+    - execute RuntimeTask through current live triad
+    - mark child assignment review_pending after checkpoint capture
+    - do not approve automatically
+    - do not save output automatically
+    """
+
+    assignment = require_child_assignment(parent_unit, assignment_id)
+    status_before = assignment.status
+
+    if runtime_task is None:
+        if assignment.runtime_task_ref:
+            raise ValueError(
+                "Child assignment already has runtime_task_ref but no RuntimeTask object "
+                "was provided. Pass runtime_task explicitly to avoid mismatched task state."
+            )
+
+        runtime_task, _build_result = build_runtime_task_from_child_assignment(
+            parent_unit=parent_unit,
+            assignment_id=assignment.assignment_id,
+            runtime_topology=runtime_topology,
+            mark_assignment_ready=True,
+        )
+        assignment = require_child_assignment(parent_unit, assignment_id)
+
+    else:
+        if assignment.runtime_task_ref and assignment.runtime_task_ref != runtime_task.task_id:
+            raise ValueError(
+                "Provided RuntimeTask does not match child assignment runtime_task_ref. "
+                f"assignment.runtime_task_ref={assignment.runtime_task_ref}, "
+                f"runtime_task.task_id={runtime_task.task_id}"
+            )
+
+        if not assignment.runtime_task_ref:
+            attach_runtime_task_ref_to_child_assignment(
+                parent_unit,
+                assignment.assignment_id,
+                runtime_task_ref=runtime_task.task_id,
+            )
+
+        if runtime_topology is not None:
+            validation = validate_runtime_task(
+                runtime_task,
+                runtime_topology=runtime_topology,
+            )
+            if not validation.is_valid:
+                raise ValueError(
+                    "Provided RuntimeTask failed validation before child execution: "
+                    f"{validation.warning_flags}"
+                )
+
+    assignment = require_child_assignment(parent_unit, assignment_id)
+
+    if assignment.status == CHILD_ASSIGNMENT_STATUS_PROPOSED:
+        transition_child_assignment_status(
+            parent_unit,
+            assignment.assignment_id,
+            CHILD_ASSIGNMENT_STATUS_READY,
+            reason="Child assignment promoted to ready for runtime execution.",
+        )
+        assignment = require_child_assignment(parent_unit, assignment_id)
+
+    if assignment.status == CHILD_ASSIGNMENT_STATUS_READY:
+        mark_child_assignment_active_for_runtime_task(
+            parent_unit=parent_unit,
+            assignment_id=assignment.assignment_id,
+        )
+        assignment = require_child_assignment(parent_unit, assignment_id)
+
+    if assignment.status != CHILD_ASSIGNMENT_STATUS_ACTIVE:
+        raise ValueError(
+            "Child assignment must be ready or active before live triad execution. "
+            f"Current status: {assignment.status}"
+        )
+
+    runtime_bridge_result: RuntimeExecutionBridgeResult = execute_runtime_task_with_microcycle(
+        task=runtime_task,
+        cycle=cycle,
+        runtime_topology=runtime_topology,
+        operator_note=operator_note,
+        create_checkpoint=create_checkpoint,
+    )
+
+    mark_child_assignment_review_pending_from_runtime_task(
+        parent_unit=parent_unit,
+        assignment_id=assignment.assignment_id,
+    )
+    assignment = require_child_assignment(parent_unit, assignment_id)
+
+    result = ChildAssignmentRuntimeExecutionResult(
+        parent_unit_ref=parent_unit.parent_unit_id,
+        assignment_ref=assignment.assignment_id,
+        runtime_task_ref=runtime_task.task_id,
+        assignment_status_before=status_before,
+        assignment_status_after=assignment.status,
+        runtime_task_state_after=runtime_task.state,
+        runtime_target_ref=runtime_task.runtime_target_ref,
+        objective_ref=runtime_task.objective_ref,
+        runtime_attempt_ref=runtime_bridge_result.attempt_ref,
+        runtime_checkpoint_ref=runtime_bridge_result.checkpoint_ref,
+        completed_cycle_id=runtime_bridge_result.completed_cycle_id,
+        reports_created=runtime_bridge_result.reports_created,
+        packets_created=runtime_bridge_result.packets_created,
+        validations_created=runtime_bridge_result.validations_created,
+        completion_decisions_created=runtime_bridge_result.completion_decisions_created,
+        report_refs=runtime_bridge_result.report_refs,
+        packet_refs=runtime_bridge_result.packet_refs,
+        completion_decision_refs=runtime_bridge_result.completion_decision_refs,
+        judgment_observation_refs=runtime_bridge_result.judgment_observation_refs,
+        metadata={
+            "operator_note": operator_note,
+            "runtime_bridge_version": runtime_bridge_result.bridge_version,
+        },
+    )
+
+    return runtime_task, result
+
+
+def complete_child_assignment_from_approved_runtime_task(
+    *,
+    parent_unit: ParentOrchestrationUnit,
+    assignment_id: str,
+    runtime_task: RuntimeTask,
+    artifact_path: str = "",
+    summary_text: str = "",
+    operator_decision_ref: Optional[str] = None,
+    metadata: Optional[Dict[str, Any]] = None,
+) -> ChildResultSummary:
+    """
+    Complete one child assignment from an already-approved RuntimeTask.
+
+    This function does not approve the task.
+    It only checks that the RuntimeTask is already complete, then records the
+    accepted result upward into the parent orchestration layer.
+    """
+
+    assignment = require_child_assignment(parent_unit, assignment_id)
+
+    if runtime_task.state != RUNTIME_TASK_STATE_COMPLETE:
+        raise ValueError(
+            "Child assignment can only be completed from an approved/complete RuntimeTask. "
+            f"Current RuntimeTask state: {runtime_task.state}"
+        )
+
+    if not runtime_task.accepted_output:
+        raise ValueError(
+            "Child assignment cannot complete from RuntimeTask without accepted_output."
+        )
+
+    if assignment.runtime_task_ref and assignment.runtime_task_ref != runtime_task.task_id:
+        raise ValueError(
+            "RuntimeTask does not match child assignment runtime_task_ref. "
+            f"assignment.runtime_task_ref={assignment.runtime_task_ref}, "
+            f"runtime_task.task_id={runtime_task.task_id}"
+        )
+
+    if not assignment.runtime_task_ref:
+        attach_runtime_task_ref_to_child_assignment(
+            parent_unit,
+            assignment.assignment_id,
+            runtime_task_ref=runtime_task.task_id,
+        )
+
+    if assignment.status != CHILD_ASSIGNMENT_STATUS_REVIEW_PENDING:
+        raise ValueError(
+            "Child assignment must be review_pending before completion from approved task. "
+            f"Current child status: {assignment.status}"
+        )
+
+    artifact_path = _clean_text(artifact_path)
+    summary_text = _clean_text(summary_text) or _derive_child_result_summary_text(
+        assignment=assignment,
+        task=runtime_task,
+    )
+    operator_decision_ref = _clean_text(operator_decision_ref) or _latest_operator_decision_ref(
+        runtime_task
+    )
+
+    transition_child_assignment_status(
+        parent_unit,
+        assignment.assignment_id,
+        CHILD_ASSIGNMENT_STATUS_COMPLETE,
+        reason="RuntimeTask accepted output approved by operator.",
+    )
+
+    return record_child_result_summary(
+        parent_unit,
+        assignment.assignment_id,
+        summary_text=summary_text,
+        artifact_path=artifact_path,
+        runtime_task_ref=runtime_task.task_id,
+        operator_decision_ref=operator_decision_ref,
+        metadata={
+            "source": PARENT_ORCHESTRATION_BRIDGE_VERSION,
+            **(metadata or {}),
+        },
+    )
+
+
+# ============================================================
+# FORMATTERS
+# ============================================================
 
 def format_child_assignment_runtime_task_bridge_result(
     result: ChildAssignmentRuntimeTaskBridgeResult,
@@ -331,6 +625,50 @@ def format_child_assignment_runtime_task_bridge_result(
         (
             "Task Validation Warnings: "
             f"{', '.join(result.task_validation_warnings) if result.task_validation_warnings else 'none'}"
+        ),
+        f"Bridge Version: {result.bridge_version}",
+        f"Created At: {result.created_at}",
+    ]
+
+    return "\n".join(lines)
+
+
+def format_child_assignment_runtime_execution_result(
+    result: ChildAssignmentRuntimeExecutionResult,
+) -> str:
+    lines = [
+        "CHILD ASSIGNMENT LIVE TRIAD EXECUTION RESULT",
+        "============================================",
+        f"Parent Unit Ref: {result.parent_unit_ref}",
+        f"Assignment Ref: {result.assignment_ref}",
+        f"Runtime Task Ref: {result.runtime_task_ref}",
+        f"Assignment Status Before: {result.assignment_status_before}",
+        f"Assignment Status After: {result.assignment_status_after}",
+        f"Runtime Task State After: {result.runtime_task_state_after}",
+        f"Runtime Target Ref: {result.runtime_target_ref}",
+        f"Objective Ref: {result.objective_ref}",
+        f"Runtime Attempt Ref: {result.runtime_attempt_ref or 'none'}",
+        f"Runtime Checkpoint Ref: {result.runtime_checkpoint_ref or 'none'}",
+        f"Completed Cycle ID: {result.completed_cycle_id or 'none'}",
+        "",
+        "CREATED COUNTS",
+        "--------------",
+        f"Reports Created: {result.reports_created}",
+        f"Packets Created: {result.packets_created}",
+        f"Validations Created: {result.validations_created}",
+        f"Completion Decisions Created: {result.completion_decisions_created}",
+        "",
+        "REFS",
+        "----",
+        f"Report Refs: {', '.join(result.report_refs) if result.report_refs else 'none'}",
+        f"Packet Refs: {', '.join(result.packet_refs) if result.packet_refs else 'none'}",
+        (
+            "Completion Decision Refs: "
+            f"{', '.join(result.completion_decision_refs) if result.completion_decision_refs else 'none'}"
+        ),
+        (
+            "Judgment Observation Refs: "
+            f"{', '.join(result.judgment_observation_refs) if result.judgment_observation_refs else 'none'}"
         ),
         f"Bridge Version: {result.bridge_version}",
         f"Created At: {result.created_at}",
