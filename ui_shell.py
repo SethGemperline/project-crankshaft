@@ -93,6 +93,13 @@ from runtime_execution_bridge import (
     format_runtime_execution_bridge_result,
 )
 
+from runtime_task_output_persistence import (
+    DEFAULT_RUNTIME_TASK_OUTPUT_DIR,
+    RuntimeTaskOutputSaveResult,
+    format_runtime_task_output_save_result,
+    save_accepted_runtime_task_output,
+)
+
 class CrankshaftUIShell:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
@@ -146,6 +153,9 @@ class CrankshaftUIShell:
         self.runtime_tasks: list[RuntimeTask] = []
         self.active_runtime_task: Optional[RuntimeTask] = None
         self.latest_runtime_bridge_result: Optional[RuntimeExecutionBridgeResult] = None
+
+        self.runtime_task_output_dir = DEFAULT_RUNTIME_TASK_OUTPUT_DIR
+        self.latest_runtime_task_output_save_result: Optional[RuntimeTaskOutputSaveResult] = None
 
         self.objective_tree_state = None
         self.runtime_topology_state = None
@@ -381,6 +391,10 @@ class CrankshaftUIShell:
         runtime_menu.add_command(
             label="Approve Active Scoped Task",
             command=lambda: self.review_active_scoped_runtime_task(OPERATOR_REVIEW_APPROVE),
+        )
+        runtime_menu.add_command(
+            label="Save Accepted Scoped Task Output",
+            command=self.save_active_runtime_task_output,
         )
         runtime_menu.add_command(
             label="Revise Active Scoped Task",
@@ -4894,10 +4908,17 @@ class CrankshaftUIShell:
 
         ttk.Button(
             button_frame,
+            text="Save Output",
+            command=self.save_active_runtime_task_output,
+            style="Dark.TButton",
+        ).grid(row=0, column=6, padx=(0, 6))
+
+        ttk.Button(
+            button_frame,
             text="Refresh",
             command=lambda: self.refresh_views("Runtime task window refreshed."),
             style="Dark.TButton",
-        ).grid(row=0, column=6, padx=(0, 6))
+        ).grid(row=0, column=7, padx=(0, 6))
 
         text = self._make_text_widget(frame, height=34)
         text.grid(row=1, column=0, sticky="nsew")
@@ -4994,6 +5015,27 @@ class CrankshaftUIShell:
             lines.append("No bridge execution result has been captured yet.")
         else:
             lines.append(format_runtime_execution_bridge_result(self.latest_runtime_bridge_result))
+
+        lines.extend(
+            [
+                "",
+                "OUTPUT PERSISTENCE",
+                "------------------",
+            ]
+        )
+
+        if self.latest_runtime_task_output_save_result is None:
+            saved_path = task.metadata.get("latest_output_artifact_file_path", "")
+            if saved_path:
+                lines.append(f"Latest Saved Output: {saved_path}")
+            else:
+                lines.append("No accepted output file has been saved yet.")
+        else:
+            lines.append(
+                format_runtime_task_output_save_result(
+                    self.latest_runtime_task_output_save_result
+                )
+            )
 
         lines.extend(
             [
@@ -5201,6 +5243,7 @@ class CrankshaftUIShell:
                 self.runtime_tasks.append(task)
                 self.active_runtime_task = task
                 self.latest_runtime_bridge_result = None
+                self.latest_runtime_task_output_save_result = None
 
                 self._append_drawer_line(
                     f"[runtime-task] Created scoped task {task.task_id}: {task.label}"
@@ -5261,6 +5304,7 @@ class CrankshaftUIShell:
             )
 
             self.latest_runtime_bridge_result = result
+            self.latest_runtime_task_output_save_result = None
 
             self._queue_drawer_progress(
                 (
@@ -5277,31 +5321,79 @@ class CrankshaftUIShell:
         self.open_runtime_task_window()
         self._start_runtime_task("Running scoped runtime task...", worker)
 
-        def worker() -> dict:
-            result = execute_runtime_task_with_microcycle(
-                task=task,
-                cycle=self.cycle,
-                runtime_topology=self._get_runtime_topology_state(),
-                operator_note=operator_note,
-                create_checkpoint=True,
+    def save_active_runtime_task_output(self) -> None:
+        """
+        V4.9.1: Save the accepted output from the active scoped RuntimeTask.
+
+        This saves only the accepted scoped task output as a markdown artifact.
+        It does not save the full project, topology, objective tree, or runtime history.
+        """
+
+        if self.active_runtime_task is None:
+            messagebox.showinfo(
+                "No Active Scoped Task",
+                "Create and approve a scoped runtime task before saving output.",
+            )
+            return
+
+        try:
+            result = self._save_runtime_task_output(self.active_runtime_task)
+
+            messagebox.showinfo(
+                "Scoped Task Output Saved",
+                f"Saved accepted scoped task output:\n\n{result.file_path}",
             )
 
-            self.latest_runtime_bridge_result = result
+            self.open_runtime_task_window()
+            self.refresh_views("Accepted scoped task output saved.")
 
-            self._queue_drawer_progress(
-                (
-                    f"[runtime-task] Captured attempt {result.attempt_ref} "
-                    f"for task {task.task_id}; checkpoint={result.checkpoint_ref}"
-                ),
-                "Scoped runtime task captured and checkpointed.",
+        except Exception as exc:
+            messagebox.showinfo(
+                "Save Scoped Task Output Failed",
+                str(exc),
+            )
+            self.refresh_views("Save scoped task output failed.")
+
+    def _auto_save_runtime_task_output_if_complete(
+        self,
+        task: RuntimeTask,
+    ) -> None:
+        """
+        Quiet auto-save helper used after approve/follow-up decisions.
+
+        Failure is shown in the drawer, not as a blocking popup.
+        """
+
+        try:
+            result = self._save_runtime_task_output(task)
+            self._append_drawer_line(
+                f"[runtime-task-output] Saved accepted output: {result.file_path}"
+            )
+        except Exception as exc:
+            self._append_drawer_line(
+                f"[runtime-task-output] Auto-save skipped/failed: {exc}"
             )
 
-            return {
-                "status_message": "Scoped runtime task captured; operator checkpoint review pending.",
-            }
+    def _save_runtime_task_output(
+        self,
+        task: RuntimeTask,
+    ) -> RuntimeTaskOutputSaveResult:
+        result = save_accepted_runtime_task_output(
+            task,
+            output_dir=self.runtime_task_output_dir,
+            overwrite=True,
+            metadata={
+                "source": "ui_shell_v4_9_1",
+                "cycle_id": self.cycle.cycle_state.cycle_id,
+                "triad_ref": self.cycle.triad.triad_id,
+            },
+        )
 
-        self.open_runtime_task_window()
-        self._start_runtime_task("Running scoped runtime task...", worker)
+        self.latest_runtime_task_output_save_result = result
+        task.metadata["latest_output_artifact_file_path"] = result.file_path
+        task.metadata["latest_output_artifact_id"] = result.artifact_id
+
+        return result
 
     def review_active_scoped_runtime_task(self, decision_type: str) -> None:
         """
@@ -5373,6 +5465,9 @@ class CrankshaftUIShell:
                     f"task={task.task_id} state={decision.state_before}->{decision.state_after}"
                 )
             )
+
+            if decision_type in {OPERATOR_REVIEW_APPROVE, OPERATOR_REVIEW_FOLLOW_UP}:
+                self._auto_save_runtime_task_output_if_complete(task)
 
             if decision_type == OPERATOR_REVIEW_FOLLOW_UP:
                 self._append_drawer_line(
