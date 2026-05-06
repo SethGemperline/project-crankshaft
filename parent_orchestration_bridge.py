@@ -40,6 +40,9 @@ from runtime_task import (
     validate_runtime_task,
 )
 
+from parent_canon import (
+    build_parent_canon_context_block,
+)
 
 # ============================================================
 # PROJECT CRANKSHAFT V4.10.3
@@ -354,6 +357,10 @@ def _build_child_assignment_task_instructions(
         [
             "",
             format_family_scoped_child_context_packet(context_packet),
+            "",
+            "FAMILY-SCOPED PARENT CANON CONTEXT",
+            "-----------------------------------",
+            build_parent_canon_context_block(parent_unit=parent_unit),
             "",
             "Boundary:",
             (

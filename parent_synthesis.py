@@ -18,6 +18,9 @@ from runtime_task import (
     validate_runtime_task,
 )
 
+from parent_canon import (
+    build_parent_canon_context_block,
+)
 
 # ============================================================
 # PROJECT CRANKSHAFT V4.10.6
@@ -88,6 +91,7 @@ class ParentSynthesisBundle:
 
     synthesis_goal: str = ""
     parent_notes: str = ""
+    parent_canon_context: str = ""
     synthesis_version: str = PARENT_SYNTHESIS_VERSION
     created_at: str = field(default_factory=lambda: datetime.utcnow().isoformat())
 
@@ -230,6 +234,7 @@ def build_parent_synthesis_bundle(
         source_items=source_items,
         synthesis_goal=synthesis_goal,
         parent_notes=_preview(parent_unit.notes, limit=max_summary_chars),
+        parent_canon_context=build_parent_canon_context_block(parent_unit=parent_unit),
         metadata={
             "source": PARENT_SYNTHESIS_VERSION,
             "source_item_count": len(source_items),
@@ -282,6 +287,10 @@ def format_parent_synthesis_bundle(
         "PARENT NOTES",
         "------------",
         bundle.parent_notes or "none",
+        "",
+        "PARENT CANON CONTEXT",
+        "--------------------",
+        bundle.parent_canon_context or "none",
         "",
         "BOUNDARY RULES",
         "--------------",
