@@ -4633,20 +4633,84 @@ class CrankshaftUIShell:
 
         self.open_new_objective_dialog()
 
+    @staticmethod
+    def _build_humanized_objective_context_package(
+        *,
+        constraints: str = "",
+        avoid: str = "",
+        operator_notes: str = "",
+    ) -> str:
+        """
+        V4.11.1 humanized intake helper.
+
+        The current TriadJob model has objective_label, objective_description,
+        artifact_target, and constraints. V4.11.1 keeps the backend stable by
+        preserving avoid-rules and operator notes inside a clearly labeled
+        constraints/context package.
+
+        Later V4.11 proposal records can promote these into first-class fields.
+        """
+
+        def _clean(value: str | None) -> str:
+            return str(value or "").strip()
+
+        sections: list[str] = []
+
+        cleaned_constraints = _clean(constraints)
+        cleaned_avoid = _clean(avoid)
+        cleaned_notes = _clean(operator_notes)
+
+        if cleaned_constraints:
+            sections.extend(
+                [
+                    "Constraints / must-haves / scope limits:",
+                    cleaned_constraints,
+                ]
+            )
+
+        if cleaned_avoid:
+            if sections:
+                sections.append("")
+            sections.extend(
+                [
+                    "Avoid / exclusions:",
+                    cleaned_avoid,
+                ]
+            )
+
+        if cleaned_notes:
+            if sections:
+                sections.append("")
+            sections.extend(
+                [
+                    "Operator notes / audience / intended use:",
+                    cleaned_notes,
+                ]
+            )
+
+        return "\n".join(sections).strip()
+
     def open_new_objective_dialog(self) -> None:
         """
-        V4.7 New Objective / Job dialog.
+        V4.11.1 Humanized New Objective / Job intake.
 
-        This moves objective entry out of the permanent left rail and into a
-        dedicated File-menu workflow. It is still the current single-triad job
-        start path; it does not create objective tree children automatically,
-        spawn triads, or route work.
+        This is the first input surface for the future decomposition proposal
+        engine. It should collect the operator's actual objective without
+        injecting the old Project Crankshaft concept-brief default.
+
+        Boundary:
+        - Starts the current single-triad job only.
+        - Does not decompose objectives.
+        - Does not create parent child assignments.
+        - Does not mutate ObjectiveTree.
+        - Does not spawn triads.
+        - Does not route work autonomously.
         """
 
         window = tk.Toplevel(self.root)
         window.title("New Objective / Job")
-        window.geometry("760x620")
-        window.minsize(620, 520)
+        window.geometry("900x840")
+        window.minsize(760, 700)
         window.configure(bg=self.colors["bg_main"])
         window.transient(self.root)
         window.grab_set()
@@ -4654,26 +4718,45 @@ class CrankshaftUIShell:
         window.columnconfigure(0, weight=1)
         window.rowconfigure(0, weight=1)
 
-        frame = ttk.Frame(window, padding=12, style="Dark.TFrame")
+        frame = ttk.Frame(window, padding=14, style="Dark.TFrame")
         frame.grid(row=0, column=0, sticky="nsew")
         frame.columnconfigure(0, weight=1)
-        frame.rowconfigure(3, weight=1)
-        frame.rowconfigure(7, weight=1)
+
+        # Text rows get resize weight.
+        frame.rowconfigure(4, weight=1)
+        frame.rowconfigure(8, weight=1)
+        frame.rowconfigure(10, weight=1)
+        frame.rowconfigure(12, weight=1)
 
         ttk.Label(
             frame,
-            text="Master Objective",
+            text="Create a New Objective / Job",
             style="Dark.TLabel",
-        ).grid(row=0, column=0, sticky="w")
-
-        objective_entry = ttk.Entry(frame, style="Dark.TEntry")
-        objective_entry.grid(row=1, column=0, sticky="ew", pady=(0, 10))
+        ).grid(row=0, column=0, sticky="w", pady=(0, 4))
 
         ttk.Label(
             frame,
-            text="Description / Context",
+            text=(
+                "Describe what you actually want the system to work on. "
+                "V4.11.1 starts a new job only; decomposition proposals come next."
+            ),
+            style="Dark.TLabel",
+        ).grid(row=1, column=0, sticky="w", pady=(0, 12))
+
+        ttk.Label(
+            frame,
+            text="Objective",
             style="Dark.TLabel",
         ).grid(row=2, column=0, sticky="w")
+
+        objective_entry = ttk.Entry(frame, style="Dark.TEntry")
+        objective_entry.grid(row=3, column=0, sticky="ew", pady=(0, 10))
+
+        ttk.Label(
+            frame,
+            text="Description",
+            style="Dark.TLabel",
+        ).grid(row=4, column=0, sticky="w")
 
         description_text = ScrolledText(
             frame,
@@ -4686,24 +4769,66 @@ class CrankshaftUIShell:
             font=("Consolas", 10),
             padx=8,
             pady=8,
-            height=8,
+            height=6,
         )
-        description_text.grid(row=3, column=0, sticky="nsew", pady=(0, 10))
+        description_text.grid(row=5, column=0, sticky="nsew", pady=(0, 10))
 
         ttk.Label(
             frame,
-            text="Artifact Target",
-            style="Dark.TLabel",
-        ).grid(row=4, column=0, sticky="w")
-
-        artifact_entry = ttk.Entry(frame, style="Dark.TEntry")
-        artifact_entry.grid(row=5, column=0, sticky="ew", pady=(0, 10))
-
-        ttk.Label(
-            frame,
-            text="Constraints / Success Notes / Operator Context",
+            text="Output",
             style="Dark.TLabel",
         ).grid(row=6, column=0, sticky="w")
+
+        artifact_entry = ttk.Entry(frame, style="Dark.TEntry")
+        artifact_entry.grid(row=7, column=0, sticky="ew", pady=(0, 10))
+
+        ttk.Label(
+            frame,
+            text="Audience",
+            style="Dark.TLabel",
+        ).grid(row=8, column=0, sticky="w")
+
+        operator_notes_text = ScrolledText(
+            frame,
+            wrap="word",
+            bg="#07111c",
+            fg=self.colors["fg_main"],
+            insertbackground=self.colors["fg_main"],
+            relief="flat",
+            borderwidth=0,
+            font=("Consolas", 10),
+            padx=8,
+            pady=8,
+            height=5,
+        )
+        operator_notes_text.grid(row=9, column=0, sticky="nsew", pady=(0, 10))
+
+        ttk.Label(
+            frame,
+            text="Avoid",
+            style="Dark.TLabel",
+        ).grid(row=10, column=0, sticky="w")
+
+        avoid_text = ScrolledText(
+            frame,
+            wrap="word",
+            bg="#07111c",
+            fg=self.colors["fg_main"],
+            insertbackground=self.colors["fg_main"],
+            relief="flat",
+            borderwidth=0,
+            font=("Consolas", 10),
+            padx=8,
+            pady=8,
+            height=5,
+        )
+        avoid_text.grid(row=11, column=0, sticky="nsew", pady=(0, 10))
+
+        ttk.Label(
+            frame,
+            text="Constraints",
+            style="Dark.TLabel",
+        ).grid(row=12, column=0, sticky="w")
 
         constraints_text = ScrolledText(
             frame,
@@ -4716,47 +4841,53 @@ class CrankshaftUIShell:
             font=("Consolas", 10),
             padx=8,
             pady=8,
-            height=8,
+            height=5,
         )
-        constraints_text.grid(row=7, column=0, sticky="nsew", pady=(0, 12))
+        constraints_text.grid(row=13, column=0, sticky="nsew", pady=(0, 12))
 
-        try:
-            current_job = self.cycle.job
-            objective_entry.insert(0, current_job.root_objective_field.label)
-            description_text.insert(
-                "1.0",
-                current_job.root_objective_field.description or "",
-            )
-            artifact_entry.insert(0, current_job.local_objective_field.label)
-            constraints_text.insert(
-                "1.0",
-                current_job.root_objective_field.success_notes or "",
-            )
-        except Exception:
-            pass
+        # V4.11.1 rule:
+        # Do not pre-fill from the current job. The default job may still be the
+        # old Project Crankshaft concept brief, and this dialog should not leak
+        # that old scenario into unrelated operator-created objectives.
+        objective_entry.insert(0, "")
+        artifact_entry.insert(0, "")
 
         button_frame = ttk.Frame(frame, style="Dark.TFrame")
-        button_frame.grid(row=8, column=0, sticky="ew")
+        button_frame.grid(row=14, column=0, sticky="ew")
         button_frame.columnconfigure(0, weight=1)
 
         def start_job() -> None:
             objective = objective_entry.get().strip()
             description = description_text.get("1.0", "end").strip()
             artifact = artifact_entry.get().strip()
+            operator_notes = operator_notes_text.get("1.0", "end").strip()
+            avoid = avoid_text.get("1.0", "end").strip()
             constraints = constraints_text.get("1.0", "end").strip()
 
             if not objective:
                 messagebox.showinfo(
                     "Objective Required",
-                    "Please enter a master objective before starting a new job.",
+                    "Please describe what you are trying to make before starting a new job.",
+                )
+                return
+
+            if not description:
+                messagebox.showinfo(
+                    "Description Recommended",
+                    (
+                        "Please add a plain-language job description. "
+                        "This will become important for V4.11 decomposition proposals."
+                    ),
                 )
                 return
 
             self._start_new_job_from_values(
                 objective=objective,
                 description=description,
-                artifact=artifact or "Usable text artifact",
+                artifact=artifact or "Usable artifact",
                 constraints=constraints,
+                avoid=avoid,
+                operator_notes=operator_notes,
             )
 
             window.destroy()
@@ -4784,18 +4915,34 @@ class CrankshaftUIShell:
         description: str,
         artifact: str,
         constraints: str,
+        avoid: str = "",
+        operator_notes: str = "",
     ) -> None:
         """
-        Shared job-start helper used by the V4.7 New Objective dialog.
+        Shared job-start helper used by the New Objective / Job dialog.
 
-        This preserves the existing single-triad start_new_job behavior.
+        V4.11.1 keeps the current single-triad start_new_job behavior but
+        preserves the richer humanized intake fields inside a clearly labeled
+        constraints/context package.
+
+        Boundary:
+        - Does not decompose.
+        - Does not create parent child assignments.
+        - Does not mutate ObjectiveTree.
+        - Does not create RuntimeTasks.
         """
+
+        context_package = self._build_humanized_objective_context_package(
+            constraints=constraints,
+            avoid=avoid,
+            operator_notes=operator_notes,
+        )
 
         self.cycle.start_new_job(
             objective_label=objective,
             objective_description=description,
-            artifact_target=artifact or "Usable text artifact",
-            constraints=constraints or None,
+            artifact_target=artifact or "Usable artifact",
+            constraints=context_package or None,
         )
 
         self._reset_manual_structure_state_from_cycle()
@@ -4804,8 +4951,16 @@ class CrankshaftUIShell:
         self.selection_mode = "node"
         self.drawer_lines = [
             f"[system] New job started: {objective}",
-            f"[system] Artifact target: {artifact or 'Usable text artifact'}",
+            f"[system] Artifact target: {artifact or 'Usable artifact'}",
+            "[system] V4.11.1 humanized objective intake captured.",
         ]
+
+        if operator_notes:
+            self.drawer_lines.append("[system] Operator notes preserved in job context.")
+
+        if avoid:
+            self.drawer_lines.append("[system] Avoid/exclusion notes preserved in job context.")
+
         self.maintenance_session_id = None
 
         self.refresh_views("Started new operator-defined job.")
