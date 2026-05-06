@@ -80,6 +80,8 @@ from runtime_task import (
     OPERATOR_REVIEW_BLOCK,
     OPERATOR_REVIEW_FOLLOW_UP,
     OPERATOR_REVIEW_REVISE,
+    RUNTIME_TASK_STATE_COMPLETE,
+    RUNTIME_TASK_STATE_REVIEW_PENDING,
     RuntimeTask,
     apply_operator_review_decision,
     create_runtime_task,
@@ -4954,61 +4956,37 @@ class CrankshaftUIShell:
         button_frame = ttk.Frame(frame, style="Dark.TFrame")
         button_frame.grid(row=0, column=0, sticky="ew", pady=(0, 8))
 
-        ttk.Button(
-            button_frame,
-            text="New Scoped Task",
-            command=self.open_new_scoped_runtime_task_dialog,
-            style="Dark.TButton",
-        ).grid(row=0, column=0, padx=(0, 6))
-
+        # V4.10.12 simplified checkpoint controls.
+        #
+        # This window is now mostly diagnostic. Main parent/child flows should
+        # be driven from the Parent Orchestration window.
         ttk.Button(
             button_frame,
             text="Run Active Task",
             command=self.run_active_scoped_runtime_task,
             style="Dark.TButton",
-        ).grid(row=0, column=1, padx=(0, 6))
+        ).grid(row=0, column=0, padx=(0, 6))
 
         ttk.Button(
             button_frame,
-            text="Approve",
+            text="Approve Active Task",
             command=lambda: self.review_active_scoped_runtime_task(OPERATOR_REVIEW_APPROVE),
             style="Dark.TButton",
-        ).grid(row=0, column=2, padx=(0, 6))
-
-        ttk.Button(
-            button_frame,
-            text="Revise",
-            command=lambda: self.review_active_scoped_runtime_task(OPERATOR_REVIEW_REVISE),
-            style="Dark.TButton",
-        ).grid(row=0, column=3, padx=(0, 6))
-
-        ttk.Button(
-            button_frame,
-            text="Block",
-            command=lambda: self.review_active_scoped_runtime_task(OPERATOR_REVIEW_BLOCK),
-            style="Dark.TButton",
-        ).grid(row=0, column=4, padx=(0, 6))
-
-        ttk.Button(
-            button_frame,
-            text="Follow-Up",
-            command=lambda: self.review_active_scoped_runtime_task(OPERATOR_REVIEW_FOLLOW_UP),
-            style="Dark.TButton",
-        ).grid(row=0, column=5, padx=(0, 6))
+        ).grid(row=0, column=1, padx=(0, 6))
 
         ttk.Button(
             button_frame,
             text="Save Output",
             command=self.save_active_runtime_task_output,
             style="Dark.TButton",
-        ).grid(row=0, column=6, padx=(0, 6))
+        ).grid(row=0, column=2, padx=(0, 6))
 
         ttk.Button(
             button_frame,
             text="Refresh",
             command=lambda: self.refresh_views("Runtime task window refreshed."),
             style="Dark.TButton",
-        ).grid(row=0, column=7, padx=(0, 6))
+        ).grid(row=0, column=3, padx=(0, 6))
 
         text = self._make_text_widget(frame, height=34)
         text.grid(row=1, column=0, sticky="nsew")
@@ -5791,103 +5769,72 @@ class CrankshaftUIShell:
         button_frame = ttk.Frame(frame, style="Dark.TFrame")
         button_frame.grid(row=0, column=0, sticky="ew", pady=(0, 8))
 
+        # V4.10.12 simplified parent operator controls.
+        #
+        # Main row = normal operator path.
+        # Secondary row = setup/dev helpers.
         ttk.Button(
             button_frame,
             text="Create Demo Parent",
             command=self.create_demo_parent_orchestration_unit,
             style="Dark.TButton",
-        ).grid(row=0, column=0, padx=(0, 6))
+        ).grid(row=0, column=0, padx=(0, 6), pady=(0, 4), sticky="w")
+
+        ttk.Button(
+            button_frame,
+            text="Run Next Ready Child",
+            command=self.run_selected_parent_child_assignment,
+            style="Dark.TButton",
+        ).grid(row=0, column=1, padx=(0, 6), pady=(0, 4), sticky="w")
+
+        ttk.Button(
+            button_frame,
+            text="Approve + Complete Child",
+            command=self.approve_and_complete_selected_parent_child,
+            style="Dark.TButton",
+        ).grid(row=0, column=2, padx=(0, 6), pady=(0, 4), sticky="w")
+
+        ttk.Button(
+            button_frame,
+            text="Build Parent Synthesis",
+            command=self.build_parent_synthesis_runtime_task,
+            style="Dark.TButton",
+        ).grid(row=0, column=3, padx=(0, 6), pady=(0, 4), sticky="w")
+
+        ttk.Button(
+            button_frame,
+            text="Run Parent Synthesis",
+            command=self.run_parent_synthesis_runtime_task,
+            style="Dark.TButton",
+        ).grid(row=0, column=4, padx=(0, 6), pady=(0, 4), sticky="w")
+
+        ttk.Button(
+            button_frame,
+            text="Approve + Save Parent Artifact",
+            command=self.approve_and_save_parent_synthesis_artifact,
+            style="Dark.TButton",
+        ).grid(row=0, column=5, padx=(0, 6), pady=(0, 4), sticky="w")
 
         ttk.Button(
             button_frame,
             text="New Child Assignment",
             command=self.open_new_parent_child_assignment_dialog,
             style="Dark.TButton",
-        ).grid(row=0, column=1, padx=(0, 6))
+        ).grid(row=1, column=0, padx=(0, 6), pady=(4, 0), sticky="w")
 
         ttk.Button(
             button_frame,
-            text="Build RuntimeTask",
-            command=self.build_runtime_task_for_selected_parent_child,
-            style="Dark.TButton",
-        ).grid(row=0, column=2, padx=(0, 6))
-
-        ttk.Button(
-            button_frame,
-            text="Build Child RuntimeTask",
-            command=self.build_runtime_task_for_selected_parent_child,
-            style="Dark.TButton",
-        ).grid(row=0, column=2, padx=(0, 6))
-
-        ttk.Button(
-            button_frame,
-            text="Run Selected Child Assignment",
-            command=self.run_selected_parent_child_assignment,
-            style="Dark.TButton",
-        ).grid(row=0, column=3, padx=(0, 6))
-
-        ttk.Button(
-            button_frame,
-            text="Complete Selected Child From Approved Task",
-            command=self.complete_selected_parent_child_from_approved_task,
-            style="Dark.TButton",
-        ).grid(row=0, column=4, padx=(0, 6))
-
-        ttk.Button(
-            button_frame,
-            text="Promote Dependency-Ready Children",
+            text="Promote Ready Children",
             command=self.promote_dependency_ready_parent_children,
             style="Dark.TButton",
-        ).grid(row=0, column=5, padx=(0, 6))
+        ).grid(row=1, column=1, padx=(0, 6), pady=(4, 0), sticky="w")
 
         ttk.Button(
             button_frame,
             text="Seed Neutral Canon",
             command=self.seed_demo_parent_canon_state,
             style="Dark.TButton",
-        ).grid(row=0, column=6, padx=(0, 6))
-
-        ttk.Button(
-            button_frame,
-            text="Build Parent Synthesis Task",
-            command=self.build_parent_synthesis_runtime_task,
-            style="Dark.TButton",
-        ).grid(row=1, column=0, padx=(0, 6), pady=(6, 0), sticky="w")
-
-        ttk.Button(
-            button_frame,
-            text="Run Parent Synthesis Task",
-            command=self.run_parent_synthesis_runtime_task,
-            style="Dark.TButton",
-        ).grid(row=1, column=1, padx=(0, 6), pady=(6, 0), sticky="w")
-
-        ttk.Button(
-            button_frame,
-            text="Approve Parent Synthesis Task",
-            command=self.approve_parent_synthesis_runtime_task,
-            style="Dark.TButton",
-        ).grid(row=1, column=2, padx=(0, 6), pady=(6, 0), sticky="w")
-
-        ttk.Button(
-            button_frame,
-            text="Save Parent Synthesis Artifact",
-            command=self.save_parent_synthesis_artifact,
-            style="Dark.TButton",
-        ).grid(row=1, column=3, padx=(0, 6), pady=(6, 0), sticky="w")
-
-        ttk.Button(
-            button_frame,
-            text="Build Parent Synthesis Task",
-            command=self.build_parent_synthesis_runtime_task,
-            style="Dark.TButton",
-        ).grid(row=0, column=7, padx=(0, 6))
-
-        ttk.Button(
-            button_frame,
-            text="Refresh Rollup",
-            command=lambda: self.refresh_views("Parent orchestration refreshed."),
-            style="Dark.TButton",
-        ).grid(row=0, column=8, padx=(0, 6))
+        ).grid(row=1, column=2, padx=(0, 6), pady=(4, 0), sticky="w")
 
         text = self._make_text_widget(frame, height=36)
         text.grid(row=1, column=0, sticky="nsew")
@@ -5924,9 +5871,14 @@ class CrankshaftUIShell:
             "",
             "WINDOW PURPOSE",
             "--------------",
-            "V4.10.4 minimal parent orchestration preview.",
-            "This window shows parent units, child assignments, child execution status, and parent rollup.",
+            "V4.10.12 simplified parent operator flow.",
+            "This window drives the main parent/child workflow without exposing every internal RuntimeTask step.",
             "It does not redraw the center map, spawn triads, route work autonomously, or execute topology-only targets.",
+            "",
+            "MAIN FLOW",
+            "---------",
+            "Child work: Run Next Ready Child -> Approve + Complete Child.",
+            "Parent synthesis: Build Parent Synthesis -> Run Parent Synthesis -> Approve + Save Parent Artifact.",
             "",
             "LIVE RUNTIME",
             "------------",
@@ -5942,16 +5894,16 @@ class CrankshaftUIShell:
         if parent is None:
             lines.extend(
                 [
-                    "NO PARENT ORCHESTRATION UNIT",
-                    "----------------------------",
-                    "Click Create Demo Parent to create a book-writing parent unit with child assignments.",
+                    "Click Create Demo Parent to create a parent unit with child assignments.",
                     "",
                     "Recommended first test flow:",
                     "1. Create Demo Parent",
-                    "2. Run Child Through Live Triad",
-                    "3. Approve the RuntimeTask in the Runtime Task / Checkpoint window",
-                    "4. Complete Child From Approved Task",
-                    "5. Refresh Rollup",
+                    "2. Run Next Ready Child",
+                    "3. Approve + Complete Child",
+                    "4. Repeat until enough child outputs are complete",
+                    "5. Build Parent Synthesis",
+                    "6. Run Parent Synthesis",
+                    "7. Approve + Save Parent Artifact",
                 ]
             )
             return "\n".join(lines)
@@ -6115,7 +6067,9 @@ class CrankshaftUIShell:
                 "",
                 "OPERATOR FLOW",
                 "-------------",
-                "Create/select a child assignment, run it through the live triad, approve the RuntimeTask, then complete the child upward into the parent rollup.",
+                "Child flow: Run Next Ready Child -> Approve + Complete Child.",
+                "Parent flow: Build Parent Synthesis -> Run Parent Synthesis -> Approve + Save Parent Artifact.",
+                "RuntimeTask details remain inspectable in the Runtime Task / Checkpoint window.",
             ]
         )
 
@@ -6523,6 +6477,219 @@ class CrankshaftUIShell:
         self.open_parent_orchestration_window()
         self.open_runtime_task_window()
         self._start_runtime_task("Running parent child assignment...", worker)
+
+    def approve_and_complete_selected_parent_child(self) -> None:
+        """
+        V4.10.12 simplified child operator flow.
+
+        One operator button:
+            Approve + Complete Child
+
+        This combines:
+        - approve the active RuntimeTask checkpoint if it is review_pending
+        - save the accepted output if needed
+        - complete the selected child upward into the parent rollup
+
+        Boundary:
+        - Still requires an existing review-pending child RuntimeTask.
+        - Does not auto-run child work.
+        - Does not bypass checkpoint review.
+        - Does not mutate ObjectiveTree or RuntimeTopology.
+        """
+
+        parent = self.parent_orchestration_unit
+
+        if parent is None:
+            messagebox.showinfo(
+                "No Parent Orchestration Unit",
+                "Create a parent orchestration unit first.",
+            )
+            return
+
+        assignment = self._select_next_parent_child_assignment(
+            allowed_statuses={
+                CHILD_ASSIGNMENT_STATUS_REVIEW_PENDING,
+            }
+        )
+
+        if assignment is None:
+            messagebox.showinfo(
+                "No Review-Pending Child Assignment",
+                "Run a child assignment first. Then approve and complete it upward.",
+            )
+            return
+
+        task = self.active_runtime_task
+
+        if task is None:
+            messagebox.showinfo(
+                "No Active RuntimeTask",
+                "The selected child assignment needs its matching RuntimeTask active in memory.",
+            )
+            return
+
+        if assignment.runtime_task_ref != task.task_id:
+            messagebox.showinfo(
+                "RuntimeTask Mismatch",
+                (
+                    "The active RuntimeTask does not match the selected child assignment.\n\n"
+                    f"Child runtime_task_ref: {assignment.runtime_task_ref}\n"
+                    f"Active RuntimeTask: {task.task_id}"
+                ),
+            )
+            return
+
+        try:
+            if task.state == RUNTIME_TASK_STATE_REVIEW_PENDING:
+                decision = apply_operator_review_decision(
+                    task,
+                    decision_type=OPERATOR_REVIEW_APPROVE,
+                    operator_note=(
+                        "Approved through V4.10.12 simplified parent child flow."
+                    ),
+                    metadata={
+                        "source": "ui_shell_v4_10_12_approve_and_complete_child",
+                    },
+                )
+
+                self._append_drawer_line(
+                    (
+                        f"[parent-orchestration] Approved child RuntimeTask "
+                        f"{task.task_id}; state={decision.state_before}->{decision.state_after}"
+                    )
+                )
+
+            if task.state != RUNTIME_TASK_STATE_COMPLETE:
+                messagebox.showinfo(
+                    "RuntimeTask Not Complete",
+                    (
+                        "The child RuntimeTask is not complete. Run the child assignment "
+                        "and wait for a review checkpoint before approving/completing it."
+                    ),
+                )
+                return
+
+            artifact_path = task.metadata.get("latest_output_artifact_file_path", "")
+
+            if not artifact_path:
+                save_result = self._save_runtime_task_output(task)
+                artifact_path = save_result.file_path
+
+                self._append_drawer_line(
+                    f"[runtime-task-output] Saved child output: {artifact_path}"
+                )
+
+            summary = complete_child_assignment_from_approved_runtime_task(
+                parent_unit=parent,
+                assignment_id=assignment.assignment_id,
+                runtime_task=task,
+                artifact_path=artifact_path,
+                metadata={
+                    "source": "ui_shell_v4_10_12_approve_and_complete_child",
+                },
+            )
+
+            self.latest_parent_rollup = build_parent_orchestration_rollup(parent)
+
+            self._append_drawer_line(
+                (
+                    f"[parent-orchestration] Approved + completed child "
+                    f"{assignment.assignment_id}; summary={summary.result_summary_id}"
+                )
+            )
+
+            self.open_parent_orchestration_window()
+            self.open_runtime_task_window()
+            self.refresh_views("Approved and completed child assignment.")
+
+        except Exception as exc:
+            messagebox.showinfo(
+                "Approve + Complete Child Failed",
+                str(exc),
+            )
+            self.refresh_views("Approve + complete child failed.")
+
+    def approve_and_save_parent_synthesis_artifact(self) -> None:
+        """
+        V4.10.12 simplified parent synthesis operator flow.
+
+        One operator button:
+            Approve + Save Parent Artifact
+
+        This combines:
+        - approve the active parent synthesis RuntimeTask checkpoint if review_pending
+        - save the accepted parent synthesis output
+        - attach the saved artifact path back to the parent unit
+
+        Boundary:
+        - Still requires an existing parent synthesis RuntimeTask checkpoint.
+        - Does not auto-run parent synthesis.
+        - Does not bypass checkpoint review.
+        - Does not complete child assignments.
+        """
+
+        task = self._get_active_parent_synthesis_task(
+            popup_title="No Parent Synthesis Task To Approve",
+        )
+
+        if task is None:
+            return
+
+        try:
+            if task.state == RUNTIME_TASK_STATE_REVIEW_PENDING:
+                decision = apply_operator_review_decision(
+                    task,
+                    decision_type=OPERATOR_REVIEW_APPROVE,
+                    operator_note=(
+                        "Approved through V4.10.12 simplified parent synthesis flow."
+                    ),
+                    metadata={
+                        "source": "ui_shell_v4_10_12_approve_and_save_parent_synthesis",
+                    },
+                )
+
+                self._append_drawer_line(
+                    (
+                        f"[parent-synthesis] Approved parent synthesis RuntimeTask "
+                        f"{task.task_id}; state={decision.state_before}->{decision.state_after}"
+                    )
+                )
+
+            if task.state != RUNTIME_TASK_STATE_COMPLETE:
+                messagebox.showinfo(
+                    "Parent Synthesis Task Not Complete",
+                    (
+                        "Run the parent synthesis task and wait for a review checkpoint "
+                        "before approving/saving it."
+                    ),
+                )
+                return
+
+            save_result = self._save_runtime_task_output(task)
+
+            self._attach_parent_synthesis_artifact_result(
+                task=task,
+                save_result=save_result,
+            )
+
+            messagebox.showinfo(
+                "Parent Artifact Saved",
+                (
+                    "Approved, saved, and attached parent synthesis artifact:\n\n"
+                    f"{save_result.file_path}"
+                ),
+            )
+
+            self.open_parent_orchestration_window()
+            self.open_runtime_task_window()
+            self.refresh_views("Approved and saved parent synthesis artifact.")
+
+        except Exception as exc:
+            messagebox.showinfo(
+                "Approve + Save Parent Artifact Failed",
+                str(exc),
+            )
+            self.refresh_views("Approve + save parent artifact failed.")
 
     def complete_selected_parent_child_from_approved_task(self) -> None:
         parent = self.parent_orchestration_unit

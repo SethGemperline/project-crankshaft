@@ -43,6 +43,7 @@ SMOKE_TESTS = [
     ("V4.10.9 parent orchestration integration preview", "v4_10_9_parent_orchestration_integration_preview_tests.py"),
     ("V4.10.10 neutral demo canon", "v4_10_10_neutral_demo_canon_tests.py"),
     ("V4.10.11 parent synthesis operator flow", "v4_10_11_parent_synthesis_operator_flow_tests.py"),
+        ("V4.10.12 parent UI flow simplification", "v4_10_12_parent_ui_flow_simplification_tests.py"),
 ]
 
 
