@@ -37,6 +37,7 @@ SMOKE_TESTS = [
     ("V4.10.3 child assignment live triad execution", "v4_10_3_child_assignment_live_triad_execution_tests.py"),
     ("V4.10.4.1 scoped runtime context override", "v4_10_4_1_scoped_runtime_context_override_tests.py"),
     ("V4.10.5 family-scoped child context carryforward", "v4_10_5_family_scoped_child_context_carryforward_tests.py"),
+    ("V4.10.6 parent synthesis runtime task", "v4_10_6_parent_synthesis_runtime_task_tests.py"),
 ]
 
 
