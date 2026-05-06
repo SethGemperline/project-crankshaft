@@ -127,6 +127,33 @@ from parent_orchestration_bridge import (
     format_child_assignment_runtime_execution_result,
 )
 
+from parent_context_carryforward import (
+    build_family_scoped_child_context_packet,
+    format_family_scoped_child_context_packet,
+)
+from parent_canon import (
+    add_or_update_parent_canon_fact,
+    add_parent_canon_open_question,
+    build_parent_canon_context_block,
+    format_parent_canon_state,
+    get_parent_canon_state,
+)
+from parent_dependency import (
+    ParentDependencyPlan,
+    build_parent_dependency_plan,
+    format_parent_dependency_plan,
+    promote_dependency_ready_child_assignments,
+    select_next_dependency_ready_child_assignment,
+    set_child_assignment_dependencies,
+)
+from parent_synthesis import (
+    ParentSynthesisRuntimeTaskBuildResult,
+    build_parent_synthesis_bundle,
+    build_runtime_task_from_parent_synthesis,
+    format_parent_synthesis_bundle,
+    format_parent_synthesis_runtime_task_build_result,
+)
+
 class CrankshaftUIShell:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
@@ -190,6 +217,11 @@ class CrankshaftUIShell:
         self.selected_child_assignment_ref: Optional[str] = None
         self.latest_parent_rollup: Optional[ParentOrchestrationRollup] = None
         self.latest_child_execution_result: Optional[ChildAssignmentRuntimeExecutionResult] = None
+
+        self.latest_parent_dependency_plan: Optional[ParentDependencyPlan] = None
+        self.latest_parent_synthesis_task_build_result: Optional[
+            ParentSynthesisRuntimeTaskBuildResult
+        ] = None
 
         self.objective_tree_state = None
         self.runtime_topology_state = None
@@ -5619,10 +5651,31 @@ class CrankshaftUIShell:
 
         ttk.Button(
             button_frame,
+            text="Promote Dependency-Ready Children",
+            command=self.promote_dependency_ready_parent_children,
+            style="Dark.TButton",
+        ).grid(row=0, column=5, padx=(0, 6))
+
+        ttk.Button(
+            button_frame,
+            text="Seed Demo Canon",
+            command=self.seed_demo_parent_canon_state,
+            style="Dark.TButton",
+        ).grid(row=0, column=6, padx=(0, 6))
+
+        ttk.Button(
+            button_frame,
+            text="Build Parent Synthesis Task",
+            command=self.build_parent_synthesis_runtime_task,
+            style="Dark.TButton",
+        ).grid(row=0, column=7, padx=(0, 6))
+
+        ttk.Button(
+            button_frame,
             text="Refresh Rollup",
             command=lambda: self.refresh_views("Parent orchestration refreshed."),
             style="Dark.TButton",
-        ).grid(row=0, column=5, padx=(0, 6))
+        ).grid(row=0, column=8, padx=(0, 6))
 
         text = self._make_text_widget(frame, height=36)
         text.grid(row=1, column=0, sticky="nsew")
@@ -5738,6 +5791,95 @@ class CrankshaftUIShell:
         lines.extend(
             [
                 "",
+                "DEPENDENCY PLAN",
+                "---------------",
+            ]
+        )
+
+        try:
+            dependency_plan = build_parent_dependency_plan(parent)
+            self.latest_parent_dependency_plan = dependency_plan
+            lines.append(format_parent_dependency_plan(dependency_plan))
+        except Exception as exc:
+            lines.append(f"Dependency plan unavailable: {exc}")
+
+        lines.extend(
+            [
+                "",
+                "FAMILY-SCOPED CONTEXT FOR SELECTED CHILD",
+                "----------------------------------------",
+            ]
+        )
+
+        if selected_child is None:
+            lines.append("No selected child assignment.")
+        else:
+            try:
+                context_packet = build_family_scoped_child_context_packet(
+                    parent_unit=parent,
+                    target_assignment_id=selected_child.assignment_id,
+                )
+                lines.append(format_family_scoped_child_context_packet(context_packet))
+            except Exception as exc:
+                lines.append(f"Family-scoped context unavailable: {exc}")
+
+        lines.extend(
+            [
+                "",
+                "PARENT CANON STATE",
+                "------------------",
+            ]
+        )
+
+        try:
+            canon_state = get_parent_canon_state(parent)
+
+            if canon_state is None:
+                lines.append(build_parent_canon_context_block(parent_unit=parent))
+            else:
+                lines.append(format_parent_canon_state(canon_state))
+        except Exception as exc:
+            lines.append(f"Parent canon unavailable: {exc}")
+
+        lines.extend(
+            [
+                "",
+                "PARENT SYNTHESIS BUNDLE PREVIEW",
+                "-------------------------------",
+            ]
+        )
+
+        try:
+            synthesis_bundle = build_parent_synthesis_bundle(
+                parent_unit=parent,
+                synthesis_goal=(
+                    "Synthesize accepted child outputs into one coherent parent-level artifact."
+                ),
+            )
+            lines.append(format_parent_synthesis_bundle(synthesis_bundle))
+        except Exception as exc:
+            lines.append(f"Parent synthesis bundle unavailable: {exc}")
+
+        lines.extend(
+            [
+                "",
+                "LATEST PARENT SYNTHESIS TASK BUILD RESULT",
+                "-----------------------------------------",
+            ]
+        )
+
+        if self.latest_parent_synthesis_task_build_result is None:
+            lines.append("No parent synthesis RuntimeTask has been built yet.")
+        else:
+            lines.append(
+                format_parent_synthesis_runtime_task_build_result(
+                    self.latest_parent_synthesis_task_build_result
+                )
+            )
+
+        lines.extend(
+            [
+                "",
                 "LATEST CHILD EXECUTION RESULT",
                 "-----------------------------",
             ]
@@ -5844,6 +5986,9 @@ class CrankshaftUIShell:
 
             if first_assignment_ref is None:
                 first_assignment_ref = assignment.assignment_id
+
+        self._apply_demo_parent_dependencies(parent)
+        self.seed_demo_parent_canon_state(parent_unit=parent, quiet=True)
 
         self.parent_orchestration_unit = parent
         self.selected_child_assignment_ref = first_assignment_ref
@@ -6054,17 +6199,12 @@ class CrankshaftUIShell:
             )
             return
 
-        assignment = self._select_next_parent_child_assignment(
-            allowed_statuses={
-                CHILD_ASSIGNMENT_STATUS_PROPOSED,
-                CHILD_ASSIGNMENT_STATUS_READY,
-            }
-        )
+        assignment = self._select_next_dependency_ready_parent_child_assignment()
 
         if assignment is None:
             messagebox.showinfo(
                 "No Buildable Child Assignment",
-                "No proposed or ready child assignment is available.",
+                "No dependency-ready child assignment is available.",
             )
             return
 
@@ -6109,17 +6249,12 @@ class CrankshaftUIShell:
             )
             return
 
-        assignment = self._select_next_parent_child_assignment(
-            allowed_statuses={
-                CHILD_ASSIGNMENT_STATUS_PROPOSED,
-                CHILD_ASSIGNMENT_STATUS_READY,
-            }
-        )
+        assignment = self._select_next_dependency_ready_parent_child_assignment()
 
         if assignment is None:
             messagebox.showinfo(
                 "No Runnable Child Assignment",
-                "No proposed or ready child assignment is available.",
+                "No dependency-ready child assignment is available.",
             )
             return
 
@@ -6249,6 +6384,19 @@ class CrankshaftUIShell:
 
             self.latest_parent_rollup = build_parent_orchestration_rollup(parent)
 
+            promoted = promote_dependency_ready_child_assignments(
+                parent_unit=parent,
+            )
+            self.latest_parent_dependency_plan = build_parent_dependency_plan(parent)
+
+            if promoted:
+                self._append_drawer_line(
+                    (
+                        "[parent-orchestration] Dependency-ready children promoted: "
+                        + ", ".join(assignment.label for assignment in promoted)
+                    )
+                )
+
             self._append_drawer_line(
                 (
                     f"[parent-orchestration] Completed child assignment {assignment.assignment_id}; "
@@ -6265,6 +6413,322 @@ class CrankshaftUIShell:
                 str(exc),
             )
             self.refresh_views("Complete parent child assignment failed.")
+
+    # ============================================================
+    # V4.10.9 PARENT ORCHESTRATION INTEGRATION PREVIEW
+    # ============================================================
+
+    def _find_parent_child_assignment_by_label(
+        self,
+        parent: ParentOrchestrationUnit,
+        label: str,
+    ) -> Optional[ChildWorkAssignment]:
+        for assignment in parent.child_assignments:
+            if assignment.label == label:
+                return assignment
+
+        return None
+
+    def _apply_demo_parent_dependencies(
+        self,
+        parent: ParentOrchestrationUnit,
+    ) -> None:
+        """
+        Add dependency ordering to the V4.10 demo parent.
+
+        This moves the demo away from a flat seven-child list and toward a
+        natural objective-tree flow.
+        """
+
+        premise = self._find_parent_child_assignment_by_label(
+            parent,
+            "Create premise and genre definition",
+        )
+        protagonist = self._find_parent_child_assignment_by_label(
+            parent,
+            "Create protagonist profile",
+        )
+        antagonist = self._find_parent_child_assignment_by_label(
+            parent,
+            "Create antagonist profile",
+        )
+        setting = self._find_parent_child_assignment_by_label(
+            parent,
+            "Create setting seed",
+        )
+        act_structure = self._find_parent_child_assignment_by_label(
+            parent,
+            "Create act structure",
+        )
+        first_scene = self._find_parent_child_assignment_by_label(
+            parent,
+            "Draft first scene outline",
+        )
+        continuity = self._find_parent_child_assignment_by_label(
+            parent,
+            "Review continuity across accepted outputs",
+        )
+
+        required = [
+            premise,
+            protagonist,
+            antagonist,
+            setting,
+            act_structure,
+            first_scene,
+            continuity,
+        ]
+
+        if any(item is None for item in required):
+            self._append_drawer_line(
+                "[parent-orchestration] Demo dependency setup skipped; expected child labels were not found."
+            )
+            return
+
+        set_child_assignment_dependencies(
+            parent_unit=parent,
+            assignment_id=protagonist.assignment_id,
+            depends_on_assignment_refs=[premise.assignment_id],
+            dependency_notes="Protagonist should use accepted premise.",
+        )
+
+        set_child_assignment_dependencies(
+            parent_unit=parent,
+            assignment_id=antagonist.assignment_id,
+            depends_on_assignment_refs=[
+                premise.assignment_id,
+                protagonist.assignment_id,
+            ],
+            dependency_notes="Antagonist should know premise and protagonist.",
+        )
+
+        set_child_assignment_dependencies(
+            parent_unit=parent,
+            assignment_id=setting.assignment_id,
+            depends_on_assignment_refs=[premise.assignment_id],
+            dependency_notes="Setting should use accepted premise.",
+        )
+
+        set_child_assignment_dependencies(
+            parent_unit=parent,
+            assignment_id=act_structure.assignment_id,
+            depends_on_assignment_refs=[
+                premise.assignment_id,
+                protagonist.assignment_id,
+                antagonist.assignment_id,
+                setting.assignment_id,
+            ],
+            dependency_notes=(
+                "Act structure needs story foundation, character system, and setting."
+            ),
+        )
+
+        set_child_assignment_dependencies(
+            parent_unit=parent,
+            assignment_id=first_scene.assignment_id,
+            depends_on_assignment_refs=[
+                act_structure.assignment_id,
+                protagonist.assignment_id,
+                setting.assignment_id,
+            ],
+            dependency_notes="First scene needs act structure, protagonist, and setting.",
+        )
+
+        set_child_assignment_dependencies(
+            parent_unit=parent,
+            assignment_id=continuity.assignment_id,
+            depends_on_assignment_refs=[
+                premise.assignment_id,
+                protagonist.assignment_id,
+                antagonist.assignment_id,
+                setting.assignment_id,
+                act_structure.assignment_id,
+                first_scene.assignment_id,
+            ],
+            dependency_notes="Continuity review needs all accepted child outputs.",
+        )
+
+        self.latest_parent_dependency_plan = build_parent_dependency_plan(parent)
+
+        self._append_drawer_line(
+            "[parent-orchestration] Applied demo dependency order to parent child assignments."
+        )
+
+    def seed_demo_parent_canon_state(
+        self,
+        parent_unit: Optional[ParentOrchestrationUnit] = None,
+        quiet: bool = False,
+    ) -> None:
+        parent = parent_unit or self.parent_orchestration_unit
+
+        if parent is None:
+            messagebox.showinfo(
+                "No Parent Orchestration Unit",
+                "Create a parent orchestration unit first.",
+            )
+            return
+
+        try:
+            add_or_update_parent_canon_fact(
+                parent_unit=parent,
+                key="project_domain",
+                value="Original fantasy novel concept package",
+                category="scope",
+                notes="The parent artifact should remain in the fantasy fiction domain.",
+            )
+
+            add_or_update_parent_canon_fact(
+                parent_unit=parent,
+                key="core_story_motifs",
+                value="archives, memory, hidden histories, rival houses, and a lost key",
+                category="story",
+                notes="Use these motifs as the stable creative foundation.",
+            )
+
+            add_or_update_parent_canon_fact(
+                parent_unit=parent,
+                key="artifact_goal",
+                value="Create coherent story-development material that can roll upward into a parent synthesis artifact.",
+                category="scope",
+                notes="Child outputs should remain useful for parent-level synthesis.",
+            )
+
+            add_parent_canon_open_question(
+                parent_unit=parent,
+                question=(
+                    "After child outputs are accepted, which names and factions should be normalized into parent canon?"
+                ),
+            )
+
+            if not quiet:
+                self._append_drawer_line(
+                    "[parent-orchestration] Seeded demo parent canon state."
+                )
+                self.open_parent_orchestration_window()
+                self.refresh_views("Seeded demo parent canon state.")
+
+        except Exception as exc:
+            if quiet:
+                self._append_drawer_line(
+                    f"[parent-orchestration] Demo canon seed failed: {exc}"
+                )
+            else:
+                messagebox.showinfo(
+                    "Seed Demo Canon Failed",
+                    str(exc),
+                )
+
+    def promote_dependency_ready_parent_children(self) -> None:
+        parent = self.parent_orchestration_unit
+
+        if parent is None:
+            messagebox.showinfo(
+                "No Parent Orchestration Unit",
+                "Create a parent orchestration unit first.",
+            )
+            return
+
+        try:
+            promoted = promote_dependency_ready_child_assignments(
+                parent_unit=parent,
+            )
+            self.latest_parent_dependency_plan = build_parent_dependency_plan(parent)
+
+            if promoted:
+                labels = ", ".join(
+                    assignment.label
+                    for assignment in promoted
+                )
+                message = f"Promoted dependency-ready children: {labels}"
+            else:
+                message = "No proposed dependency-ready children needed promotion."
+
+            self._append_drawer_line(f"[parent-orchestration] {message}")
+
+            self.open_parent_orchestration_window()
+            self.refresh_views(message)
+
+        except Exception as exc:
+            messagebox.showinfo(
+                "Promote Dependency-Ready Children Failed",
+                str(exc),
+            )
+
+    def _select_next_dependency_ready_parent_child_assignment(
+        self,
+    ) -> Optional[ChildWorkAssignment]:
+        parent = self.parent_orchestration_unit
+
+        if parent is None:
+            return None
+
+        dependency_plan = build_parent_dependency_plan(parent)
+        self.latest_parent_dependency_plan = dependency_plan
+
+        selected = self._get_selected_parent_child_assignment()
+
+        if selected is not None:
+            for state in dependency_plan.child_states:
+                if (
+                    state.assignment_ref == selected.assignment_id
+                    and state.is_ready_to_run
+                ):
+                    return selected
+
+        next_assignment = select_next_dependency_ready_child_assignment(
+            parent_unit=parent,
+        )
+
+        if next_assignment is not None:
+            self.selected_child_assignment_ref = next_assignment.assignment_id
+
+        return next_assignment
+
+    def build_parent_synthesis_runtime_task(self) -> None:
+        parent = self.parent_orchestration_unit
+
+        if parent is None:
+            messagebox.showinfo(
+                "No Parent Orchestration Unit",
+                "Create a parent orchestration unit first.",
+            )
+            return
+
+        try:
+            task, result = build_runtime_task_from_parent_synthesis(
+                parent_unit=parent,
+                runtime_target_ref=self.cycle.triad.triad_id,
+                runtime_topology=self._get_runtime_topology_state(),
+                synthesis_goal=(
+                    "Synthesize accepted child outputs into one coherent parent-level artifact."
+                ),
+                metadata={
+                    "source": "ui_shell_v4_10_9_parent_synthesis_task",
+                },
+            )
+
+            self.active_runtime_task = task
+            self.latest_parent_synthesis_task_build_result = result
+            self.latest_runtime_bridge_result = None
+            self.latest_runtime_task_output_save_result = None
+
+            self._append_drawer_line(
+                (
+                    f"[parent-orchestration] Built parent synthesis RuntimeTask "
+                    f"{task.task_id} from {result.source_child_count} completed child summaries."
+                )
+            )
+
+            self.open_parent_orchestration_window()
+            self.open_runtime_task_window()
+            self.refresh_views("Built parent synthesis RuntimeTask.")
+
+        except Exception as exc:
+            messagebox.showinfo(
+                "Build Parent Synthesis Task Failed",
+                str(exc),
+            )
+            self.refresh_views("Build parent synthesis RuntimeTask failed.")
 
     # ============================================================
     # MAINTENANCE ACTIONS

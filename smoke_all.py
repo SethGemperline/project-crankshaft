@@ -39,6 +39,8 @@ SMOKE_TESTS = [
     ("V4.10.5 family-scoped child context carryforward", "v4_10_5_family_scoped_child_context_carryforward_tests.py"),
     ("V4.10.6 parent synthesis runtime task", "v4_10_6_parent_synthesis_runtime_task_tests.py"),
     ("V4.10.7 parent canon state", "v4_10_7_parent_canon_state_tests.py"),
+    ("V4.10.8 dependency-aware child execution", "v4_10_8_dependency_aware_child_execution_tests.py"),
+    ("V4.10.9 parent orchestration integration preview", "v4_10_9_parent_orchestration_integration_preview_tests.py"),
 ]
 
 
