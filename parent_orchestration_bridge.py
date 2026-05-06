@@ -44,6 +44,10 @@ from parent_canon import (
     build_parent_canon_context_block,
 )
 
+from parent_dependency import (
+    ensure_child_assignment_dependencies_satisfied,
+)
+
 # ============================================================
 # PROJECT CRANKSHAFT V4.10.3
 # PARENT ORCHESTRATION -> RUNTIME TASK -> LIVE TRIAD BRIDGE
@@ -428,6 +432,11 @@ def build_runtime_task_from_child_assignment(
 
     assignment = require_child_assignment(parent_unit, assignment_id)
     status_before = assignment.status
+
+    ensure_child_assignment_dependencies_satisfied(
+        parent_unit=parent_unit,
+        assignment_id=assignment.assignment_id,
+    )
 
     if not _assignment_can_build_runtime_task(assignment):
         raise ValueError(
