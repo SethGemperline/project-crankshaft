@@ -148,10 +148,12 @@ from parent_dependency import (
 )
 from parent_synthesis import (
     ParentSynthesisRuntimeTaskBuildResult,
+    attach_parent_synthesis_artifact_to_parent,
     build_parent_synthesis_bundle,
     build_runtime_task_from_parent_synthesis,
     format_parent_synthesis_bundle,
     format_parent_synthesis_runtime_task_build_result,
+    is_parent_synthesis_runtime_task,
 )
 
 class CrankshaftUIShell:
@@ -5409,6 +5411,181 @@ class CrankshaftUIShell:
         self.open_runtime_task_window()
         self._start_runtime_task("Running scoped runtime task...", worker)
 
+    def _get_active_parent_synthesis_task(
+        self,
+        *,
+        popup_title: str = "No Active Parent Synthesis Task",
+    ) -> Optional[RuntimeTask]:
+        task = self.active_runtime_task
+
+        if task is None:
+            messagebox.showinfo(
+                popup_title,
+                (
+                    "Build a parent synthesis RuntimeTask first, then use the "
+                    "parent synthesis run/approve/save actions."
+                ),
+            )
+            return None
+
+        if not is_parent_synthesis_runtime_task(task):
+            messagebox.showinfo(
+                "Active Task Is Not Parent Synthesis",
+                (
+                    "The active RuntimeTask is not a parent synthesis task.\n\n"
+                    f"Active task: {task.task_id}\n"
+                    f"Created by: {task.created_by}\n\n"
+                    "Use the normal scoped task controls for ordinary RuntimeTasks, "
+                    "or build a parent synthesis task from the Parent Orchestration window."
+                ),
+            )
+            return None
+
+        parent = self.parent_orchestration_unit
+        parent_ref = (task.metadata or {}).get("parent_unit_ref", "")
+
+        if parent is not None and parent_ref and parent_ref != parent.parent_unit_id:
+            messagebox.showinfo(
+                "Parent Synthesis Parent Mismatch",
+                (
+                    "The active parent synthesis task belongs to a different parent unit.\n\n"
+                    f"Task parent ref: {parent_ref}\n"
+                    f"Open parent ref: {parent.parent_unit_id}"
+                ),
+            )
+            return None
+
+        return task
+
+    def _attach_parent_synthesis_artifact_result(
+        self,
+        *,
+        task: RuntimeTask,
+        save_result: RuntimeTaskOutputSaveResult,
+    ) -> None:
+        parent = self.parent_orchestration_unit
+
+        if parent is None:
+            return
+
+        attach_parent_synthesis_artifact_to_parent(
+            parent_unit=parent,
+            runtime_task=task,
+            artifact_path=save_result.file_path,
+            artifact_id=save_result.artifact_id,
+            metadata={
+                "source": "ui_shell_v4_10_11_parent_synthesis_operator_flow",
+            },
+        )
+
+        self._append_drawer_line(
+            (
+                "[parent-synthesis] Attached saved parent artifact to parent unit: "
+                f"{save_result.file_path}"
+            )
+        )
+
+    def run_parent_synthesis_runtime_task(self) -> None:
+        """
+        V4.10.11 parent synthesis operator flow.
+
+        Runs the active parent synthesis RuntimeTask through the existing
+        scoped RuntimeTask execution path.
+        """
+
+        task = self._get_active_parent_synthesis_task(
+            popup_title="No Parent Synthesis Task To Run",
+        )
+
+        if task is None:
+            return
+
+        self.run_active_scoped_runtime_task()
+
+    def approve_parent_synthesis_runtime_task(self) -> None:
+        """
+        V4.10.11 parent synthesis operator flow.
+
+        Approves the active parent synthesis RuntimeTask through the existing
+        RuntimeTask checkpoint review path.
+        """
+
+        task = self._get_active_parent_synthesis_task(
+            popup_title="No Parent Synthesis Task To Approve",
+        )
+
+        if task is None:
+            return
+
+        self.review_active_scoped_runtime_task(OPERATOR_REVIEW_APPROVE)
+
+        if task.state == "complete":
+            file_path = (task.metadata or {}).get("latest_output_artifact_file_path", "")
+            artifact_id = (task.metadata or {}).get("latest_output_artifact_id", "")
+
+            if file_path:
+                self._attach_parent_synthesis_artifact_result(
+                    task=task,
+                    save_result=RuntimeTaskOutputSaveResult(
+                        saved=True,
+                        file_path=file_path,
+                        artifact_id=artifact_id,
+                        task_ref=task.task_id,
+                        message="Attached auto-saved parent synthesis artifact.",
+                    ),
+                )
+
+    def save_parent_synthesis_artifact(self) -> None:
+        """
+        V4.10.11 parent synthesis operator flow.
+
+        Saves the approved parent synthesis RuntimeTask output and attaches the
+        saved artifact reference back to the parent orchestration unit.
+        """
+
+        task = self._get_active_parent_synthesis_task(
+            popup_title="No Parent Synthesis Task To Save",
+        )
+
+        if task is None:
+            return
+
+        if task.state != "complete":
+            messagebox.showinfo(
+                "Parent Synthesis Task Not Approved",
+                (
+                    "Run and approve the parent synthesis RuntimeTask before saving "
+                    "the parent synthesis artifact."
+                ),
+            )
+            return
+
+        try:
+            save_result = self._save_runtime_task_output(task)
+            self._attach_parent_synthesis_artifact_result(
+                task=task,
+                save_result=save_result,
+            )
+
+            messagebox.showinfo(
+                "Parent Synthesis Artifact Saved",
+                (
+                    "Saved and attached parent synthesis artifact:\n\n"
+                    f"{save_result.file_path}"
+                ),
+            )
+
+            self.open_parent_orchestration_window()
+            self.open_runtime_task_window()
+            self.refresh_views("Parent synthesis artifact saved and attached.")
+
+        except Exception as exc:
+            messagebox.showinfo(
+                "Save Parent Synthesis Artifact Failed",
+                str(exc),
+            )
+            self.refresh_views("Save parent synthesis artifact failed.")
+
     def save_active_runtime_task_output(self) -> None:
         """
         V4.9.1: Save the accepted output from the active scoped RuntimeTask.
@@ -5637,14 +5814,21 @@ class CrankshaftUIShell:
 
         ttk.Button(
             button_frame,
-            text="Run Child Through Live Triad",
+            text="Build Child RuntimeTask",
+            command=self.build_runtime_task_for_selected_parent_child,
+            style="Dark.TButton",
+        ).grid(row=0, column=2, padx=(0, 6))
+
+        ttk.Button(
+            button_frame,
+            text="Run Selected Child Assignment",
             command=self.run_selected_parent_child_assignment,
             style="Dark.TButton",
         ).grid(row=0, column=3, padx=(0, 6))
 
         ttk.Button(
             button_frame,
-            text="Complete Child From Approved Task",
+            text="Complete Selected Child From Approved Task",
             command=self.complete_selected_parent_child_from_approved_task,
             style="Dark.TButton",
         ).grid(row=0, column=4, padx=(0, 6))
@@ -5658,10 +5842,38 @@ class CrankshaftUIShell:
 
         ttk.Button(
             button_frame,
-            text="Seed Demo Canon",
+            text="Seed Neutral Canon",
             command=self.seed_demo_parent_canon_state,
             style="Dark.TButton",
         ).grid(row=0, column=6, padx=(0, 6))
+
+        ttk.Button(
+            button_frame,
+            text="Build Parent Synthesis Task",
+            command=self.build_parent_synthesis_runtime_task,
+            style="Dark.TButton",
+        ).grid(row=1, column=0, padx=(0, 6), pady=(6, 0), sticky="w")
+
+        ttk.Button(
+            button_frame,
+            text="Run Parent Synthesis Task",
+            command=self.run_parent_synthesis_runtime_task,
+            style="Dark.TButton",
+        ).grid(row=1, column=1, padx=(0, 6), pady=(6, 0), sticky="w")
+
+        ttk.Button(
+            button_frame,
+            text="Approve Parent Synthesis Task",
+            command=self.approve_parent_synthesis_runtime_task,
+            style="Dark.TButton",
+        ).grid(row=1, column=2, padx=(0, 6), pady=(6, 0), sticky="w")
+
+        ttk.Button(
+            button_frame,
+            text="Save Parent Synthesis Artifact",
+            command=self.save_parent_synthesis_artifact,
+            style="Dark.TButton",
+        ).grid(row=1, column=3, padx=(0, 6), pady=(6, 0), sticky="w")
 
         ttk.Button(
             button_frame,
@@ -6559,6 +6771,20 @@ class CrankshaftUIShell:
         parent_unit: Optional[ParentOrchestrationUnit] = None,
         quiet: bool = False,
     ) -> None:
+        """
+        V4.10.10 neutral demo canon seed.
+
+        This intentionally avoids story-specific motifs, names, relics, factions,
+        locations, and lore. The seed should provide neutral parent-level
+        structure derived from the active job/objective when available.
+
+        Boundary:
+        - Does not extract canon from artifacts.
+        - Does not load raw artifact bodies.
+        - Does not share canon globally.
+        - Does not mutate ObjectiveTree or RuntimeTopology.
+        """
+
         parent = parent_unit or self.parent_orchestration_unit
 
         if parent is None:
@@ -6568,53 +6794,159 @@ class CrankshaftUIShell:
             )
             return
 
+        def _clean_text(value) -> str:
+            return " ".join(str(value or "").strip().split())
+
+        def _field_attr(field_obj, attr_name: str) -> str:
+            if field_obj is None:
+                return ""
+            return _clean_text(getattr(field_obj, attr_name, ""))
+
+        def _first_formulation(field_obj) -> str:
+            if field_obj is None:
+                return ""
+
+            formulations = getattr(field_obj, "formulations", None) or []
+
+            try:
+                for formulation in formulations:
+                    cleaned = _clean_text(formulation)
+                    if cleaned:
+                        return cleaned
+            except TypeError:
+                return _clean_text(formulations)
+
+            return ""
+
         try:
-            add_or_update_parent_canon_fact(
-                parent_unit=parent,
-                key="project_domain",
-                value="Original fantasy novel concept package",
-                category="scope",
-                notes="The parent artifact should remain in the fantasy fiction domain.",
+            job = getattr(getattr(self, "cycle", None), "job", None)
+
+            root_field = getattr(job, "root_objective_field", None)
+            local_field = getattr(job, "local_objective_field", None)
+
+            root_label = _field_attr(root_field, "label")
+            root_description = _field_attr(root_field, "description")
+            root_success_notes = _field_attr(root_field, "success_notes")
+            root_first_formulation = _first_formulation(root_field)
+
+            local_label = _field_attr(local_field, "label")
+            local_description = _field_attr(local_field, "description")
+            local_success_notes = _field_attr(local_field, "success_notes")
+            local_first_formulation = _first_formulation(local_field)
+
+            parent_label = _clean_text(getattr(parent, "label", ""))
+            parent_notes = _clean_text(getattr(parent, "notes", ""))
+
+            project_domain = (
+                local_label
+                or root_label
+                or parent_label
+                or "Current parent orchestration objective"
+            )
+
+            artifact_goal = (
+                local_success_notes
+                or root_success_notes
+                or local_description
+                or root_description
+                or local_first_formulation
+                or root_first_formulation
+                or parent_notes
+                or "Produce a parent-level synthesis artifact from accepted child outputs."
+            )
+
+            coordination_scope = (
+                f"Coordinate accepted child outputs for parent objective: "
+                f"{parent_label or project_domain}."
+            )
+
+            context_policy = (
+                "Use only family-scoped parent canon, accepted child summaries, "
+                "and operator-approved artifacts. Do not treat this canon as "
+                "global memory."
             )
 
             add_or_update_parent_canon_fact(
                 parent_unit=parent,
-                key="core_story_motifs",
-                value="archives, memory, hidden histories, rival houses, and a lost key",
-                category="story",
-                notes="Use these motifs as the stable creative foundation.",
+                key="project_domain",
+                value=project_domain,
+                category="scope",
+                notes=(
+                    "V4.10.10 neutral seed derived from the active objective/job "
+                    "or parent label."
+                ),
+                metadata={
+                    "seed_source": "v4_10_10_neutral_demo_canon",
+                    "derived_from_active_objective": bool(job is not None),
+                },
             )
 
             add_or_update_parent_canon_fact(
                 parent_unit=parent,
                 key="artifact_goal",
-                value="Create coherent story-development material that can roll upward into a parent synthesis artifact.",
+                value=artifact_goal,
                 category="scope",
-                notes="Child outputs should remain useful for parent-level synthesis.",
+                notes=(
+                    "Neutral parent-level artifact goal. This should guide synthesis "
+                    "without injecting story-specific content."
+                ),
+                metadata={
+                    "seed_source": "v4_10_10_neutral_demo_canon",
+                    "derived_from_active_objective": bool(job is not None),
+                },
+            )
+
+            add_or_update_parent_canon_fact(
+                parent_unit=parent,
+                key="coordination_scope",
+                value=coordination_scope,
+                category="coordination",
+                notes=(
+                    "Defines how child outputs should roll upward into the parent "
+                    "without expanding scope."
+                ),
+                metadata={
+                    "seed_source": "v4_10_10_neutral_demo_canon",
+                },
+            )
+
+            add_or_update_parent_canon_fact(
+                parent_unit=parent,
+                key="context_policy",
+                value=context_policy,
+                category="context",
+                notes=(
+                    "Protects the chain-mail context boundary: family-scoped, "
+                    "selective, and operator-approved."
+                ),
+                metadata={
+                    "seed_source": "v4_10_10_neutral_demo_canon",
+                },
             )
 
             add_parent_canon_open_question(
                 parent_unit=parent,
                 question=(
-                    "After child outputs are accepted, which names and factions should be normalized into parent canon?"
+                    "Which accepted child-output facts should be promoted into "
+                    "stable parent canon before final synthesis?"
                 ),
             )
 
             if not quiet:
                 self._append_drawer_line(
-                    "[parent-orchestration] Seeded demo parent canon state."
+                    "[parent-orchestration] Seeded neutral parent canon state."
                 )
                 self.open_parent_orchestration_window()
-                self.refresh_views("Seeded demo parent canon state.")
+                self.refresh_views("Seeded neutral parent canon state.")
 
         except Exception as exc:
             if quiet:
                 self._append_drawer_line(
-                    f"[parent-orchestration] Demo canon seed failed: {exc}"
+                    f"[parent-orchestration] Neutral canon seed failed: {exc}"
                 )
             else:
                 messagebox.showinfo(
-                    "Seed Demo Canon Failed",
+                    "Seed Neutral Canon Failed",
                     str(exc),
                 )
 
@@ -6714,8 +7046,10 @@ class CrankshaftUIShell:
 
             self._append_drawer_line(
                 (
-                    f"[parent-orchestration] Built parent synthesis RuntimeTask "
-                    f"{task.task_id} from {result.source_child_count} completed child summaries."
+                    "[parent-synthesis] Built parent synthesis RuntimeTask "
+                    f"{task.task_id}; bundle={result.bundle_ref}. "
+                    "Next: Run Parent Synthesis Task -> Approve Parent Synthesis Task "
+                    "-> Save Parent Synthesis Artifact."
                 )
             )
 

@@ -350,6 +350,102 @@ def build_parent_synthesis_runtime_task_instructions(
         ]
     )
 
+def is_parent_synthesis_runtime_task(task: RuntimeTask) -> bool:
+    """
+    Return True when a RuntimeTask is a parent synthesis task.
+
+    V4.10.11 uses this as a small guard so parent synthesis UI actions
+    do not accidentally operate on an unrelated child/scoped RuntimeTask.
+    """
+
+    if task is None:
+        return False
+
+    metadata = getattr(task, "metadata", {}) or {}
+
+    return (
+        _clean_text(getattr(task, "created_by", "")) == "parent_synthesis"
+        or metadata.get("source") == PARENT_SYNTHESIS_VERSION
+        or bool(metadata.get("parent_synthesis_bundle_ref"))
+    )
+
+
+def attach_parent_synthesis_artifact_to_parent(
+    *,
+    parent_unit: ParentOrchestrationUnit,
+    runtime_task: RuntimeTask,
+    artifact_path: str,
+    artifact_id: str = "",
+    metadata: Optional[Dict[str, Any]] = None,
+) -> ParentOrchestrationUnit:
+    """
+    Attach a saved parent synthesis artifact reference back to the parent unit.
+
+    This does not save the artifact itself.
+    It records the result of an already-approved/saved parent synthesis RuntimeTask.
+
+    Boundary:
+    - Does not approve the RuntimeTask.
+    - Does not run Microcycle.
+    - Does not mutate ObjectiveTree.
+    - Does not mutate RuntimeTopology.
+    - Does not create child result summaries.
+    """
+
+    if parent_unit is None:
+        raise ValueError("parent_unit is required.")
+
+    if runtime_task is None:
+        raise ValueError("runtime_task is required.")
+
+    if not is_parent_synthesis_runtime_task(runtime_task):
+        raise ValueError(
+            "Cannot attach parent synthesis artifact from a non-parent-synthesis RuntimeTask."
+        )
+
+    task_parent_ref = _clean_text(
+        (runtime_task.metadata or {}).get("parent_unit_ref", "")
+    )
+
+    if task_parent_ref and task_parent_ref != parent_unit.parent_unit_id:
+        raise ValueError(
+            "Parent synthesis RuntimeTask belongs to a different parent unit. "
+            f"task_parent_ref={task_parent_ref}, parent_unit={parent_unit.parent_unit_id}"
+        )
+
+    if _clean_text(getattr(runtime_task, "state", "")) != "complete":
+        raise ValueError(
+            "Cannot attach parent synthesis artifact before the RuntimeTask is complete."
+        )
+
+    artifact_path = _clean_text(artifact_path)
+
+    if not artifact_path:
+        raise ValueError("artifact_path cannot be empty.")
+
+    now = datetime.utcnow().isoformat()
+    extra_metadata = metadata or {}
+
+    parent_unit.metadata["latest_parent_synthesis_approved_task_ref"] = runtime_task.task_id
+    parent_unit.metadata["latest_parent_synthesis_artifact_path"] = artifact_path
+    parent_unit.metadata["latest_parent_synthesis_artifact_id"] = _clean_text(artifact_id)
+    parent_unit.metadata["latest_parent_synthesis_artifact_attached_at"] = now
+    parent_unit.metadata["latest_parent_synthesis_output_attached"] = True
+    parent_unit.metadata["latest_parent_synthesis_runtime_target_ref"] = runtime_task.runtime_target_ref
+    parent_unit.metadata["latest_parent_synthesis_objective_ref"] = runtime_task.objective_ref
+    parent_unit.metadata["latest_parent_synthesis_attachment_source"] = (
+        "v4_10_11_parent_synthesis_operator_flow"
+    )
+
+    if extra_metadata:
+        parent_unit.metadata["latest_parent_synthesis_attachment_metadata"] = extra_metadata
+
+    runtime_task.metadata["parent_synthesis_artifact_attached_to_parent"] = True
+    runtime_task.metadata["parent_synthesis_artifact_parent_unit_ref"] = parent_unit.parent_unit_id
+    runtime_task.metadata["parent_synthesis_artifact_path"] = artifact_path
+    runtime_task.metadata["parent_synthesis_artifact_id"] = _clean_text(artifact_id)
+
+    return parent_unit
 
 def build_runtime_task_from_parent_synthesis(
     *,
