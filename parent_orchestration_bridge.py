@@ -21,6 +21,12 @@ from parent_orchestration import (
     transition_child_assignment_status,
 )
 
+from parent_context_carryforward import (
+    build_family_scoped_child_context_packet,
+    format_family_scoped_child_context_packet,
+    get_family_scoped_context_summary_refs,
+)
+
 from runtime_execution_bridge import (
     RuntimeExecutionBridgeResult,
     execute_runtime_task_with_microcycle,
@@ -311,10 +317,21 @@ def _assignment_can_build_runtime_task(assignment: ChildWorkAssignment) -> bool:
 
 
 def _build_child_assignment_task_instructions(
+    *,
+    parent_unit: ParentOrchestrationUnit,
     assignment: ChildWorkAssignment,
-) -> str:
+) -> tuple[str, list[str]]:
+    context_packet = build_family_scoped_child_context_packet(
+        parent_unit=parent_unit,
+        target_assignment_id=assignment.assignment_id,
+    )
+
+    context_summary_refs = get_family_scoped_context_summary_refs(context_packet)
+
     parts = [
         "PARENT ORCHESTRATION CHILD ASSIGNMENT",
+        f"Parent Unit ID: {parent_unit.parent_unit_id}",
+        f"Parent Label: {parent_unit.label}",
         f"Child Assignment ID: {assignment.assignment_id}",
         f"Child Assignment Label: {assignment.label}",
         f"Objective Ref: {assignment.objective_ref}",
@@ -336,15 +353,24 @@ def _build_child_assignment_task_instructions(
     parts.extend(
         [
             "",
+            format_family_scoped_child_context_packet(context_packet),
+            "",
             "Boundary:",
             (
                 "Execute this as one scoped child assignment. Do not expand into "
                 "broad autonomous orchestration. Operator checkpoint review remains required."
             ),
+            "",
+            "Context Carryforward Rule:",
+            (
+                "Use the accepted sibling summaries above as relevant family context. "
+                "Do not assume unrelated branches. Do not treat missing context as permission "
+                "to invent incompatible canon."
+            ),
         ]
     )
 
-    return "\n".join(parts)
+    return "\n".join(parts), context_summary_refs
 
 
 def _latest_operator_decision_ref(task: RuntimeTask) -> Optional[str]:
@@ -402,7 +428,10 @@ def build_runtime_task_from_child_assignment(
             f"in V4.10.3. Current child status: {assignment.status}"
         )
 
-    instructions = _build_child_assignment_task_instructions(assignment)
+    instructions, family_context_summary_refs = _build_child_assignment_task_instructions(
+        parent_unit=parent_unit,
+        assignment=assignment,
+    )
 
     task = create_runtime_task(
         label=assignment.label,
@@ -415,6 +444,8 @@ def build_runtime_task_from_child_assignment(
             "source": PARENT_ORCHESTRATION_BRIDGE_VERSION,
             "parent_unit_ref": parent_unit.parent_unit_id,
             "child_assignment_ref": assignment.assignment_id,
+            "family_scoped_context_summary_refs": family_context_summary_refs,
+            "family_scoped_context_summary_count": len(family_context_summary_refs),
             **(metadata or {}),
         },
     )
