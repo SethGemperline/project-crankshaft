@@ -40,6 +40,8 @@ from objective_decomposer import (
     format_approved_objective_tree_mutation,
     format_objective_decomposition_decision,
     format_objective_decomposition_proposal,
+    format_decomposition_proposal_validation_result,
+    validate_decomposition_proposal_model,
 )
 
 from triad_registry import (
@@ -227,6 +229,11 @@ class CrankshaftUIShell:
             ParentSynthesisRuntimeTaskBuildResult
         ] = None
 
+        self.decomposition_proposal_window: Optional[tk.Toplevel] = None
+        self.decomposition_proposal_text: Optional[ScrolledText] = None
+        self.latest_decomposition_proposal = None
+        self.latest_decomposition_proposal_validation = None
+
         self.objective_tree_state = None
         self.runtime_topology_state = None
 
@@ -387,6 +394,10 @@ class CrankshaftUIShell:
             label="New Objective / Job...",
             command=self.open_new_objective_dialog,
         )
+        file_menu.add_command(
+            label="Propose Child Assignments...",
+            command=self.build_decomposition_proposal_for_current_job,
+        )
         file_menu.add_separator()
         file_menu.add_command(
             label="Open Project...",
@@ -420,6 +431,10 @@ class CrankshaftUIShell:
         view_menu.add_command(
             label="Objective Hierarchy",
             command=self.open_objective_hierarchy_window,
+        )
+        view_menu.add_command(
+            label="Decomposition Proposal",
+            command=self.open_decomposition_proposal_window,
         )
         view_menu.add_command(
             label="Runtime Task / Checkpoint",
@@ -4965,6 +4980,288 @@ class CrankshaftUIShell:
 
         self.refresh_views("Started new operator-defined job.")
     
+    def build_decomposition_proposal_for_current_job(self) -> None:
+        """
+        V4.11.4 Proposal Review UI Preview.
+
+        Build a draft decomposition proposal from the current job and show it
+        to the operator for review.
+
+        Boundary:
+        - Does not approve the proposal into live parent assignments.
+        - Does not create ParentOrchestrationUnit.
+        - Does not create ChildWorkAssignments.
+        - Does not create RuntimeTasks.
+        - Does not mutate ObjectiveTree or RuntimeTopology.
+        """
+
+        try:
+            proposal = build_objective_decomposition_proposal_from_cycle(
+                self.cycle,
+                notes=(
+                    "V4.11.4 UI preview proposal. Operator approval is required "
+                    "before any future parent/child mutation."
+                ),
+            )
+
+            validation = validate_decomposition_proposal_model(proposal)
+
+            self.latest_decomposition_proposal = proposal
+            self.latest_decomposition_proposal_validation = validation
+
+            self._append_drawer_line(
+                (
+                    "[decomposition] Built draft child-assignment proposal "
+                    f"{proposal.proposal_id}; valid={validation.is_valid}"
+                )
+            )
+
+            self.open_decomposition_proposal_window()
+            self.refresh_views("Built decomposition proposal preview.")
+
+        except Exception as exc:
+            messagebox.showinfo(
+                "Build Decomposition Proposal Failed",
+                str(exc),
+            )
+            self.refresh_views("Build decomposition proposal failed.")
+
+    def reject_current_decomposition_proposal(self) -> None:
+        """
+        V4.11.4 proposal decision control.
+
+        Rejects the current preview proposal without mutating live structures.
+        """
+
+        proposal = self.latest_decomposition_proposal
+
+        if proposal is None:
+            messagebox.showinfo(
+                "No Proposal",
+                "Build a decomposition proposal first.",
+            )
+            return
+
+        proposal.proposal_status = "rejected"
+        proposal.notes = "\n".join(
+            part
+            for part in [
+                proposal.notes,
+                "Operator rejected proposal in V4.11.4 preview UI.",
+            ]
+            if part
+        )
+
+        self._append_drawer_line(
+            f"[decomposition] Rejected proposal {proposal.proposal_id}; no live mutation."
+        )
+
+        self.refresh_decomposition_proposal_window()
+        self.refresh_views("Rejected decomposition proposal preview.")
+
+    def approve_current_decomposition_proposal_preview(self) -> None:
+        """
+        V4.11.4 proposal decision control.
+
+        Marks the proposal as operator-reviewed/approved for preview purposes
+        only. V4.11.5 will implement the bridge that converts approved proposed
+        children into live ParentOrchestration child assignments.
+
+        Boundary:
+        - No ParentOrchestrationUnit creation.
+        - No ChildWorkAssignment creation.
+        - No RuntimeTask creation.
+        """
+
+        proposal = self.latest_decomposition_proposal
+
+        if proposal is None:
+            messagebox.showinfo(
+                "No Proposal",
+                "Build a decomposition proposal first.",
+            )
+            return
+
+        validation = validate_decomposition_proposal_model(proposal)
+
+        if not validation.is_valid:
+            self.latest_decomposition_proposal_validation = validation
+            messagebox.showinfo(
+                "Proposal Has Warnings",
+                (
+                    "The current proposal is not structurally valid yet:\n\n"
+                    + ", ".join(validation.warning_flags)
+                ),
+            )
+            self.refresh_decomposition_proposal_window()
+            return
+
+        proposal.proposal_status = "approved_preview_only"
+        proposal.notes = "\n".join(
+            part
+            for part in [
+                proposal.notes,
+                (
+                    "Operator approved proposal preview in V4.11.4. "
+                    "No live parent/child mutation performed."
+                ),
+            ]
+            if part
+        )
+
+        self.latest_decomposition_proposal_validation = validation
+
+        self._append_drawer_line(
+            (
+                f"[decomposition] Approved proposal preview {proposal.proposal_id}; "
+                "waiting for V4.11.5 approval bridge."
+            )
+        )
+
+        self.refresh_decomposition_proposal_window()
+        self.refresh_views("Approved decomposition proposal preview.")
+
+    def open_decomposition_proposal_window(self) -> None:
+        """
+        V4.11.4 proposal review surface.
+
+        Shows the proposal without applying it.
+        """
+
+        if (
+            self.decomposition_proposal_window is not None
+            and self.decomposition_proposal_window.winfo_exists()
+        ):
+            self.decomposition_proposal_window.lift()
+            self.refresh_decomposition_proposal_window()
+            return
+
+        window = tk.Toplevel(self.root)
+        window.title("Decomposition Proposal Review")
+        window.geometry("1180x840")
+        window.minsize(920, 640)
+        window.configure(bg=self.colors["bg_main"])
+
+        self.decomposition_proposal_window = window
+
+        frame = ttk.Frame(window, padding=10, style="Dark.TFrame")
+        frame.pack(fill="both", expand=True)
+        frame.columnconfigure(0, weight=1)
+        frame.rowconfigure(1, weight=1)
+
+        button_frame = ttk.Frame(frame, style="Dark.TFrame")
+        button_frame.grid(row=0, column=0, sticky="ew", pady=(0, 8))
+
+        ttk.Button(
+            button_frame,
+            text="Build / Refresh Proposal",
+            command=self.build_decomposition_proposal_for_current_job,
+            style="Dark.TButton",
+        ).grid(row=0, column=0, padx=(0, 6), sticky="w")
+
+        ttk.Button(
+            button_frame,
+            text="Approve Proposal Preview",
+            command=self.approve_current_decomposition_proposal_preview,
+            style="Dark.TButton",
+        ).grid(row=0, column=1, padx=(0, 6), sticky="w")
+
+        ttk.Button(
+            button_frame,
+            text="Reject Proposal",
+            command=self.reject_current_decomposition_proposal,
+            style="Dark.TButton",
+        ).grid(row=0, column=2, padx=(0, 6), sticky="w")
+
+        ttk.Button(
+            button_frame,
+            text="Refresh",
+            command=lambda: self.refresh_decomposition_proposal_window(),
+            style="Dark.TButton",
+        ).grid(row=0, column=3, padx=(0, 6), sticky="w")
+
+        text = self._make_text_widget(frame, height=34)
+        text.grid(row=1, column=0, sticky="nsew")
+
+        self.decomposition_proposal_text = text
+        self.refresh_decomposition_proposal_window()
+
+    def refresh_decomposition_proposal_window(self) -> None:
+        if self.decomposition_proposal_text is None:
+            return
+
+        self.decomposition_proposal_text.configure(state="normal")
+        self.decomposition_proposal_text.delete("1.0", "end")
+        self.decomposition_proposal_text.insert(
+            "1.0",
+            self._format_decomposition_proposal_window_content(),
+        )
+        self.decomposition_proposal_text.configure(state="disabled")
+
+    def _format_decomposition_proposal_window_content(self) -> str:
+        proposal = self.latest_decomposition_proposal
+        validation = self.latest_decomposition_proposal_validation
+
+        lines = [
+            "PROJECT CRANKSHAFT — DECOMPOSITION PROPOSAL REVIEW",
+            "===================================================",
+            "",
+            "WINDOW PURPOSE",
+            "--------------",
+            "V4.11.4 proposal review preview.",
+            "This window shows proposed child assignments before they become live parent orchestration work.",
+            "Approval here is preview-only until V4.11.5 adds the explicit approval bridge.",
+            "",
+            "BOUNDARY",
+            "--------",
+            "- Does not create ParentOrchestrationUnit.",
+            "- Does not create ChildWorkAssignments.",
+            "- Does not create RuntimeTasks.",
+            "- Does not mutate ObjectiveTree.",
+            "- Does not mutate RuntimeTopology.",
+            "- Does not execute proposed children.",
+            "",
+            "OPERATOR FLOW",
+            "-------------",
+            "1. Start or confirm the current objective/job.",
+            "2. Build / refresh a decomposition proposal.",
+            "3. Review proposed children, dependency order, context policy, and revision policy.",
+            "4. Approve preview or reject.",
+            "5. V4.11.5 will convert approved proposals into live parent child assignments.",
+            "",
+        ]
+
+        if proposal is None:
+            lines.extend(
+                [
+                    "NO PROPOSAL BUILT YET",
+                    "---------------------",
+                    "Click Build / Refresh Proposal to generate a draft decomposition proposal from the current job.",
+                ]
+            )
+            return "\n".join(lines)
+
+        if validation is None:
+            validation = validate_decomposition_proposal_model(proposal)
+            self.latest_decomposition_proposal_validation = validation
+
+        lines.extend(
+            [
+                "PROPOSAL STATUS",
+                "---------------",
+                f"Proposal ID: {proposal.proposal_id}",
+                f"Status: {proposal.proposal_status}",
+                f"Source Objective: {proposal.source_objective_label}",
+                f"Proposed Children: {len(proposal.proposed_children)}",
+                "",
+                format_decomposition_proposal_validation_result(validation),
+                "",
+                format_objective_decomposition_proposal(proposal),
+            ]
+        )
+
+        return "\n".join(lines)
+
     def run_full_cycle(self) -> None:
         if self.cycle.cycle_state.stage.value == "PAUSED":
             messagebox.showinfo(

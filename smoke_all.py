@@ -47,6 +47,7 @@ SMOKE_TESTS = [
     ("V4.11.1 humanized objective intake", "v4_11_1_humanized_objective_intake_tests.py"),
     ("V4.11.2 decomposition proposal model", "v4_11_2_decomposition_proposal_model_tests.py"),
     ("V4.11.3 first proposal generator", "v4_11_3_first_proposal_generator_tests.py"),
+    ("V4.11.4 proposal review UI preview", "v4_11_4_proposal_review_ui_preview_tests.py"),
 ]
 
 
