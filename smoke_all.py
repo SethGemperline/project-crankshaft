@@ -49,6 +49,7 @@ SMOKE_TESTS = [
     ("V4.11.3 first proposal generator", "v4_11_3_first_proposal_generator_tests.py"),
     ("V4.11.4 proposal review UI preview", "v4_11_4_proposal_review_ui_preview_tests.py"),
     ("V4.11.5 approve proposal into parent assignments", "v4_11_5_approve_proposal_into_parent_assignments_tests.py"),
+    ("V4.11.6 end-to-end V4.10 integration", "v4_11_6_end_to_end_v4_10_integration_tests.py"),
 ]
 
 
