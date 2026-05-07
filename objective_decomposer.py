@@ -431,6 +431,236 @@ def _sync_child_dependency_refs_from_plan(
 
         child.suggested_dependency_refs = list(record.depends_on_child_refs)
 
+def _child_ref_by_label(
+    children: List[ProposedChildObjective],
+) -> dict[str, str]:
+    return {
+        child.label: child.proposed_child_id
+        for child in children
+    }
+
+
+def build_label_based_dependency_plan_for_children(
+    children: List[ProposedChildObjective],
+    *,
+    dependency_labels_by_child_label: dict[str, List[str]],
+    plan_notes: str,
+) -> DecompositionDependencyPlan:
+    """
+    Build a dependency plan using proposed child labels.
+
+    This lets V4.11.3 keep templates readable while still converting dependency
+    relationships into proposal child IDs.
+    """
+
+    ref_by_label = _child_ref_by_label(children)
+    records: List[DecompositionDependencyRecord] = []
+
+    for child in children:
+        dependency_labels = dependency_labels_by_child_label.get(child.label, [])
+        dependency_refs = [
+            ref_by_label[label]
+            for label in dependency_labels
+            if label in ref_by_label
+        ]
+
+        records.append(
+            build_decomposition_dependency_record(
+                dependent_child_ref=child.proposed_child_id,
+                depends_on_child_refs=dependency_refs,
+                dependency_notes=(
+                    "V4.11.3 objective-sensitive dependency draft. "
+                    "Dependencies define initial run order after operator approval."
+                ),
+                is_hard_dependency=bool(dependency_refs),
+            )
+        )
+
+    return DecompositionDependencyPlan(
+        records=records,
+        plan_notes=_clean_text(plan_notes),
+        revision_loops_are_followups=True,
+        allow_dependency_cycles=False,
+    )
+
+
+def build_objective_sensitive_dependency_plan_for_children(
+    children: List[ProposedChildObjective],
+) -> DecompositionDependencyPlan:
+    labels = {
+        child.label
+        for child in children
+    }
+
+    novel_labels = {
+        "Premise and Genre Definition",
+        "Protagonist Profile",
+        "Antagonist / Central Opposition",
+        "Setting Seed",
+        "Plot Spine / Act Structure",
+        "Opening Scene or First Chapter Outline",
+        "Continuity Review",
+    }
+
+    if novel_labels.issubset(labels):
+        return build_label_based_dependency_plan_for_children(
+            children,
+            dependency_labels_by_child_label={
+                "Premise and Genre Definition": [],
+                "Protagonist Profile": ["Premise and Genre Definition"],
+                "Antagonist / Central Opposition": [
+                    "Premise and Genre Definition",
+                    "Protagonist Profile",
+                ],
+                "Setting Seed": ["Premise and Genre Definition"],
+                "Plot Spine / Act Structure": [
+                    "Premise and Genre Definition",
+                    "Protagonist Profile",
+                    "Antagonist / Central Opposition",
+                    "Setting Seed",
+                ],
+                "Opening Scene or First Chapter Outline": [
+                    "Plot Spine / Act Structure",
+                    "Protagonist Profile",
+                    "Setting Seed",
+                ],
+                "Continuity Review": [
+                    "Premise and Genre Definition",
+                    "Protagonist Profile",
+                    "Antagonist / Central Opposition",
+                    "Setting Seed",
+                    "Plot Spine / Act Structure",
+                    "Opening Scene or First Chapter Outline",
+                ],
+            },
+            plan_notes=(
+                "Novel scaffold dependency plan. Continuity review may recommend "
+                "revisions, but revisions must become operator-approved follow-up work."
+            ),
+        )
+
+    waterslide_labels = {
+        "Requirements and Success Criteria",
+        "Site and Space Constraints",
+        "Safety Constraints and Risk Controls",
+        "Materials and Setup Plan",
+        "Concept Design",
+        "Review and Next Steps",
+    }
+
+    if waterslide_labels.issubset(labels):
+        return build_label_based_dependency_plan_for_children(
+            children,
+            dependency_labels_by_child_label={
+                "Requirements and Success Criteria": [],
+                "Site and Space Constraints": ["Requirements and Success Criteria"],
+                "Safety Constraints and Risk Controls": [
+                    "Requirements and Success Criteria",
+                    "Site and Space Constraints",
+                ],
+                "Materials and Setup Plan": [
+                    "Requirements and Success Criteria",
+                    "Site and Space Constraints",
+                    "Safety Constraints and Risk Controls",
+                ],
+                "Concept Design": [
+                    "Requirements and Success Criteria",
+                    "Site and Space Constraints",
+                    "Safety Constraints and Risk Controls",
+                    "Materials and Setup Plan",
+                ],
+                "Review and Next Steps": [
+                    "Concept Design",
+                    "Safety Constraints and Risk Controls",
+                    "Materials and Setup Plan",
+                ],
+            },
+            plan_notes=(
+                "Waterslide concept dependency plan. Safety and site constraints "
+                "must be known before concept synthesis."
+            ),
+        )
+
+    cooking_labels = {
+        "Meal Goal and Serving Context",
+        "Ingredients and Equipment",
+        "Cooking Method",
+        "Timing and Workflow",
+        "Review and Adjustments",
+    }
+
+    if cooking_labels.issubset(labels):
+        return build_label_based_dependency_plan_for_children(
+            children,
+            dependency_labels_by_child_label={
+                "Meal Goal and Serving Context": [],
+                "Ingredients and Equipment": ["Meal Goal and Serving Context"],
+                "Cooking Method": [
+                    "Meal Goal and Serving Context",
+                    "Ingredients and Equipment",
+                ],
+                "Timing and Workflow": [
+                    "Ingredients and Equipment",
+                    "Cooking Method",
+                ],
+                "Review and Adjustments": [
+                    "Cooking Method",
+                    "Timing and Workflow",
+                ],
+            },
+            plan_notes=(
+                "Cooking/meal dependency plan. Ingredients and method should precede "
+                "timing and review."
+            ),
+        )
+
+    technical_brief_labels = {
+        "Audience and Purpose Framing",
+        "Core Thesis and Claims",
+        "Architecture / System Summary",
+        "Value Proposition and Use Cases",
+        "Risks, Open Questions, and Limits",
+        "Review and Tightening Pass",
+    }
+
+    if technical_brief_labels.issubset(labels):
+        return build_label_based_dependency_plan_for_children(
+            children,
+            dependency_labels_by_child_label={
+                "Audience and Purpose Framing": [],
+                "Core Thesis and Claims": ["Audience and Purpose Framing"],
+                "Architecture / System Summary": ["Core Thesis and Claims"],
+                "Value Proposition and Use Cases": [
+                    "Audience and Purpose Framing",
+                    "Core Thesis and Claims",
+                    "Architecture / System Summary",
+                ],
+                "Risks, Open Questions, and Limits": [
+                    "Core Thesis and Claims",
+                    "Architecture / System Summary",
+                ],
+                "Review and Tightening Pass": [
+                    "Audience and Purpose Framing",
+                    "Core Thesis and Claims",
+                    "Architecture / System Summary",
+                    "Value Proposition and Use Cases",
+                    "Risks, Open Questions, and Limits",
+                ],
+            },
+            plan_notes=(
+                "Technical concept brief dependency plan. Audience/thesis precede "
+                "architecture/value/risk sections; review remains last."
+            ),
+        )
+
+    return build_linear_dependency_plan_for_children(
+        children,
+        plan_notes=(
+            "Fallback V4.11.3 dependency plan. Objective-sensitive template was "
+            "not recognized, so dependencies use safe linear order."
+        ),
+    )
+
 
 def _detect_dependency_cycles(
     records: List[DecompositionDependencyRecord],
@@ -800,6 +1030,419 @@ def _build_generic_children(objective_label: str) -> List[ProposedChildObjective
         ),
     ]
 
+def _build_novel_scaffold_children() -> List[ProposedChildObjective]:
+    return [
+        _make_child(
+            label="Premise and Genre Definition",
+            description=(
+                "Define the story premise, genre lane, audience promise, tone, "
+                "and first-pass scope."
+            ),
+            suggested_artifact_target="Premise and genre brief",
+            suggested_constraints=[
+                "Anchor the story lane before character, setting, or plot work expands.",
+                "Keep the first pass compact and reviewable.",
+            ],
+            rationale="A novel objective needs its story lane and promise established before dependent children run.",
+            priority=1,
+            instructions=(
+                "Define the premise, genre, reader promise, tonal lane, and scope boundaries "
+                "for the proposed novel."
+            ),
+            scope_notes="Do not draft the whole novel. Produce a compact parent-reviewable premise/genre artifact.",
+        ),
+        _make_child(
+            label="Protagonist Profile",
+            description=(
+                "Define the protagonist's external goal, internal need, weakness, "
+                "pressure, and arc seed."
+            ),
+            suggested_artifact_target="Protagonist profile",
+            suggested_constraints=[
+                "Use the accepted premise as context.",
+                "Avoid drafting scenes or full chapters in this child.",
+            ],
+            rationale="The central character should be grounded after premise/genre are defined.",
+            priority=2,
+            instructions=(
+                "Create one protagonist profile with motivation, weakness, external goal, "
+                "internal need, pressure, and arc seed."
+            ),
+            scope_notes="Do not outline the whole book. Keep this to one protagonist profile.",
+        ),
+        _make_child(
+            label="Antagonist / Central Opposition",
+            description=(
+                "Define the antagonist or opposition force, its pressure, goal, "
+                "methods, and thematic conflict with the protagonist."
+            ),
+            suggested_artifact_target="Antagonist / opposition profile",
+            suggested_constraints=[
+                "Use the accepted premise and protagonist profile as context.",
+                "The opposition can be a person, institution, environment, or internal force.",
+            ],
+            rationale="The story needs an explicit pressure system before plot structure is planned.",
+            priority=3,
+            instructions=(
+                "Create the central opposition profile with pressure, goal, methods, "
+                "and thematic contrast."
+            ),
+            scope_notes="Do not write scenes. Keep this to the opposition system/profile.",
+        ),
+        _make_child(
+            label="Setting Seed",
+            description=(
+                "Define the core setting, location constraints, social rules, atmosphere, "
+                "and story pressure created by the world."
+            ),
+            suggested_artifact_target="Setting seed brief",
+            suggested_constraints=[
+                "Keep the setting seed compact.",
+                "Include only details that create useful story pressure.",
+            ],
+            rationale="Setting should support the premise and character conflict without becoming worldbuilding sprawl.",
+            priority=4,
+            instructions=(
+                "Create a compact setting seed with location, constraints, social/world rules, "
+                "atmosphere, and story pressure."
+            ),
+            scope_notes="Do not build a full encyclopedia. Produce a usable setting seed.",
+        ),
+        _make_child(
+            label="Plot Spine / Act Structure",
+            description=(
+                "Create a high-level movement plan for the story after the premise, "
+                "main character, opposition, and setting exist."
+            ),
+            suggested_artifact_target="Plot spine / act structure",
+            suggested_constraints=[
+                "Stay at structural outline level.",
+                "Do not draft full chapters.",
+            ],
+            rationale="Plot structure should depend on the accepted story foundation children.",
+            priority=5,
+            instructions=(
+                "Create a high-level plot spine or act structure using the accepted premise, "
+                "protagonist, opposition, and setting."
+            ),
+            scope_notes="Keep the structure inspectable and parent-synthesis friendly.",
+        ),
+        _make_child(
+            label="Opening Scene or First Chapter Outline",
+            description=(
+                "Draft the first concrete story slice as an outline after the high-level "
+                "plot spine exists."
+            ),
+            suggested_artifact_target="Opening scene / first chapter outline",
+            suggested_constraints=[
+                "Create an outline, not a full polished chapter.",
+                "Use accepted story foundation and plot spine context.",
+            ],
+            rationale="The first concrete slice should come after structure and foundation are stable.",
+            priority=6,
+            instructions=(
+                "Create an opening scene or first chapter outline with goal, conflict, "
+                "beat order, and handoff notes."
+            ),
+            scope_notes="Do not draft the full chapter unless the operator asks later.",
+        ),
+        _make_child(
+            label="Continuity Review",
+            description=(
+                "Review accepted child outputs for contradictions, naming conflicts, "
+                "duplicated roles, canon gaps, and revision recommendations."
+            ),
+            suggested_artifact_target="Continuity review notes",
+            suggested_constraints=[
+                "Recommend revisions without overwriting accepted canon automatically.",
+                "Do not create hard circular dependencies.",
+            ],
+            rationale="The parent needs a review child before final synthesis.",
+            priority=7,
+            instructions=(
+                "Review accepted story child outputs for consistency, contradictions, "
+                "naming conflicts, duplicated roles, canon gaps, and follow-up recommendations."
+            ),
+            scope_notes=(
+                "Revision recommendations should become operator-approved follow-up work, "
+                "not automatic rewrites."
+            ),
+        ),
+    ]
+
+
+def _build_waterslide_concept_children() -> List[ProposedChildObjective]:
+    return [
+        _make_child(
+            label="Requirements and Success Criteria",
+            description=(
+                "Define what the backyard waterslide concept needs to accomplish, "
+                "who it is for, intended use, and success criteria."
+            ),
+            suggested_artifact_target="Waterslide requirements brief",
+            suggested_constraints=[
+                "Keep the first pass realistic and family-scale.",
+                "Separate fun goals from safety requirements.",
+            ],
+            rationale="Physical design work needs requirements before materials or layout choices.",
+            priority=1,
+            instructions="Define requirements, intended use, user group, constraints, and success criteria.",
+            scope_notes="Do not design a commercial waterpark or permanent construction project.",
+        ),
+        _make_child(
+            label="Site and Space Constraints",
+            description=(
+                "Identify yard layout assumptions, slope, available space, water access, "
+                "drainage, storage, and setup/removal constraints."
+            ),
+            suggested_artifact_target="Site and space constraints brief",
+            suggested_constraints=[
+                "Use assumptions explicitly if site measurements are missing.",
+                "Flag unknowns for operator review.",
+            ],
+            rationale="A backyard waterslide concept depends heavily on site fit and setup constraints.",
+            priority=2,
+            instructions="Define site assumptions, space needs, slope/drainage considerations, and setup constraints.",
+            scope_notes="Do not invent exact measurements unless the operator provided them.",
+        ),
+        _make_child(
+            label="Safety Constraints and Risk Controls",
+            description=(
+                "Identify safety risks, supervision needs, speed/landing constraints, "
+                "surface padding, water/electrical concerns, and stop conditions."
+            ),
+            suggested_artifact_target="Safety and risk control brief",
+            suggested_constraints=[
+                "Safety constraints should override fun/feature ideas.",
+                "Flag anything that should not be built.",
+            ],
+            rationale="Physical build concepts need safety boundaries before design synthesis.",
+            priority=3,
+            instructions="Define safety risks, constraints, supervision requirements, and risk controls.",
+            scope_notes="Do not provide unsafe ramp or high-speed design instructions.",
+        ),
+        _make_child(
+            label="Materials and Setup Plan",
+            description=(
+                "Identify practical materials, setup sequence, water source needs, anchoring, "
+                "storage, cleanup, and rough feasibility notes."
+            ),
+            suggested_artifact_target="Materials and setup plan",
+            suggested_constraints=[
+                "Favor temporary and low-cost options unless the operator says otherwise.",
+                "Keep implementation notes conceptual and reviewable.",
+            ],
+            rationale="Materials should be selected after requirements, site, and safety constraints are known.",
+            priority=4,
+            instructions="Create a temporary materials and setup plan consistent with site and safety constraints.",
+            scope_notes="Do not over-spec exact construction details beyond the current concept level.",
+        ),
+        _make_child(
+            label="Concept Design",
+            description=(
+                "Create the integrated backyard waterslide concept using requirements, "
+                "site constraints, safety controls, and materials."
+            ),
+            suggested_artifact_target="Backyard waterslide concept design",
+            suggested_constraints=[
+                "Keep it concept-level.",
+                "Include assumptions and unresolved decisions.",
+            ],
+            rationale="The concept design should synthesize the earlier physical-design children.",
+            priority=5,
+            instructions="Produce one integrated backyard waterslide concept plan.",
+            scope_notes="Do not expand into full engineering drawings or commercial-grade design.",
+        ),
+        _make_child(
+            label="Review and Next Steps",
+            description=(
+                "Review the concept for feasibility, safety, missing information, "
+                "operator decisions, and next steps."
+            ),
+            suggested_artifact_target="Waterslide review and next-step checklist",
+            suggested_constraints=[
+                "Flag blockers and missing measurements.",
+                "Recommend follow-up questions rather than assuming unknowns.",
+            ],
+            rationale="The parent needs a review child before final synthesis.",
+            priority=6,
+            instructions="Review the concept for safety, feasibility, missing data, and next steps.",
+            scope_notes="Do not approve construction automatically.",
+        ),
+    ]
+
+
+def _build_cooking_plan_children() -> List[ProposedChildObjective]:
+    return [
+        _make_child(
+            label="Meal Goal and Serving Context",
+            description=(
+                "Define the meal goal, number of people, style, timing, and what a successful meal looks like."
+            ),
+            suggested_artifact_target="Meal goal and serving brief",
+            suggested_constraints=[
+                "Clarify whether the goal is a recipe, menu, timing plan, or shopping plan.",
+            ],
+            rationale="Cooking objectives need serving context before ingredients and timing.",
+            priority=1,
+            instructions="Define meal goal, servings, style, timing, and success criteria.",
+            scope_notes="Keep this to the meal planning objective; do not branch into unrelated food projects.",
+        ),
+        _make_child(
+            label="Ingredients and Equipment",
+            description=(
+                "Identify required ingredients, substitutions, tools, oven/grill/pan assumptions, and prep needs."
+            ),
+            suggested_artifact_target="Ingredients and equipment list",
+            suggested_constraints=[
+                "Preserve dietary/safety constraints.",
+                "Flag missing quantities if not provided.",
+            ],
+            rationale="Ingredients and tools must be clear before cooking steps are planned.",
+            priority=2,
+            instructions="Create an ingredient, substitution, equipment, and prep list.",
+            scope_notes="Do not assume unavailable equipment unless stated.",
+        ),
+        _make_child(
+            label="Cooking Method",
+            description=(
+                "Define the cooking method, temperatures, doneness cues, seasoning logic, and major steps."
+            ),
+            suggested_artifact_target="Cooking method brief",
+            suggested_constraints=[
+                "Include safety/doneness cues where relevant.",
+                "Keep instructions practical.",
+            ],
+            rationale="The cooking method turns meal intent and ingredients into executable steps.",
+            priority=3,
+            instructions="Create the cooking method with major steps, timing cues, and doneness checks.",
+            scope_notes="Do not overcomplicate the method unless the operator asks.",
+        ),
+        _make_child(
+            label="Timing and Workflow",
+            description=(
+                "Create a practical sequence for prep, cooking, resting, serving, and cleanup timing."
+            ),
+            suggested_artifact_target="Cooking timeline / workflow",
+            suggested_constraints=[
+                "Coordinate multiple dishes if present.",
+                "Flag steps that can be prepared early.",
+            ],
+            rationale="Cooking plans often fail from timing mismatch rather than ingredient choice.",
+            priority=4,
+            instructions="Create a practical cooking/prep/serving timeline.",
+            scope_notes="Keep timing usable for a normal home cook.",
+        ),
+        _make_child(
+            label="Review and Adjustments",
+            description=(
+                "Review the plan for missing ingredients, timing risk, food safety, taste balance, and next adjustments."
+            ),
+            suggested_artifact_target="Meal review checklist",
+            suggested_constraints=[
+                "Recommend adjustments without rewriting the whole plan automatically.",
+            ],
+            rationale="The parent needs a review pass before final recipe/menu synthesis.",
+            priority=5,
+            instructions="Review the cooking plan for feasibility, safety, taste balance, and missing details.",
+            scope_notes="Keep revisions as operator-reviewable recommendations.",
+        ),
+    ]
+
+
+def _build_technical_concept_brief_children() -> List[ProposedChildObjective]:
+    return [
+        _make_child(
+            label="Audience and Purpose Framing",
+            description=(
+                "Define the target reader, purpose, expected use, tone, and what the reader should understand."
+            ),
+            suggested_artifact_target="Audience and purpose framing notes",
+            suggested_constraints=[
+                "Name the target reader and practical use.",
+                "Keep framing concrete.",
+            ],
+            rationale="A technical brief needs audience and purpose before thesis and architecture sections.",
+            priority=1,
+            instructions="Define audience, purpose, use case, tone, and reader takeaway.",
+            scope_notes="Do not draft the full brief yet.",
+        ),
+        _make_child(
+            label="Core Thesis and Claims",
+            description=(
+                "Define the central thesis, key claims, scope, and what the brief should prove or explain."
+            ),
+            suggested_artifact_target="Core thesis and claims brief",
+            suggested_constraints=[
+                "Separate claims from supporting details.",
+                "Avoid hype or unsupported promises.",
+            ],
+            rationale="The brief needs a clear thesis before architecture and value sections.",
+            priority=2,
+            instructions="Create the core thesis, key claims, and scope boundaries for the technical brief.",
+            scope_notes="Do not expand into full marketing copy.",
+        ),
+        _make_child(
+            label="Architecture / System Summary",
+            description=(
+                "Summarize the system structure, components, workflow, and important boundaries."
+            ),
+            suggested_artifact_target="Architecture / system summary",
+            suggested_constraints=[
+                "Keep technical description readable.",
+                "Preserve operator-control and boundary constraints.",
+            ],
+            rationale="A technical concept brief needs a compact explanation of how the system works.",
+            priority=3,
+            instructions="Summarize the technical architecture, workflow, components, and boundaries.",
+            scope_notes="Do not dump implementation details unless they serve the brief.",
+        ),
+        _make_child(
+            label="Value Proposition and Use Cases",
+            description=(
+                "Explain why the concept matters, who benefits, and realistic use cases."
+            ),
+            suggested_artifact_target="Value proposition and use-case brief",
+            suggested_constraints=[
+                "Keep value claims grounded.",
+                "Tie use cases to the stated audience.",
+            ],
+            rationale="The brief needs practical value, not just architecture.",
+            priority=4,
+            instructions="Create a grounded value proposition and use-case summary.",
+            scope_notes="Avoid inflated claims or broad market speculation unless requested.",
+        ),
+        _make_child(
+            label="Risks, Open Questions, and Limits",
+            description=(
+                "Identify uncertainties, implementation risks, missing details, and honest limitations."
+            ),
+            suggested_artifact_target="Risks and open questions brief",
+            suggested_constraints=[
+                "Separate known risks from unknowns.",
+                "Do not hide limitations.",
+            ],
+            rationale="A credible technical brief should acknowledge risks and limits.",
+            priority=5,
+            instructions="List risks, open questions, limits, and follow-up decisions.",
+            scope_notes="Do not treat unknowns as resolved facts.",
+        ),
+        _make_child(
+            label="Review and Tightening Pass",
+            description=(
+                "Review the assembled brief for clarity, coherence, completeness, and reader fit."
+            ),
+            suggested_artifact_target="Technical brief review notes",
+            suggested_constraints=[
+                "Flag structural issues separately from polish issues.",
+            ],
+            rationale="The parent needs a review child before final synthesis.",
+            priority=6,
+            instructions="Review the proposed technical brief components for clarity, coherence, and readiness.",
+            scope_notes="Recommend revisions without automatically overwriting accepted child outputs.",
+        ),
+    ]
+
 
 def _select_child_templates(
     *,
@@ -815,6 +1458,75 @@ def _select_child_templates(
         constraints=constraints,
     )
 
+    # V4.11.3: objective-sensitive selection.
+    #
+    # Important: novel/story detection must be explicit. A generic "write" or
+    # "draft" objective should not become a novel scaffold.
+    if _contains_any(
+        bundle,
+        [
+            "write a novel",
+            "write me a novel",
+            "fantasy novel",
+            "science fiction novel",
+            "sci fi novel",
+            "romance novel",
+            "mystery novel",
+            "thriller novel",
+            "short story",
+            "fiction story",
+            "first chapter",
+            "protagonist",
+            "antagonist",
+            "story arc",
+            "plot spine",
+        ],
+    ):
+        return _build_novel_scaffold_children()
+
+    if _contains_any(
+        bundle,
+        [
+            "waterslide",
+            "water slide",
+            "backyard slide",
+            "yard slide",
+            "slip and slide",
+        ],
+    ):
+        return _build_waterslide_concept_children()
+
+    if _contains_any(
+        bundle,
+        [
+            "barbecue",
+            "bbq",
+            "rib dinner",
+            "ribs dinner",
+            "dinner menu",
+            "meal plan",
+            "recipe",
+            "cook ",
+            "cooking",
+            "scrambled eggs",
+            "omelet",
+            "omelette",
+            "chicken eggs",
+        ],
+    ):
+        return _build_cooking_plan_children()
+
+    if _contains_any(
+        bundle,
+        [
+            "technical concept brief",
+            "architecture brief",
+            "system brief",
+            "technical brief",
+        ],
+    ):
+        return _build_technical_concept_brief_children()
+
     if _contains_any(
         bundle,
         [
@@ -825,7 +1537,9 @@ def _select_child_templates(
             "combat",
             "player",
             "quest",
-            "prototype",
+            "playable",
+            "gameplay",
+            "video game",
         ],
     ):
         return _build_game_design_children()
@@ -981,12 +1695,8 @@ def build_objective_decomposition_proposal(
         constraints=constraints,
     )
 
-    dependency_plan = build_linear_dependency_plan_for_children(
-        children,
-        plan_notes=(
-            "V4.11.2 structural dependency draft. V4.11.3 will replace this "
-            "with objective-sensitive proposal generation."
-        ),
+    dependency_plan = build_objective_sensitive_dependency_plan_for_children(
+        children
     )
     _sync_child_dependency_refs_from_plan(children, dependency_plan)
 
