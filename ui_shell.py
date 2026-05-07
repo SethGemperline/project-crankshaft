@@ -159,6 +159,12 @@ from parent_synthesis import (
     format_parent_synthesis_runtime_task_build_result,
     is_parent_synthesis_runtime_task,
 )
+from decomposition_parent_bridge import (
+    DecompositionParentApprovalResult,
+    approve_decomposition_proposal_into_parent_assignments,
+    format_decomposition_parent_approval_result,
+)
+
 
 class CrankshaftUIShell:
     def __init__(self, root: tk.Tk) -> None:
@@ -233,6 +239,10 @@ class CrankshaftUIShell:
         self.decomposition_proposal_text: Optional[ScrolledText] = None
         self.latest_decomposition_proposal = None
         self.latest_decomposition_proposal_validation = None
+
+        self.latest_decomposition_parent_approval_result: Optional[
+            DecompositionParentApprovalResult
+        ] = None
 
         self.objective_tree_state = None
         self.runtime_topology_state = None
@@ -5121,6 +5131,92 @@ class CrankshaftUIShell:
         self.refresh_decomposition_proposal_window()
         self.refresh_views("Approved decomposition proposal preview.")
 
+    def approve_current_decomposition_proposal_into_parent_assignments(self) -> None:
+        """
+        V4.11.5 approval bridge.
+
+        Converts the current approved/reviewed decomposition proposal into a live
+        ParentOrchestrationUnit with ChildWorkAssignments.
+
+        Boundary:
+        - Does not execute child assignments.
+        - Does not create RuntimeTasks.
+        - Does not mutate ObjectiveTree.
+        - Does not mutate RuntimeTopology.
+        - Does not redraw the center map.
+        """
+
+        proposal = self.latest_decomposition_proposal
+
+        if proposal is None:
+            messagebox.showinfo(
+                "No Proposal",
+                "Build a decomposition proposal first.",
+            )
+            return
+
+        if proposal.proposal_status == "rejected":
+            messagebox.showinfo(
+                "Proposal Rejected",
+                "Rejected proposals cannot be approved into parent assignments.",
+            )
+            return
+
+        if self.parent_orchestration_unit is not None:
+            messagebox.showinfo(
+                "Parent Already Exists",
+                (
+                    "A parent orchestration unit already exists in this session.\n\n"
+                    "For this first V4.11.5 pass, start from a fresh objective/job "
+                    "or clear the current parent before approving a new proposal."
+                ),
+            )
+            return
+
+        try:
+            result = approve_decomposition_proposal_into_parent_assignments(
+                proposal=proposal,
+                runtime_target_ref="triad_001",
+                operator_note=(
+                    "Approved from V4.11.5 Decomposition Proposal Review UI."
+                ),
+            )
+
+            self.parent_orchestration_unit = result.parent_unit
+            self.latest_decomposition_parent_approval_result = result
+            self.latest_parent_rollup = build_parent_orchestration_rollup(
+                result.parent_unit
+            )
+            self.latest_parent_dependency_plan = build_parent_dependency_plan(
+                result.parent_unit
+            )
+
+            next_assignment = select_next_dependency_ready_child_assignment(
+                parent_unit=result.parent_unit
+            )
+
+            if next_assignment is not None:
+                self.selected_child_assignment_ref = next_assignment.assignment_id
+
+            self._append_drawer_line(
+                (
+                    "[decomposition] Approved proposal into parent assignments: "
+                    f"parent={result.parent_unit_ref}; children={result.created_child_count}; "
+                    f"ready={result.ready_child_count}"
+                )
+            )
+
+            self.refresh_decomposition_proposal_window()
+            self.open_parent_orchestration_window()
+            self.refresh_views("Approved proposal into parent assignments.")
+
+        except Exception as exc:
+            messagebox.showinfo(
+                "Approve Proposal Into Parent Assignments Failed",
+                str(exc),
+            )
+            self.refresh_views("Approve proposal into parent assignments failed.")
+
     def open_decomposition_proposal_window(self) -> None:
         """
         V4.11.4 proposal review surface.
@@ -5168,17 +5264,24 @@ class CrankshaftUIShell:
 
         ttk.Button(
             button_frame,
+            text="Approve Into Parent Assignments",
+            command=self.approve_current_decomposition_proposal_into_parent_assignments,
+            style="Dark.TButton",
+        ).grid(row=0, column=2, padx=(0, 6), sticky="w")
+
+        ttk.Button(
+            button_frame,
             text="Reject Proposal",
             command=self.reject_current_decomposition_proposal,
             style="Dark.TButton",
-        ).grid(row=0, column=2, padx=(0, 6), sticky="w")
+        ).grid(row=0, column=3, padx=(0, 6), sticky="w")
 
         ttk.Button(
             button_frame,
             text="Refresh",
             command=lambda: self.refresh_decomposition_proposal_window(),
             style="Dark.TButton",
-        ).grid(row=0, column=3, padx=(0, 6), sticky="w")
+        ).grid(row=0, column=4, padx=(0, 6), sticky="w")
 
         text = self._make_text_widget(frame, height=34)
         text.grid(row=1, column=0, sticky="nsew")
@@ -5201,6 +5304,7 @@ class CrankshaftUIShell:
     def _format_decomposition_proposal_window_content(self) -> str:
         proposal = self.latest_decomposition_proposal
         validation = self.latest_decomposition_proposal_validation
+        parent_approval_result = self.latest_decomposition_parent_approval_result
 
         lines = [
             "PROJECT CRANKSHAFT — DECOMPOSITION PROPOSAL REVIEW",
@@ -5208,26 +5312,26 @@ class CrankshaftUIShell:
             "",
             "WINDOW PURPOSE",
             "--------------",
-            "V4.11.4 proposal review preview.",
+            "V4.11.5 proposal review and parent-assignment approval bridge.",
             "This window shows proposed child assignments before they become live parent orchestration work.",
-            "Approval here is preview-only until V4.11.5 adds the explicit approval bridge.",
+            "V4.11.5 can explicitly approve a valid proposal into a ParentOrchestrationUnit with ChildWorkAssignments.",
             "",
             "BOUNDARY",
             "--------",
-            "- Does not create ParentOrchestrationUnit.",
-            "- Does not create ChildWorkAssignments.",
             "- Does not create RuntimeTasks.",
             "- Does not mutate ObjectiveTree.",
             "- Does not mutate RuntimeTopology.",
             "- Does not execute proposed children.",
+            "- Does not redraw the center map.",
+            "- Does not approve child outputs.",
             "",
             "OPERATOR FLOW",
             "-------------",
             "1. Start or confirm the current objective/job.",
             "2. Build / refresh a decomposition proposal.",
             "3. Review proposed children, dependency order, context policy, and revision policy.",
-            "4. Approve preview or reject.",
-            "5. V4.11.5 will convert approved proposals into live parent child assignments.",
+            "4. Approve preview, reject, or approve into parent assignments.",
+            "5. After parent assignments exist, continue through the Parent Orchestration window.",
             "",
         ]
 
@@ -5256,6 +5360,21 @@ class CrankshaftUIShell:
                 "",
                 format_decomposition_proposal_validation_result(validation),
                 "",
+            ]
+        )
+
+        if parent_approval_result is not None:
+            lines.extend(
+                [
+                    format_decomposition_parent_approval_result(
+                        parent_approval_result
+                    ),
+                    "",
+                ]
+            )
+
+        lines.extend(
+            [
                 format_objective_decomposition_proposal(proposal),
             ]
         )

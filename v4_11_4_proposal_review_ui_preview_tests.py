@@ -130,15 +130,21 @@ def test_proposal_review_text_describes_boundaries_and_sections() -> None:
         CrankshaftUIShell._format_decomposition_proposal_window_content
     )
 
-    assert "V4.11.4 proposal review preview." in source
-    assert "Does not create ParentOrchestrationUnit." in source
-    assert "Does not create ChildWorkAssignments." in source
+    assert "V4.11.5 proposal review and parent-assignment approval bridge." in source
+    assert "approve a valid proposal into a ParentOrchestrationUnit" in source
+
     assert "Does not create RuntimeTasks." in source
     assert "Does not mutate ObjectiveTree." in source
     assert "Does not mutate RuntimeTopology." in source
+    assert "Does not execute proposed children." in source
+    assert "Does not redraw the center map." in source
+    assert "Does not approve child outputs." in source
+
     assert "format_decomposition_proposal_validation_result" in source
+    assert "format_decomposition_parent_approval_result" in source
     assert "format_objective_decomposition_proposal" in source
-    assert "V4.11.5 will convert approved proposals" in source
+    assert "approve into parent assignments" in source
+    assert "Parent Orchestration window" in source
 
     print("PASS: proposal_review_text_describes_boundaries_and_sections")
     print()
