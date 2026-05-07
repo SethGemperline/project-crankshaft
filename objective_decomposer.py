@@ -37,13 +37,106 @@ from objective_tree import (
 # DATA MODELS
 # ============================================================
 
+DECOMPOSITION_PROPOSAL_VERSION = "v4_11_2_decomposition_proposal_data_model"
+
+
+@dataclass
+class DecompositionDependencyRecord:
+    """
+    One proposed dependency relationship between proposed child assignments.
+
+    V4.11.2 rule:
+    This is proposal metadata only. It does not mutate parent assignments,
+    ObjectiveTree, RuntimeTask, or RuntimeTopology.
+    """
+
+    dependent_child_ref: str
+    depends_on_child_refs: List[str] = field(default_factory=list)
+    dependency_notes: str = ""
+    is_hard_dependency: bool = True
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+@dataclass
+class DecompositionDependencyPlan:
+    """
+    Proposed dependency/order plan for child assignments.
+
+    Revision loops should not be represented as hard circular dependencies.
+    They should become review recommendations or operator-approved follow-up
+    work later.
+    """
+
+    records: List[DecompositionDependencyRecord] = field(default_factory=list)
+    plan_notes: str = ""
+    revision_loops_are_followups: bool = True
+    allow_dependency_cycles: bool = False
+    dependency_version: str = DECOMPOSITION_PROPOSAL_VERSION
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+@dataclass
+class DecompositionContextPolicy:
+    """
+    Proposed context policy for future child assignments.
+
+    This models the V4.10 chain-mail context rule:
+    family-scoped, summary-first, relationship-aware, and not global memory.
+    """
+
+    include_parent_objective: bool = True
+    include_dependency_summaries: bool = True
+    include_selected_sibling_summaries: bool = True
+    include_parent_canon: bool = True
+    include_scope_constraints: bool = True
+
+    raw_artifact_bodies_allowed: bool = False
+    unrelated_branch_context_allowed: bool = False
+    global_memory_allowed: bool = False
+
+    sibling_summary_policy: str = "selected_relevant_summaries_only"
+    policy_notes: List[str] = field(default_factory=list)
+
+    context_version: str = DECOMPOSITION_PROPOSAL_VERSION
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+@dataclass
+class DecompositionRevisionPolicy:
+    """
+    Proposed revision policy for future review loops.
+
+    V4.11.2 separates revision recommendations from dependency edges so
+    continuity review can recommend changes without creating hard dependency
+    cycles or silently overwriting accepted canon.
+    """
+
+    revision_loops_create_hard_dependencies: bool = False
+    revision_recommendations_require_operator_approval: bool = True
+    accepted_canon_not_overwritten_automatically: bool = True
+    follow_up_task_policy: str = "operator_approved_follow_up_task"
+    policy_notes: List[str] = field(default_factory=list)
+
+    revision_version: str = DECOMPOSITION_PROPOSAL_VERSION
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
 @dataclass
 class ProposedChildObjective:
     """
-    One proposed child objective inside a draft decomposition.
+    One proposed child objective / child assignment inside a draft decomposition.
 
-    This is not live tree structure.
-    V4.5 will decide how approved proposals become ObjectiveTree nodes.
+    This is not live parent structure.
+    V4.11.5 will decide how approved proposals become ParentOrchestration
+    child assignments.
     """
 
     proposed_child_id: str
@@ -55,6 +148,35 @@ class ProposedChildObjective:
     rationale: str = ""
     priority: int = 0
 
+    # V4.11.2 child-assignment-oriented fields.
+    instructions: str = ""
+    scope_notes: str = ""
+    suggested_dependency_refs: List[str] = field(default_factory=list)
+    suggested_runtime_target_ref: str = "triad_001"
+    context_policy_notes: str = ""
+    priority_order: int = 0
+
+    proposal_version: str = DECOMPOSITION_PROPOSAL_VERSION
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+@dataclass
+class DecompositionProposalValidationResult:
+    """
+    Lightweight validation result for the V4.11.2 proposal data model.
+
+    This validates proposal structure only. It does not validate semantic
+    proposal quality and does not approve or apply a proposal.
+    """
+
+    is_valid: bool
+    warning_flags: List[str] = field(default_factory=list)
+    checks_passed: int = 0
+    checks_failed: int = 0
+    explanation_summary: str = ""
+
     def to_dict(self) -> dict:
         return asdict(self)
 
@@ -64,7 +186,8 @@ class ObjectiveDecompositionProposal:
     """
     Draft decomposition proposal for operator review.
 
-    This object is intentionally separate from ObjectiveTree.
+    This object is intentionally separate from ObjectiveTree,
+    ParentOrchestrationUnit, RuntimeTask, and RuntimeTopology.
     It should be reviewable, rejectable, editable, and only later approvable.
     """
 
@@ -77,16 +200,32 @@ class ObjectiveDecompositionProposal:
 
     proposed_children: List[ProposedChildObjective] = field(default_factory=list)
 
+    dependency_plan: DecompositionDependencyPlan = field(
+        default_factory=DecompositionDependencyPlan
+    )
+    context_policy: DecompositionContextPolicy = field(
+        default_factory=DecompositionContextPolicy
+    )
+    revision_policy: DecompositionRevisionPolicy = field(
+        default_factory=DecompositionRevisionPolicy
+    )
+
     assumptions: List[str] = field(default_factory=list)
     open_questions: List[str] = field(default_factory=list)
     recommended_scope_limits: List[str] = field(default_factory=list)
 
     proposal_status: str = "draft"
-    created_by: str = "objective_decomposer_v4_4"
+    created_by: str = "objective_decomposer_v4_11_2"
     notes: str = ""
+    proposal_version: str = DECOMPOSITION_PROPOSAL_VERSION
 
     def to_dict(self) -> dict:
         return asdict(self)
+
+
+# Compatibility aliases for V4.11 naming.
+ProposedChildAssignment = ProposedChildObjective
+DecompositionProposal = ObjectiveDecompositionProposal
 
 
 # ============================================================
@@ -122,15 +261,48 @@ def _make_child(
     suggested_constraints: Optional[List[str]] = None,
     rationale: str = "",
     priority: int = 0,
+    instructions: str = "",
+    scope_notes: str = "",
+    suggested_dependency_refs: Optional[List[str]] = None,
+    suggested_runtime_target_ref: str = "triad_001",
+    context_policy_notes: str = "",
 ) -> ProposedChildObjective:
+    cleaned_description = _clean_text(description)
+    cleaned_artifact_target = _clean_text(suggested_artifact_target)
+
     return ProposedChildObjective(
         proposed_child_id=make_proposed_child_id(),
         label=_clean_text(label),
-        description=_clean_text(description),
-        suggested_artifact_target=_clean_text(suggested_artifact_target),
+        description=cleaned_description,
+        suggested_artifact_target=cleaned_artifact_target,
         suggested_constraints=suggested_constraints or [],
         rationale=_clean_text(rationale),
         priority=priority,
+        instructions=(
+            _clean_text(instructions)
+            or cleaned_description
+            or f"Produce child artifact for: {_clean_text(label)}."
+        ),
+        scope_notes=(
+            _clean_text(scope_notes)
+            or (
+                "Proposed V4.11 child assignment. Do not execute until the "
+                "operator approves the decomposition proposal."
+            )
+        ),
+        suggested_dependency_refs=suggested_dependency_refs or [],
+        suggested_runtime_target_ref=(
+            _clean_text(suggested_runtime_target_ref) or "triad_001"
+        ),
+        context_policy_notes=(
+            _clean_text(context_policy_notes)
+            or (
+                "Use parent objective, approved dependency summaries, selected "
+                "relevant sibling summaries, parent canon, and scope constraints. "
+                "Do not load unrelated branches or raw artifact bodies."
+            )
+        ),
+        priority_order=priority,
     )
 
 
@@ -150,6 +322,283 @@ def _source_bundle(
         ]
     )
 
+# ============================================================
+# V4.11.2 PROPOSAL MODEL HELPERS
+# ============================================================
+
+def _unique_clean_strings(values: List[str]) -> List[str]:
+    result: List[str] = []
+    seen = set()
+
+    for value in values:
+        cleaned = _clean_text(value)
+
+        if not cleaned or cleaned in seen:
+            continue
+
+        seen.add(cleaned)
+        result.append(cleaned)
+
+    return result
+
+
+def build_decomposition_dependency_record(
+    *,
+    dependent_child_ref: str,
+    depends_on_child_refs: Optional[List[str]] = None,
+    dependency_notes: str = "",
+    is_hard_dependency: bool = True,
+) -> DecompositionDependencyRecord:
+    dependent_child_ref = _clean_text(dependent_child_ref)
+    dependency_refs = _unique_clean_strings(depends_on_child_refs or [])
+
+    if not dependent_child_ref:
+        raise ValueError("dependent_child_ref cannot be empty.")
+
+    if dependent_child_ref in dependency_refs:
+        raise ValueError("A proposed child cannot depend on itself.")
+
+    return DecompositionDependencyRecord(
+        dependent_child_ref=dependent_child_ref,
+        depends_on_child_refs=dependency_refs,
+        dependency_notes=_clean_text(dependency_notes),
+        is_hard_dependency=is_hard_dependency,
+    )
+
+
+def build_linear_dependency_plan_for_children(
+    children: List[ProposedChildObjective],
+    *,
+    plan_notes: str = "",
+) -> DecompositionDependencyPlan:
+    """
+    Build a simple draft dependency plan for V4.11.2.
+
+    This is intentionally generic. V4.11.3 will make dependency plans
+    objective-sensitive. For now, the model can represent run order without
+    turning revision loops into circular dependencies.
+    """
+
+    records: List[DecompositionDependencyRecord] = []
+
+    previous_child_ref = ""
+
+    for child in children:
+        dependency_refs = [previous_child_ref] if previous_child_ref else []
+
+        records.append(
+            build_decomposition_dependency_record(
+                dependent_child_ref=child.proposed_child_id,
+                depends_on_child_refs=dependency_refs,
+                dependency_notes=(
+                    "Initial V4.11.2 draft dependency order. "
+                    "Objective-sensitive dependency generation comes in V4.11.3."
+                ),
+                is_hard_dependency=bool(dependency_refs),
+            )
+        )
+
+        previous_child_ref = child.proposed_child_id
+
+    return DecompositionDependencyPlan(
+        records=records,
+        plan_notes=(
+            _clean_text(plan_notes)
+            or (
+                "Initial draft dependency plan. Dependencies define suggested "
+                "run order only after operator approval."
+            )
+        ),
+        revision_loops_are_followups=True,
+        allow_dependency_cycles=False,
+    )
+
+
+def _sync_child_dependency_refs_from_plan(
+    children: List[ProposedChildObjective],
+    dependency_plan: DecompositionDependencyPlan,
+) -> None:
+    child_by_ref = {
+        child.proposed_child_id: child
+        for child in children
+    }
+
+    for record in dependency_plan.records:
+        child = child_by_ref.get(record.dependent_child_ref)
+
+        if child is None:
+            continue
+
+        child.suggested_dependency_refs = list(record.depends_on_child_refs)
+
+
+def _detect_dependency_cycles(
+    records: List[DecompositionDependencyRecord],
+) -> List[List[str]]:
+    graph = {
+        record.dependent_child_ref: list(record.depends_on_child_refs)
+        for record in records
+    }
+
+    cycles: List[List[str]] = []
+
+    visiting: set[str] = set()
+    visited: set[str] = set()
+
+    def visit(node_ref: str, path: List[str]) -> None:
+        if node_ref in visiting:
+            try:
+                start = path.index(node_ref)
+            except ValueError:
+                start = 0
+            cycles.append(path[start:] + [node_ref])
+            return
+
+        if node_ref in visited:
+            return
+
+        visiting.add(node_ref)
+
+        for dependency_ref in graph.get(node_ref, []):
+            visit(dependency_ref, path + [dependency_ref])
+
+        visiting.remove(node_ref)
+        visited.add(node_ref)
+
+    for node_ref in graph:
+        visit(node_ref, [node_ref])
+
+    return cycles
+
+
+def validate_decomposition_proposal_model(
+    proposal: ObjectiveDecompositionProposal,
+) -> DecompositionProposalValidationResult:
+    """
+    Validate V4.11.2 proposal data shape.
+
+    This does not judge whether the proposed decomposition is good.
+    It only verifies that the proposal is structurally safe and reviewable.
+    """
+
+    warnings: List[str] = []
+    checks_passed = 0
+    checks_failed = 0
+
+    def check(condition: bool, warning_flag: str) -> None:
+        nonlocal checks_passed, checks_failed
+
+        if condition:
+            checks_passed += 1
+        else:
+            checks_failed += 1
+            warnings.append(warning_flag)
+
+    check(bool(_clean_text(proposal.proposal_id)), "missing_proposal_id")
+    check(bool(_clean_text(proposal.source_objective_label)), "missing_source_objective_label")
+    check(proposal.proposal_status == "draft", "proposal_not_draft")
+    check(bool(proposal.proposed_children), "missing_proposed_children")
+
+    child_refs = [
+        child.proposed_child_id
+        for child in proposal.proposed_children
+    ]
+    child_ref_set = set(child_refs)
+
+    check(len(child_refs) == len(child_ref_set), "duplicate_proposed_child_refs")
+
+    for child in proposal.proposed_children:
+        check(bool(_clean_text(child.proposed_child_id)), "child_missing_id")
+        check(bool(_clean_text(child.label)), "child_missing_label")
+        check(bool(_clean_text(child.description)), "child_missing_description")
+        check(bool(_clean_text(child.instructions)), "child_missing_instructions")
+        check(bool(_clean_text(child.suggested_runtime_target_ref)), "child_missing_runtime_target_ref")
+
+        for dependency_ref in child.suggested_dependency_refs:
+            check(
+                dependency_ref in child_ref_set,
+                f"child_dependency_ref_missing:{dependency_ref}",
+            )
+
+    dependency_plan = proposal.dependency_plan
+
+    check(
+        dependency_plan.revision_loops_are_followups is True,
+        "revision_loops_not_marked_as_followups",
+    )
+    check(
+        dependency_plan.allow_dependency_cycles is False,
+        "dependency_plan_allows_cycles",
+    )
+
+    for record in dependency_plan.records:
+        check(
+            record.dependent_child_ref in child_ref_set,
+            f"dependency_dependent_child_missing:{record.dependent_child_ref}",
+        )
+
+        check(
+            record.dependent_child_ref not in record.depends_on_child_refs,
+            f"dependency_self_reference:{record.dependent_child_ref}",
+        )
+
+        for dependency_ref in record.depends_on_child_refs:
+            check(
+                dependency_ref in child_ref_set,
+                f"dependency_source_child_missing:{dependency_ref}",
+            )
+
+    cycles = _detect_dependency_cycles(dependency_plan.records)
+
+    check(not cycles, "dependency_cycle_detected")
+
+    context_policy = proposal.context_policy
+
+    check(
+        context_policy.raw_artifact_bodies_allowed is False,
+        "context_policy_allows_raw_artifact_bodies",
+    )
+    check(
+        context_policy.unrelated_branch_context_allowed is False,
+        "context_policy_allows_unrelated_branch_context",
+    )
+    check(
+        context_policy.global_memory_allowed is False,
+        "context_policy_allows_global_memory",
+    )
+
+    revision_policy = proposal.revision_policy
+
+    check(
+        revision_policy.revision_loops_create_hard_dependencies is False,
+        "revision_policy_creates_hard_dependency_loops",
+    )
+    check(
+        revision_policy.revision_recommendations_require_operator_approval is True,
+        "revision_policy_lacks_operator_approval",
+    )
+    check(
+        revision_policy.accepted_canon_not_overwritten_automatically is True,
+        "revision_policy_allows_auto_canon_overwrite",
+    )
+
+    is_valid = checks_failed == 0
+
+    if is_valid:
+        explanation = "Decomposition proposal model is structurally valid."
+    else:
+        explanation = (
+            "Decomposition proposal model has structural warnings: "
+            + ", ".join(warnings)
+        )
+
+    return DecompositionProposalValidationResult(
+        is_valid=is_valid,
+        warning_flags=warnings,
+        checks_passed=checks_passed,
+        checks_failed=checks_failed,
+        explanation_summary=explanation,
+    )
 
 # ============================================================
 # DRAFT TEMPLATE BUILDERS
@@ -532,6 +981,34 @@ def build_objective_decomposition_proposal(
         constraints=constraints,
     )
 
+    dependency_plan = build_linear_dependency_plan_for_children(
+        children,
+        plan_notes=(
+            "V4.11.2 structural dependency draft. V4.11.3 will replace this "
+            "with objective-sensitive proposal generation."
+        ),
+    )
+    _sync_child_dependency_refs_from_plan(children, dependency_plan)
+
+    context_policy = DecompositionContextPolicy(
+        policy_notes=[
+            "Use parent objective and source constraints.",
+            "Use accepted dependency summaries after approval and execution.",
+            "Use selected sibling summaries only when relevant.",
+            "Do not include unrelated branch summaries.",
+            "Do not load raw artifact bodies into child context.",
+        ],
+    )
+
+    revision_policy = DecompositionRevisionPolicy(
+        policy_notes=[
+            "Continuity/review children may recommend revisions.",
+            "Recommended revisions must become operator-approved follow-up work.",
+            "Do not create hard circular dependencies for revision loops.",
+            "Do not overwrite accepted canon automatically.",
+        ],
+    )
+
     return ObjectiveDecompositionProposal(
         proposal_id=make_decomposition_proposal_id(),
         source_objective_label=objective_label,
@@ -539,6 +1016,9 @@ def build_objective_decomposition_proposal(
         source_artifact_target=artifact_target,
         source_constraints=constraints,
         proposed_children=children,
+        dependency_plan=dependency_plan,
+        context_policy=context_policy,
+        revision_policy=revision_policy,
         assumptions=_build_assumptions(
             objective_label=objective_label,
             objective_description=objective_description,
@@ -1090,13 +1570,150 @@ def format_approved_objective_tree_mutations(
 # FORMATTERS
 # ============================================================
 
+def format_decomposition_dependency_plan(
+    plan: DecompositionDependencyPlan,
+) -> str:
+    if plan is None:
+        return "none"
+
+    lines = [
+        "DECOMPOSITION DEPENDENCY PLAN",
+        "-----------------------------",
+        f"Version: {plan.dependency_version}",
+        f"Revision Loops Are Follow-Ups: {plan.revision_loops_are_followups}",
+        f"Allow Dependency Cycles: {plan.allow_dependency_cycles}",
+        f"Notes: {plan.plan_notes or 'none'}",
+        "",
+        "Records:",
+    ]
+
+    if not plan.records:
+        lines.append("  none")
+    else:
+        for record in plan.records:
+            deps = (
+                ", ".join(record.depends_on_child_refs)
+                if record.depends_on_child_refs
+                else "none"
+            )
+
+            lines.extend(
+                [
+                    f"  - Child: {record.dependent_child_ref}",
+                    f"    Depends On: {deps}",
+                    f"    Hard Dependency: {record.is_hard_dependency}",
+                    f"    Notes: {record.dependency_notes or 'none'}",
+                ]
+            )
+
+    return "\n".join(lines)
+
+
+def format_decomposition_context_policy(
+    policy: DecompositionContextPolicy,
+) -> str:
+    if policy is None:
+        return "none"
+
+    lines = [
+        "DECOMPOSITION CONTEXT POLICY",
+        "----------------------------",
+        f"Version: {policy.context_version}",
+        f"Include Parent Objective: {policy.include_parent_objective}",
+        f"Include Dependency Summaries: {policy.include_dependency_summaries}",
+        f"Include Selected Sibling Summaries: {policy.include_selected_sibling_summaries}",
+        f"Include Parent Canon: {policy.include_parent_canon}",
+        f"Include Scope Constraints: {policy.include_scope_constraints}",
+        f"Raw Artifact Bodies Allowed: {policy.raw_artifact_bodies_allowed}",
+        f"Unrelated Branch Context Allowed: {policy.unrelated_branch_context_allowed}",
+        f"Global Memory Allowed: {policy.global_memory_allowed}",
+        f"Sibling Summary Policy: {policy.sibling_summary_policy}",
+        "Policy Notes:",
+    ]
+
+    if policy.policy_notes:
+        for note in policy.policy_notes:
+            lines.append(f"  - {note}")
+    else:
+        lines.append("  none")
+
+    return "\n".join(lines)
+
+
+def format_decomposition_revision_policy(
+    policy: DecompositionRevisionPolicy,
+) -> str:
+    if policy is None:
+        return "none"
+
+    lines = [
+        "DECOMPOSITION REVISION POLICY",
+        "-----------------------------",
+        f"Version: {policy.revision_version}",
+        f"Revision Loops Create Hard Dependencies: {policy.revision_loops_create_hard_dependencies}",
+        f"Revision Recommendations Require Operator Approval: {policy.revision_recommendations_require_operator_approval}",
+        f"Accepted Canon Not Overwritten Automatically: {policy.accepted_canon_not_overwritten_automatically}",
+        f"Follow-Up Task Policy: {policy.follow_up_task_policy}",
+        "Policy Notes:",
+    ]
+
+    if policy.policy_notes:
+        for note in policy.policy_notes:
+            lines.append(f"  - {note}")
+    else:
+        lines.append("  none")
+
+    return "\n".join(lines)
+
+
+def format_decomposition_proposal_validation_result(
+    result: DecompositionProposalValidationResult,
+) -> str:
+    lines = [
+        "DECOMPOSITION PROPOSAL VALIDATION",
+        "---------------------------------",
+        f"Valid: {result.is_valid}",
+        f"Checks Passed: {result.checks_passed}",
+        f"Checks Failed: {result.checks_failed}",
+        "Warnings:",
+    ]
+
+    if result.warning_flags:
+        for warning in result.warning_flags:
+            lines.append(f"  - {warning}")
+    else:
+        lines.append("  none")
+
+    lines.extend(
+        [
+            "",
+            "Summary:",
+            result.explanation_summary or "none",
+        ]
+    )
+
+    return "\n".join(lines)
+
+
 def format_proposed_child_objective(child: ProposedChildObjective) -> str:
+    dependency_refs = (
+        ", ".join(child.suggested_dependency_refs)
+        if child.suggested_dependency_refs
+        else "none"
+    )
+
     lines = [
         f"Proposed Child ID: {child.proposed_child_id}",
         f"Label: {child.label}",
         f"Priority: {child.priority}",
+        f"Priority Order: {child.priority_order}",
+        f"Runtime Target Ref: {child.suggested_runtime_target_ref or 'none'}",
         f"Artifact Target: {child.suggested_artifact_target or 'none'}",
+        f"Dependency Refs: {dependency_refs}",
         f"Description: {child.description}",
+        f"Instructions: {child.instructions or 'none'}",
+        f"Scope Notes: {child.scope_notes or 'none'}",
+        f"Context Policy Notes: {child.context_policy_notes or 'none'}",
         f"Rationale: {child.rationale or 'none'}",
         "Suggested Constraints:",
     ]
@@ -1119,6 +1736,7 @@ def format_objective_decomposition_proposal(
         f"Proposal ID: {proposal.proposal_id}",
         f"Status: {proposal.proposal_status}",
         f"Created By: {proposal.created_by}",
+        f"Version: {proposal.proposal_version}",
         "",
         "SOURCE OBJECTIVE",
         "----------------",
@@ -1141,6 +1759,12 @@ def format_objective_decomposition_proposal(
 
     lines.extend(
         [
+            format_decomposition_dependency_plan(proposal.dependency_plan),
+            "",
+            format_decomposition_context_policy(proposal.context_policy),
+            "",
+            format_decomposition_revision_policy(proposal.revision_policy),
+            "",
             "ASSUMPTIONS",
             "-----------",
         ]
