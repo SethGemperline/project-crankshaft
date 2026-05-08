@@ -48,6 +48,41 @@ from objective_decomposer import (
 
 AI_DECOMPOSITION_ADAPTER_VERSION = "v4_11_9_ai_decomposition_backend_adapter"
 
+FORBIDDEN_AI_DECOMPOSITION_STALE_DEMO_TERMS = [
+    "project crankshaft one-page concept brief",
+    "crankshaft concept brief draft",
+    "crankshaft metaphor",
+    "investor-facing overview of project crankshaft",
+    "lost key",
+    "memory key",
+    "hidden histories",
+    "rival houses",
+    "archive-city",
+    "grand archive",
+    "house mourn",
+    "mournshroud",
+    "kaelen",
+    "vareth",
+    "veyra",
+    "echo-memory",
+]
+
+
+@dataclass
+class AIDecompositionRepairReport:
+    filled_missing_fields: List[str] = field(default_factory=list)
+    removed_unknown_dependency_refs: List[str] = field(default_factory=list)
+    removed_self_dependency_refs: List[str] = field(default_factory=list)
+    removed_duplicate_dependency_refs: List[str] = field(default_factory=list)
+    removed_cycle_edges: List[str] = field(default_factory=list)
+    stale_demo_leakage_terms: List[str] = field(default_factory=list)
+    repair_notes: List[str] = field(default_factory=list)
+
+    def has_blocking_safety_issue(self) -> bool:
+        return bool(self.stale_demo_leakage_terms)
+
+    def to_dict(self) -> dict:
+        return asdict(self)
 
 @dataclass
 class AIObjectiveDecompositionInputBundle:
@@ -127,6 +162,7 @@ class AIDecompositionAdapterResult:
     used_fallback: bool = False
     fallback_reason: str = ""
     unresolved_dependency_refs: List[str] = field(default_factory=list)
+    repair_report: Optional[AIDecompositionRepairReport] = None
     adapter_version: str = AI_DECOMPOSITION_ADAPTER_VERSION
 
     def is_usable(self) -> bool:
@@ -235,6 +271,281 @@ def _safe_int(value: Any, *, fallback: int) -> int:
     except (TypeError, ValueError):
         return fallback
 
+def detect_stale_demo_leakage_terms(text: str) -> List[str]:
+    lowered = _clean_text(text).lower()
+
+    return [
+        term
+        for term in FORBIDDEN_AI_DECOMPOSITION_STALE_DEMO_TERMS
+        if term in lowered
+    ]
+
+
+def _proposal_safety_text(proposal: ObjectiveDecompositionProposal) -> str:
+    try:
+        return json.dumps(proposal.to_dict(), sort_keys=True)
+    except Exception:
+        return str(proposal)
+
+
+def _sync_ai_repaired_dependency_plan(
+    proposal: ObjectiveDecompositionProposal,
+    *,
+    note: str,
+) -> None:
+    proposal.dependency_plan.records = [
+        DecompositionDependencyRecord(
+            dependent_child_ref=child.proposed_child_id,
+            depends_on_child_refs=list(child.suggested_dependency_refs),
+            dependency_notes=note,
+            is_hard_dependency=bool(child.suggested_dependency_refs),
+        )
+        for child in proposal.proposed_children
+    ]
+
+
+def _find_first_dependency_cycle(
+    dependency_graph: Dict[str, List[str]],
+) -> List[str]:
+    visited: set[str] = set()
+    active: set[str] = set()
+    path: List[str] = []
+
+    def visit(node: str) -> List[str]:
+        if node in active:
+            try:
+                start_index = path.index(node)
+            except ValueError:
+                start_index = 0
+
+            return path[start_index:] + [node]
+
+        if node in visited:
+            return []
+
+        visited.add(node)
+        active.add(node)
+        path.append(node)
+
+        for dependency_ref in dependency_graph.get(node, []):
+            cycle = visit(dependency_ref)
+
+            if cycle:
+                return cycle
+
+        active.remove(node)
+        path.pop()
+
+        return []
+
+    for node in dependency_graph:
+        cycle = visit(node)
+
+        if cycle:
+            return cycle
+
+    return []
+
+
+def _dependency_graph_for_proposal(
+    proposal: ObjectiveDecompositionProposal,
+) -> Dict[str, List[str]]:
+    known_child_refs = {
+        child.proposed_child_id
+        for child in proposal.proposed_children
+    }
+
+    return {
+        child.proposed_child_id: [
+            dependency_ref
+            for dependency_ref in child.suggested_dependency_refs
+            if dependency_ref in known_child_refs
+        ]
+        for child in proposal.proposed_children
+    }
+
+
+def repair_ai_decomposition_proposal_for_operator_review(
+    proposal: ObjectiveDecompositionProposal,
+) -> AIDecompositionRepairReport:
+    """
+    V4.11.12 AI proposal repair/safety pass.
+
+    This is still proposal-state only. It does not mutate parent orchestration,
+    RuntimeTasks, ObjectiveTree, or RuntimeTopology.
+    """
+
+    report = AIDecompositionRepairReport()
+
+    known_child_refs = {
+        child.proposed_child_id
+        for child in proposal.proposed_children
+    }
+
+    for index, child in enumerate(proposal.proposed_children, start=1):
+
+        parser_filled_missing_fields = getattr(
+            child,
+            "_v4_11_12_parser_filled_missing_fields",
+            [],
+        )
+
+        for field_note in parser_filled_missing_fields:
+            if field_note not in report.filled_missing_fields:
+                report.filled_missing_fields.append(field_note)
+    
+        if not _clean_text(child.description):
+            child.description = f"AI-proposed child work package for {child.label}."
+            report.filled_missing_fields.append(
+                f"{child.label}: description"
+            )
+
+        if not _clean_text(child.instructions):
+            child.instructions = child.description or f"Produce child artifact for {child.label}."
+            report.filled_missing_fields.append(
+                f"{child.label}: instructions"
+            )
+
+        if not _clean_text(child.suggested_artifact_target):
+            child.suggested_artifact_target = f"{child.label} artifact"
+            report.filled_missing_fields.append(
+                f"{child.label}: suggested_artifact_target"
+            )
+
+        if not _clean_text(child.scope_notes):
+            child.scope_notes = (
+                "AI-proposed child assignment. Do not execute until the operator "
+                "approves the decomposition proposal."
+            )
+            report.filled_missing_fields.append(
+                f"{child.label}: scope_notes"
+            )
+
+        repaired_dependency_refs: List[str] = []
+        seen_dependency_refs: set[str] = set()
+
+        for dependency_ref in list(child.suggested_dependency_refs):
+            if dependency_ref == child.proposed_child_id:
+                report.removed_self_dependency_refs.append(
+                    f"{child.label} -> {dependency_ref}"
+                )
+                continue
+
+            if dependency_ref not in known_child_refs:
+                report.removed_unknown_dependency_refs.append(
+                    f"{child.label} -> {dependency_ref}"
+                )
+                continue
+
+            if dependency_ref in seen_dependency_refs:
+                report.removed_duplicate_dependency_refs.append(
+                    f"{child.label} -> {dependency_ref}"
+                )
+                continue
+
+            seen_dependency_refs.add(dependency_ref)
+            repaired_dependency_refs.append(dependency_ref)
+
+        child.suggested_dependency_refs = repaired_dependency_refs
+
+    # Remove hard dependency cycles by dropping one edge at a time.
+    # This is conservative: revision loops should be follow-ups, not hard cycles.
+    max_repairs = max(1, len(proposal.proposed_children) + 5)
+
+    for _ in range(max_repairs):
+        graph = _dependency_graph_for_proposal(proposal)
+        cycle = _find_first_dependency_cycle(graph)
+
+        if not cycle or len(cycle) < 2:
+            break
+
+        dependent_ref = cycle[0]
+        dependency_ref = cycle[1]
+
+        child = next(
+            (
+                candidate
+                for candidate in proposal.proposed_children
+                if candidate.proposed_child_id == dependent_ref
+            ),
+            None,
+        )
+
+        if child is None:
+            break
+
+        if dependency_ref in child.suggested_dependency_refs:
+            child.suggested_dependency_refs.remove(dependency_ref)
+            report.removed_cycle_edges.append(
+                f"{child.label}: removed dependency edge {dependent_ref} -> {dependency_ref}"
+            )
+        else:
+            break
+
+    _sync_ai_repaired_dependency_plan(
+        proposal,
+        note=(
+            "V4.11.12 repaired AI decomposition dependency plan. "
+            "Unknown refs, self refs, duplicate refs, and hard cycles are removed."
+        ),
+    )
+
+    stale_terms = detect_stale_demo_leakage_terms(
+        _proposal_safety_text(proposal)
+    )
+
+    if stale_terms:
+        report.stale_demo_leakage_terms = stale_terms
+        report.repair_notes.append(
+            "Blocking stale demo/story leakage detected. Proposal should not be applied."
+        )
+
+    if (
+        report.filled_missing_fields
+        or report.removed_unknown_dependency_refs
+        or report.removed_self_dependency_refs
+        or report.removed_duplicate_dependency_refs
+        or report.removed_cycle_edges
+        or report.stale_demo_leakage_terms
+    ):
+        proposal.notes = "\n".join(
+            part
+            for part in [
+                proposal.notes,
+                "V4.11.12 AI proposal validation/repair pass applied.",
+            ]
+            if part
+        )
+
+    return report
+
+
+def apply_ai_repair_report_to_validation(
+    *,
+    validation: DecompositionProposalValidationResult,
+    repair_report: AIDecompositionRepairReport,
+) -> DecompositionProposalValidationResult:
+    if repair_report.has_blocking_safety_issue():
+        validation.is_valid = False
+
+        if "stale_demo_leakage_detected" not in validation.warning_flags:
+            validation.warning_flags.append("stale_demo_leakage_detected")
+
+        validation.checks_failed += 1
+        validation.explanation_summary = (
+            validation.explanation_summary
+            + " Blocking stale demo/story leakage was detected in AI proposal output."
+        ).strip()
+
+    if repair_report.removed_cycle_edges:
+        if "dependency_cycles_repaired" not in validation.warning_flags:
+            validation.warning_flags.append("dependency_cycles_repaired")
+
+    if repair_report.removed_unknown_dependency_refs:
+        if "unknown_dependency_refs_removed" not in validation.warning_flags:
+            validation.warning_flags.append("unknown_dependency_refs_removed")
+
+    return validation
 
 def build_ai_decomposition_json_schema() -> dict:
     return {
@@ -420,7 +731,6 @@ def _child_description_from_payload(child_payload: dict, *, label: str) -> str:
     return (
         _clean_text(child_payload.get("description"))
         or _clean_text(child_payload.get("summary"))
-        or f"Proposed child work package for {label}."
     )
 
 
@@ -433,8 +743,6 @@ def _child_instructions_from_payload(
     return (
         _clean_text(child_payload.get("instructions"))
         or _clean_text(child_payload.get("task"))
-        or description
-        or f"Produce the child artifact for {label}."
     )
 
 
@@ -442,7 +750,6 @@ def _child_artifact_target_from_payload(child_payload: dict, *, label: str) -> s
     return (
         _clean_text(child_payload.get("artifact_target"))
         or _clean_text(child_payload.get("suggested_artifact_target"))
-        or f"{label} artifact"
     )
 
 
@@ -450,10 +757,6 @@ def _child_scope_notes_from_payload(child_payload: dict) -> str:
     return (
         _clean_text(child_payload.get("scope_notes"))
         or _clean_text(child_payload.get("scope"))
-        or (
-            "AI-proposed child assignment. Do not execute until the operator "
-            "approves the decomposition proposal."
-        )
     )
 
 
@@ -500,6 +803,20 @@ def build_proposal_from_ai_decomposition_payload(
             fallback=index,
         )
 
+        parser_filled_missing_fields: list[str] = []
+
+        if not _clean_text(child_payload.get("description")) and description:
+            parser_filled_missing_fields.append(f"{label}: description")
+
+        if not _clean_text(child_payload.get("instructions")) and instructions:
+            parser_filled_missing_fields.append(f"{label}: instructions")
+
+        if not _clean_text(child_payload.get("artifact_target")) and artifact_target:
+            parser_filled_missing_fields.append(f"{label}: suggested_artifact_target")
+
+        if not _clean_text(child_payload.get("scope_notes")) and scope_notes:
+            parser_filled_missing_fields.append(f"{label}: scope_notes")
+
         child = ProposedChildObjective(
             proposed_child_id=make_proposed_child_id(),
             label=label,
@@ -518,6 +835,13 @@ def build_proposal_from_ai_decomposition_payload(
             ),
             priority_order=suggested_order,
         )
+
+        if parser_filled_missing_fields:
+            setattr(
+                child,
+                "_v4_11_12_parser_filled_missing_fields",
+                parser_filled_missing_fields,
+            )
 
         proposed_children.append(child)
         dependency_labels_by_child_label[label] = _child_dependencies_from_payload(
@@ -643,7 +967,15 @@ def build_ai_decomposition_result_from_response(
             notes=notes,
         )
 
+        repair_report = repair_ai_decomposition_proposal_for_operator_review(
+            proposal
+        )
+
         validation = validate_decomposition_proposal_model(proposal)
+        validation = apply_ai_repair_report_to_validation(
+            validation=validation,
+            repair_report=repair_report,
+        )
 
         return AIDecompositionAdapterResult(
             proposal=proposal,
@@ -656,6 +988,7 @@ def build_ai_decomposition_result_from_response(
             ),
             used_fallback=False,
             unresolved_dependency_refs=unresolved_dependency_refs,
+            repair_report=repair_report,
         )
 
     except Exception as exc:
@@ -828,6 +1161,7 @@ def format_ai_decomposition_adapter_result(
         f"Used Fallback: {result.used_fallback}",
         f"Fallback Reason: {result.fallback_reason or 'none'}",
         f"Unresolved Dependency Refs: {result.unresolved_dependency_refs if result.unresolved_dependency_refs else 'none'}",
+        f"Repair Report Present: {result.repair_report is not None}",
         "",
         "RAW RESULT",
         "----------",
@@ -856,6 +1190,21 @@ def format_ai_decomposition_adapter_result(
                 "----------",
                 f"Valid: {result.validation.is_valid}",
                 f"Warnings: {result.validation.warning_flags if result.validation.warning_flags else 'none'}",
+            ]
+        )
+
+    if result.repair_report is not None:
+        lines.extend(
+            [
+                "",
+                "REPAIR REPORT",
+                "-------------",
+                f"Filled Missing Fields: {result.repair_report.filled_missing_fields if result.repair_report.filled_missing_fields else 'none'}",
+                f"Removed Unknown Dependency Refs: {result.repair_report.removed_unknown_dependency_refs if result.repair_report.removed_unknown_dependency_refs else 'none'}",
+                f"Removed Self Dependency Refs: {result.repair_report.removed_self_dependency_refs if result.repair_report.removed_self_dependency_refs else 'none'}",
+                f"Removed Duplicate Dependency Refs: {result.repair_report.removed_duplicate_dependency_refs if result.repair_report.removed_duplicate_dependency_refs else 'none'}",
+                f"Removed Cycle Edges: {result.repair_report.removed_cycle_edges if result.repair_report.removed_cycle_edges else 'none'}",
+                f"Stale Demo Leakage Terms: {result.repair_report.stale_demo_leakage_terms if result.repair_report.stale_demo_leakage_terms else 'none'}",
             ]
         )
 
