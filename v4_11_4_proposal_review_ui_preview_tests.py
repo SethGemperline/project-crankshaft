@@ -42,6 +42,7 @@ def make_shell_stub():
         latest_decomposition_proposal=None,
         latest_decomposition_proposal_validation=None,
         latest_decomposition_parent_approval_result=None,
+        decomposition_child_editor_widgets={},
         parent_orchestration_unit=None,
         runtime_tasks=[],
         active_runtime_task=None,
@@ -119,12 +120,14 @@ def test_reject_preview_marks_status_without_live_mutation() -> None:
 def test_proposal_review_window_source_exposes_current_review_controls() -> None:
     source = inspect.getsource(CrankshaftUIShell.open_decomposition_proposal_window)
 
-    assert 'text="Build / Refresh Proposal"' in source
+    assert 'text="Regenerate Proposal"' in source
+    assert 'text="Save Proposal Edits"' in source
     assert 'text="Mark Preview Reviewed"' in source
     assert 'text="Form Parent Assignments"' in source
     assert 'text="Reject Proposal"' in source
     assert 'text="Refresh"' in source
 
+    assert 'text="Build / Refresh Proposal"' not in source
     assert 'text="Approve Proposal Preview"' not in source
     assert 'text="Approve Into Parent Assignments"' not in source
 
@@ -152,7 +155,7 @@ def test_proposal_review_text_describes_boundaries_and_current_flow() -> None:
     assert "Does not redraw the center map." in source
     assert "Does not approve child outputs." in source
 
-    assert "Mark preview reviewed" in source
+    assert "mark preview reviewed" in source.lower()
     assert "form parent assignments" in source.lower()
     assert "Parent Orchestration window" in source
 

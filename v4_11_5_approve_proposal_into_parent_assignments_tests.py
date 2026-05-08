@@ -215,6 +215,7 @@ def make_shell_stub_with_proposal():
         latest_decomposition_proposal=build_waterslide_proposal(),
         latest_decomposition_proposal_validation=None,
         latest_decomposition_parent_approval_result=None,
+        decomposition_child_editor_widgets={},
         parent_orchestration_unit=None,
         latest_parent_rollup=None,
         latest_parent_dependency_plan=None,

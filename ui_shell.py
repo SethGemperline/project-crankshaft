@@ -33,6 +33,7 @@ from objective_tree import (
 )
 
 from objective_decomposer import (
+    DecompositionDependencyRecord,
     DECOMPOSITION_DECISION_APPROVE,
     apply_decomposition_decision_to_tree,
     build_objective_decomposition_decision,
@@ -237,6 +238,9 @@ class CrankshaftUIShell:
 
         self.decomposition_proposal_window: Optional[tk.Toplevel] = None
         self.decomposition_proposal_text: Optional[ScrolledText] = None
+        self.decomposition_proposal_editor_canvas: Optional[tk.Canvas] = None
+        self.decomposition_proposal_editor_frame: Optional[ttk.Frame] = None
+        self.decomposition_child_editor_widgets: dict[str, dict[str, object]] = {}
         self.latest_decomposition_proposal = None
         self.latest_decomposition_proposal_validation = None
 
@@ -5085,6 +5089,10 @@ class CrankshaftUIShell:
 
         proposal = self.latest_decomposition_proposal
 
+        if self.decomposition_child_editor_widgets:
+            self._sync_decomposition_proposal_edits_from_widgets()
+            proposal = self.latest_decomposition_proposal
+
         if proposal is None:
             messagebox.showinfo(
                 "No Proposal",
@@ -5147,6 +5155,10 @@ class CrankshaftUIShell:
         """
 
         proposal = self.latest_decomposition_proposal
+
+        if self.decomposition_child_editor_widgets:
+            self._sync_decomposition_proposal_edits_from_widgets()
+            proposal = self.latest_decomposition_proposal
 
         if proposal is None:
             messagebox.showinfo(
@@ -5219,9 +5231,16 @@ class CrankshaftUIShell:
 
     def open_decomposition_proposal_window(self) -> None:
         """
-        V4.11.4 proposal review surface.
+        V4.11.10 editable proposal review surface.
 
-        Shows the proposal without applying it.
+        Shows proposed children as editable review blocks before they become
+        live parent orchestration assignments.
+
+        Boundary:
+        - Does not apply edits until operator review/sync actions run.
+        - Does not create ParentOrchestrationUnit by opening the window.
+        - Does not create ChildWorkAssignments by opening the window.
+        - Does not create RuntimeTasks.
         """
 
         if (
@@ -5234,8 +5253,8 @@ class CrankshaftUIShell:
 
         window = tk.Toplevel(self.root)
         window.title("Decomposition Proposal Review")
-        window.geometry("1180x840")
-        window.minsize(920, 640)
+        window.geometry("1260x900")
+        window.minsize(980, 700)
         window.configure(bg=self.colors["bg_main"])
 
         self.decomposition_proposal_window = window
@@ -5243,53 +5262,114 @@ class CrankshaftUIShell:
         frame = ttk.Frame(window, padding=10, style="Dark.TFrame")
         frame.pack(fill="both", expand=True)
         frame.columnconfigure(0, weight=1)
-        frame.rowconfigure(1, weight=1)
+        frame.rowconfigure(1, weight=4)
+        frame.rowconfigure(2, weight=2)
 
         button_frame = ttk.Frame(frame, style="Dark.TFrame")
         button_frame.grid(row=0, column=0, sticky="ew", pady=(0, 8))
 
         ttk.Button(
             button_frame,
-            text="Build / Refresh Proposal",
+            text="Regenerate Proposal",
             command=self.build_decomposition_proposal_for_current_job,
             style="Dark.TButton",
         ).grid(row=0, column=0, padx=(0, 6), sticky="w")
 
         ttk.Button(
             button_frame,
+            text="Save Proposal Edits",
+            command=self.save_decomposition_proposal_editor_edits,
+            style="Dark.TButton",
+        ).grid(row=0, column=1, padx=(0, 6), sticky="w")
+
+        ttk.Button(
+            button_frame,
             text="Mark Preview Reviewed",
             command=self.approve_current_decomposition_proposal_preview,
             style="Dark.TButton",
-        ).grid(row=0, column=1, padx=(0, 6), sticky="w")
+        ).grid(row=0, column=2, padx=(0, 6), sticky="w")
 
         ttk.Button(
             button_frame,
             text="Form Parent Assignments",
             command=self.approve_current_decomposition_proposal_into_parent_assignments,
             style="Dark.TButton",
-        ).grid(row=0, column=2, padx=(0, 6), sticky="w")
+        ).grid(row=0, column=3, padx=(0, 6), sticky="w")
 
         ttk.Button(
             button_frame,
             text="Reject Proposal",
             command=self.reject_current_decomposition_proposal,
             style="Dark.TButton",
-        ).grid(row=0, column=3, padx=(0, 6), sticky="w")
+        ).grid(row=0, column=4, padx=(0, 6), sticky="w")
 
         ttk.Button(
             button_frame,
             text="Refresh",
             command=lambda: self.refresh_decomposition_proposal_window(),
             style="Dark.TButton",
-        ).grid(row=0, column=4, padx=(0, 6), sticky="w")
+        ).grid(row=0, column=5, padx=(0, 6), sticky="w")
 
-        text = self._make_text_widget(frame, height=34)
-        text.grid(row=1, column=0, sticky="nsew")
+        editor_outer = ttk.LabelFrame(
+            frame,
+            text="Editable Proposed Children",
+            padding=8,
+            style="DarkAlt.TLabelframe",
+        )
+        editor_outer.grid(row=1, column=0, sticky="nsew", pady=(0, 8))
+        editor_outer.columnconfigure(0, weight=1)
+        editor_outer.rowconfigure(0, weight=1)
+
+        canvas = tk.Canvas(
+            editor_outer,
+            bg=self.colors["bg_panel_alt"],
+            highlightthickness=0,
+        )
+        canvas.grid(row=0, column=0, sticky="nsew")
+
+        scrollbar = ttk.Scrollbar(
+            editor_outer,
+            orient="vertical",
+            command=canvas.yview,
+        )
+        scrollbar.grid(row=0, column=1, sticky="ns")
+
+        canvas.configure(yscrollcommand=scrollbar.set)
+
+        editor_frame = ttk.Frame(canvas, style="Dark.TFrame")
+        canvas.create_window((0, 0), window=editor_frame, anchor="nw")
+
+        def _update_scroll_region(event=None) -> None:
+            canvas.configure(scrollregion=canvas.bbox("all"))
+
+        editor_frame.bind("<Configure>", _update_scroll_region)
+
+        self.decomposition_proposal_editor_canvas = canvas
+        self.decomposition_proposal_editor_frame = editor_frame
+
+        detail_outer = ttk.LabelFrame(
+            frame,
+            text="Proposal Detail / Validation",
+            padding=8,
+            style="DarkAlt.TLabelframe",
+        )
+        detail_outer.grid(row=2, column=0, sticky="nsew")
+        detail_outer.columnconfigure(0, weight=1)
+        detail_outer.rowconfigure(0, weight=1)
+
+        text = self._make_text_widget(detail_outer, height=14)
+        text.grid(row=0, column=0, sticky="nsew")
 
         self.decomposition_proposal_text = text
         self.refresh_decomposition_proposal_window()
 
     def refresh_decomposition_proposal_window(self) -> None:
+        if self.decomposition_child_editor_widgets:
+            self._sync_decomposition_proposal_edits_from_widgets()
+
+        if self.decomposition_proposal_editor_frame is not None:
+            self._render_decomposition_proposal_editor()
+
         if self.decomposition_proposal_text is None:
             return
 
@@ -5300,6 +5380,383 @@ class CrankshaftUIShell:
             self._format_decomposition_proposal_window_content(),
         )
         self.decomposition_proposal_text.configure(state="disabled")
+
+    def _read_decomposition_editor_widget(self, widget: object) -> str:
+        try:
+            return str(widget.get("1.0", "end")).strip()
+        except TypeError:
+            return str(widget.get()).strip()
+        except AttributeError:
+            return ""
+
+    def _dependency_text_for_child(self, child, proposal) -> str:
+        if not child.suggested_dependency_refs:
+            return ""
+
+        label_by_ref = {
+            candidate.proposed_child_id: candidate.label
+            for candidate in proposal.proposed_children
+        }
+
+        labels = [
+            label_by_ref.get(dependency_ref, dependency_ref)
+            for dependency_ref in child.suggested_dependency_refs
+        ]
+
+        return ", ".join(labels)
+
+    def _split_dependency_editor_text(self, value: str) -> list[str]:
+        parts = []
+
+        for chunk in str(value or "").replace("\n", ",").split(","):
+            cleaned = " ".join(chunk.strip().split())
+
+            if cleaned:
+                parts.append(cleaned)
+
+        return parts
+
+    def _apply_decomposition_proposal_editor_values(
+        self,
+        editor_values: dict[str, dict[str, str]],
+    ) -> None:
+        """
+        V4.11.10 editable proposal review helper.
+
+        Applies editable child-box values back into the in-memory proposal draft.
+        This is still proposal state only. It does not create parent assignments,
+        RuntimeTasks, ObjectiveTree nodes, or RuntimeTopology changes.
+        """
+
+        proposal = self.latest_decomposition_proposal
+
+        if proposal is None:
+            return
+
+        children_by_id = {
+            child.proposed_child_id: child
+            for child in proposal.proposed_children
+        }
+
+        # First update normal fields.
+        for proposed_child_id, values in editor_values.items():
+            child = children_by_id.get(proposed_child_id)
+
+            if child is None:
+                continue
+
+            label = values.get("label", "").strip()
+            description = values.get("description", "").strip()
+            instructions = values.get("instructions", "").strip()
+            artifact_target = values.get("artifact_target", "").strip()
+            scope_notes = values.get("scope_notes", "").strip()
+            context_policy_notes = values.get("context_policy_notes", "").strip()
+
+            if label:
+                child.label = label
+
+            if description:
+                child.description = description
+
+            if instructions:
+                child.instructions = instructions
+
+            if artifact_target:
+                child.suggested_artifact_target = artifact_target
+
+            if scope_notes:
+                child.scope_notes = scope_notes
+
+            if context_policy_notes:
+                child.context_policy_notes = context_policy_notes
+
+        child_id_by_normalized_label = {
+            " ".join(child.label.lower().split()): child.proposed_child_id
+            for child in proposal.proposed_children
+        }
+
+        child_id_by_id = {
+            child.proposed_child_id: child.proposed_child_id
+            for child in proposal.proposed_children
+        }
+
+        unresolved_dependency_refs: list[str] = []
+
+        # Then resolve dependencies after labels have been updated.
+        for proposed_child_id, values in editor_values.items():
+            child = children_by_id.get(proposed_child_id)
+
+            if child is None:
+                continue
+
+            dependency_text = values.get("dependencies", "")
+            dependency_tokens = self._split_dependency_editor_text(dependency_text)
+
+            dependency_refs: list[str] = []
+
+            for token in dependency_tokens:
+                normalized_token = " ".join(token.lower().split())
+                dependency_ref = (
+                    child_id_by_id.get(token)
+                    or child_id_by_normalized_label.get(normalized_token)
+                )
+
+                if dependency_ref and dependency_ref != child.proposed_child_id:
+                    dependency_refs.append(dependency_ref)
+                elif token:
+                    unresolved_dependency_refs.append(f"{child.label} -> {token}")
+
+            # Preserve unique order.
+            seen = set()
+            child.suggested_dependency_refs = [
+                dependency_ref
+                for dependency_ref in dependency_refs
+                if not (dependency_ref in seen or seen.add(dependency_ref))
+            ]
+
+        proposal.dependency_plan.records = [
+            DecompositionDependencyRecord(
+                dependent_child_ref=child.proposed_child_id,
+                depends_on_child_refs=list(child.suggested_dependency_refs),
+                dependency_notes=(
+                    "V4.11.10 editable proposal review dependencies. "
+                    "Dependency labels were resolved to proposed child IDs."
+                ),
+                is_hard_dependency=bool(child.suggested_dependency_refs),
+            )
+            for child in proposal.proposed_children
+        ]
+
+        if unresolved_dependency_refs:
+            proposal.notes = "\n".join(
+                part
+                for part in [
+                    proposal.notes,
+                    (
+                        "V4.11.10 unresolved edited dependency labels were omitted: "
+                        + "; ".join(unresolved_dependency_refs)
+                    ),
+                ]
+                if part
+            )
+
+        if proposal.proposal_status in {"approved_preview_only", "rejected"}:
+            proposal.proposal_status = "draft"
+
+        proposal.notes = "\n".join(
+            part
+            for part in [
+                proposal.notes,
+                "V4.11.10 editable proposal fields were synced into the in-memory draft.",
+            ]
+            if part
+        )
+
+        self.latest_decomposition_proposal_validation = (
+            validate_decomposition_proposal_model(proposal)
+        )
+
+    def _sync_decomposition_proposal_edits_from_widgets(self) -> None:
+        editor_values: dict[str, dict[str, str]] = {}
+
+        for proposed_child_id, widgets in self.decomposition_child_editor_widgets.items():
+            editor_values[proposed_child_id] = {
+                key: self._read_decomposition_editor_widget(widget)
+                for key, widget in widgets.items()
+            }
+
+        self._apply_decomposition_proposal_editor_values(editor_values)
+
+    def save_decomposition_proposal_editor_edits(self) -> None:
+        if self.latest_decomposition_proposal is None:
+            messagebox.showinfo(
+                "No Proposal",
+                "Build a decomposition proposal first.",
+            )
+            return
+
+        self._sync_decomposition_proposal_edits_from_widgets()
+
+        proposal = self.latest_decomposition_proposal
+        validation = self.latest_decomposition_proposal_validation
+
+        self._append_drawer_line(
+            (
+                "[decomposition] Saved editable proposal review fields "
+                f"for {proposal.proposal_id}; valid={validation.is_valid if validation else 'unknown'}"
+            )
+        )
+
+        self.refresh_decomposition_proposal_window()
+        self.refresh_views("Saved decomposition proposal edits.")
+
+    def _render_decomposition_proposal_editor(self) -> None:
+        frame = self.decomposition_proposal_editor_frame
+
+        if frame is None:
+            return
+
+        for child_widget in frame.winfo_children():
+            child_widget.destroy()
+
+        self.decomposition_child_editor_widgets = {}
+
+        proposal = self.latest_decomposition_proposal
+
+        if proposal is None:
+            ttk.Label(
+                frame,
+                text="No proposal built yet. Click Regenerate Proposal.",
+                style="Dark.TLabel",
+            ).grid(row=0, column=0, sticky="w", padx=6, pady=6)
+            return
+
+        frame.columnconfigure(0, weight=1)
+
+        for index, child in enumerate(proposal.proposed_children, start=1):
+            card = ttk.LabelFrame(
+                frame,
+                text=f"Child {index}: {child.label}",
+                padding=8,
+                style="DarkAlt.TLabelframe",
+            )
+            card.grid(row=index - 1, column=0, sticky="ew", padx=6, pady=(0, 10))
+            card.columnconfigure(1, weight=1)
+
+            ttk.Label(card, text="Label", style="Dark.TLabel").grid(
+                row=0,
+                column=0,
+                sticky="nw",
+                padx=(0, 8),
+                pady=3,
+            )
+            label_entry = ttk.Entry(card, style="Dark.TEntry")
+            label_entry.insert(0, child.label)
+            label_entry.grid(row=0, column=1, sticky="ew", pady=3)
+
+            ttk.Label(card, text="Artifact Target", style="Dark.TLabel").grid(
+                row=1,
+                column=0,
+                sticky="nw",
+                padx=(0, 8),
+                pady=3,
+            )
+            artifact_entry = ttk.Entry(card, style="Dark.TEntry")
+            artifact_entry.insert(0, child.suggested_artifact_target)
+            artifact_entry.grid(row=1, column=1, sticky="ew", pady=3)
+
+            ttk.Label(card, text="Dependencies", style="Dark.TLabel").grid(
+                row=2,
+                column=0,
+                sticky="nw",
+                padx=(0, 8),
+                pady=3,
+            )
+            dependency_entry = ttk.Entry(card, style="Dark.TEntry")
+            dependency_entry.insert(0, self._dependency_text_for_child(child, proposal))
+            dependency_entry.grid(row=2, column=1, sticky="ew", pady=3)
+
+            ttk.Label(card, text="Description", style="Dark.TLabel").grid(
+                row=3,
+                column=0,
+                sticky="nw",
+                padx=(0, 8),
+                pady=3,
+            )
+            description_text = ScrolledText(
+                card,
+                wrap="word",
+                bg="#07111c",
+                fg=self.colors["fg_main"],
+                insertbackground=self.colors["fg_main"],
+                relief="flat",
+                borderwidth=0,
+                font=("Consolas", 10),
+                padx=8,
+                pady=8,
+                height=4,
+            )
+            description_text.insert("1.0", child.description)
+            description_text.grid(row=3, column=1, sticky="ew", pady=3)
+
+            ttk.Label(card, text="Instructions", style="Dark.TLabel").grid(
+                row=4,
+                column=0,
+                sticky="nw",
+                padx=(0, 8),
+                pady=3,
+            )
+            instructions_text = ScrolledText(
+                card,
+                wrap="word",
+                bg="#07111c",
+                fg=self.colors["fg_main"],
+                insertbackground=self.colors["fg_main"],
+                relief="flat",
+                borderwidth=0,
+                font=("Consolas", 10),
+                padx=8,
+                pady=8,
+                height=5,
+            )
+            instructions_text.insert("1.0", child.instructions)
+            instructions_text.grid(row=4, column=1, sticky="ew", pady=3)
+
+            ttk.Label(card, text="Scope Notes", style="Dark.TLabel").grid(
+                row=5,
+                column=0,
+                sticky="nw",
+                padx=(0, 8),
+                pady=3,
+            )
+            scope_text = ScrolledText(
+                card,
+                wrap="word",
+                bg="#07111c",
+                fg=self.colors["fg_main"],
+                insertbackground=self.colors["fg_main"],
+                relief="flat",
+                borderwidth=0,
+                font=("Consolas", 10),
+                padx=8,
+                pady=8,
+                height=4,
+            )
+            scope_text.insert("1.0", child.scope_notes)
+            scope_text.grid(row=5, column=1, sticky="ew", pady=3)
+
+            ttk.Label(card, text="Context Notes", style="Dark.TLabel").grid(
+                row=6,
+                column=0,
+                sticky="nw",
+                padx=(0, 8),
+                pady=3,
+            )
+            context_text = ScrolledText(
+                card,
+                wrap="word",
+                bg="#07111c",
+                fg=self.colors["fg_main"],
+                insertbackground=self.colors["fg_main"],
+                relief="flat",
+                borderwidth=0,
+                font=("Consolas", 10),
+                padx=8,
+                pady=8,
+                height=3,
+            )
+            context_text.insert("1.0", child.context_policy_notes)
+            context_text.grid(row=6, column=1, sticky="ew", pady=3)
+
+            self.decomposition_child_editor_widgets[child.proposed_child_id] = {
+                "label": label_entry,
+                "artifact_target": artifact_entry,
+                "dependencies": dependency_entry,
+                "description": description_text,
+                "instructions": instructions_text,
+                "scope_notes": scope_text,
+                "context_policy_notes": context_text,
+            }
 
     def _format_decomposition_proposal_window_content(self) -> str:
         proposal = self.latest_decomposition_proposal
@@ -5313,7 +5770,7 @@ class CrankshaftUIShell:
             "WINDOW PURPOSE",
             "--------------",
             "V4.11.5 proposal review and parent-assignment approval bridge.",
-            "This window shows proposed child assignments before they become live parent orchestration work.",
+            "This window shows editable proposed child assignments before they become live parent orchestration work.",
             "Form Parent Assignments explicitly converts a valid proposal into a ParentOrchestrationUnit with ChildWorkAssignments.",
             "",
             "BOUNDARY",
@@ -5329,8 +5786,8 @@ class CrankshaftUIShell:
             "-------------",
             "1. Start or confirm the current objective/job.",
             "2. Build / refresh a decomposition proposal.",
-            "3. Review proposed children, dependency order, context policy, and revision policy.",
-            "4. Mark preview reviewed, reject the proposal, or form parent assignments.",
+            "3. Review and edit proposed child labels, descriptions, instructions, artifact targets, scope notes, and dependencies.",
+            "4. Save Proposal Edits, Mark Preview Reviewed, Reject Proposal, or Form Parent Assignments.",
             "5. After parent assignments exist, continue through the Parent Orchestration window.",
             "",
         ]

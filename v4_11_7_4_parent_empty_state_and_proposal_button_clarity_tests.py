@@ -43,10 +43,13 @@ def test_parent_empty_state_no_longer_references_create_demo_parent() -> None:
 def test_proposal_review_buttons_use_clearer_labels() -> None:
     source = inspect.getsource(CrankshaftUIShell.open_decomposition_proposal_window)
 
+    assert 'text="Regenerate Proposal"' in source
+    assert 'text="Save Proposal Edits"' in source
     assert 'text="Mark Preview Reviewed"' in source
     assert 'text="Form Parent Assignments"' in source
     assert 'text="Reject Proposal"' in source
 
+    assert 'text="Build / Refresh Proposal"' not in source
     assert 'text="Approve Proposal Preview"' not in source
     assert 'text="Approve Into Parent Assignments"' not in source
 
@@ -59,10 +62,12 @@ def test_proposal_review_text_distinguishes_preview_from_mutation() -> None:
         CrankshaftUIShell._format_decomposition_proposal_window_content
     )
 
-    assert "Mark preview reviewed" in source
+    assert "mark preview reviewed" in source.lower()
     assert "form parent assignments" in source.lower()
     assert "Form Parent Assignments explicitly converts a valid proposal" in source
     assert "ParentOrchestrationUnit with ChildWorkAssignments" in source
+    assert "editable proposed child assignments" in source.lower()
+    assert "Save Proposal Edits" in source
 
     print("PASS: proposal_review_text_distinguishes_preview_from_mutation")
     print()
