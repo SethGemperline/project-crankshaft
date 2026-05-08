@@ -56,6 +56,7 @@ SMOKE_TESTS = [
     ("V4.11.7.4 parent empty-state and proposal button clarity", "v4_11_7_4_parent_empty_state_and_proposal_button_clarity_tests.py"),
     ("V4.11.9 AI decomposition adapter", "v4_11_9_ai_decomposition_adapter_tests.py"),
     ("V4.11.10 editable proposal review surface", "v4_11_10_editable_proposal_review_surface_tests.py"),
+    ("V4.11.11 edited proposal approval bridge", "v4_11_11_edited_proposal_approval_bridge_tests.py"),
 ]
 
 

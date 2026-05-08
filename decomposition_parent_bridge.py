@@ -196,6 +196,10 @@ def _child_metadata_from_proposal_child(
         "priority": getattr(child, "priority", 0),
         "priority_order": getattr(child, "priority_order", 0),
         "context_policy_notes": getattr(child, "context_policy_notes", ""),
+        "label_at_assignment_creation": getattr(child, "label", ""),
+        "description_at_assignment_creation": getattr(child, "description", ""),
+        "instructions_at_assignment_creation": getattr(child, "instructions", ""),
+        "scope_notes_at_assignment_creation": getattr(child, "scope_notes", ""),
     }
 
 
