@@ -6340,72 +6340,44 @@ class CrankshaftUIShell:
         button_frame = ttk.Frame(frame, style="Dark.TFrame")
         button_frame.grid(row=0, column=0, sticky="ew", pady=(0, 8))
 
-        # V4.10.12 simplified parent operator controls.
+        # V4.11.7.1 status-first operator controls.
         #
-        # Main row = normal operator path.
-        # Secondary row = setup/dev helpers.
-        ttk.Button(
-            button_frame,
-            text="Create Demo Parent",
-            command=self.create_demo_parent_orchestration_unit,
-            style="Dark.TButton",
-        ).grid(row=0, column=0, padx=(0, 6), pady=(0, 4), sticky="w")
-
+        # Keep normal operator path visible.
+        # Move stale/dev helpers out of the main button row.
         ttk.Button(
             button_frame,
             text="Run Next Ready Child",
             command=self.run_selected_parent_child_assignment,
             style="Dark.TButton",
-        ).grid(row=0, column=1, padx=(0, 6), pady=(0, 4), sticky="w")
+        ).grid(row=0, column=0, padx=(0, 6), pady=(0, 4), sticky="w")
 
         ttk.Button(
             button_frame,
             text="Approve + Complete Child",
             command=self.approve_and_complete_selected_parent_child,
             style="Dark.TButton",
-        ).grid(row=0, column=2, padx=(0, 6), pady=(0, 4), sticky="w")
+        ).grid(row=0, column=1, padx=(0, 6), pady=(0, 4), sticky="w")
 
         ttk.Button(
             button_frame,
             text="Build Parent Synthesis",
             command=self.build_parent_synthesis_runtime_task,
             style="Dark.TButton",
-        ).grid(row=0, column=3, padx=(0, 6), pady=(0, 4), sticky="w")
+        ).grid(row=0, column=2, padx=(0, 6), pady=(0, 4), sticky="w")
 
         ttk.Button(
             button_frame,
             text="Run Parent Synthesis",
             command=self.run_parent_synthesis_runtime_task,
             style="Dark.TButton",
-        ).grid(row=0, column=4, padx=(0, 6), pady=(0, 4), sticky="w")
+        ).grid(row=0, column=3, padx=(0, 6), pady=(0, 4), sticky="w")
 
         ttk.Button(
             button_frame,
             text="Approve + Save Parent Artifact",
             command=self.approve_and_save_parent_synthesis_artifact,
             style="Dark.TButton",
-        ).grid(row=0, column=5, padx=(0, 6), pady=(0, 4), sticky="w")
-
-        ttk.Button(
-            button_frame,
-            text="New Child Assignment",
-            command=self.open_new_parent_child_assignment_dialog,
-            style="Dark.TButton",
-        ).grid(row=1, column=0, padx=(0, 6), pady=(4, 0), sticky="w")
-
-        ttk.Button(
-            button_frame,
-            text="Promote Ready Children",
-            command=self.promote_dependency_ready_parent_children,
-            style="Dark.TButton",
-        ).grid(row=1, column=1, padx=(0, 6), pady=(4, 0), sticky="w")
-
-        ttk.Button(
-            button_frame,
-            text="Seed Neutral Canon",
-            command=self.seed_demo_parent_canon_state,
-            style="Dark.TButton",
-        ).grid(row=1, column=2, padx=(0, 6), pady=(4, 0), sticky="w")
+        ).grid(row=0, column=4, padx=(0, 6), pady=(0, 4), sticky="w")
 
         text = self._make_text_widget(frame, height=36)
         text.grid(row=1, column=0, sticky="nsew")
@@ -6422,6 +6394,176 @@ class CrankshaftUIShell:
 
         self._refresh_parent_orchestration_window()
 
+    def _format_parent_child_status_snapshot(self) -> str:
+        parent = self.parent_orchestration_unit
+
+        if parent is None:
+            return "No parent orchestration unit is active."
+
+        assignments = list(parent.child_assignments)
+
+        if not assignments:
+            return "No child assignments have been created yet."
+
+        status_order = [
+            CHILD_ASSIGNMENT_STATUS_COMPLETE,
+            CHILD_ASSIGNMENT_STATUS_REVIEW_PENDING,
+            CHILD_ASSIGNMENT_STATUS_ACTIVE,
+            CHILD_ASSIGNMENT_STATUS_READY,
+            CHILD_ASSIGNMENT_STATUS_PROPOSED,
+            CHILD_ASSIGNMENT_STATUS_BLOCKED,
+        ]
+
+        counts = {
+            status: 0
+            for status in status_order
+        }
+
+        for assignment in assignments:
+            counts[assignment.status] = counts.get(assignment.status, 0) + 1
+
+        lines = [
+            "CHILD STATUS SNAPSHOT",
+            "---------------------",
+            (
+                f"Total: {len(assignments)} | "
+                f"complete={counts.get(CHILD_ASSIGNMENT_STATUS_COMPLETE, 0)} | "
+                f"review_pending={counts.get(CHILD_ASSIGNMENT_STATUS_REVIEW_PENDING, 0)} | "
+                f"active={counts.get(CHILD_ASSIGNMENT_STATUS_ACTIVE, 0)} | "
+                f"ready={counts.get(CHILD_ASSIGNMENT_STATUS_READY, 0)} | "
+                f"proposed={counts.get(CHILD_ASSIGNMENT_STATUS_PROPOSED, 0)} | "
+                f"blocked={counts.get(CHILD_ASSIGNMENT_STATUS_BLOCKED, 0)}"
+            ),
+            "",
+            "Children:",
+        ]
+
+        for index, assignment in enumerate(assignments, start=1):
+            marker = " "
+
+            if assignment.assignment_id == self.selected_child_assignment_ref:
+                marker = "*"
+
+            lines.append(
+                (
+                    f"{marker} {index}. {assignment.label} "
+                    f"[{assignment.status}]"
+                )
+            )
+
+        next_assignment = select_next_dependency_ready_child_assignment(
+            parent_unit=parent
+        )
+
+        lines.extend(
+            [
+                "",
+                "NEXT CHILD ACTION",
+                "-----------------",
+            ]
+        )
+
+        if next_assignment is not None:
+            lines.append(
+                (
+                    f"Run Next Ready Child -> {next_assignment.label} "
+                    f"({next_assignment.assignment_id})"
+                )
+            )
+        else:
+            review_pending = [
+                assignment
+                for assignment in assignments
+                if assignment.status == CHILD_ASSIGNMENT_STATUS_REVIEW_PENDING
+            ]
+
+            if review_pending:
+                lines.append(
+                    (
+                        "Approve + Complete Child -> "
+                        f"{review_pending[0].label} ({review_pending[0].assignment_id})"
+                    )
+                )
+            elif all(
+                assignment.status == CHILD_ASSIGNMENT_STATUS_COMPLETE
+                for assignment in assignments
+            ):
+                lines.append(
+                    "All children are complete. Build or run parent synthesis next."
+                )
+            else:
+                lines.append(
+                    "No dependency-ready child is available. Check dependency plan or blocked/proposed children."
+                )
+
+        return "\n".join(lines)
+
+    def _format_parent_synthesis_status_snapshot(self) -> str:
+        parent = self.parent_orchestration_unit
+        task = self.active_runtime_task
+
+        lines = [
+            "PARENT SYNTHESIS STATUS",
+            "-----------------------",
+        ]
+
+        if parent is None:
+            lines.append("No parent orchestration unit is active.")
+            return "\n".join(lines)
+
+        latest_task_ref = parent.metadata.get("latest_parent_synthesis_task_ref", "")
+        latest_artifact_path = parent.metadata.get(
+            "latest_parent_synthesis_artifact_path",
+            "",
+        )
+
+        if task is not None and is_parent_synthesis_runtime_task(task):
+            lines.extend(
+                [
+                    f"Active Synthesis Task: {task.label}",
+                    f"Task Ref: {task.task_id}",
+                    f"State: {task.state}",
+                ]
+            )
+
+            if task.state == "idle":
+                lines.append("Next Action: Run Parent Synthesis.")
+            elif task.state == RUNTIME_TASK_STATE_REVIEW_PENDING:
+                lines.append("Next Action: Approve + Save Parent Artifact.")
+            elif task.state == RUNTIME_TASK_STATE_COMPLETE:
+                if latest_artifact_path:
+                    lines.append("Next Action: Parent artifact is saved/attached.")
+                else:
+                    lines.append("Next Action: Save/attach parent artifact.")
+            else:
+                lines.append("Next Action: Wait for task state update or refresh.")
+
+            return "\n".join(lines)
+
+        if latest_artifact_path:
+            lines.extend(
+                [
+                    "Saved Parent Artifact: yes",
+                    f"Artifact Path: {latest_artifact_path}",
+                ]
+            )
+            return "\n".join(lines)
+
+        if latest_task_ref:
+            lines.extend(
+                [
+                    f"Latest Synthesis Task Ref: {latest_task_ref}",
+                    "No active parent synthesis task is selected.",
+                    "Next Action: Rebuild or reselect parent synthesis task if needed.",
+                ]
+            )
+            return "\n".join(lines)
+
+        lines.append("No parent synthesis task has been built yet.")
+        lines.append("Next Action: Build Parent Synthesis after enough children are complete.")
+
+        return "\n".join(lines)
+
     def _refresh_parent_orchestration_window(self) -> None:
         if (
             self.parent_orchestration_window is None
@@ -6436,15 +6578,13 @@ class CrankshaftUIShell:
         )
 
     def _format_parent_orchestration_window_content(self) -> str:
+        parent = self.parent_orchestration_unit
+
         lines = [
             "PROJECT CRANKSHAFT — PARENT ORCHESTRATION",
             "==========================================",
             "",
-            "WINDOW PURPOSE",
-            "--------------",
-            "V4.10.12 simplified parent operator flow.",
-            "This window drives the main parent/child workflow without exposing every internal RuntimeTask step.",
-            "It does not redraw the center map, spawn triads, route work autonomously, or execute topology-only targets.",
+            "V4.11.7.1 status-first parent operator flow.",
             "",
             "MAIN FLOW",
             "---------",
@@ -6458,9 +6598,12 @@ class CrankshaftUIShell:
             f"Live Triad: {self.cycle.triad.triad_id}",
             f"Runtime Status: {self.cycle.cycle_state.status}",
             "",
+            self._format_parent_child_status_snapshot(),
+            "",
+            self._format_parent_synthesis_status_snapshot(),
+            "",
         ]
 
-        parent = self.parent_orchestration_unit
 
         if parent is None:
             lines.extend(
@@ -7170,7 +7313,6 @@ class CrankshaftUIShell:
             )
 
             self.open_parent_orchestration_window()
-            self.open_runtime_task_window()
             self.refresh_views("Approved and completed child assignment.")
 
         except Exception as exc:
@@ -7786,8 +7928,7 @@ class CrankshaftUIShell:
                 (
                     "[parent-synthesis] Built parent synthesis RuntimeTask "
                     f"{task.task_id}; bundle={result.bundle_ref}. "
-                    "Next: Run Parent Synthesis Task -> Approve Parent Synthesis Task "
-                    "-> Save Parent Synthesis Artifact."
+                    "Status: idle. Next: click Run Parent Synthesis, then Approve + Save Parent Artifact."
                 )
             )
 

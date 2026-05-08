@@ -84,22 +84,26 @@ def test_simplified_operator_helper_methods_exist() -> None:
     print()
 
 
-def test_parent_orchestration_text_describes_v4_10_12_flow() -> None:
+def test_parent_orchestration_text_describes_simplified_parent_flow() -> None:
     source = inspect.getsource(
         CrankshaftUIShell._format_parent_orchestration_window_content
     )
 
-    assert "V4.10.12 simplified parent operator flow." in source
-    assert "Child flow: Run Next Ready Child -> Approve + Complete Child." in source
     assert (
-        "Parent flow: Build Parent Synthesis -> Run Parent Synthesis -> "
+        "V4.10.12 simplified parent operator flow." in source
+        or "V4.11.7.1 status-first parent operator flow." in source
+    )
+
+    assert "Run Next Ready Child -> Approve + Complete Child." in source
+    assert (
+        "Build Parent Synthesis -> Run Parent Synthesis -> "
         "Approve + Save Parent Artifact."
     ) in source
 
     assert "V4.10.4 minimal parent orchestration preview." not in source
     assert "book-writing parent unit" not in source
 
-    print("PASS: parent_orchestration_text_describes_v4_10_12_flow")
+    print("PASS: parent_orchestration_text_describes_simplified_parent_flow")
     print()
 
 
@@ -112,7 +116,7 @@ def run_smoke_tests() -> None:
     test_parent_orchestration_window_has_simplified_main_flow_buttons()
     test_runtime_task_window_hides_noisy_controls_from_primary_row()
     test_simplified_operator_helper_methods_exist()
-    test_parent_orchestration_text_describes_v4_10_12_flow()
+    test_parent_orchestration_text_describes_simplified_parent_flow()
 
     print("=" * 80)
     print("ALL V4.10.12 PARENT UI FLOW SIMPLIFICATION TESTS PASSED")
