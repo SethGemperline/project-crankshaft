@@ -9,25 +9,31 @@ from objective_decomposer import validate_decomposition_proposal_model
 
 
 # ============================================================
-# PROJECT CRANKSHAFT V4.11.4
+# PROJECT CRANKSHAFT V4.11.4+
 # PROPOSAL REVIEW UI PREVIEW TESTS
 # ============================================================
 #
 # Purpose:
 # - Prove the UI can build and hold a decomposition proposal preview.
 # - Prove the proposal review UI exposes proposal review controls.
-# - Prove approve/reject preview controls do not create live parent state.
-# - Prove the proposal review text includes children, dependency, context,
-#   revision policy, and protected boundaries.
+# - Prove preview review/reject controls do not create live parent state.
+# - Prove the current proposal review text includes children, dependency,
+#   context, revision policy, and protected boundaries.
+#
+# Compatibility note:
+# - V4.11.4 introduced the proposal review preview.
+# - V4.11.5 added the approval bridge into parent assignments.
+# - V4.11.7.4 renamed confusing buttons:
+#     Approve Proposal Preview -> Mark Preview Reviewed
+#     Approve Into Parent Assignments -> Form Parent Assignments
 #
 # Boundary:
 # - No Tk window construction.
-# - No ParentOrchestrationUnit creation.
-# - No ChildWorkAssignment creation.
+# - No ParentOrchestrationUnit creation from preview/reject controls.
+# - No ChildWorkAssignment creation from preview/reject controls.
 # - No RuntimeTask creation.
 # - No ObjectiveTree mutation.
 # - No RuntimeTopology mutation.
-# - No proposal approval bridge yet.
 
 
 def make_shell_stub():
@@ -35,6 +41,7 @@ def make_shell_stub():
         cycle=build_demo_microcycle(),
         latest_decomposition_proposal=None,
         latest_decomposition_proposal_validation=None,
+        latest_decomposition_parent_approval_result=None,
         parent_orchestration_unit=None,
         runtime_tasks=[],
         active_runtime_task=None,
@@ -73,7 +80,7 @@ def test_build_decomposition_proposal_preview_does_not_create_live_parent_state(
     print()
 
 
-def test_approve_preview_marks_status_without_live_mutation() -> None:
+def test_mark_preview_reviewed_marks_status_without_live_mutation() -> None:
     shell = make_shell_stub()
 
     CrankshaftUIShell.build_decomposition_proposal_for_current_job(shell)
@@ -88,7 +95,7 @@ def test_approve_preview_marks_status_without_live_mutation() -> None:
     assert shell.runtime_tasks == []
     assert shell.active_runtime_task is None
 
-    print("PASS: approve_preview_marks_status_without_live_mutation")
+    print("PASS: mark_preview_reviewed_marks_status_without_live_mutation")
     print()
 
 
@@ -109,29 +116,34 @@ def test_reject_preview_marks_status_without_live_mutation() -> None:
     print()
 
 
-def test_proposal_review_window_source_exposes_review_controls() -> None:
+def test_proposal_review_window_source_exposes_current_review_controls() -> None:
     source = inspect.getsource(CrankshaftUIShell.open_decomposition_proposal_window)
 
     assert 'text="Build / Refresh Proposal"' in source
-    assert 'text="Approve Proposal Preview"' in source
+    assert 'text="Mark Preview Reviewed"' in source
+    assert 'text="Form Parent Assignments"' in source
     assert 'text="Reject Proposal"' in source
     assert 'text="Refresh"' in source
+
+    assert 'text="Approve Proposal Preview"' not in source
+    assert 'text="Approve Into Parent Assignments"' not in source
 
     assert "create_parent_orchestration_unit" not in source
     assert "add_child_work_assignment" not in source
     assert "create_runtime_task" not in source
 
-    print("PASS: proposal_review_window_source_exposes_review_controls")
+    print("PASS: proposal_review_window_source_exposes_current_review_controls")
     print()
 
 
-def test_proposal_review_text_describes_boundaries_and_sections() -> None:
+def test_proposal_review_text_describes_boundaries_and_current_flow() -> None:
     source = inspect.getsource(
         CrankshaftUIShell._format_decomposition_proposal_window_content
     )
 
     assert "V4.11.5 proposal review and parent-assignment approval bridge." in source
-    assert "approve a valid proposal into a ParentOrchestrationUnit" in source
+    assert "Form Parent Assignments explicitly converts a valid proposal" in source
+    assert "ParentOrchestrationUnit with ChildWorkAssignments" in source
 
     assert "Does not create RuntimeTasks." in source
     assert "Does not mutate ObjectiveTree." in source
@@ -140,13 +152,15 @@ def test_proposal_review_text_describes_boundaries_and_sections() -> None:
     assert "Does not redraw the center map." in source
     assert "Does not approve child outputs." in source
 
+    assert "Mark preview reviewed" in source
+    assert "form parent assignments" in source.lower()
+    assert "Parent Orchestration window" in source
+
     assert "format_decomposition_proposal_validation_result" in source
     assert "format_decomposition_parent_approval_result" in source
     assert "format_objective_decomposition_proposal" in source
-    assert "approve into parent assignments" in source
-    assert "Parent Orchestration window" in source
 
-    print("PASS: proposal_review_text_describes_boundaries_and_sections")
+    print("PASS: proposal_review_text_describes_boundaries_and_current_flow")
     print()
 
 
@@ -165,19 +179,19 @@ def test_menu_has_decomposition_proposal_entry_points_without_left_rail_clutter(
 
 def run_smoke_tests() -> None:
     print("=" * 80)
-    print("V4.11.4 PROPOSAL REVIEW UI PREVIEW TESTS")
+    print("V4.11.4+ PROPOSAL REVIEW UI PREVIEW TESTS")
     print("=" * 80)
     print()
 
     test_build_decomposition_proposal_preview_does_not_create_live_parent_state()
-    test_approve_preview_marks_status_without_live_mutation()
+    test_mark_preview_reviewed_marks_status_without_live_mutation()
     test_reject_preview_marks_status_without_live_mutation()
-    test_proposal_review_window_source_exposes_review_controls()
-    test_proposal_review_text_describes_boundaries_and_sections()
+    test_proposal_review_window_source_exposes_current_review_controls()
+    test_proposal_review_text_describes_boundaries_and_current_flow()
     test_menu_has_decomposition_proposal_entry_points_without_left_rail_clutter()
 
     print("=" * 80)
-    print("ALL V4.11.4 PROPOSAL REVIEW UI PREVIEW TESTS PASSED")
+    print("ALL V4.11.4+ PROPOSAL REVIEW UI PREVIEW TESTS PASSED")
     print("=" * 80)
 
 

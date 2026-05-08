@@ -5112,7 +5112,7 @@ class CrankshaftUIShell:
             for part in [
                 proposal.notes,
                 (
-                    "Operator approved proposal preview in V4.11.4. "
+                    "Operator marked proposal preview reviewed. "
                     "No live parent/child mutation performed."
                 ),
             ]
@@ -5123,8 +5123,8 @@ class CrankshaftUIShell:
 
         self._append_drawer_line(
             (
-                f"[decomposition] Approved proposal preview {proposal.proposal_id}; "
-                "waiting for V4.11.5 approval bridge."
+                f"[decomposition] Marked proposal preview reviewed {proposal.proposal_id}; "
+                "no live parent/child mutation performed."
             )
         )
 
@@ -5257,14 +5257,14 @@ class CrankshaftUIShell:
 
         ttk.Button(
             button_frame,
-            text="Approve Proposal Preview",
+            text="Mark Preview Reviewed",
             command=self.approve_current_decomposition_proposal_preview,
             style="Dark.TButton",
         ).grid(row=0, column=1, padx=(0, 6), sticky="w")
 
         ttk.Button(
             button_frame,
-            text="Approve Into Parent Assignments",
+            text="Form Parent Assignments",
             command=self.approve_current_decomposition_proposal_into_parent_assignments,
             style="Dark.TButton",
         ).grid(row=0, column=2, padx=(0, 6), sticky="w")
@@ -5314,7 +5314,7 @@ class CrankshaftUIShell:
             "--------------",
             "V4.11.5 proposal review and parent-assignment approval bridge.",
             "This window shows proposed child assignments before they become live parent orchestration work.",
-            "V4.11.5 can explicitly approve a valid proposal into a ParentOrchestrationUnit with ChildWorkAssignments.",
+            "Form Parent Assignments explicitly converts a valid proposal into a ParentOrchestrationUnit with ChildWorkAssignments.",
             "",
             "BOUNDARY",
             "--------",
@@ -5330,7 +5330,7 @@ class CrankshaftUIShell:
             "1. Start or confirm the current objective/job.",
             "2. Build / refresh a decomposition proposal.",
             "3. Review proposed children, dependency order, context policy, and revision policy.",
-            "4. Approve preview, reject, or approve into parent assignments.",
+            "4. Mark preview reviewed, reject the proposal, or form parent assignments.",
             "5. After parent assignments exist, continue through the Parent Orchestration window.",
             "",
         ]
@@ -6860,16 +6860,24 @@ class CrankshaftUIShell:
         if parent is None:
             lines.extend(
                 [
-                    "Click Create Demo Parent to create a parent unit with child assignments.",
+                    "NO PARENT ORCHESTRATION UNIT",
+                    "----------------------------",
+                    "No parent orchestration unit is active yet.",
                     "",
-                    "Recommended first test flow:",
-                    "1. Create Demo Parent",
-                    "2. Run Next Ready Child",
-                    "3. Approve + Complete Child",
-                    "4. Repeat until enough child outputs are complete",
-                    "5. Build Parent Synthesis",
-                    "6. Run Parent Synthesis",
-                    "7. Approve + Save Parent Artifact",
+                    "Recommended V4.11 flow:",
+                    "1. File -> New Objective / Job...",
+                    "2. File -> Propose Child Assignments...",
+                    "3. View -> Decomposition Proposal",
+                    "4. Form Parent Assignments",
+                    "5. Return here and run the parent/child workflow.",
+                    "",
+                    "After parent assignments exist:",
+                    "- Run Next Ready Child",
+                    "- Approve + Complete Child",
+                    "- Repeat until enough child outputs are complete",
+                    "- Build Parent Synthesis",
+                    "- Run Parent Synthesis",
+                    "- Approve + Save Parent Artifact",
                 ]
             )
             return "\n".join(lines)

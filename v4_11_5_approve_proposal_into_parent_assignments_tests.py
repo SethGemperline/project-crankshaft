@@ -260,7 +260,7 @@ def test_ui_source_exposes_approve_into_parent_assignments_control() -> None:
         CrankshaftUIShell.approve_current_decomposition_proposal_into_parent_assignments
     )
 
-    assert 'text="Approve Into Parent Assignments"' in window_source
+    assert 'text="Form Parent Assignments"' in window_source
     assert "approve_decomposition_proposal_into_parent_assignments" in method_source
     assert "build_parent_orchestration_rollup" in method_source
     assert "select_next_dependency_ready_child_assignment" in method_source
