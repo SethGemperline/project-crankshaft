@@ -5540,8 +5540,8 @@ class CrankshaftUIShell:
 
         ttk.Button(
             button_frame,
-            text="Approve Active Task",
-            command=lambda: self.review_active_scoped_runtime_task(OPERATOR_REVIEW_APPROVE),
+            text="Approve Standalone Task",
+            command=self.approve_active_task_from_runtime_checkpoint_window,
             style="Dark.TButton",
         ).grid(row=0, column=1, padx=(0, 6))
 
@@ -5748,7 +5748,7 @@ class CrankshaftUIShell:
         if state == "active":
             return "Task is running. Wait for review_pending."
         if state == RUNTIME_TASK_STATE_REVIEW_PENDING:
-            return "Use Approve Active Task for standalone scoped tasks, or use the parent-specific approval button if this is actually parent work."
+                        return "Use Approve Standalone Task only for standalone scoped tasks. Parent work should be approved from Parent Orchestration."
         if state == RUNTIME_TASK_STATE_COMPLETE:
             return "Task is complete. Save Output if the artifact has not been saved."
 
@@ -5784,7 +5784,7 @@ class CrankshaftUIShell:
             "================================================",
             "",
             "V4.11.7.2 checkpoint clarity view.",
-            "This window is a task detail / diagnostic view. Parent child approval should normally happen in Parent Orchestration.",
+            "This window is a task detail / diagnostic view. Parent child and parent synthesis approval should happen in Parent Orchestration.",
             "",
             self._format_runtime_task_operator_header(),
             "",
@@ -6401,6 +6401,65 @@ class CrankshaftUIShell:
         task.metadata["latest_output_artifact_id"] = result.artifact_id
 
         return result
+
+    def approve_active_task_from_runtime_checkpoint_window(self) -> None:
+        """
+        V4.11.7.3 runtime checkpoint safety guard.
+
+        The Runtime Task / Checkpoint window is a diagnostic/detail view.
+        Parent-child work and parent synthesis should be approved from the
+        Parent Orchestration window because those approval actions also complete
+        or attach parent-level state.
+
+        This wrapper only allows direct approval for standalone scoped tasks.
+        """
+
+        task = self.active_runtime_task
+
+        if task is None:
+            messagebox.showinfo(
+                "No Active RuntimeTask",
+                "There is no active RuntimeTask to approve.",
+            )
+            return
+
+        assignment = self._find_parent_child_assignment_for_runtime_task(task)
+
+        if assignment is not None:
+            messagebox.showinfo(
+                "Use Parent Orchestration",
+                (
+                    "This is a parent child RuntimeTask.\n\n"
+                    f"Child: {assignment.label}\n"
+                    f"Task State: {task.state}\n\n"
+                    "Return to Parent Orchestration and click:\n"
+                    "Approve + Complete Child"
+                ),
+            )
+            self.open_parent_orchestration_window()
+            self.refresh_views(
+                "Runtime checkpoint approval redirected to Parent Orchestration."
+            )
+            return
+
+        if is_parent_synthesis_runtime_task(task):
+            messagebox.showinfo(
+                "Use Parent Orchestration",
+                (
+                    "This is a parent synthesis RuntimeTask.\n\n"
+                    f"Task: {task.label}\n"
+                    f"Task State: {task.state}\n\n"
+                    "Return to Parent Orchestration and click:\n"
+                    "Approve + Save Parent Artifact"
+                ),
+            )
+            self.open_parent_orchestration_window()
+            self.refresh_views(
+                "Parent synthesis approval redirected to Parent Orchestration."
+            )
+            return
+
+        self.review_active_scoped_runtime_task(OPERATOR_REVIEW_APPROVE)
 
     def review_active_scoped_runtime_task(self, decision_type: str) -> None:
         """

@@ -48,10 +48,11 @@ def test_runtime_task_window_hides_noisy_controls_from_primary_row() -> None:
     source = inspect.getsource(CrankshaftUIShell.open_runtime_task_window)
 
     assert 'text="Run Active Task"' in source
-    assert 'text="Approve Active Task"' in source
+    assert 'text="Approve Standalone Task"' in source
     assert 'text="Save Output"' in source
     assert 'text="Refresh"' in source
 
+    assert 'text="Approve Active Task"' not in source
     assert 'text="New Scoped Task"' not in source
     assert 'text="Revise"' not in source
     assert 'text="Block"' not in source
