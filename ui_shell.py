@@ -5574,6 +5574,186 @@ class CrankshaftUIShell:
 
         self._refresh_runtime_task_window()
 
+    def _find_parent_child_assignment_for_runtime_task(
+        self,
+        task: RuntimeTask,
+    ) -> Optional[ChildWorkAssignment]:
+        parent = self.parent_orchestration_unit
+
+        if parent is None or task is None:
+            return None
+
+        for assignment in parent.child_assignments:
+            if assignment.runtime_task_ref == task.task_id:
+                return assignment
+
+        return None
+
+    def _format_runtime_task_operator_header(self) -> str:
+        """
+        V4.11.7.2 runtime/checkpoint clarity header.
+
+        This puts the operator's useful information first:
+        - what kind of task this is
+        - child number/name when applicable
+        - task state
+        - next recommended action
+        """
+
+        task = self.active_runtime_task
+
+        lines = [
+            "ACTIVE TASK OPERATOR HEADER",
+            "===========================",
+        ]
+
+        if task is None:
+            lines.extend(
+                [
+                    "No active RuntimeTask.",
+                    "",
+                    "Next Action:",
+                    "Open Parent Orchestration and run a ready child, build parent synthesis, or create a scoped task.",
+                ]
+            )
+            return "\n".join(lines)
+
+        parent = self.parent_orchestration_unit
+        assignment = self._find_parent_child_assignment_for_runtime_task(task)
+        is_parent_synthesis = is_parent_synthesis_runtime_task(task)
+
+        if is_parent_synthesis:
+            lines.extend(
+                [
+                    "Task Type: Parent Synthesis RuntimeTask",
+                    f"Task: {task.label}",
+                    f"Task State: {task.state}",
+                ]
+            )
+
+            if parent is not None:
+                lines.append(f"Parent: {parent.label}")
+
+            lines.extend(
+                [
+                    "",
+                    "Next Action:",
+                    self._runtime_task_next_action_text(
+                        task=task,
+                        assignment=assignment,
+                        is_parent_synthesis=True,
+                    ),
+                ]
+            )
+
+            return "\n".join(lines)
+
+        if assignment is not None and parent is not None:
+            try:
+                child_index = parent.child_assignments.index(assignment) + 1
+            except ValueError:
+                child_index = 0
+
+            total_children = len(parent.child_assignments)
+
+            lines.extend(
+                [
+                    "Task Type: Parent Child RuntimeTask",
+                    (
+                        f"Child: {child_index} / {total_children} — {assignment.label}"
+                        if child_index
+                        else f"Child: {assignment.label}"
+                    ),
+                    f"Child Status: {assignment.status}",
+                    f"Task State: {task.state}",
+                    f"Parent: {parent.label}",
+                    "",
+                    "Next Action:",
+                    self._runtime_task_next_action_text(
+                        task=task,
+                        assignment=assignment,
+                        is_parent_synthesis=False,
+                    ),
+                ]
+            )
+
+            return "\n".join(lines)
+
+        lines.extend(
+            [
+                "Task Type: Standalone Scoped RuntimeTask",
+                f"Task: {task.label}",
+                f"Task State: {task.state}",
+                f"Runtime Target: {task.runtime_target_ref}",
+                "",
+                "Next Action:",
+                self._runtime_task_next_action_text(
+                    task=task,
+                    assignment=None,
+                    is_parent_synthesis=False,
+                ),
+            ]
+        )
+
+        return "\n".join(lines)
+
+    def _runtime_task_next_action_text(
+        self,
+        *,
+        task: RuntimeTask,
+        assignment: Optional[ChildWorkAssignment],
+        is_parent_synthesis: bool,
+    ) -> str:
+        state = getattr(task, "state", "")
+
+        if is_parent_synthesis:
+            if state == "idle":
+                return "Return to Parent Orchestration and click Run Parent Synthesis."
+            if state == "active":
+                return "Wait for parent synthesis to finish. Refresh if the checkpoint window does not update."
+            if state == RUNTIME_TASK_STATE_REVIEW_PENDING:
+                return "Return to Parent Orchestration and click Approve + Save Parent Artifact."
+            if state == RUNTIME_TASK_STATE_COMPLETE:
+                parent = self.parent_orchestration_unit
+                artifact_path = ""
+
+                if parent is not None:
+                    artifact_path = parent.metadata.get(
+                        "latest_parent_synthesis_artifact_path",
+                        "",
+                    )
+
+                if artifact_path:
+                    return f"Parent artifact saved and attached: {artifact_path}"
+
+                return "Return to Parent Orchestration and click Approve + Save Parent Artifact to attach the saved artifact."
+
+            return "Inspect task state or return to Parent Orchestration."
+
+        if assignment is not None:
+            if state == "idle":
+                return "This child task is built but idle. Return to Parent Orchestration and click Run Next Ready Child."
+            if state == "active":
+                return "Child is running. Wait for review_pending, then use Approve + Complete Child in Parent Orchestration."
+            if state == RUNTIME_TASK_STATE_REVIEW_PENDING:
+                return "Return to Parent Orchestration and click Approve + Complete Child."
+            if state == RUNTIME_TASK_STATE_COMPLETE:
+                if assignment.status == CHILD_ASSIGNMENT_STATUS_COMPLETE:
+                    return "Child has already been completed upward into the parent."
+                return "Return to Parent Orchestration and click Approve + Complete Child."
+            return "Return to Parent Orchestration and inspect the child status."
+
+        if state == "idle":
+            return "Click Run Active Task to execute this standalone scoped task."
+        if state == "active":
+            return "Task is running. Wait for review_pending."
+        if state == RUNTIME_TASK_STATE_REVIEW_PENDING:
+            return "Use Approve Active Task for standalone scoped tasks, or use the parent-specific approval button if this is actually parent work."
+        if state == RUNTIME_TASK_STATE_COMPLETE:
+            return "Task is complete. Save Output if the artifact has not been saved."
+
+        return "Inspect task state."
+
     def _refresh_runtime_task_window(self) -> None:
         if (
             self.runtime_task_window is None
@@ -5581,6 +5761,17 @@ class CrankshaftUIShell:
             or self.runtime_task_text is None
         ):
             return
+
+        task = self.active_runtime_task
+
+        if task is None:
+            self.runtime_task_window.title(
+                "Project Crankshaft — Runtime Task / Checkpoint"
+            )
+        else:
+            self.runtime_task_window.title(
+                f"Project Crankshaft — Runtime Task / Checkpoint — {task.label}"
+            )
 
         self._set_text(
             self.runtime_task_text,
@@ -5592,11 +5783,10 @@ class CrankshaftUIShell:
             "PROJECT CRANKSHAFT — RUNTIME TASK / CHECKPOINT",
             "================================================",
             "",
-            "WINDOW PURPOSE",
-            "--------------",
-            "V4.9 operator-facing scoped task visibility.",
-            "This window shows RuntimeTask state, captured attempts, checkpoints, and operator review decisions.",
-            "It does not mutate RuntimeTopology, spawn agents, route work, override Completion, or give Judgment control authority.",
+            "V4.11.7.2 checkpoint clarity view.",
+            "This window is a task detail / diagnostic view. Parent child approval should normally happen in Parent Orchestration.",
+            "",
+            self._format_runtime_task_operator_header(),
             "",
             "LIVE RUNTIME",
             "------------",
@@ -5618,9 +5808,12 @@ class CrankshaftUIShell:
                 [
                     "NO ACTIVE RUNTIME TASK",
                     "----------------------",
-                    "Create a scoped task with New Scoped Task.",
-                    "Recommended first target is the live triad: triad_001.",
-                    "Topology-only agents may exist structurally, but V4.9 bridge execution will reject them as non-live targets.",
+                    "No RuntimeTask is active.",
+                    "",
+                    "Recommended actions:",
+                    "- Use Parent Orchestration for proposal-generated child work.",
+                    "- Use Build Parent Synthesis / Run Parent Synthesis for parent synthesis.",
+                    "- Use New Scoped Task only for standalone scoped task experiments.",
                 ]
             )
             return "\n".join(lines)

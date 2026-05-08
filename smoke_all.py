@@ -51,6 +51,7 @@ SMOKE_TESTS = [
     ("V4.11.5 approve proposal into parent assignments", "v4_11_5_approve_proposal_into_parent_assignments_tests.py"),
     ("V4.11.6 end-to-end V4.10 integration", "v4_11_6_end_to_end_v4_10_integration_tests.py"),
     ("V4.11.7 parent operator status cleanup", "v4_11_7_parent_operator_status_cleanup_tests.py"),
+    ("V4.11.7.2 runtime checkpoint clarity", "v4_11_7_2_runtime_checkpoint_clarity_tests.py"),
 ]
 
 
