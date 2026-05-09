@@ -61,6 +61,7 @@ SMOKE_TESTS = [
     ("V4.11.13 end-to-end AI decomposition checkpoint", "v4_11_13_end_to_end_ai_decomposition_checkpoint_tests.py"),
     ("V4.11.14 AI decomposition UI wiring", "v4_11_14_ai_decomposition_ui_wiring_tests.py"),
     ("V4.11.15 live provider manual calibration", "v4_11_15_live_provider_manual_calibration_tests.py"),
+    ("V4.11.16 proposal source history clarity", "v4_11_16_proposal_source_history_clarity_tests.py"),
 ]
 
 

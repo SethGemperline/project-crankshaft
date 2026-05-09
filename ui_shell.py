@@ -268,6 +268,14 @@ class CrankshaftUIShell:
             "No decomposition proposal generated yet."
         )
 
+        # V4.11.16 proposal source/history clarity.
+        #
+        # This is UI/operator visibility only. It does not change proposal
+        # generation, parent assignment formation, RuntimeTasks, ObjectiveTree,
+        # or RuntimeTopology.
+        self.decomposition_proposal_source_text: Optional[ScrolledText] = None
+        self.decomposition_proposal_source_history: list[dict[str, str]] = []
+
         self.latest_decomposition_parent_approval_result: Optional[
             DecompositionParentApprovalResult
         ] = None
@@ -5282,6 +5290,177 @@ class CrankshaftUIShell:
 
         return proposal, validation
 
+    def _record_decomposition_proposal_source_history(
+        self,
+        *,
+        event: str,
+        proposal=None,
+        validation=None,
+        note: str = "",
+    ) -> None:
+        """
+        V4.11.16 source/history visibility helper.
+
+        Records a compact operator-facing history of proposal lifecycle events:
+        generated, edited, preview-reviewed, rejected, formed into parent
+        assignments.
+
+        Boundary:
+        - Does not mutate proposal semantics.
+        - Does not create ParentOrchestrationUnit.
+        - Does not create RuntimeTasks.
+        - Does not mutate ObjectiveTree or RuntimeTopology.
+        """
+
+        if not hasattr(self, "decomposition_proposal_source_history"):
+            self.decomposition_proposal_source_history = []
+
+        entry = {
+            "event": str(event or "unknown"),
+            "proposal_id": str(getattr(proposal, "proposal_id", "none") or "none"),
+            "proposal_status": str(getattr(proposal, "proposal_status", "none") or "none"),
+            "source": str(
+                getattr(
+                    self,
+                    "latest_decomposition_proposal_source",
+                    "none",
+                )
+            ),
+            "message": str(
+                getattr(
+                    self,
+                    "latest_decomposition_proposal_source_message",
+                    "",
+                )
+            ),
+            "valid": (
+                str(getattr(validation, "is_valid", "unknown"))
+                if validation is not None
+                else "unknown"
+            ),
+            "note": str(note or ""),
+        }
+
+        self.decomposition_proposal_source_history.append(entry)
+        self.decomposition_proposal_source_history = (
+            self.decomposition_proposal_source_history[-12:]
+        )
+
+    def _format_decomposition_proposal_source_banner(self) -> str:
+        """
+        V4.11.16 compact source/status banner.
+
+        This is shown near the top of Decomposition Proposal Review so the
+        operator can immediately see whether the proposal is AI-generated,
+        repaired, invalid, or deterministic fallback.
+        """
+
+        proposal = getattr(self, "latest_decomposition_proposal", None)
+        validation = getattr(
+            self,
+            "latest_decomposition_proposal_validation",
+            None,
+        )
+        source = getattr(
+            self,
+            "latest_decomposition_proposal_source",
+            "none",
+        )
+        message = getattr(
+            self,
+            "latest_decomposition_proposal_source_message",
+            "No decomposition proposal generated yet.",
+        )
+        ai_result = getattr(
+            self,
+            "latest_ai_decomposition_adapter_result",
+            None,
+        )
+
+        lines = [
+            "PROPOSAL SOURCE SNAPSHOT",
+            "------------------------",
+            f"Source: {source}",
+            f"Message: {message}",
+        ]
+
+        if proposal is not None:
+            lines.extend(
+                [
+                    f"Proposal ID: {proposal.proposal_id}",
+                    f"Proposal Status: {proposal.proposal_status}",
+                    f"Children: {len(proposal.proposed_children)}",
+                ]
+            )
+        else:
+            lines.append("Proposal ID: none")
+
+        if validation is not None:
+            lines.append(f"Validation: {validation.is_valid}")
+        else:
+            lines.append("Validation: none")
+
+        if ai_result is not None:
+            lines.extend(
+                [
+                    f"AI Usable: {ai_result.is_usable()}",
+                    f"AI Used Fallback: {ai_result.used_fallback}",
+                    f"AI Fallback Reason: {ai_result.fallback_reason or 'none'}",
+                ]
+            )
+
+            if ai_result.repair_report is not None:
+                repaired = bool(
+                    ai_result.repair_report.filled_missing_fields
+                    or ai_result.repair_report.removed_unknown_dependency_refs
+                    or ai_result.repair_report.removed_self_dependency_refs
+                    or ai_result.repair_report.removed_duplicate_dependency_refs
+                    or ai_result.repair_report.removed_cycle_edges
+                )
+
+                lines.append(f"AI Repaired: {repaired}")
+
+                if ai_result.repair_report.stale_demo_leakage_terms:
+                    lines.append(
+                        "Stale Leakage: "
+                        + ", ".join(ai_result.repair_report.stale_demo_leakage_terms)
+                    )
+                else:
+                    lines.append("Stale Leakage: none")
+        else:
+            lines.append("AI Result: none")
+
+        history = getattr(
+            self,
+            "decomposition_proposal_source_history",
+            [],
+        )
+
+        if history:
+            lines.extend(
+                [
+                    "",
+                    "RECENT PROPOSAL EVENTS",
+                    "----------------------",
+                ]
+            )
+
+            for entry in history[-5:]:
+                note = entry.get("note", "")
+                suffix = f" | {note}" if note else ""
+
+                lines.append(
+                    (
+                        f"- {entry.get('event', 'unknown')}: "
+                        f"{entry.get('source', 'none')} / "
+                        f"{entry.get('proposal_status', 'none')} / "
+                        f"valid={entry.get('valid', 'unknown')}"
+                        f"{suffix}"
+                    )
+                )
+
+        return "\n".join(lines)
+
     def _format_decomposition_proposal_source_status(self) -> str:
         source = getattr(
             self,
@@ -5367,6 +5546,18 @@ class CrankshaftUIShell:
             self.latest_decomposition_proposal_validation = validation
             self.latest_decomposition_parent_approval_result = None
 
+            CrankshaftUIShell._record_decomposition_proposal_source_history(
+                self,
+                event="generated",
+                proposal=proposal,
+                validation=validation,
+                note=getattr(
+                    self,
+                    "latest_decomposition_proposal_source_message",
+                    "",
+                ),
+            )
+
             if hasattr(self, "decomposition_child_editor_widgets"):
                 self.decomposition_child_editor_widgets = {}
 
@@ -5426,6 +5617,14 @@ class CrankshaftUIShell:
 
         self._append_drawer_line(
             f"[decomposition] Rejected proposal {proposal.proposal_id}; no live mutation."
+        )
+
+        CrankshaftUIShell._record_decomposition_proposal_source_history(
+            self,
+            event="rejected",
+            proposal=proposal,
+            validation=self.latest_decomposition_proposal_validation,
+            note="Proposal rejected by operator.",
         )
 
         self.refresh_decomposition_proposal_window()
@@ -5494,6 +5693,14 @@ class CrankshaftUIShell:
             )
         )
 
+        CrankshaftUIShell._record_decomposition_proposal_source_history(
+            self,
+            event="preview_reviewed",
+            proposal=proposal,
+            validation=self.latest_decomposition_proposal_validation,
+            note="No live parent/child mutation performed.",
+        )
+
         self.refresh_decomposition_proposal_window()
         self.refresh_views("Approved decomposition proposal preview.")
 
@@ -5554,6 +5761,18 @@ class CrankshaftUIShell:
 
             self.parent_orchestration_unit = result.parent_unit
             self.latest_decomposition_parent_approval_result = result
+
+            CrankshaftUIShell._record_decomposition_proposal_source_history(
+                self,
+            event="formed_parent_assignments",
+            proposal=proposal,
+            validation=self.latest_decomposition_proposal_validation,
+            note=(
+                f"Created parent assignments: "
+                f"{result.created_child_count if result else 'unknown'}"
+            ),
+        )
+
             self.latest_parent_rollup = build_parent_orchestration_rollup(
                 result.parent_unit
             )
@@ -5620,8 +5839,9 @@ class CrankshaftUIShell:
         frame = ttk.Frame(window, padding=10, style="Dark.TFrame")
         frame.pack(fill="both", expand=True)
         frame.columnconfigure(0, weight=1)
-        frame.rowconfigure(1, weight=4)
-        frame.rowconfigure(2, weight=2)
+        frame.rowconfigure(1, weight=0)
+        frame.rowconfigure(2, weight=4)
+        frame.rowconfigure(3, weight=2)
 
         button_frame = ttk.Frame(frame, style="Dark.TFrame")
         button_frame.grid(row=0, column=0, sticky="ew", pady=(0, 8))
@@ -5668,13 +5888,26 @@ class CrankshaftUIShell:
             style="Dark.TButton",
         ).grid(row=0, column=5, padx=(0, 6), sticky="w")
 
+        source_outer = ttk.LabelFrame(
+            frame,
+            text="Proposal Source / Status",
+            padding=8,
+            style="DarkAlt.TLabelframe",
+        )
+        source_outer.grid(row=1, column=0, sticky="ew", pady=(0, 8))
+        source_outer.columnconfigure(0, weight=1)
+
+        source_text = self._make_text_widget(source_outer, height=6)
+        source_text.grid(row=0, column=0, sticky="ew")
+        self.decomposition_proposal_source_text = source_text
+
         editor_outer = ttk.LabelFrame(
             frame,
             text="Editable Proposed Children",
             padding=8,
             style="DarkAlt.TLabelframe",
         )
-        editor_outer.grid(row=1, column=0, sticky="nsew", pady=(0, 8))
+        editor_outer.grid(row=2, column=0, sticky="nsew", pady=(0, 8))
         editor_outer.columnconfigure(0, weight=1)
         editor_outer.rowconfigure(0, weight=1)
 
@@ -5711,7 +5944,7 @@ class CrankshaftUIShell:
             padding=8,
             style="DarkAlt.TLabelframe",
         )
-        detail_outer.grid(row=2, column=0, sticky="nsew")
+        detail_outer.grid(row=3, column=0, sticky="nsew")
         detail_outer.columnconfigure(0, weight=1)
         detail_outer.rowconfigure(0, weight=1)
 
@@ -5727,6 +5960,15 @@ class CrankshaftUIShell:
 
         if self.decomposition_proposal_editor_frame is not None:
             self._render_decomposition_proposal_editor()
+
+        if self.decomposition_proposal_source_text is not None:
+            self.decomposition_proposal_source_text.configure(state="normal")
+            self.decomposition_proposal_source_text.delete("1.0", "end")
+            self.decomposition_proposal_source_text.insert(
+                "1.0",
+                self._format_decomposition_proposal_source_banner(),
+            )
+            self.decomposition_proposal_source_text.configure(state="disabled")
 
         if self.decomposition_proposal_text is None:
             return
@@ -5943,6 +6185,14 @@ class CrankshaftUIShell:
                 "[decomposition] Saved editable proposal review fields "
                 f"for {proposal.proposal_id}; valid={validation.is_valid if validation else 'unknown'}"
             )
+        )
+
+        CrankshaftUIShell._record_decomposition_proposal_source_history(
+            self,
+            event="edited",
+            proposal=proposal,
+            validation=validation,
+            note="Saved editable proposal review fields.",
         )
 
         self.refresh_decomposition_proposal_window()
