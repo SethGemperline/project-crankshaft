@@ -45,6 +45,13 @@ from objective_decomposer import (
     validate_decomposition_proposal_model,
 )
 
+from ai_decomposition_adapter import (
+    OllamaAIDecompositionClient,
+    build_ai_decomposition_input_from_cycle,
+    format_ai_decomposition_adapter_result,
+    request_ai_decomposition_proposal,
+)
+
 from triad_registry import (
     build_triad_registry_from_cycle,
     validate_triad_registry,
@@ -243,6 +250,23 @@ class CrankshaftUIShell:
         self.decomposition_child_editor_widgets: dict[str, dict[str, object]] = {}
         self.latest_decomposition_proposal = None
         self.latest_decomposition_proposal_validation = None
+
+        # V4.11.14 AI decomposition UI wiring.
+        #
+        # Default posture:
+        # - AI adapter path is available.
+        # - No live provider is configured by default.
+        # - If no provider exists, the UI uses deterministic fallback visibly.
+        # - Tests can inject a fake provider through this field.
+        self.ai_decomposition_response_provider: Optional[
+            Callable[[str, dict], str]
+        ] = None
+        self.ai_decomposition_allow_deterministic_fallback = True
+        self.latest_ai_decomposition_adapter_result = None
+        self.latest_decomposition_proposal_source = "none"
+        self.latest_decomposition_proposal_source_message = (
+            "No decomposition proposal generated yet."
+        )
 
         self.latest_decomposition_parent_approval_result: Optional[
             DecompositionParentApprovalResult
@@ -4994,12 +5018,251 @@ class CrankshaftUIShell:
 
         self.refresh_views("Started new operator-defined job.")
     
+    def set_ai_decomposition_response_provider_for_tests(
+        self,
+        provider: Optional[Callable[[str, dict], str]],
+    ) -> None:
+        """
+        V4.11.14 test seam.
+
+        Allows smoke tests to inject a fake/scripted AI decomposition provider
+        without requiring a live local model.
+        """
+
+        self.ai_decomposition_response_provider = provider
+
+    def configure_ollama_ai_decomposition_provider(
+        self,
+        *,
+        model: str = "qwen3",
+        base_url: str = "http://127.0.0.1:11434",
+        timeout_seconds: int = 180,
+    ) -> None:
+        """
+        Optional manual/local provider seam.
+
+        This is intentionally not required by smoke tests. It simply gives the
+        UI a contained path to use the existing Ollama-compatible decomposition
+        client for manual experiments.
+        """
+
+        self.ai_decomposition_response_provider = OllamaAIDecompositionClient(
+            model=model,
+            base_url=base_url,
+            timeout_seconds=timeout_seconds,
+        )
+
+        self._append_drawer_line(
+            (
+                "[decomposition] Configured Ollama AI decomposition provider "
+                f"model={model}."
+            )
+        )
+
+    def clear_ai_decomposition_response_provider(self) -> None:
+        self.ai_decomposition_response_provider = None
+        self._append_drawer_line(
+            "[decomposition] Cleared AI decomposition provider; deterministic fallback will be used."
+        )
+
+    def _deterministic_decomposition_fallback_for_current_job(
+        self,
+        *,
+        reason: str,
+    ):
+        proposal = build_objective_decomposition_proposal_from_cycle(
+            self.cycle,
+            notes=(
+                "V4.11.14 deterministic fallback proposal. "
+                f"Reason: {reason}"
+            ),
+        )
+
+        validation = validate_decomposition_proposal_model(proposal)
+
+        self.latest_ai_decomposition_adapter_result = None
+        self.latest_decomposition_proposal_source = "deterministic_fallback"
+        self.latest_decomposition_proposal_source_message = (
+            "No AI decomposition provider configured. Using deterministic fallback proposal."
+            if reason == "no_provider_configured"
+            else f"AI decomposition unavailable or invalid. Using deterministic fallback proposal. Reason: {reason}"
+        )
+
+        proposal.notes = "\n".join(
+            part
+            for part in [
+                proposal.notes,
+                self.latest_decomposition_proposal_source_message,
+            ]
+            if part
+        )
+
+        return proposal, validation
+
+    def _build_ai_or_fallback_decomposition_proposal_for_current_job(self):
+        """
+        V4.11.14 UI proposal-generation seam.
+
+        Primary path:
+        current job -> AI decomposition adapter -> proposal -> editable review.
+
+        Fallback path:
+        deterministic proposal generator, clearly labeled.
+
+        Boundary:
+        - Does not create ParentOrchestrationUnit.
+        - Does not create ChildWorkAssignments.
+        - Does not create RuntimeTasks.
+        - Does not mutate ObjectiveTree.
+        - Does not mutate RuntimeTopology.
+        """
+
+        provider = getattr(
+            self,
+            "ai_decomposition_response_provider",
+            None,
+        )
+
+        if provider is None:
+            return CrankshaftUIShell._deterministic_decomposition_fallback_for_current_job(
+                self,
+                reason="no_provider_configured",
+            )
+
+        input_bundle = build_ai_decomposition_input_from_cycle(
+            self.cycle,
+        )
+
+        ai_result = request_ai_decomposition_proposal(
+            input_bundle=input_bundle,
+            response_provider=provider,
+            allow_deterministic_fallback=getattr(
+                self,
+                "ai_decomposition_allow_deterministic_fallback",
+                True,
+            ),
+            notes=(
+                "V4.11.14 UI-generated AI decomposition proposal. "
+                "Operator review/editing is required before parent assignment formation."
+            ),
+        )
+
+        self.latest_ai_decomposition_adapter_result = ai_result
+
+        if ai_result.proposal is None:
+            return CrankshaftUIShell._deterministic_decomposition_fallback_for_current_job(
+                self,
+                reason=ai_result.raw_result.error_message or "ai_result_missing_proposal",
+            )
+
+        proposal = ai_result.proposal
+        validation = ai_result.validation or validate_decomposition_proposal_model(
+            proposal
+        )
+
+        if ai_result.used_fallback:
+            self.latest_decomposition_proposal_source = "ai_adapter_deterministic_fallback"
+            self.latest_decomposition_proposal_source_message = (
+                "AI decomposition unavailable or invalid. Using deterministic fallback proposal."
+            )
+        elif ai_result.repair_report is not None and (
+            ai_result.repair_report.filled_missing_fields
+            or ai_result.repair_report.removed_unknown_dependency_refs
+            or ai_result.repair_report.removed_self_dependency_refs
+            or ai_result.repair_report.removed_duplicate_dependency_refs
+            or ai_result.repair_report.removed_cycle_edges
+        ):
+            self.latest_decomposition_proposal_source = "ai_adapter_repaired"
+            self.latest_decomposition_proposal_source_message = (
+                "AI proposal generated with repairs. Review before forming assignments."
+            )
+        elif validation.is_valid:
+            self.latest_decomposition_proposal_source = "ai_adapter"
+            self.latest_decomposition_proposal_source_message = (
+                "AI decomposition proposal generated."
+            )
+        else:
+            self.latest_decomposition_proposal_source = "ai_adapter_invalid"
+            self.latest_decomposition_proposal_source_message = (
+                "AI proposal generated but validation failed. Review before forming assignments."
+            )
+
+        proposal.notes = "\n".join(
+            part
+            for part in [
+                proposal.notes,
+                self.latest_decomposition_proposal_source_message,
+            ]
+            if part
+        )
+
+        return proposal, validation
+
+    def _format_decomposition_proposal_source_status(self) -> str:
+        source = getattr(
+            self,
+            "latest_decomposition_proposal_source",
+            "none",
+        )
+        message = getattr(
+            self,
+            "latest_decomposition_proposal_source_message",
+            "No decomposition proposal generated yet.",
+        )
+        ai_result = getattr(
+            self,
+            "latest_ai_decomposition_adapter_result",
+            None,
+        )
+
+        lines = [
+            "PROPOSAL SOURCE",
+            "---------------",
+            f"Source: {source}",
+            f"Message: {message}",
+        ]
+
+        if ai_result is not None:
+            lines.extend(
+                [
+                    f"AI Adapter Usable: {ai_result.is_usable()}",
+                    f"AI Used Fallback: {ai_result.used_fallback}",
+                    f"AI Fallback Reason: {ai_result.fallback_reason or 'none'}",
+                ]
+            )
+
+            if ai_result.repair_report is not None:
+                lines.extend(
+                    [
+                        (
+                            "Repair Filled Missing Fields: "
+                            f"{ai_result.repair_report.filled_missing_fields if ai_result.repair_report.filled_missing_fields else 'none'}"
+                        ),
+                        (
+                            "Repair Removed Dependency Issues: "
+                            f"{bool(ai_result.repair_report.removed_unknown_dependency_refs or ai_result.repair_report.removed_self_dependency_refs or ai_result.repair_report.removed_duplicate_dependency_refs or ai_result.repair_report.removed_cycle_edges)}"
+                        ),
+                        (
+                            "Repair Stale Leakage Terms: "
+                            f"{ai_result.repair_report.stale_demo_leakage_terms if ai_result.repair_report.stale_demo_leakage_terms else 'none'}"
+                        ),
+                    ]
+                )
+
+        return "\n".join(lines)
+
     def build_decomposition_proposal_for_current_job(self) -> None:
         """
-        V4.11.4 Proposal Review UI Preview.
+        V4.11.14 AI Decomposition UI Wiring / Live Adapter Preview.
 
         Build a draft decomposition proposal from the current job and show it
         to the operator for review.
+
+        Primary path:
+        - AI decomposition adapter, when a provider is configured.
+
+        Fallback path:
+        - Deterministic proposal generator, clearly labeled.
 
         Boundary:
         - Does not approve the proposal into live parent assignments.
@@ -5010,23 +5273,35 @@ class CrankshaftUIShell:
         """
 
         try:
-            proposal = build_objective_decomposition_proposal_from_cycle(
-                self.cycle,
-                notes=(
-                    "V4.11.4 UI preview proposal. Operator approval is required "
-                    "before any future parent/child mutation."
-                ),
+            proposal, validation = (
+                CrankshaftUIShell._build_ai_or_fallback_decomposition_proposal_for_current_job(
+                    self
+                )
             )
-
-            validation = validate_decomposition_proposal_model(proposal)
 
             self.latest_decomposition_proposal = proposal
             self.latest_decomposition_proposal_validation = validation
+            self.latest_decomposition_parent_approval_result = None
+
+            if hasattr(self, "decomposition_child_editor_widgets"):
+                self.decomposition_child_editor_widgets = {}
+
+            source = getattr(
+                self,
+                "latest_decomposition_proposal_source",
+                "unknown",
+            )
+            message = getattr(
+                self,
+                "latest_decomposition_proposal_source_message",
+                "",
+            )
 
             self._append_drawer_line(
                 (
-                    "[decomposition] Built draft child-assignment proposal "
-                    f"{proposal.proposal_id}; valid={validation.is_valid}"
+                    "[decomposition] Built child-assignment proposal "
+                    f"{proposal.proposal_id}; valid={validation.is_valid}; "
+                    f"source={source}; {message}"
                 )
             )
 
@@ -5034,11 +5309,10 @@ class CrankshaftUIShell:
             self.refresh_views("Built decomposition proposal preview.")
 
         except Exception as exc:
-            messagebox.showinfo(
-                "Build Decomposition Proposal Failed",
-                str(exc),
+            messagebox.showerror(
+                "Decomposition Proposal Error",
+                f"Failed to build decomposition proposal:\n\n{exc}",
             )
-            self.refresh_views("Build decomposition proposal failed.")
 
     def reject_current_decomposition_proposal(self) -> None:
         """
@@ -5814,6 +6088,8 @@ class CrankshaftUIShell:
                 f"Status: {proposal.proposal_status}",
                 f"Source Objective: {proposal.source_objective_label}",
                 f"Proposed Children: {len(proposal.proposed_children)}",
+                "",
+                CrankshaftUIShell._format_decomposition_proposal_source_status(self),
                 "",
                 format_decomposition_proposal_validation_result(validation),
                 "",

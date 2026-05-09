@@ -59,6 +59,7 @@ SMOKE_TESTS = [
     ("V4.11.11 edited proposal approval bridge", "v4_11_11_edited_proposal_approval_bridge_tests.py"),
     ("V4.11.12 AI proposal validation repair", "v4_11_12_ai_proposal_validation_repair_tests.py"),
     ("V4.11.13 end-to-end AI decomposition checkpoint", "v4_11_13_end_to_end_ai_decomposition_checkpoint_tests.py"),
+    ("V4.11.14 AI decomposition UI wiring", "v4_11_14_ai_decomposition_ui_wiring_tests.py"),
 ]
 
 
