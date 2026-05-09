@@ -578,6 +578,15 @@ class CrankshaftUIShell:
             label="Raw Judgment Diagnostics",
             command=self.open_judgment_diagnostics_window,
         )
+        tools_menu.add_separator()
+        tools_menu.add_command(
+            label="Configure Ollama AI Decomposition Provider...",
+            command=self.open_ollama_ai_decomposition_provider_dialog,
+        )
+        tools_menu.add_command(
+            label="Clear AI Decomposition Provider",
+            command=self.clear_ai_decomposition_response_provider,
+        )
         menu_bar.add_cascade(label="Tools", menu=tools_menu)
 
         self.root.config(menu=menu_bar)
@@ -5031,6 +5040,73 @@ class CrankshaftUIShell:
 
         self.ai_decomposition_response_provider = provider
 
+    def open_ollama_ai_decomposition_provider_dialog(self) -> None:
+        """
+        V4.11.15 live provider manual calibration.
+
+        Lets the operator configure a local Ollama-compatible decomposition
+        provider from the UI. This only affects proposal generation.
+
+        Boundary:
+        - Does not generate a proposal by itself.
+        - Does not create parent assignments.
+        - Does not create RuntimeTasks.
+        - Does not mutate ObjectiveTree or RuntimeTopology.
+        """
+
+        model = simpledialog.askstring(
+            "Ollama AI Decomposition Provider",
+            "Ollama model name:",
+            initialvalue="qwen3",
+            parent=self.root,
+        )
+
+        if not model:
+            return
+
+        base_url = simpledialog.askstring(
+            "Ollama AI Decomposition Provider",
+            "Ollama base URL:",
+            initialvalue="http://127.0.0.1:11434",
+            parent=self.root,
+        )
+
+        if not base_url:
+            return
+
+        timeout_text = simpledialog.askstring(
+            "Ollama AI Decomposition Provider",
+            "Timeout seconds:",
+            initialvalue="180",
+            parent=self.root,
+        )
+
+        try:
+            timeout_seconds = int(timeout_text or "180")
+        except ValueError:
+            timeout_seconds = 180
+
+        self.configure_ollama_ai_decomposition_provider(
+            model=model.strip(),
+            base_url=base_url.strip(),
+            timeout_seconds=timeout_seconds,
+        )
+
+        messagebox.showinfo(
+            "AI Decomposition Provider Configured",
+            (
+                "Ollama AI decomposition provider configured.\n\n"
+                f"Model: {model.strip()}\n"
+                f"Base URL: {base_url.strip()}\n"
+                f"Timeout: {timeout_seconds}s\n\n"
+                "Next: File -> Propose Child Assignments"
+            ),
+        )
+
+        self.refresh_views(
+            "Configured Ollama AI decomposition provider."
+        )
+
     def configure_ollama_ai_decomposition_provider(
         self,
         *,
@@ -5061,8 +5137,16 @@ class CrankshaftUIShell:
 
     def clear_ai_decomposition_response_provider(self) -> None:
         self.ai_decomposition_response_provider = None
+        self.latest_decomposition_proposal_source_message = (
+            "No AI decomposition provider configured. Using deterministic fallback proposal."
+        )
+
         self._append_drawer_line(
             "[decomposition] Cleared AI decomposition provider; deterministic fallback will be used."
+        )
+
+        self.refresh_views(
+            "Cleared AI decomposition provider."
         )
 
     def _deterministic_decomposition_fallback_for_current_job(
