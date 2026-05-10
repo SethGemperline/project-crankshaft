@@ -63,6 +63,7 @@ SMOKE_TESTS = [
     ("V4.11.15 live provider manual calibration", "v4_11_15_live_provider_manual_calibration_tests.py"),
     ("V4.11.16 proposal source history clarity", "v4_11_16_proposal_source_history_clarity_tests.py"),
     ("V4.12.1 objective tree metadata contract", "v4_12_1_objective_tree_metadata_contract_tests.py"),
+    ("V4.12.2 proposal to tree preview", "v4_12_2_proposal_to_tree_preview_tests.py"),
 ]
 
 
