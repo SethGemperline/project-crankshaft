@@ -32,6 +32,10 @@ from objective_tree import (
     validate_objective_tree,
 )
 
+from objective_tree_inspector import (
+    format_objective_tree_node_inspection_with_metadata_detail,
+)
+
 from objective_decomposer import (
     DecompositionDependencyRecord,
     DECOMPOSITION_DECISION_APPROVE,
@@ -218,6 +222,17 @@ class CrankshaftUIShell:
 
         self.objective_hierarchy_window: Optional[tk.Toplevel] = None
         self.objective_hierarchy_text: Optional[ScrolledText] = None
+
+        # V4.13.1 ObjectiveTree Inspector UI.
+        #
+        # Read-only visibility only:
+        # - shows ObjectiveTree node inspector output
+        # - does not mutate ObjectiveTree
+        # - does not create ParentOrchestrationUnit / RuntimeTasks
+        # - does not mutate RuntimeTopology
+        self.objective_tree_inspector_window: Optional[tk.Toplevel] = None
+        self.objective_tree_inspector_text: Optional[ScrolledText] = None
+        self.selected_objective_node_id: Optional[str] = None
 
         self.runtime_topology_window: Optional[tk.Toplevel] = None
         self.runtime_topology_text: Optional[ScrolledText] = None
@@ -477,6 +492,10 @@ class CrankshaftUIShell:
         view_menu.add_command(
             label="Objective Hierarchy",
             command=self.open_objective_hierarchy_window,
+        )
+        view_menu.add_command(
+            label="ObjectiveTree Inspector",
+            command=self.open_objective_tree_inspector_window,
         )
         view_menu.add_command(
             label="Decomposition Proposal",
@@ -2146,6 +2165,7 @@ class CrankshaftUIShell:
         self._refresh_drawer()
         self._refresh_judgment_diagnostics_window()
         self._refresh_objective_hierarchy_window()
+        self._refresh_objective_tree_inspector_window()
         self._refresh_runtime_topology_window()
         self._refresh_runtime_task_window()
         self._refresh_parent_orchestration_window()
@@ -2390,6 +2410,265 @@ class CrankshaftUIShell:
         self._set_text(
             self.objective_hierarchy_text,
             self._format_objective_hierarchy_window(),
+        )
+
+    # ============================================================
+    # V4.13.1 OBJECTIVETREE INSPECTOR WINDOW
+    # ============================================================
+
+    def open_objective_tree_inspector_window(self) -> None:
+        """
+        V4.13.1 ObjectiveTree Inspector UI Window.
+
+        Read-only operator/developer visibility for V4.12 ObjectiveTree
+        structure, metadata/provenance, parent orchestration links, artifact
+        refs, and future Judgment-ready refs.
+
+        Boundary:
+        - Does not mutate ObjectiveTree.
+        - Does not create ParentOrchestrationUnit.
+        - Does not create ChildWorkAssignments.
+        - Does not create RuntimeTasks.
+        - Does not mutate RuntimeTopology.
+        - Does not execute work.
+        - Does not redraw the map.
+        """
+
+        if (
+            self.objective_tree_inspector_window is not None
+            and self.objective_tree_inspector_window.winfo_exists()
+        ):
+            self.objective_tree_inspector_window.lift()
+            self._refresh_objective_tree_inspector_window()
+            return
+
+        window = tk.Toplevel(self.root)
+        window.title("Project Crankshaft — ObjectiveTree Inspector")
+        window.geometry("1200x900")
+        window.minsize(900, 650)
+        window.configure(bg=self.colors["bg_main"])
+
+        frame = ttk.Frame(window, padding=10, style="Dark.TFrame")
+        frame.grid(row=0, column=0, sticky="nsew")
+        frame.columnconfigure(0, weight=1)
+        frame.rowconfigure(0, weight=1)
+        frame.rowconfigure(1, weight=0)
+
+        window.columnconfigure(0, weight=1)
+        window.rowconfigure(0, weight=1)
+
+        text = self._make_text_widget(frame, height=34)
+        text.grid(row=0, column=0, sticky="nsew")
+
+        button_frame = ttk.Frame(frame, style="Dark.TFrame")
+        button_frame.grid(row=1, column=0, sticky="ew", pady=(8, 0))
+        button_frame.columnconfigure(0, weight=0)
+        button_frame.columnconfigure(1, weight=0)
+        button_frame.columnconfigure(2, weight=1)
+
+        ttk.Button(
+            button_frame,
+            text="Refresh Inspector",
+            command=self._refresh_objective_tree_inspector_window,
+            style="Dark.TButton",
+        ).grid(row=0, column=0, padx=(0, 6), sticky="w")
+
+        ttk.Button(
+            button_frame,
+            text="Inspect Root",
+            command=self.inspect_objective_tree_root_node,
+            style="Dark.TButton",
+        ).grid(row=0, column=1, padx=(0, 6), sticky="w")
+
+        self.objective_tree_inspector_window = window
+        self.objective_tree_inspector_text = text
+
+        def _on_close() -> None:
+            self.objective_tree_inspector_window = None
+            self.objective_tree_inspector_text = None
+            window.destroy()
+
+        window.protocol("WM_DELETE_WINDOW", _on_close)
+
+        self._refresh_objective_tree_inspector_window()
+
+    def inspect_objective_tree_root_node(self) -> None:
+        """
+        V4.13.1 convenience action.
+
+        Clears selected_objective_node_id so the inspector falls back to the
+        current ObjectiveTree root. This does not mutate the tree.
+        """
+
+        self.selected_objective_node_id = None
+        self._refresh_objective_tree_inspector_window()
+
+    def _refresh_objective_tree_inspector_window(self) -> None:
+        if (
+            self.objective_tree_inspector_window is None
+            or not self.objective_tree_inspector_window.winfo_exists()
+            or self.objective_tree_inspector_text is None
+        ):
+            return
+
+        self._set_text(
+            self.objective_tree_inspector_text,
+            self._format_objective_tree_inspector_window(),
+        )
+
+    def _get_objective_tree_for_inspector(self):
+        """
+        V4.13.1 safe ObjectiveTree lookup.
+
+        Prefer existing UI state. If the full UI helper exists, use it as a
+        fallback. Test stubs can pass objective_tree_state directly.
+        """
+
+        tree = getattr(self, "objective_tree_state", None)
+
+        if tree is not None:
+            return tree
+
+        get_tree = getattr(self, "_get_objective_tree_state", None)
+
+        if callable(get_tree):
+            try:
+                return get_tree()
+            except Exception:
+                return None
+
+        return None
+
+    def _get_objective_tree_inspector_target_node_id(self, tree) -> str:
+        """
+        V4.13.1 target-node resolver.
+
+        Uses selected_objective_node_id when present and valid.
+        Otherwise falls back to the tree root.
+        """
+
+        if tree is None:
+            return ""
+
+        selected_node_id = getattr(self, "selected_objective_node_id", None)
+
+        if selected_node_id and selected_node_id in tree.nodes_by_id:
+            return selected_node_id
+
+        root = tree.get_root_node()
+
+        if root is None:
+            return ""
+
+        return root.objective_node_id
+
+    def _format_objective_tree_inspector_window(self) -> str:
+        """
+        V4.13.1 read-only ObjectiveTree inspector report.
+
+        Uses objective_tree_inspector.py instead of reimplementing V4.12
+        inspector logic in the UI.
+        """
+
+        tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
+
+        if tree is None:
+            return "\n".join(
+                [
+                    "PROJECT CRANKSHAFT — OBJECTIVETREE INSPECTOR",
+                    "============================================",
+                    "",
+                    "EMPTY STATE",
+                    "-----------",
+                    "No ObjectiveTree state is currently available.",
+                    "",
+                    "This is safe. V4.13.1 is a read-only inspector surface.",
+                    "",
+                    "BOUNDARY",
+                    "--------",
+                    "- Does not mutate ObjectiveTree.",
+                    "- Does not create ParentOrchestrationUnit.",
+                    "- Does not create ChildWorkAssignments.",
+                    "- Does not create RuntimeTasks.",
+                    "- Does not mutate RuntimeTopology.",
+                    "- Does not execute work.",
+                    "- Does not redraw the map.",
+                ]
+            )
+
+        target_node_id = CrankshaftUIShell._get_objective_tree_inspector_target_node_id(
+            self,
+            tree,
+        )
+
+        if not target_node_id:
+            return "\n".join(
+                [
+                    "PROJECT CRANKSHAFT — OBJECTIVETREE INSPECTOR",
+                    "============================================",
+                    "",
+                    "EMPTY STATE",
+                    "-----------",
+                    "ObjectiveTree exists, but no root or selected objective node is available.",
+                    "",
+                    "BOUNDARY",
+                    "--------",
+                    "- Read-only inspector.",
+                    "- No ObjectiveTree mutation.",
+                    "- No runtime execution.",
+                ]
+            )
+
+        try:
+            detail = format_objective_tree_node_inspection_with_metadata_detail(
+                tree=tree,
+                objective_node_id=target_node_id,
+                parent_unit=getattr(self, "parent_orchestration_unit", None),
+            )
+        except Exception as exc:
+            return "\n".join(
+                [
+                    "PROJECT CRANKSHAFT — OBJECTIVETREE INSPECTOR",
+                    "============================================",
+                    "",
+                    "INSPECTOR ERROR",
+                    "---------------",
+                    f"Failed to inspect ObjectiveTree node: {exc}",
+                    "",
+                    "BOUNDARY",
+                    "--------",
+                    "- Error reporting only.",
+                    "- No ObjectiveTree mutation.",
+                    "- No RuntimeTask creation.",
+                    "- No RuntimeTopology mutation.",
+                    "- No execution.",
+                ]
+            )
+
+        return "\n\n".join(
+            [
+                "PROJECT CRANKSHAFT — OBJECTIVETREE INSPECTOR",
+                "============================================",
+                "V4.13.1 read-only UI surface for V4.12 ObjectiveTree structure.",
+                "",
+                "WINDOW PURPOSE",
+                "--------------",
+                "Show selected/root ObjectiveTree node identity, lineage, children, metadata/provenance, parent orchestration links, artifact refs, and future Judgment-ready references.",
+                "",
+                "BOUNDARY",
+                "--------",
+                "- Does not mutate ObjectiveTree.",
+                "- Does not create ParentOrchestrationUnit.",
+                "- Does not create ChildWorkAssignments.",
+                "- Does not create RuntimeTasks.",
+                "- Does not mutate RuntimeTopology.",
+                "- Does not execute work.",
+                "- Does not redraw the map.",
+                "",
+                f"Target Objective Node: {target_node_id}",
+                "",
+                detail,
+            ]
         )
 
     # ============================================================
