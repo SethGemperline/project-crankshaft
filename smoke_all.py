@@ -68,6 +68,7 @@ SMOKE_TESTS = [
     ("V4.12.4 parent orchestration objective tree linkage", "v4_12_4_parent_orchestration_objective_tree_linkage_tests.py"),
     ("V4.12.5 selected-node sub-decomposition", "v4_12_5_selected_node_subdecomposition_tests.py"),
     ("V4.12.6 objective tree inspector judgment metadata", "v4_12_6_objective_tree_inspector_judgment_metadata_tests.py"),
+    ("V4.12.7 tree integration validation scale", "v4_12_7_tree_integration_validation_scale_tests.py"),
 ]
 
 
