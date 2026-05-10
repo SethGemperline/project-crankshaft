@@ -65,6 +65,7 @@ SMOKE_TESTS = [
     ("V4.12.1 objective tree metadata contract", "v4_12_1_objective_tree_metadata_contract_tests.py"),
     ("V4.12.2 proposal to tree preview", "v4_12_2_proposal_to_tree_preview_tests.py"),
     ("V4.12.3 operator-approved tree node creation", "v4_12_3_operator_approved_tree_node_creation_tests.py"),
+    ("V4.12.4 parent orchestration objective tree linkage", "v4_12_4_parent_orchestration_objective_tree_linkage_tests.py"),
 ]
 
 
