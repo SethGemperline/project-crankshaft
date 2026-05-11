@@ -41,6 +41,7 @@ from objective_tree_preview import (
 )
 
 from objective_tree_inspector import (
+    inspect_objective_tree_node,
     format_objective_tree_node_inspection_with_metadata_detail,
 )
 
@@ -3718,6 +3719,121 @@ class CrankshaftUIShell:
 
         return "\n".join(lines)
 
+    # ============================================================
+    # V4.13.7 INSPECTOR DETAIL / ARTIFACT / JUDGMENT READINESS
+    # ============================================================
+
+    def _format_objective_tree_inspector_detail_summary(
+        self,
+        tree,
+        target_node_id: str,
+    ) -> str:
+        """
+        V4.13.7 compact inspector detail summary.
+
+        Surfaces artifact refs, linked assignment summaries, and future
+        Judgment-ready metadata near the top of the ObjectiveTree Inspector.
+
+        Boundary:
+        - Read-only.
+        - Does not mutate ObjectiveTree.
+        - Does not mutate ParentOrchestration.
+        - Does not create RuntimeTasks.
+        - Does not mutate RuntimeTopology.
+        - Does not execute work.
+        - Does not redraw the map.
+        """
+
+        if tree is None or not target_node_id:
+            return "\n".join(
+                [
+                    "V4.13.7 INSPECTOR DETAIL SUMMARY",
+                    "--------------------------------",
+                    "No ObjectiveTree target is available for detail summary.",
+                ]
+            )
+
+        try:
+            report = inspect_objective_tree_node(
+                tree=tree,
+                objective_node_id=target_node_id,
+                parent_unit=getattr(self, "parent_orchestration_unit", None),
+            )
+        except Exception as exc:
+            return "\n".join(
+                [
+                    "V4.13.7 INSPECTOR DETAIL SUMMARY",
+                    "--------------------------------",
+                    f"Unable to build inspector detail summary: {exc}",
+                    "",
+                    "Boundary: read-only error reporting only.",
+                ]
+            )
+
+        lines = [
+            "V4.13.7 INSPECTOR DETAIL SUMMARY",
+            "--------------------------------",
+            "Read-only detail pass for artifact refs, linked assignments, and future Judgment readiness.",
+            "",
+            "NODE CONTEXT",
+            "------------",
+            f"Selected Node: {report.selected_node_label} ({report.selected_node_id})",
+            f"Depth: {report.selected_node_depth}",
+            f"Status: {report.selected_node_status}",
+            f"Parent: {report.parent_node_label or 'none'} ({report.parent_node_id or 'none'})",
+            f"Children: {len(report.child_node_refs)}",
+            f"Lineage: {' -> '.join(report.lineage_labels) if report.lineage_labels else 'none'}",
+            "",
+            "LINK / ARTIFACT SUMMARY",
+            "-----------------------",
+            f"Linked Parent Unit Refs: {report.linked_parent_orchestration_unit_refs or 'none'}",
+            f"Linked Child Assignment Refs: {report.linked_child_assignment_refs or 'none'}",
+            f"Linked Artifact Refs: {report.linked_artifact_refs or 'none'}",
+            "",
+            "LINKED ASSIGNMENT SUMMARIES",
+            "---------------------------",
+        ]
+
+        if not report.linked_assignments:
+            lines.append("none")
+        else:
+            for assignment in report.linked_assignments:
+                lines.extend(
+                    [
+                        f"- {assignment.label} ({assignment.assignment_ref})",
+                        f"  Status: {assignment.status}",
+                        f"  Runtime Target: {assignment.runtime_target_ref or 'none'}",
+                        f"  Runtime Task Ref: {assignment.runtime_task_ref or 'none'}",
+                        f"  Result Summary Ref: {assignment.result_summary_ref or 'none'}",
+                        f"  Accepted Output Artifact: {assignment.accepted_output_artifact_path or 'none'}",
+                        f"  Dependency Objective Node Refs: {assignment.dependency_objective_node_refs or 'none'}",
+                    ]
+                )
+
+        lines.extend(
+            [
+                "",
+                "FUTURE JUDGMENT READINESS",
+                "-------------------------",
+                f"Local Objective Node Ref: {report.selected_node_id}",
+                f"Parent Objective Node Ref: {report.parent_node_id or 'none'}",
+                f"Lineage Refs: {report.lineage_refs or 'none'}",
+                f"Objective Field Ref: {report.future_judgment_objective_field_ref or 'none'}",
+                f"Lineage Ref: {report.future_judgment_lineage_ref or 'none'}",
+                f"Context Policy Ref: {report.future_judgment_context_policy_ref or 'none'}",
+                f"Judgment Notes: {report.judgment_metadata_notes or 'none'}",
+                "Judgment Control: none — inspector visibility only.",
+                "",
+                "METADATA HEALTH",
+                "---------------",
+                f"Metadata Contract Present: {bool(report.metadata_contract)}",
+                f"Metadata Contract Valid: {report.metadata_contract_valid}",
+                f"Metadata Contract Warnings: {report.metadata_contract_warnings if report.metadata_contract_warnings else 'none'}",
+            ]
+        )
+
+        return "\n".join(lines)
+
     def _get_objective_tree_inspector_target_node_id(self, tree) -> str:
         """
         V4.13.1 target-node resolver.
@@ -3851,6 +3967,12 @@ class CrankshaftUIShell:
                 ),
                 "",
                 f"Target Objective Node: {target_node_id}",
+                "",
+                CrankshaftUIShell._format_objective_tree_inspector_detail_summary(
+                    self,
+                    tree,
+                    target_node_id,
+                ),
                 "",
                 CrankshaftUIShell._format_selected_node_decomposition_status(self),
                 "",

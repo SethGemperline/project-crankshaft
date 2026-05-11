@@ -75,6 +75,7 @@ SMOKE_TESTS = [
     ("V4.13.4 apply preview to objective tree UI", "v4_13_4_apply_preview_to_objective_tree_ui_tests.py"),
     ("V4.13.5 parent assignment linkage UI", "v4_13_5_parent_assignment_linkage_ui_tests.py"),
     ("V4.13.6 selected-node sub-decomposition UI", "v4_13_6_selected_node_subdecomposition_ui_tests.py"),
+    ("V4.13.7 inspector detail artifact judgment UI", "v4_13_7_inspector_detail_artifact_judgment_ui_tests.py"),
 ]
 
 
