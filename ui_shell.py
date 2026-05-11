@@ -44,6 +44,12 @@ from objective_tree_inspector import (
     format_objective_tree_node_inspection_with_metadata_detail,
 )
 
+from objective_tree_application import (
+    ObjectiveTreePreviewApplicationResult,
+    apply_objective_tree_preview_to_tree,
+    format_objective_tree_preview_application_result,
+)
+
 from objective_decomposer import (
     DecompositionDependencyRecord,
     DECOMPOSITION_DECISION_APPROVE,
@@ -268,6 +274,21 @@ class CrankshaftUIShell:
         self.latest_objective_tree_preview: Optional[ObjectiveTreePreview] = None
         self.latest_objective_tree_preview_message = (
             "No ObjectiveTree preview built yet."
+        )
+
+        # V4.13.4 ObjectiveTree preview application UI state.
+        #
+        # Explicit operator action only:
+        # - applies latest ObjectiveTreePreview to ObjectiveTree
+        # - creates ObjectiveTree nodes only
+        # - does not form parent assignments
+        # - does not create RuntimeTasks
+        # - does not mutate RuntimeTopology
+        self.latest_objective_tree_application_result: Optional[
+            ObjectiveTreePreviewApplicationResult
+        ] = None
+        self.latest_objective_tree_application_message = (
+            "No ObjectiveTree preview application has been performed yet."
         )
 
         self.runtime_topology_window: Optional[tk.Toplevel] = None
@@ -2946,6 +2967,11 @@ class CrankshaftUIShell:
             f"children={len(preview.child_previews)}; valid={validation.is_valid}."
         )
 
+        self.latest_objective_tree_application_result = None
+        self.latest_objective_tree_application_message = (
+            "ObjectiveTree preview is built but has not been applied."
+        )
+
         append_line = getattr(self, "_append_drawer_line", None)
         if callable(append_line):
             append_line(
@@ -3022,6 +3048,170 @@ class CrankshaftUIShell:
                 f"Warnings: {validation.warning_flags if validation.warning_flags else 'none'}",
                 "",
                 format_objective_tree_preview(preview),
+            ]
+        )
+
+        return "\n".join(lines)
+
+    # ============================================================
+    # V4.13.4 OBJECTIVETREE PREVIEW APPLICATION UI SURFACE
+    # ============================================================
+
+    def apply_current_objective_tree_preview_to_objective_tree(
+        self,
+        operator_approval_ref: Optional[str] = None,
+    ) -> None:
+        """
+        V4.13.4 Apply Preview to ObjectiveTree.
+
+        Applies the latest ObjectiveTreePreview to the live ObjectiveTree only
+        after explicit operator approval/action.
+
+        Boundary:
+        - Creates ObjectiveTree nodes only.
+        - Does not create ParentOrchestrationUnit.
+        - Does not create ChildWorkAssignments.
+        - Does not create RuntimeTasks.
+        - Does not mutate RuntimeTopology.
+        - Does not execute work.
+        - Does not redraw the map.
+        """
+
+        preview = getattr(self, "latest_objective_tree_preview", None)
+
+        if preview is None:
+            self.latest_objective_tree_application_result = None
+            self.latest_objective_tree_application_message = (
+                "No ObjectiveTree preview is available to apply. Build a preview first."
+            )
+            CrankshaftUIShell._safe_refresh_decomposition_proposal_window(self)
+            return
+
+        tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
+
+        if tree is None:
+            self.latest_objective_tree_application_result = None
+            self.latest_objective_tree_application_message = (
+                "No ObjectiveTree state is available. Refresh tree state or create/start an objective first."
+            )
+            CrankshaftUIShell._safe_refresh_decomposition_proposal_window(self)
+            return
+
+        approval_ref = str(operator_approval_ref or "").strip()
+
+        if not approval_ref:
+            root = getattr(self, "root", None)
+
+            if root is None:
+                self.latest_objective_tree_application_message = (
+                    "ObjectiveTree preview application cancelled. Operator approval reference is required."
+                )
+                CrankshaftUIShell._safe_refresh_decomposition_proposal_window(self)
+                return
+
+            approval_ref = simpledialog.askstring(
+                "Apply Preview to ObjectiveTree",
+                (
+                    "This will create ObjectiveTree child nodes from the current preview.\n\n"
+                    "It will NOT create parent assignments, RuntimeTasks, RuntimeTopology changes, "
+                    "execution, or map redraw.\n\n"
+                    "Enter an operator approval reference to continue:"
+                ),
+                initialvalue=f"operator_apply_{preview.preview_id}",
+                parent=root,
+            )
+
+        approval_ref = str(approval_ref or "").strip()
+
+        if not approval_ref:
+            self.latest_objective_tree_application_message = (
+                "ObjectiveTree preview application cancelled. Operator approval reference is required."
+            )
+            CrankshaftUIShell._safe_refresh_decomposition_proposal_window(self)
+            return
+
+        try:
+            result = apply_objective_tree_preview_to_tree(
+                tree=tree,
+                preview=preview,
+                operator_approval_ref=approval_ref,
+                notes=(
+                    "V4.13.4 UI-applied ObjectiveTree preview. "
+                    "Created ObjectiveTree nodes only; no parent assignments or runtime work."
+                ),
+            )
+        except Exception as exc:
+            self.latest_objective_tree_application_message = (
+                f"Failed to apply ObjectiveTree preview: {exc}"
+            )
+            CrankshaftUIShell._safe_refresh_decomposition_proposal_window(self)
+            return
+
+        self.objective_tree_state = tree
+        self.latest_objective_tree_application_result = result
+        self.latest_objective_tree_application_message = (
+            f"Applied ObjectiveTree preview; created {result.created_node_count} ObjectiveTree nodes."
+        )
+
+        append_line = getattr(self, "_append_drawer_line", None)
+        if callable(append_line):
+            append_line(
+                (
+                    "[objective-tree] Applied ObjectiveTree preview "
+                    f"{result.preview_id}; created_nodes={result.created_node_count}"
+                )
+            )
+
+        CrankshaftUIShell._safe_refresh_decomposition_proposal_window(self)
+
+        refresh_inspector = getattr(
+            self,
+            "_refresh_objective_tree_inspector_window",
+            None,
+        )
+        if callable(refresh_inspector):
+            refresh_inspector()
+
+        refresh_hierarchy = getattr(self, "_refresh_objective_hierarchy_window", None)
+        if callable(refresh_hierarchy):
+            refresh_hierarchy()
+
+    def _format_decomposition_objective_tree_application_status(self) -> str:
+        """
+        V4.13.4 application status shown in Decomposition Proposal Review.
+        """
+
+        result = getattr(self, "latest_objective_tree_application_result", None)
+        message = getattr(
+            self,
+            "latest_objective_tree_application_message",
+            "No ObjectiveTree preview application has been performed yet.",
+        )
+
+        lines = [
+            "OBJECTIVETREE APPLICATION STATUS",
+            "--------------------------------",
+            f"Message: {message}",
+            "",
+            "BOUNDARY",
+            "--------",
+            "Applies ObjectiveTree preview into ObjectiveTree nodes only. No ParentOrchestrationUnit is created. No ChildWorkAssignment is created. No RuntimeTask is created. No RuntimeTopology mutation occurs. No execution or map redraw occurs.",
+        ]
+
+        if result is None:
+            lines.extend(
+                [
+                    "",
+                    "No ObjectiveTree preview application result is currently available.",
+                    "Click Apply Preview to ObjectiveTree after building a valid preview.",
+                ]
+            )
+            return "\n".join(lines)
+
+        lines.extend(
+            [
+                "",
+                format_objective_tree_preview_application_result(result),
             ]
         )
 
@@ -6642,31 +6832,38 @@ class CrankshaftUIShell:
 
         ttk.Button(
             button_frame,
+            text="Apply Preview to ObjectiveTree",
+            command=self.apply_current_objective_tree_preview_to_objective_tree,
+            style="Dark.TButton",
+        ).grid(row=0, column=3, padx=(0, 6), sticky="w")
+
+        ttk.Button(
+            button_frame,
             text="Mark Preview Reviewed",
             command=self.approve_current_decomposition_proposal_preview,
             style="Dark.TButton",
-        ).grid(row=0, column=3, padx=(0, 6), sticky="w")
+        ).grid(row=0, column=4, padx=(0, 6), sticky="w")
 
         ttk.Button(
             button_frame,
             text="Form Parent Assignments",
             command=self.approve_current_decomposition_proposal_into_parent_assignments,
             style="Dark.TButton",
-        ).grid(row=0, column=4, padx=(0, 6), sticky="w")
+        ).grid(row=0, column=5, padx=(0, 6), sticky="w")
 
         ttk.Button(
             button_frame,
             text="Reject Proposal",
             command=self.reject_current_decomposition_proposal,
             style="Dark.TButton",
-        ).grid(row=0, column=5, padx=(0, 6), sticky="w")
+        ).grid(row=0, column=6, padx=(0, 6), sticky="w")
 
         ttk.Button(
             button_frame,
             text="Refresh",
             command=lambda: self.refresh_decomposition_proposal_window(),
             style="Dark.TButton",
-        ).grid(row=0, column=6, padx=(0, 6), sticky="w")
+        ).grid(row=0, column=7, padx=(0, 6), sticky="w")
 
         source_outer = ttk.LabelFrame(
             frame,
@@ -7214,6 +7411,16 @@ class CrankshaftUIShell:
             [
                 "",
                 CrankshaftUIShell._format_decomposition_objective_tree_preview_status(
+                    self
+                ),
+                "",
+            ]
+        )
+
+        lines.extend(
+            [
+                "",
+                CrankshaftUIShell._format_decomposition_objective_tree_application_status(
                     self
                 ),
                 "",
