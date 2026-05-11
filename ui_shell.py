@@ -69,6 +69,12 @@ from objective_decomposer import (
     validate_decomposition_proposal_model,
 )
 
+from objective_tree_subdecomposition import (
+    SelectedObjectiveNodeDecompositionResult,
+    request_selected_objective_node_decomposition,
+    format_selected_objective_node_decomposition_result,
+)
+
 from ai_decomposition_adapter import (
     OllamaAIDecompositionClient,
     build_ai_decomposition_input_from_cycle,
@@ -311,6 +317,23 @@ class CrankshaftUIShell:
         ] = None
         self.latest_objective_tree_linkage_message = (
             "No ObjectiveTree / ParentOrchestration linkage has been performed yet."
+        )
+
+        # V4.13.6 selected-node sub-decomposition UI state.
+        #
+        # Explicit operator action only:
+        # - uses selected/root ObjectiveTree node as proposal source
+        # - creates a decomposition proposal for immediate subchildren
+        # - does not create ObjectiveTree nodes
+        # - does not create ParentOrchestrationUnit
+        # - does not create ChildWorkAssignments
+        # - does not create RuntimeTasks
+        # - does not mutate RuntimeTopology
+        self.latest_selected_node_decomposition_result: Optional[
+            SelectedObjectiveNodeDecompositionResult
+        ] = None
+        self.latest_selected_node_decomposition_message = (
+            "No selected-node sub-decomposition proposal has been generated yet."
         )
 
         self.runtime_topology_window: Optional[tk.Toplevel] = None
@@ -2573,6 +2596,13 @@ class CrankshaftUIShell:
             style="Dark.TButton",
         ).grid(row=0, column=3, padx=(0, 6), sticky="w")
 
+        ttk.Button(
+            button_frame,
+            text="Propose Subchildren",
+            command=self.propose_subchildren_for_selected_objective_tree_node,
+            style="Dark.TButton",
+        ).grid(row=0, column=4, padx=(0, 6), sticky="w")
+
         self.objective_tree_inspector_window = window
         self.objective_tree_inspector_text = text
 
@@ -3446,6 +3476,248 @@ class CrankshaftUIShell:
 
         return "\n".join(lines)
 
+    # ============================================================
+    # V4.13.6 SELECTED-NODE SUB-DECOMPOSITION UI
+    # ============================================================
+
+    def _get_selected_node_decomposition_response_provider(self):
+        """
+        V4.13.6 provider lookup.
+
+        Uses any already-configured AI decomposition provider if one exists.
+        If no provider is configured, selected-node decomposition falls back
+        visibly through the V4.12.5 deterministic fallback path.
+        """
+
+        candidate_names = [
+            "ai_decomposition_response_provider",
+            "decomposition_response_provider",
+            "objective_decomposition_response_provider",
+            "selected_node_decomposition_response_provider",
+        ]
+
+        for name in candidate_names:
+            provider = getattr(self, name, None)
+            if callable(provider):
+                return provider
+
+        getter_names = [
+            "_get_ai_decomposition_response_provider",
+            "_get_decomposition_response_provider",
+            "_get_objective_decomposition_response_provider",
+        ]
+
+        for name in getter_names:
+            getter = getattr(self, name, None)
+            if callable(getter):
+                try:
+                    provider = getter()
+                except Exception:
+                    provider = None
+
+                if callable(provider):
+                    return provider
+
+        return None
+
+    def propose_subchildren_for_selected_objective_tree_node(self) -> None:
+        """
+        V4.13.6 selected-node sub-decomposition UI action.
+
+        Builds a decomposition proposal from the selected/root ObjectiveTree
+        node. The proposal then flows through the existing Decomposition
+        Proposal Review window, where the operator can preview/apply it.
+
+        Boundary:
+        - Does not create ObjectiveTree nodes.
+        - Does not create ParentOrchestrationUnit.
+        - Does not create ChildWorkAssignments.
+        - Does not create RuntimeTasks.
+        - Does not mutate RuntimeTopology.
+        - Does not execute work.
+        - Does not redraw the map.
+        - Does not recursively decompose the whole tree.
+        """
+
+        tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
+
+        if tree is None:
+            self.latest_selected_node_decomposition_result = None
+            self.latest_selected_node_decomposition_message = (
+                "No ObjectiveTree state is available. Refresh tree state or create/start an objective first."
+            )
+            self._refresh_objective_tree_inspector_window()
+            return
+
+        selected_node_id = CrankshaftUIShell._get_objective_tree_inspector_target_node_id(
+            self,
+            tree,
+        )
+
+        if not selected_node_id:
+            self.latest_selected_node_decomposition_result = None
+            self.latest_selected_node_decomposition_message = (
+                "ObjectiveTree state exists, but no selected/root node is available for sub-decomposition."
+            )
+            self._refresh_objective_tree_inspector_window()
+            return
+
+        provider = CrankshaftUIShell._get_selected_node_decomposition_response_provider(
+            self
+        )
+
+        try:
+            result = request_selected_objective_node_decomposition(
+                tree=tree,
+                selected_objective_node_id=selected_node_id,
+                response_provider=provider,
+                allow_deterministic_fallback=True,
+                triad_ref="triad_001",
+                operator_notes=(
+                    "V4.13.6 UI selected-node sub-decomposition. "
+                    "Draft immediate subchildren for the selected ObjectiveTree node only."
+                ),
+                notes=(
+                    "Generated from ObjectiveTree Inspector using V4.13.6 selected-node UI bridge."
+                ),
+            )
+        except Exception as exc:
+            self.latest_selected_node_decomposition_result = None
+            self.latest_selected_node_decomposition_message = (
+                f"Failed to generate selected-node sub-decomposition proposal: {exc}"
+            )
+            self._refresh_objective_tree_inspector_window()
+            return
+
+        self.latest_selected_node_decomposition_result = result
+        self.latest_selected_node_decomposition_message = (
+            f"Selected-node sub-decomposition generated for {result.selected_objective_label}; "
+            f"source={result.source}; usable={result.is_usable()}."
+        )
+
+        if result.proposal is not None:
+            self.latest_decomposition_proposal = result.proposal
+            self.latest_decomposition_proposal_validation = result.validation
+
+            # A new selected-node proposal invalidates older tree preview/application/linkage
+            # state because those belonged to a previous proposal.
+            self.latest_objective_tree_preview = None
+            self.latest_objective_tree_preview_message = (
+                "Selected-node proposal generated. Preview ObjectiveTree nodes before applying."
+            )
+            self.latest_objective_tree_application_result = None
+            self.latest_objective_tree_application_message = (
+                "Selected-node proposal generated but no ObjectiveTree preview has been applied."
+            )
+            self.latest_objective_tree_linkage_result = None
+            self.latest_objective_tree_linkage_message = (
+                "Selected-node proposal generated but no parent-assignment linkage has been performed."
+            )
+
+            record_source = getattr(
+                self,
+                "_record_decomposition_proposal_source_history",
+                None,
+            )
+            if callable(record_source):
+                try:
+                    record_source(
+                        source=result.source,
+                        message=result.message,
+                        proposal=result.proposal,
+                    )
+                except TypeError:
+                    try:
+                        record_source(result.source, result.message, result.proposal)
+                    except Exception:
+                        pass
+                except Exception:
+                    pass
+
+        append_line = getattr(self, "_append_drawer_line", None)
+        if callable(append_line):
+            append_line(
+                (
+                    "[objective-tree] Selected-node sub-decomposition generated "
+                    f"for {selected_node_id}; source={result.source}; usable={result.is_usable()}"
+                )
+            )
+
+        CrankshaftUIShell._safe_refresh_decomposition_proposal_window(self)
+
+        refresh_inspector = getattr(
+            self,
+            "_refresh_objective_tree_inspector_window",
+            None,
+        )
+        if callable(refresh_inspector):
+            refresh_inspector()
+
+    def _format_selected_node_decomposition_status(self) -> str:
+        """
+        V4.13.6 selected-node sub-decomposition status shown in the inspector.
+        """
+
+        result = getattr(self, "latest_selected_node_decomposition_result", None)
+        message = getattr(
+            self,
+            "latest_selected_node_decomposition_message",
+            "No selected-node sub-decomposition proposal has been generated yet.",
+        )
+
+        lines = [
+            "SELECTED-NODE SUB-DECOMPOSITION STATUS",
+            "--------------------------------------",
+            f"Message: {message}",
+            "",
+            "BOUNDARY",
+            "--------",
+            "Proposal only. No ObjectiveTree nodes, ParentOrchestrationUnit, ChildWorkAssignment, RuntimeTask, RuntimeTopology, execution, map redraw, or automatic recursion is created here.",
+        ]
+
+        if result is None:
+            lines.extend(
+                [
+                    "",
+                    "No selected-node sub-decomposition result is currently available.",
+                    "Expected flow:",
+                    "1. Select an ObjectiveTree node or inspect root.",
+                    "2. Click Propose Subchildren.",
+                    "3. Open Decomposition Proposal Review.",
+                    "4. Preview ObjectiveTree Nodes.",
+                    "5. Apply Preview to ObjectiveTree only after explicit approval.",
+                ]
+            )
+            return "\n".join(lines)
+
+        lines.extend(
+            [
+                "",
+                format_selected_objective_node_decomposition_result(result),
+                "",
+                "PROPOSED SUBCHILDREN",
+                "--------------------",
+            ]
+        )
+
+        proposal = getattr(result, "proposal", None)
+        proposed_children = list(getattr(proposal, "proposed_children", []) or [])
+
+        if not proposed_children:
+            lines.append("none")
+        else:
+            for index, child in enumerate(proposed_children, start=1):
+                lines.extend(
+                    [
+                        f"{index}. {getattr(child, 'label', '')}",
+                        f"   Proposed Child ID: {getattr(child, 'proposed_child_id', '')}",
+                        f"   Artifact Target: {getattr(child, 'suggested_artifact_target', '') or 'none'}",
+                        f"   Dependency Refs: {getattr(child, 'suggested_dependency_refs', []) or 'none'}",
+                    ]
+                )
+
+        return "\n".join(lines)
+
     def _get_objective_tree_inspector_target_node_id(self, tree) -> str:
         """
         V4.13.1 target-node resolver.
@@ -3579,6 +3851,8 @@ class CrankshaftUIShell:
                 ),
                 "",
                 f"Target Objective Node: {target_node_id}",
+                "",
+                CrankshaftUIShell._format_selected_node_decomposition_status(self),
                 "",
                 detail,
             ]
