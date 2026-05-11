@@ -71,6 +71,7 @@ SMOKE_TESTS = [
     ("V4.12.7 tree integration validation scale", "v4_12_7_tree_integration_validation_scale_tests.py"),
     ("V4.13.1 objective tree inspector UI", "v4_13_1_objective_tree_inspector_ui_tests.py"),
     ("V4.13.2 objective tree UI state selection bridge", "v4_13_2_objective_tree_state_selection_bridge_tests.py"),
+    ("V4.13.3 proposal to tree preview UI", "v4_13_3_proposal_to_tree_preview_ui_tests.py"),
 ]
 
 

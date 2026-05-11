@@ -33,6 +33,13 @@ from objective_tree import (
     validate_objective_tree,
 )
 
+from objective_tree_preview import (
+    ObjectiveTreePreview,
+    build_objective_tree_preview_from_decomposition_proposal,
+    format_objective_tree_preview,
+    validate_objective_tree_preview,
+)
+
 from objective_tree_inspector import (
     format_objective_tree_node_inspection_with_metadata_detail,
 )
@@ -247,6 +254,20 @@ class CrankshaftUIShell:
         self.selected_objective_node_id: Optional[str] = None
         self.objective_tree_selection_message = (
             "No ObjectiveTree node selected. Inspector will use the root node."
+        )
+
+        # V4.13.3 proposal -> ObjectiveTree preview UI state.
+        #
+        # Preview only:
+        # - built from current edited decomposition proposal
+        # - targets selected/root ObjectiveTree node
+        # - does not create ObjectiveTree nodes
+        # - does not create ParentOrchestrationUnit / ChildWorkAssignments
+        # - does not create RuntimeTasks
+        # - does not mutate RuntimeTopology
+        self.latest_objective_tree_preview: Optional[ObjectiveTreePreview] = None
+        self.latest_objective_tree_preview_message = (
+            "No ObjectiveTree preview built yet."
         )
 
         self.runtime_topology_window: Optional[tk.Toplevel] = None
@@ -2841,6 +2862,168 @@ class CrankshaftUIShell:
                     f"Node Count: {len(tree.nodes_by_id)}",
                 ]
             )
+
+        return "\n".join(lines)
+
+    # ============================================================
+    # V4.13.3 PROPOSAL -> OBJECTIVETREE PREVIEW UI SURFACE
+    # ============================================================
+
+    def preview_current_decomposition_proposal_as_objective_tree(self) -> None:
+        """
+        V4.13.3 proposal-to-ObjectiveTree preview UI action.
+
+        Builds a non-mutating ObjectiveTreePreview from the current
+        decomposition proposal and the selected/root ObjectiveTree node.
+
+        Boundary:
+        - Does not create ObjectiveTree nodes.
+        - Does not create ParentOrchestrationUnit.
+        - Does not create ChildWorkAssignments.
+        - Does not create RuntimeTasks.
+        - Does not mutate RuntimeTopology.
+        - Does not execute work.
+        - Does not redraw the map.
+        """
+
+        proposal = getattr(self, "latest_decomposition_proposal", None)
+
+        if proposal is None:
+            self.latest_objective_tree_preview = None
+            self.latest_objective_tree_preview_message = (
+                "No decomposition proposal is available to preview as ObjectiveTree nodes."
+            )
+            CrankshaftUIShell._safe_refresh_decomposition_proposal_window(self)
+            return
+
+        tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
+
+        if tree is None:
+            self.latest_objective_tree_preview = None
+            self.latest_objective_tree_preview_message = (
+                "No ObjectiveTree state is available. Refresh tree state or create/start an objective first."
+            )
+            CrankshaftUIShell._safe_refresh_decomposition_proposal_window(self)
+            return
+
+        parent_node_id = CrankshaftUIShell._get_objective_tree_inspector_target_node_id(
+            self,
+            tree,
+        )
+
+        if not parent_node_id:
+            self.latest_objective_tree_preview = None
+            self.latest_objective_tree_preview_message = (
+                "ObjectiveTree state exists, but no root or selected parent node is available."
+            )
+            CrankshaftUIShell._safe_refresh_decomposition_proposal_window(self)
+            return
+
+        try:
+            preview = build_objective_tree_preview_from_decomposition_proposal(
+                tree=tree,
+                parent_objective_node_id=parent_node_id,
+                proposal=proposal,
+                creation_method="v4_13_3_ui_proposal_to_tree_preview",
+                created_from_edited_proposal=True,
+                notes=(
+                    "V4.13.3 UI-generated ObjectiveTree preview. "
+                    "Preview only; no ObjectiveTree nodes or runtime structures created."
+                ),
+            )
+            validation = validate_objective_tree_preview(preview)
+        except Exception as exc:
+            self.latest_objective_tree_preview = None
+            self.latest_objective_tree_preview_message = (
+                f"Failed to build ObjectiveTree preview: {exc}"
+            )
+            CrankshaftUIShell._safe_refresh_decomposition_proposal_window(self)
+            return
+
+        self.latest_objective_tree_preview = preview
+        self.latest_objective_tree_preview_message = (
+            f"ObjectiveTree preview built for parent node {parent_node_id}; "
+            f"children={len(preview.child_previews)}; valid={validation.is_valid}."
+        )
+
+        append_line = getattr(self, "_append_drawer_line", None)
+        if callable(append_line):
+            append_line(
+                (
+                    "[objective-tree] Built non-mutating ObjectiveTree preview "
+                    f"{preview.preview_id}; children={len(preview.child_previews)}; "
+                    f"valid={validation.is_valid}"
+                )
+            )
+
+        CrankshaftUIShell._safe_refresh_decomposition_proposal_window(self)
+
+        refresh_inspector = getattr(
+            self,
+            "_refresh_objective_tree_inspector_window",
+            None,
+        )
+        if callable(refresh_inspector):
+            refresh_inspector()
+
+    def _safe_refresh_decomposition_proposal_window(self) -> None:
+        refresh = getattr(self, "refresh_decomposition_proposal_window", None)
+
+        if callable(refresh):
+            try:
+                refresh()
+            except Exception:
+                pass
+
+    def _format_decomposition_objective_tree_preview_status(self) -> str:
+        """
+        V4.13.3 preview status shown in Decomposition Proposal Review.
+
+        This is the UI surface for V4.12.2 ObjectiveTreePreview.
+        """
+
+        preview = getattr(self, "latest_objective_tree_preview", None)
+        message = getattr(
+            self,
+            "latest_objective_tree_preview_message",
+            "No ObjectiveTree preview built yet.",
+        )
+
+        lines = [
+            "OBJECTIVETREE PREVIEW STATUS",
+            "----------------------------",
+            f"Message: {message}",
+            "",
+            "BOUNDARY",
+            "--------",
+            "Preview only. No ObjectiveTree nodes, ParentOrchestrationUnit, ChildWorkAssignment, RuntimeTask, RuntimeTopology, execution, or map redraw is created here.",
+        ]
+
+        if preview is None:
+            lines.extend(
+                [
+                    "",
+                    "No ObjectiveTree preview is currently available.",
+                    "Click Preview ObjectiveTree Nodes after building/saving a decomposition proposal.",
+                ]
+            )
+            return "\n".join(lines)
+
+        validation = validate_objective_tree_preview(preview)
+
+        lines.extend(
+            [
+                "",
+                "PREVIEW VALIDATION",
+                "------------------",
+                f"Valid: {validation.is_valid}",
+                f"Checks Passed: {validation.checks_passed}",
+                f"Checks Failed: {validation.checks_failed}",
+                f"Warnings: {validation.warning_flags if validation.warning_flags else 'none'}",
+                "",
+                format_objective_tree_preview(preview),
+            ]
+        )
 
         return "\n".join(lines)
 
@@ -6452,31 +6635,38 @@ class CrankshaftUIShell:
 
         ttk.Button(
             button_frame,
+            text="Preview ObjectiveTree Nodes",
+            command=self.preview_current_decomposition_proposal_as_objective_tree,
+            style="Dark.TButton",
+        ).grid(row=0, column=2, padx=(0, 6), sticky="w")
+
+        ttk.Button(
+            button_frame,
             text="Mark Preview Reviewed",
             command=self.approve_current_decomposition_proposal_preview,
             style="Dark.TButton",
-        ).grid(row=0, column=2, padx=(0, 6), sticky="w")
+        ).grid(row=0, column=3, padx=(0, 6), sticky="w")
 
         ttk.Button(
             button_frame,
             text="Form Parent Assignments",
             command=self.approve_current_decomposition_proposal_into_parent_assignments,
             style="Dark.TButton",
-        ).grid(row=0, column=3, padx=(0, 6), sticky="w")
+        ).grid(row=0, column=4, padx=(0, 6), sticky="w")
 
         ttk.Button(
             button_frame,
             text="Reject Proposal",
             command=self.reject_current_decomposition_proposal,
             style="Dark.TButton",
-        ).grid(row=0, column=4, padx=(0, 6), sticky="w")
+        ).grid(row=0, column=5, padx=(0, 6), sticky="w")
 
         ttk.Button(
             button_frame,
             text="Refresh",
             command=lambda: self.refresh_decomposition_proposal_window(),
             style="Dark.TButton",
-        ).grid(row=0, column=5, padx=(0, 6), sticky="w")
+        ).grid(row=0, column=6, padx=(0, 6), sticky="w")
 
         source_outer = ttk.LabelFrame(
             frame,
@@ -7016,6 +7206,16 @@ class CrankshaftUIShell:
                 CrankshaftUIShell._format_decomposition_proposal_source_status(self),
                 "",
                 format_decomposition_proposal_validation_result(validation),
+                "",
+            ]
+        )
+
+        lines.extend(
+            [
+                "",
+                CrankshaftUIShell._format_decomposition_objective_tree_preview_status(
+                    self
+                ),
                 "",
             ]
         )
