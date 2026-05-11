@@ -26,6 +26,7 @@ from objective_quality import (
 )
 
 from objective_tree import (
+    ObjectiveTree,
     build_objective_tree_from_cycle,
     format_objective_tree,
     format_objective_tree_validation_result,
@@ -223,16 +224,30 @@ class CrankshaftUIShell:
         self.objective_hierarchy_window: Optional[tk.Toplevel] = None
         self.objective_hierarchy_text: Optional[ScrolledText] = None
 
-        # V4.13.1 ObjectiveTree Inspector UI.
+        # V4.13.1 / V4.13.2 ObjectiveTree Inspector UI state.
         #
-        # Read-only visibility only:
-        # - shows ObjectiveTree node inspector output
-        # - does not mutate ObjectiveTree
-        # - does not create ParentOrchestrationUnit / RuntimeTasks
-        # - does not mutate RuntimeTopology
+        # V4.13.1:
+        # - read-only inspector window
+        #
+        # V4.13.2:
+        # - UI holds an ObjectiveTree state snapshot
+        # - UI tracks selected_objective_node_id separately from map/runtime selection
+        # - inspector follows selected node when valid
+        #
+        # Boundary:
+        # - no manual tree editing
+        # - no ParentOrchestrationUnit creation
+        # - no RuntimeTask creation
+        # - no RuntimeTopology mutation
+        # - no execution
+        # - no map redraw
         self.objective_tree_inspector_window: Optional[tk.Toplevel] = None
         self.objective_tree_inspector_text: Optional[ScrolledText] = None
+        self.objective_tree_state: Optional[ObjectiveTree] = None
         self.selected_objective_node_id: Optional[str] = None
+        self.objective_tree_selection_message = (
+            "No ObjectiveTree node selected. Inspector will use the root node."
+        )
 
         self.runtime_topology_window: Optional[tk.Toplevel] = None
         self.runtime_topology_text: Optional[ScrolledText] = None
@@ -2468,17 +2483,31 @@ class CrankshaftUIShell:
 
         ttk.Button(
             button_frame,
+            text="Refresh Tree State",
+            command=self.refresh_objective_tree_state,
+            style="Dark.TButton",
+        ).grid(row=0, column=0, padx=(0, 6), sticky="w")
+
+        ttk.Button(
+            button_frame,
             text="Refresh Inspector",
             command=self._refresh_objective_tree_inspector_window,
             style="Dark.TButton",
-        ).grid(row=0, column=0, padx=(0, 6), sticky="w")
+        ).grid(row=0, column=1, padx=(0, 6), sticky="w")
+
+        ttk.Button(
+            button_frame,
+            text="Select Node...",
+            command=self.open_select_objective_tree_node_dialog,
+            style="Dark.TButton",
+        ).grid(row=0, column=2, padx=(0, 6), sticky="w")
 
         ttk.Button(
             button_frame,
             text="Inspect Root",
             command=self.inspect_objective_tree_root_node,
             style="Dark.TButton",
-        ).grid(row=0, column=1, padx=(0, 6), sticky="w")
+        ).grid(row=0, column=3, padx=(0, 6), sticky="w")
 
         self.objective_tree_inspector_window = window
         self.objective_tree_inspector_text = text
@@ -2494,14 +2523,20 @@ class CrankshaftUIShell:
 
     def inspect_objective_tree_root_node(self) -> None:
         """
-        V4.13.1 convenience action.
+        V4.13.2 root-selection bridge.
 
         Clears selected_objective_node_id so the inspector falls back to the
         current ObjectiveTree root. This does not mutate the tree.
         """
 
         self.selected_objective_node_id = None
-        self._refresh_objective_tree_inspector_window()
+        self.objective_tree_selection_message = (
+            "Root inspection requested. Inspector will use the ObjectiveTree root node."
+        )
+
+        refresh = getattr(self, "_refresh_objective_tree_inspector_window", None)
+        if callable(refresh):
+            refresh()
 
     def _refresh_objective_tree_inspector_window(self) -> None:
         if (
@@ -2518,10 +2553,17 @@ class CrankshaftUIShell:
 
     def _get_objective_tree_for_inspector(self):
         """
-        V4.13.1 safe ObjectiveTree lookup.
+        V4.13.2 safe ObjectiveTree lookup.
 
-        Prefer existing UI state. If the full UI helper exists, use it as a
-        fallback. Test stubs can pass objective_tree_state directly.
+        Preferred source:
+        - objective_tree_state held by the UI shell.
+
+        Fallback source:
+        - build a fresh ObjectiveTree snapshot from the current Microcycle.
+
+        This mutates only UI-held inspector state. It does not mutate the
+        ObjectiveTree structure, ParentOrchestration, RuntimeTasks, or
+        RuntimeTopology.
         """
 
         tree = getattr(self, "objective_tree_state", None)
@@ -2529,15 +2571,278 @@ class CrankshaftUIShell:
         if tree is not None:
             return tree
 
+        cycle = getattr(self, "cycle", None)
+
+        if cycle is not None:
+            try:
+                tree = build_objective_tree_from_cycle(cycle)
+                self.objective_tree_state = tree
+                self.objective_tree_selection_message = (
+                    "ObjectiveTree state initialized from current cycle/job."
+                )
+                return tree
+            except Exception:
+                pass
+
         get_tree = getattr(self, "_get_objective_tree_state", None)
 
         if callable(get_tree):
             try:
-                return get_tree()
+                tree = get_tree()
+                if tree is not None:
+                    self.objective_tree_state = tree
+                return tree
             except Exception:
                 return None
 
         return None
+
+    def set_objective_tree_state(
+        self,
+        tree: Optional[ObjectiveTree],
+        *,
+        selected_objective_node_id: Optional[str] = None,
+        message: str = "",
+    ) -> None:
+        """
+        V4.13.2 ObjectiveTree state bridge.
+
+        Lets the UI hold an ObjectiveTree snapshot and optional selected node.
+        This is state/visibility only, not tree editing.
+        """
+
+        self.objective_tree_state = tree
+
+        if tree is None:
+            self.selected_objective_node_id = None
+            self.objective_tree_selection_message = (
+                message or "ObjectiveTree state cleared."
+            )
+            return
+
+        if (
+            selected_objective_node_id
+            and selected_objective_node_id in tree.nodes_by_id
+        ):
+            self.selected_objective_node_id = selected_objective_node_id
+            self.objective_tree_selection_message = (
+                message
+                or f"Selected ObjectiveTree node: {selected_objective_node_id}"
+            )
+            return
+
+        self.selected_objective_node_id = None
+        self.objective_tree_selection_message = (
+            message
+            or "ObjectiveTree state set. Inspector will use root until a valid node is selected."
+        )
+
+    def refresh_objective_tree_state(self) -> None:
+        """
+        V4.13.2 refresh current ObjectiveTree state from the current cycle/job.
+
+        This refreshes the UI-held snapshot only. It does not mutate
+        ParentOrchestration, RuntimeTasks, RuntimeTopology, or execute work.
+        """
+
+        cycle = getattr(self, "cycle", None)
+
+        if cycle is None:
+            self.objective_tree_selection_message = (
+                "No cycle/job available to refresh ObjectiveTree state."
+            )
+            self._refresh_objective_tree_inspector_window()
+            return
+
+        try:
+            tree = build_objective_tree_from_cycle(cycle)
+        except Exception as exc:
+            self.objective_tree_selection_message = (
+                f"Failed to refresh ObjectiveTree state: {exc}"
+            )
+            self._refresh_objective_tree_inspector_window()
+            return
+
+        selected_node_id = getattr(self, "selected_objective_node_id", None)
+
+        if selected_node_id and selected_node_id not in tree.nodes_by_id:
+            selected_node_id = None
+
+        CrankshaftUIShell.set_objective_tree_state(
+            self,
+            tree,
+            selected_objective_node_id=selected_node_id,
+            message="ObjectiveTree state refreshed from current cycle/job.",
+        )
+
+        refresh_hierarchy = getattr(self, "_refresh_objective_hierarchy_window", None)
+        if callable(refresh_hierarchy):
+            refresh_hierarchy()
+
+        self._refresh_objective_tree_inspector_window()
+
+    def set_selected_objective_node_id(
+        self,
+        objective_node_id: Optional[str],
+    ) -> bool:
+        """
+        V4.13.2 selected-node bridge.
+
+        Selects an existing ObjectiveTree node for inspector focus.
+        Invalid refs are rejected safely and do not mutate the tree.
+        """
+
+        tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
+
+        if tree is None:
+            self.selected_objective_node_id = None
+            self.objective_tree_selection_message = (
+                "Cannot select ObjectiveTree node because no ObjectiveTree state is available."
+            )
+            return False
+
+        objective_node_id = str(objective_node_id or "").strip()
+
+        if not objective_node_id:
+            self.selected_objective_node_id = None
+            self.objective_tree_selection_message = (
+                "ObjectiveTree node selection cleared. Inspector will use root."
+            )
+            return True
+
+        if objective_node_id not in tree.nodes_by_id:
+            self.objective_tree_selection_message = (
+                f"ObjectiveTree node not found: {objective_node_id}. Inspector will keep current/root target."
+            )
+            return False
+
+        self.selected_objective_node_id = objective_node_id
+        node = tree.get_node(objective_node_id)
+        self.objective_tree_selection_message = (
+            f"Selected ObjectiveTree node: {node.label} ({node.objective_node_id})"
+        )
+
+        refresh = getattr(self, "_refresh_objective_tree_inspector_window", None)
+        if callable(refresh):
+            refresh()
+
+        return True
+
+    def open_select_objective_tree_node_dialog(self) -> None:
+        """
+        V4.13.2 simple node selection dialog.
+
+        This is intentionally only a selection bridge, not a tree editor.
+        """
+
+        tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
+
+        if tree is None:
+            messagebox.showinfo(
+                "ObjectiveTree Selection",
+                "No ObjectiveTree state is currently available.",
+            )
+            return
+
+        node_list = CrankshaftUIShell._format_objective_tree_node_selection_list(
+            self,
+            tree,
+        )
+
+        objective_node_id = simpledialog.askstring(
+            "Select ObjectiveTree Node",
+            (
+                "Paste an ObjectiveTree node ID to inspect.\n\n"
+                f"{node_list}\n\n"
+                "Leave blank to inspect root."
+            ),
+            parent=self.root,
+        )
+
+        if objective_node_id is None:
+            return
+
+        selected = CrankshaftUIShell.set_selected_objective_node_id(
+            self,
+            objective_node_id,
+        )
+
+        if not selected:
+            messagebox.showwarning(
+                "ObjectiveTree Node Not Found",
+                self.objective_tree_selection_message,
+            )
+
+    def _format_objective_tree_node_selection_list(self, tree) -> str:
+        """
+        V4.13.2 compact node list for operator selection.
+
+        This is read-only and intended to help the operator copy/paste an
+        objective_node_id into the simple selection dialog.
+        """
+
+        if tree is None or not getattr(tree, "nodes_by_id", None):
+            return "No ObjectiveTree nodes available."
+
+        lines = [
+            "AVAILABLE OBJECTIVE NODES",
+            "-------------------------",
+        ]
+
+        nodes = sorted(
+            tree.nodes_by_id.values(),
+            key=lambda node: (
+                node.depth,
+                node.label,
+                node.objective_node_id,
+            ),
+        )
+
+        for node in nodes:
+            indent = "  " * max(0, int(getattr(node, "depth", 0)))
+            marker = "* " if node.objective_node_id == getattr(
+                self,
+                "selected_objective_node_id",
+                None,
+            ) else "- "
+
+            lines.append(
+                (
+                    f"{indent}{marker}{node.label} "
+                    f"[depth={node.depth}, status={node.status}] "
+                    f"id={node.objective_node_id}"
+                )
+            )
+
+        return "\n".join(lines)
+
+    def _format_objective_tree_selection_state(self, tree) -> str:
+        selected = getattr(self, "selected_objective_node_id", None)
+        message = getattr(
+            self,
+            "objective_tree_selection_message",
+            "No ObjectiveTree selection message.",
+        )
+
+        lines = [
+            "OBJECTIVETREE UI SELECTION STATE",
+            "--------------------------------",
+            f"Selection Message: {message}",
+            f"Selected Node ID: {selected or 'none'}",
+        ]
+
+        if tree is not None:
+            root = tree.get_root_node()
+            lines.extend(
+                [
+                    f"Tree ID: {tree.tree_id}",
+                    f"Tree Label: {tree.label}",
+                    f"Root Node ID: {root.objective_node_id if root else 'none'}",
+                    f"Node Count: {len(tree.nodes_by_id)}",
+                ]
+            )
+
+        return "\n".join(lines)
 
     def _get_objective_tree_inspector_target_node_id(self, tree) -> str:
         """
@@ -2649,7 +2954,7 @@ class CrankshaftUIShell:
             [
                 "PROJECT CRANKSHAFT — OBJECTIVETREE INSPECTOR",
                 "============================================",
-                "V4.13.1 read-only UI surface for V4.12 ObjectiveTree structure.",
+                "V4.13.2 read-only UI state + selected-node bridge for V4.12 ObjectiveTree structure.",
                 "",
                 "WINDOW PURPOSE",
                 "--------------",
@@ -2664,6 +2969,12 @@ class CrankshaftUIShell:
                 "- Does not mutate RuntimeTopology.",
                 "- Does not execute work.",
                 "- Does not redraw the map.",
+                "- Does not provide manual tree editing or drag/drop reparenting.",
+                "",
+                CrankshaftUIShell._format_objective_tree_selection_state(
+                    self,
+                    tree,
+                ),
                 "",
                 f"Target Objective Node: {target_node_id}",
                 "",

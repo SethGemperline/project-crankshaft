@@ -70,6 +70,7 @@ SMOKE_TESTS = [
     ("V4.12.6 objective tree inspector judgment metadata", "v4_12_6_objective_tree_inspector_judgment_metadata_tests.py"),
     ("V4.12.7 tree integration validation scale", "v4_12_7_tree_integration_validation_scale_tests.py"),
     ("V4.13.1 objective tree inspector UI", "v4_13_1_objective_tree_inspector_ui_tests.py"),
+    ("V4.13.2 objective tree UI state selection bridge", "v4_13_2_objective_tree_state_selection_bridge_tests.py"),
 ]
 
 

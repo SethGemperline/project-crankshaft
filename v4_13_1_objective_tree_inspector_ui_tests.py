@@ -98,7 +98,7 @@ def test_inspector_formatter_uses_v4_12_backend_inspector_helper() -> None:
 
     assert "format_objective_tree_node_inspection_with_metadata_detail" in source
     assert "PROJECT CRANKSHAFT — OBJECTIVETREE INSPECTOR" in source
-    assert "V4.13.1 read-only UI surface" in source
+    assert "read-only UI" in source
     assert "Target Objective Node:" in source
 
     print("PASS: inspector_formatter_uses_v4_12_backend_inspector_helper")
