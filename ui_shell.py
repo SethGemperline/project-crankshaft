@@ -50,6 +50,12 @@ from objective_tree_application import (
     format_objective_tree_preview_application_result,
 )
 
+from objective_tree_orchestration_linkage import (
+    ObjectiveTreeOrchestrationLinkageResult,
+    link_parent_orchestration_to_objective_tree,
+    format_objective_tree_orchestration_linkage_result,
+)
+
 from objective_decomposer import (
     DecompositionDependencyRecord,
     DECOMPOSITION_DECISION_APPROVE,
@@ -289,6 +295,22 @@ class CrankshaftUIShell:
         ] = None
         self.latest_objective_tree_application_message = (
             "No ObjectiveTree preview application has been performed yet."
+        )
+
+        # V4.13.5 ObjectiveTree <-> ParentOrchestration linkage UI state.
+        #
+        # Explicit operator action only:
+        # - links existing ObjectiveTree nodes to existing parent assignments
+        # - does not create ObjectiveTree nodes
+        # - does not create ParentOrchestrationUnit
+        # - does not create ChildWorkAssignments
+        # - does not create RuntimeTasks
+        # - does not mutate RuntimeTopology
+        self.latest_objective_tree_linkage_result: Optional[
+            ObjectiveTreeOrchestrationLinkageResult
+        ] = None
+        self.latest_objective_tree_linkage_message = (
+            "No ObjectiveTree / ParentOrchestration linkage has been performed yet."
         )
 
         self.runtime_topology_window: Optional[tk.Toplevel] = None
@@ -2687,6 +2709,31 @@ class CrankshaftUIShell:
         ParentOrchestration, RuntimeTasks, RuntimeTopology, or execute work.
         """
 
+        application_result = getattr(
+            self,
+            "latest_objective_tree_application_result",
+            None,
+        )
+        existing_tree = getattr(self, "objective_tree_state", None)
+
+        if (
+            existing_tree is not None
+            and application_result is not None
+            and getattr(application_result, "applied", False)
+            and getattr(application_result, "tree_id", "") == existing_tree.tree_id
+        ):
+            self.objective_tree_selection_message = (
+                "ObjectiveTree state preserved. Latest UI-applied ObjectiveTree preview "
+                "is still active; Refresh Tree State did not rebuild from cycle/job."
+            )
+
+            refresh_hierarchy = getattr(self, "_refresh_objective_hierarchy_window", None)
+            if callable(refresh_hierarchy):
+                refresh_hierarchy()
+
+            self._refresh_objective_tree_inspector_window()
+            return
+
         cycle = getattr(self, "cycle", None)
 
         if cycle is None:
@@ -2972,6 +3019,11 @@ class CrankshaftUIShell:
             "ObjectiveTree preview is built but has not been applied."
         )
 
+        self.latest_objective_tree_linkage_result = None
+        self.latest_objective_tree_linkage_message = (
+            "ObjectiveTree preview is built but no parent-assignment linkage has been performed."
+        )
+
         append_line = getattr(self, "_append_drawer_line", None)
         if callable(append_line):
             append_line(
@@ -3153,6 +3205,11 @@ class CrankshaftUIShell:
             f"Applied ObjectiveTree preview; created {result.created_node_count} ObjectiveTree nodes."
         )
 
+        self.latest_objective_tree_linkage_result = None
+        self.latest_objective_tree_linkage_message = (
+            "ObjectiveTree nodes were created. Parent-assignment linkage has not been performed yet."
+        )
+
         append_line = getattr(self, "_append_drawer_line", None)
         if callable(append_line):
             append_line(
@@ -3212,6 +3269,178 @@ class CrankshaftUIShell:
             [
                 "",
                 format_objective_tree_preview_application_result(result),
+            ]
+        )
+
+        return "\n".join(lines)
+
+    # ============================================================
+    # V4.13.5 OBJECTIVETREE <-> PARENT ASSIGNMENT LINKAGE UI
+    # ============================================================
+
+    def link_current_objective_tree_to_parent_assignments(self) -> None:
+        """
+        V4.13.5 Link ObjectiveTree to Parent Assignments.
+
+        Links existing ObjectiveTree nodes created from the latest applied
+        preview to existing ParentOrchestrationUnit / ChildWorkAssignments
+        created from the same decomposition proposal.
+
+        Boundary:
+        - Does not create ObjectiveTree nodes.
+        - Does not create ParentOrchestrationUnit.
+        - Does not create ChildWorkAssignments.
+        - Does not create RuntimeTasks.
+        - Does not mutate RuntimeTopology.
+        - Does not execute work.
+        - Does not redraw the map.
+        """
+
+        tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
+
+        if tree is None:
+            self.latest_objective_tree_linkage_result = None
+            self.latest_objective_tree_linkage_message = (
+                "No ObjectiveTree state is available. Apply a preview to ObjectiveTree first."
+            )
+            CrankshaftUIShell._safe_refresh_decomposition_proposal_window(self)
+            return
+
+        tree_application_result = getattr(
+            self,
+            "latest_objective_tree_application_result",
+            None,
+        )
+
+        if tree_application_result is None:
+            self.latest_objective_tree_linkage_result = None
+            self.latest_objective_tree_linkage_message = (
+                "No ObjectiveTree application result is available. Apply Preview to ObjectiveTree first."
+            )
+            CrankshaftUIShell._safe_refresh_decomposition_proposal_window(self)
+            return
+
+        parent_approval_result = getattr(
+            self,
+            "latest_decomposition_parent_approval_result",
+            None,
+        )
+
+        if parent_approval_result is None:
+            self.latest_objective_tree_linkage_result = None
+            self.latest_objective_tree_linkage_message = (
+                "No parent-assignment approval result is available. Form Parent Assignments first."
+            )
+            CrankshaftUIShell._safe_refresh_decomposition_proposal_window(self)
+            return
+
+        parent_unit = getattr(self, "parent_orchestration_unit", None)
+
+        if parent_unit is None and getattr(parent_approval_result, "parent_unit", None) is not None:
+            parent_unit = parent_approval_result.parent_unit
+            self.parent_orchestration_unit = parent_unit
+
+        if parent_unit is None:
+            self.latest_objective_tree_linkage_result = None
+            self.latest_objective_tree_linkage_message = (
+                "Parent approval result exists, but no ParentOrchestrationUnit is available to link."
+            )
+            CrankshaftUIShell._safe_refresh_decomposition_proposal_window(self)
+            return
+
+        try:
+            result = link_parent_orchestration_to_objective_tree(
+                tree=tree,
+                parent_unit=parent_unit,
+                tree_application_result=tree_application_result,
+                parent_approval_result=parent_approval_result,
+                notes=(
+                    "V4.13.5 UI-linked ObjectiveTree nodes to parent assignments. "
+                    "Linked existing structures only; no runtime work was created."
+                ),
+            )
+        except Exception as exc:
+            self.latest_objective_tree_linkage_result = None
+            self.latest_objective_tree_linkage_message = (
+                f"Failed to link ObjectiveTree to parent assignments: {exc}"
+            )
+            CrankshaftUIShell._safe_refresh_decomposition_proposal_window(self)
+            return
+
+        self.objective_tree_state = tree
+        self.parent_orchestration_unit = parent_unit
+        self.latest_objective_tree_linkage_result = result
+        self.latest_objective_tree_linkage_message = (
+            f"Linked ObjectiveTree to parent assignments; linked children={result.linked_child_count}."
+        )
+
+        append_line = getattr(self, "_append_drawer_line", None)
+        if callable(append_line):
+            append_line(
+                (
+                    "[objective-tree] Linked ObjectiveTree to parent assignments "
+                    f"{result.parent_unit_ref}; linked_children={result.linked_child_count}"
+                )
+            )
+
+        CrankshaftUIShell._safe_refresh_decomposition_proposal_window(self)
+
+        refresh_inspector = getattr(
+            self,
+            "_refresh_objective_tree_inspector_window",
+            None,
+        )
+        if callable(refresh_inspector):
+            refresh_inspector()
+
+        refresh_parent = getattr(self, "_refresh_parent_orchestration_window", None)
+        if callable(refresh_parent):
+            refresh_parent()
+
+        refresh_hierarchy = getattr(self, "_refresh_objective_hierarchy_window", None)
+        if callable(refresh_hierarchy):
+            refresh_hierarchy()
+
+    def _format_decomposition_objective_tree_linkage_status(self) -> str:
+        """
+        V4.13.5 linkage status shown in Decomposition Proposal Review.
+        """
+
+        result = getattr(self, "latest_objective_tree_linkage_result", None)
+        message = getattr(
+            self,
+            "latest_objective_tree_linkage_message",
+            "No ObjectiveTree / ParentOrchestration linkage has been performed yet.",
+        )
+
+        lines = [
+            "OBJECTIVETREE / PARENT ASSIGNMENT LINKAGE STATUS",
+            "------------------------------------------------",
+            f"Message: {message}",
+            "",
+            "BOUNDARY",
+            "--------",
+            "Links existing ObjectiveTree nodes to existing ParentOrchestration child assignments only. No ObjectiveTree nodes are created. No ParentOrchestrationUnit is created. No ChildWorkAssignment is created. No RuntimeTask is created. No RuntimeTopology mutation occurs. No execution or map redraw occurs.",
+        ]
+
+        if result is None:
+            lines.extend(
+                [
+                    "",
+                    "No ObjectiveTree / ParentOrchestration linkage result is currently available.",
+                    "Expected order:",
+                    "1. Preview ObjectiveTree Nodes.",
+                    "2. Apply Preview to ObjectiveTree.",
+                    "3. Form Parent Assignments.",
+                    "4. Link ObjectiveTree to Parent Assignments.",
+                ]
+            )
+            return "\n".join(lines)
+
+        lines.extend(
+            [
+                "",
+                format_objective_tree_orchestration_linkage_result(result),
             ]
         )
 
@@ -6853,17 +7082,24 @@ class CrankshaftUIShell:
 
         ttk.Button(
             button_frame,
+            text="Link ObjectiveTree to Parent Assignments",
+            command=self.link_current_objective_tree_to_parent_assignments,
+            style="Dark.TButton",
+        ).grid(row=0, column=6, padx=(0, 6), sticky="w")
+
+        ttk.Button(
+            button_frame,
             text="Reject Proposal",
             command=self.reject_current_decomposition_proposal,
             style="Dark.TButton",
-        ).grid(row=0, column=6, padx=(0, 6), sticky="w")
+        ).grid(row=0, column=7, padx=(0, 6), sticky="w")
 
         ttk.Button(
             button_frame,
             text="Refresh",
             command=lambda: self.refresh_decomposition_proposal_window(),
             style="Dark.TButton",
-        ).grid(row=0, column=7, padx=(0, 6), sticky="w")
+        ).grid(row=0, column=8, padx=(0, 6), sticky="w")
 
         source_outer = ttk.LabelFrame(
             frame,
@@ -7421,6 +7657,16 @@ class CrankshaftUIShell:
             [
                 "",
                 CrankshaftUIShell._format_decomposition_objective_tree_application_status(
+                    self
+                ),
+                "",
+            ]
+        )
+
+        lines.extend(
+            [
+                "",
+                CrankshaftUIShell._format_decomposition_objective_tree_linkage_status(
                     self
                 ),
                 "",

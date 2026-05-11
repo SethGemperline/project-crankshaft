@@ -4,6 +4,8 @@ import copy
 import inspect
 from types import SimpleNamespace
 
+from microcycle import build_demo_microcycle
+
 from objective_tree import (
     OBJECTIVE_NODE_STATUS_ACTIVE,
     make_objective_tree,
@@ -290,6 +292,35 @@ def test_created_nodes_preserve_metadata_and_edited_preview_values() -> None:
     print("PASS: created_nodes_preserve_metadata_and_edited_preview_values")
     print()
 
+def test_refresh_tree_state_preserves_ui_applied_preview_tree() -> None:
+    shell, tree, root, proposal = build_shell_with_preview()
+
+    CrankshaftUIShell.apply_current_objective_tree_preview_to_objective_tree(
+        shell,
+        operator_approval_ref="operator_approval_v4_13_4_test_refresh_preserve",
+    )
+
+    tree_after_apply = copy.deepcopy(tree.to_dict())
+    applied_child_count = len(tree.get_children(root.objective_node_id))
+
+    cycle = build_demo_microcycle()
+    cycle.start_new_job(
+        objective_label="Cycle Rebuild Would Be Different",
+        objective_description="This cycle tree should not overwrite the UI-applied tree.",
+        artifact_target="Cycle artifact",
+        constraints="None.",
+    )
+    shell.cycle = cycle
+
+    CrankshaftUIShell.refresh_objective_tree_state(shell)
+
+    assert shell.objective_tree_state is tree
+    assert tree.to_dict() == tree_after_apply
+    assert len(tree.get_children(root.objective_node_id)) == applied_child_count
+    assert "ObjectiveTree state preserved" in shell.objective_tree_selection_message
+
+    print("PASS: refresh_tree_state_preserves_ui_applied_preview_tree")
+    print()
 
 def test_application_status_formatting_reports_created_nodes_and_boundary() -> None:
     shell, tree, root, proposal = build_shell_with_preview()
@@ -435,6 +466,7 @@ def run_smoke_tests() -> None:
     test_apply_preview_helper_methods_exist_and_use_v4_12_application_backend()
     test_apply_preview_creates_tree_nodes_only_after_explicit_approval()
     test_created_nodes_preserve_metadata_and_edited_preview_values()
+    test_refresh_tree_state_preserves_ui_applied_preview_tree()
     test_application_status_formatting_reports_created_nodes_and_boundary()
     test_apply_preview_missing_preview_or_approval_fails_safely_without_mutation()
     test_duplicate_apply_is_rejected_without_additional_mutation()

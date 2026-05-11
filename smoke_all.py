@@ -73,6 +73,7 @@ SMOKE_TESTS = [
     ("V4.13.2 objective tree UI state selection bridge", "v4_13_2_objective_tree_state_selection_bridge_tests.py"),
     ("V4.13.3 proposal to tree preview UI", "v4_13_3_proposal_to_tree_preview_ui_tests.py"),
     ("V4.13.4 apply preview to objective tree UI", "v4_13_4_apply_preview_to_objective_tree_ui_tests.py"),
+    ("V4.13.5 parent assignment linkage UI", "v4_13_5_parent_assignment_linkage_ui_tests.py"),
 ]
 
 
