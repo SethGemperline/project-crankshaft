@@ -33,6 +33,11 @@ from objective_tree import (
     validate_objective_tree,
 )
 
+from objective_tree_roles import (
+    get_objective_tree_role_metadata_contract,
+    infer_objective_structural_role,
+)
+
 from objective_tree_preview import (
     ObjectiveTreePreview,
     build_objective_tree_preview_from_decomposition_proposal,
@@ -239,6 +244,7 @@ class CrankshaftUIShell:
         self.task_var = tk.StringVar(value="Task: none")
 
         self.map_canvas: Optional[tk.Canvas] = None
+        self.objective_tree_main_view_text: Optional[ScrolledText] = None
         self.artifact_text: Optional[ScrolledText] = None
         self.inspector_text: Optional[ScrolledText] = None
         self.drawer_text: Optional[ScrolledText] = None
@@ -967,18 +973,91 @@ class CrankshaftUIShell:
 
 
     def _build_center_map(self, parent: ttk.Frame) -> None:
+        """
+        V5.1.3 ObjectiveTree Main View Skeleton.
+
+        Begins shifting the primary center UI from old single-triad map only
+        toward an ObjectiveTree-first main operating surface.
+
+        Boundary:
+        - displays ObjectiveTree structure only
+        - does not click-select nodes yet
+        - does not mutate ObjectiveTree
+        - does not create ParentOrchestrationUnit
+        - does not create ChildWorkAssignment
+        - does not create RuntimeTask
+        - does not mutate RuntimeTopology
+        - does not execute work
+        - does not redraw the map from ObjectiveTree structure
+        """
+
         center_frame = ttk.LabelFrame(
             parent,
-            text="Triad Map",
+            text="Main Structure View",
             padding=8,
             style="Dark.TLabelframe",
         )
         center_frame.grid(row=0, column=1, sticky="nsew", padx=8)
         center_frame.columnconfigure(0, weight=1)
-        center_frame.rowconfigure(0, weight=1)
+        center_frame.rowconfigure(0, weight=2)
+        center_frame.rowconfigure(1, weight=3)
+
+        objective_tree_frame = ttk.LabelFrame(
+            center_frame,
+            text="ObjectiveTree Main View",
+            padding=8,
+            style="DarkAlt.TLabelframe",
+        )
+        objective_tree_frame.grid(row=0, column=0, sticky="nsew", pady=(0, 8))
+        objective_tree_frame.columnconfigure(0, weight=1)
+        objective_tree_frame.rowconfigure(1, weight=1)
+
+        objective_tree_button_frame = ttk.Frame(
+            objective_tree_frame,
+            style="Dark.TFrame",
+        )
+        objective_tree_button_frame.grid(row=0, column=0, sticky="ew", pady=(0, 6))
+        objective_tree_button_frame.columnconfigure(3, weight=1)
+
+        ttk.Button(
+            objective_tree_button_frame,
+            text="Refresh ObjectiveTree View",
+            command=self.refresh_objective_tree_state,
+            style="Dark.TButton",
+        ).grid(row=0, column=0, padx=(0, 6), sticky="w")
+
+        ttk.Button(
+            objective_tree_button_frame,
+            text="Open Inspector",
+            command=self.open_objective_tree_inspector_window,
+            style="Dark.TButton",
+        ).grid(row=0, column=1, padx=(0, 6), sticky="w")
+
+        ttk.Button(
+            objective_tree_button_frame,
+            text="Open Proposal Review",
+            command=self.open_decomposition_proposal_window,
+            style="Dark.TButton",
+        ).grid(row=0, column=2, padx=(0, 6), sticky="w")
+
+        self.objective_tree_main_view_text = self._make_text_widget(
+            objective_tree_frame,
+            height=12,
+        )
+        self.objective_tree_main_view_text.grid(row=1, column=0, sticky="nsew")
+
+        map_frame = ttk.LabelFrame(
+            center_frame,
+            text="Legacy Triad Map",
+            padding=8,
+            style="DarkAlt.TLabelframe",
+        )
+        map_frame.grid(row=1, column=0, sticky="nsew")
+        map_frame.columnconfigure(0, weight=1)
+        map_frame.rowconfigure(0, weight=1)
 
         self.map_canvas = tk.Canvas(
-            center_frame,
+            map_frame,
             bg=self.colors["canvas_bg"],
             highlightthickness=0,
             bd=0,
@@ -2263,6 +2342,7 @@ class CrankshaftUIShell:
         )
 
         self._refresh_runtime_labels()
+        CrankshaftUIShell._safe_refresh_objective_tree_main_view(self)
         self._refresh_artifact_panel(triad_workspace, node_workspace)
         self._refresh_inspector(triad_workspace, node_workspace)
         self._refresh_drawer()
@@ -2646,6 +2726,246 @@ class CrankshaftUIShell:
             self._format_objective_tree_inspector_window(),
         )
 
+    # ============================================================
+    # V5.1.3 OBJECTIVETREE MAIN VIEW SKELETON
+    # ============================================================
+
+    def _objective_tree_main_view_nodes_in_display_order(self, tree) -> list:
+        """
+        V5.1.3 read-only display ordering for the ObjectiveTree main view.
+
+        This produces root-first depth order without mutating the tree.
+        """
+
+        if tree is None or not getattr(tree, "nodes_by_id", None):
+            return []
+
+        root = tree.get_root_node()
+
+        if root is None:
+            return sorted(
+                tree.nodes_by_id.values(),
+                key=lambda node: (
+                    node.depth,
+                    node.label,
+                    node.objective_node_id,
+                ),
+            )
+
+        ordered = []
+        seen: set[str] = set()
+
+        def visit(node) -> None:
+            if node.objective_node_id in seen:
+                return
+
+            seen.add(node.objective_node_id)
+            ordered.append(node)
+
+            child_ids = list(getattr(node, "child_objective_node_ids", []) or [])
+            children = [
+                tree.get_node(child_id)
+                for child_id in child_ids
+                if child_id in tree.nodes_by_id
+            ]
+
+            for child in sorted(
+                children,
+                key=lambda child_node: (
+                    child_node.label,
+                    child_node.objective_node_id,
+                ),
+            ):
+                visit(child)
+
+        visit(root)
+
+        remaining = [
+            node
+            for node in tree.nodes_by_id.values()
+            if node.objective_node_id not in seen
+        ]
+
+        ordered.extend(
+            sorted(
+                remaining,
+                key=lambda node: (
+                    node.depth,
+                    node.label,
+                    node.objective_node_id,
+                ),
+            )
+        )
+
+        return ordered
+
+
+    def _objective_tree_main_view_role_for_node(self, tree, node) -> tuple[str, str, str]:
+        """
+        V5.1.3 role display helper.
+
+        Uses attached V5.1 role metadata if present; otherwise reads an inferred
+        role without attaching metadata or mutating the tree.
+        """
+
+        metadata = get_objective_tree_role_metadata_contract(node)
+
+        if metadata and metadata.get("role"):
+            role = str(metadata.get("role", "unknown"))
+            role_label = str(metadata.get("role_label", role))
+            role_source = str(metadata.get("role_source", "metadata"))
+
+            return role, role_label, role_source
+
+        inference = infer_objective_structural_role(
+            tree=tree,
+            node=node,
+            respect_explicit_override=True,
+        )
+
+        return (
+            inference.inferred_role,
+            inference.role_label,
+            "inferred_read_only",
+        )
+
+
+    def _format_objective_tree_main_view(self) -> str:
+        """
+        V5.1.3 ObjectiveTree main-view formatter.
+
+        Read-only main UI summary. This does not select nodes, mutate tree
+        structure, create runtime work, or redraw the map.
+        """
+
+        tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
+        selected_id = getattr(self, "selected_objective_node_id", None)
+        selection_message = getattr(
+            self,
+            "objective_tree_selection_message",
+            "No ObjectiveTree selection message.",
+        )
+
+        lines = [
+            "PROJECT CRANKSHAFT — OBJECTIVETREE MAIN VIEW",
+            "============================================",
+            "",
+            "V5.1.3 ObjectiveTree-first main UI skeleton.",
+            "",
+            "BOUNDARY",
+            "--------",
+            "- Read-only structure display.",
+            "- Does not click-select nodes yet; V5.1.4 handles main-view selection.",
+            "- Does not mutate ObjectiveTree.",
+            "- Does not create ParentOrchestrationUnit.",
+            "- Does not create ChildWorkAssignment.",
+            "- Does not create RuntimeTask.",
+            "- Does not mutate RuntimeTopology.",
+            "- Does not execute work.",
+            "- Does not give Judgment control authority.",
+            "",
+        ]
+
+        if tree is None or not getattr(tree, "nodes_by_id", None):
+            lines.extend(
+                [
+                    "NO OBJECTIVETREE STATE",
+                    "----------------------",
+                    "No ObjectiveTree state is currently available.",
+                    "Use File -> New Objective / Job or Refresh ObjectiveTree View.",
+                ]
+            )
+            return "\n".join(lines)
+
+        root = tree.get_root_node()
+        nodes = CrankshaftUIShell._objective_tree_main_view_nodes_in_display_order(
+            self,
+            tree,
+        )
+
+        lines.extend(
+            [
+                "TREE SUMMARY",
+                "------------",
+                f"Tree ID: {tree.tree_id}",
+                f"Tree Label: {tree.label}",
+                f"Root Node: {root.label if root else 'none'}",
+                f"Node Count: {len(tree.nodes_by_id)}",
+                f"Selected Node ID: {selected_id or 'none'}",
+                f"Selection Message: {selection_message}",
+                "",
+                "VISIBLE OBJECTIVE STRUCTURE",
+                "---------------------------",
+            ]
+        )
+
+        for node in nodes:
+            indent = "  " * max(0, int(getattr(node, "depth", 0)))
+            selected_marker = ">> " if node.objective_node_id == selected_id else "   "
+            role, role_label, role_source = (
+                CrankshaftUIShell._objective_tree_main_view_role_for_node(
+                    self,
+                    tree,
+                    node,
+                )
+            )
+
+            child_count = len(getattr(node, "child_objective_node_ids", []) or [])
+
+            lines.append(
+                (
+                    f"{indent}{selected_marker}{node.label} "
+                    f"[role={role}, status={node.status}, depth={node.depth}, children={child_count}]"
+                )
+            )
+            lines.append(
+                f"{indent}   role_label={role_label}; role_source={role_source}"
+            )
+            lines.append(
+                f"{indent}   id={node.objective_node_id}"
+            )
+
+        lines.extend(
+            [
+                "",
+                "V5.1.3 NOTE",
+                "-----------",
+                "This is the first main-window ObjectiveTree skeleton view. "
+                "It intentionally keeps objective_node_id visible as secondary developer text. "
+                "Click-to-select from this main view comes in V5.1.4.",
+            ]
+        )
+
+        return "\n".join(lines)
+
+
+    def _refresh_objective_tree_main_view(self) -> None:
+        """
+        Refresh the V5.1.3 ObjectiveTree main-view text widget.
+
+        Safe to call before the widget exists.
+        """
+
+        text_widget = getattr(self, "objective_tree_main_view_text", None)
+
+        if text_widget is None:
+            return
+
+        text_widget.configure(state="normal")
+        text_widget.delete("1.0", "end")
+        text_widget.insert(
+            "1.0",
+            CrankshaftUIShell._format_objective_tree_main_view(self),
+        )
+        text_widget.configure(state="disabled")
+
+
+    def _safe_refresh_objective_tree_main_view(self) -> None:
+        refresh = getattr(self, "_refresh_objective_tree_main_view", None)
+
+        if callable(refresh):
+            refresh()
+
     def _get_objective_tree_for_inspector(self):
         """
         V4.13.2 safe ObjectiveTree lookup.
@@ -2704,6 +3024,9 @@ class CrankshaftUIShell:
 
         Lets the UI hold an ObjectiveTree snapshot and optional selected node.
         This is state/visibility only, not tree editing.
+
+        V5.1.3:
+        Also refreshes the main ObjectiveTree view if it exists.
         """
 
         self.objective_tree_state = tree
@@ -2713,6 +3036,7 @@ class CrankshaftUIShell:
             self.objective_tree_selection_message = (
                 message or "ObjectiveTree state cleared."
             )
+            CrankshaftUIShell._safe_refresh_objective_tree_main_view(self)
             return
 
         if (
@@ -2724,6 +3048,7 @@ class CrankshaftUIShell:
                 message
                 or f"Selected ObjectiveTree node: {selected_objective_node_id}"
             )
+            CrankshaftUIShell._safe_refresh_objective_tree_main_view(self)
             return
 
         self.selected_objective_node_id = None
@@ -2731,6 +3056,7 @@ class CrankshaftUIShell:
             message
             or "ObjectiveTree state set. Inspector will use root until a valid node is selected."
         )
+        CrankshaftUIShell._safe_refresh_objective_tree_main_view(self)
 
     def refresh_objective_tree_state(self) -> None:
         """
@@ -2762,6 +3088,7 @@ class CrankshaftUIShell:
             if callable(refresh_hierarchy):
                 refresh_hierarchy()
 
+            CrankshaftUIShell._safe_refresh_objective_tree_main_view(self)
             self._refresh_objective_tree_inspector_window()
             return
 
@@ -2771,6 +3098,7 @@ class CrankshaftUIShell:
             self.objective_tree_selection_message = (
                 "No cycle/job available to refresh ObjectiveTree state."
             )
+            CrankshaftUIShell._safe_refresh_objective_tree_main_view(self)
             self._refresh_objective_tree_inspector_window()
             return
 
@@ -2780,6 +3108,7 @@ class CrankshaftUIShell:
             self.objective_tree_selection_message = (
                 f"Failed to refresh ObjectiveTree state: {exc}"
             )
+            CrankshaftUIShell._safe_refresh_objective_tree_main_view(self)
             self._refresh_objective_tree_inspector_window()
             return
 
@@ -2799,6 +3128,7 @@ class CrankshaftUIShell:
         if callable(refresh_hierarchy):
             refresh_hierarchy()
 
+        CrankshaftUIShell._safe_refresh_objective_tree_main_view(self)
         self._refresh_objective_tree_inspector_window()
 
     def set_selected_objective_node_id(
@@ -2828,6 +3158,7 @@ class CrankshaftUIShell:
             self.objective_tree_selection_message = (
                 "ObjectiveTree node selection cleared. Inspector will use root."
             )
+            CrankshaftUIShell._safe_refresh_objective_tree_main_view(self)
             return True
 
         if objective_node_id not in tree.nodes_by_id:
@@ -2841,6 +3172,8 @@ class CrankshaftUIShell:
         self.objective_tree_selection_message = (
             f"Selected ObjectiveTree node: {node.label} ({node.objective_node_id})"
         )
+
+        CrankshaftUIShell._safe_refresh_objective_tree_main_view(self)
 
         refresh = getattr(self, "_refresh_objective_tree_inspector_window", None)
         if callable(refresh):

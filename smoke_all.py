@@ -78,6 +78,7 @@ SMOKE_TESTS = [
     ("V4.13.7 inspector detail artifact judgment UI", "v4_13_7_inspector_detail_artifact_judgment_ui_tests.py"),
     ("V5.1.1 objective structural role contract", "v5_1_1_objective_structural_role_contract_tests.py"),
     ("V5.1.2 role inference assignment helpers", "v5_1_2_role_inference_assignment_helpers_tests.py"),
+    ("V5.1.3 objective tree main view skeleton", "v5_1_3_objective_tree_main_view_skeleton_tests.py"),
 ]
 
 
