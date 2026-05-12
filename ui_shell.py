@@ -234,6 +234,17 @@ UI_MODE_DIAGNOSTICS = "diagnostics"
 
 DEFAULT_UI_MODE = UI_MODE_OBJECTIVE_TREE
 
+CRANKSHAFT_UI_VERSION_LABEL = "V5.2"
+CRANKSHAFT_UI_WINDOW_TITLE = (
+    "Project Crankshaft V5.2 - ObjectiveTree Main UI"
+)
+CRANKSHAFT_UI_HEADER_TITLE = (
+    "Project Crankshaft V5.2 — ObjectiveTree Main UI"
+)
+CRANKSHAFT_UI_HEADER_SUBTITLE = (
+    "ObjectiveTree-first workflow surface with Runtime/Triad and Diagnostics modes available."
+)
+
 _ALLOWED_UI_MODES = {
     UI_MODE_OBJECTIVE_TREE,
     UI_MODE_RUNTIME_TRIAD,
@@ -264,7 +275,7 @@ _UI_MODE_DESCRIPTIONS = {
 class CrankshaftUIShell:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
-        self.root.title("Project Crankshaft V4.9 - Scoped Runtime Dashboard")
+        self.root.title(CRANKSHAFT_UI_WINDOW_TITLE)
         self.root.geometry("1650x980")
         self.root.minsize(1380, 860)
 
@@ -809,12 +820,30 @@ class CrankshaftUIShell:
         title_strip = ttk.Frame(self.root, padding=(10, 6), style="Dark.TFrame")
         title_strip.grid(row=0, column=0, sticky="ew")
         title_strip.columnconfigure(0, weight=1)
+        title_strip.columnconfigure(1, weight=0)
+
+        title_text_frame = ttk.Frame(title_strip, style="Dark.TFrame")
+        title_text_frame.grid(row=0, column=0, sticky="w")
+        title_text_frame.columnconfigure(0, weight=1)
+
+        ttk.Label(
+            title_text_frame,
+            text=CRANKSHAFT_UI_HEADER_TITLE,
+            style="Dark.TLabel",
+        ).grid(row=0, column=0, sticky="w")
+
+        ttk.Label(
+            title_text_frame,
+            text=CRANKSHAFT_UI_HEADER_SUBTITLE,
+            style="Dark.TLabel",
+            wraplength=920,
+        ).grid(row=1, column=0, sticky="w", pady=(2, 0))
 
         ttk.Label(
             title_strip,
-            text="Project Crankshaft V4.9 — Scoped Runtime Dashboard",
+            text=f"Version: {CRANKSHAFT_UI_VERSION_LABEL}",
             style="Dark.TLabel",
-        ).grid(row=0, column=0, sticky="e")
+        ).grid(row=0, column=1, sticky="e")
 
     def _build_runtime_strip(self) -> None:
         runtime_strip = ttk.LabelFrame(
@@ -3646,6 +3675,42 @@ class CrankshaftUIShell:
             self.objective_tree_inspector_text,
             self._format_objective_tree_inspector_window(),
         )
+
+    # ============================================================
+    # V5.2.7 TITLE / VERSION / LABEL CLEANUP
+    # ============================================================
+
+    def _format_ui_identity_summary(self) -> str:
+        """
+        V5.2.7 visible UI identity summary.
+
+        Display-only helper for tests/diagnostics. Keeps the main UI identity
+        aligned with the current V5.2 ObjectiveTree-first workflow.
+        """
+
+        lines = [
+            "PROJECT CRANKSHAFT UI IDENTITY",
+            "==============================",
+            "",
+            f"Version Label: {CRANKSHAFT_UI_VERSION_LABEL}",
+            f"Window Title: {CRANKSHAFT_UI_WINDOW_TITLE}",
+            f"Header Title: {CRANKSHAFT_UI_HEADER_TITLE}",
+            f"Header Subtitle: {CRANKSHAFT_UI_HEADER_SUBTITLE}",
+            "",
+            "Current Direction:",
+            "- ObjectiveTree-first main operating surface.",
+            "- Runtime / Triad mode remains available for legacy/runtime testing.",
+            "- Diagnostics mode remains available for raw inspector and developer evidence.",
+            "",
+            "Boundary:",
+            "- Display labels only.",
+            "- Does not mutate ObjectiveTree.",
+            "- Does not mutate RuntimeTopology.",
+            "- Does not create RuntimeTasks.",
+            "- Does not execute work.",
+        ]
+
+        return "\n".join(lines)
 
     # ============================================================
     # V5.2.1 MAIN UI MODE SYSTEM
