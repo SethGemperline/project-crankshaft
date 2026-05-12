@@ -84,6 +84,9 @@ SMOKE_TESTS = [
     ("V5.1.6 basic role status visual cues", "v5_1_6_basic_role_status_visual_cues_tests.py"),
     ("V5.1.7 main UI workflow entry points", "v5_1_7_main_ui_workflow_entry_points_tests.py"),
     ("V5.2.1 main UI mode system", "v5_2_1_main_ui_mode_system_tests.py"),
+    ("V5.2.2 objective tree mode layout rebuild", "v5_2_2_objective_tree_mode_layout_rebuild_tests.py"),
+    ("V5.2.3 selected objective detail expansion", "v5_2_3_selected_objective_detail_expansion_tests.py"),
+    ("V5.2.4 workflow state clarity panel", "v5_2_4_workflow_state_clarity_panel_tests.py"),
 ]
 
 

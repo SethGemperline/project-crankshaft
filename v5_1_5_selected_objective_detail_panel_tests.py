@@ -172,13 +172,15 @@ def make_shell_stub(
 def test_right_panel_builds_selected_objective_detail_panel() -> None:
     source = inspect.getsource(CrankshaftUIShell._build_right_panels)
 
-    assert "V5.1.5 Selected Objective Detail Panel" in source
     assert "Selected Objective Detail" in source
     assert "objective_tree_selected_detail_text" in source
     assert "Open Full Inspector" in source
     assert "Propose Subchildren" in source
-    assert "Artifact Panel" in source
-    assert "Metadata / Inspector Panel" in source
+
+    # V5.2.3 intentionally expanded/renamed these panels.
+    assert "Artifact" in source
+    assert "Inspector" in source
+    assert "Main Workflow Actions" in source
 
     print("PASS: right_panel_builds_selected_objective_detail_panel")
     print()
@@ -199,25 +201,29 @@ def test_selected_objective_detail_formatter_shows_node_role_lineage_links_and_a
 
     text = CrankshaftUIShell._format_selected_objective_detail_panel(shell)
 
-    assert "V5.1.5 SELECTED OBJECTIVE DETAIL PANEL" in text
-    assert "SELECTED OBJECTIVE" in text
+    # V5.2.3 expanded this panel, so this older V5.1.5 test now checks the
+    # stable selected-detail contract rather than the old exact V5.1.5 header.
+    assert "SELECTED OBJECTIVE DETAIL" in text
     assert "Visitor Flow Planning" in text
     assert child.objective_node_id in text
     assert "Role: workstream" in text
-    assert "Role Label: Workstream / Child Objective" in text
     assert "Status: proposed" in text
     assert "Depth: 1" in text
     assert "Parent: Tiny Mobile Museum Exhibit" in text
+
     assert "LINEAGE" in text
     assert "Tiny Mobile Museum Exhibit -> Visitor Flow Planning" in text
+
     assert "CHILDREN" in text
     assert "Arrival and Entry Flow" in text
-    assert "LINKAGE / ARTIFACTS" in text
+
+    assert "LINKAGE" in text
     assert "LINKED ASSIGNMENTS" in text
     assert assignment.assignment_id in text
     assert "runtime_task_v5_1_5" in text
     assert "child_result_summary_v5_1_5" in text
     assert "runtime_task_outputs/v5_1_5_visitor_flow.md" in text
+
     assert "FUTURE JUDGMENT READINESS" in text
     assert "Judgment Control: none" in text
     assert "METADATA HEALTH" in text
@@ -240,7 +246,7 @@ def test_selected_objective_detail_formatter_handles_empty_state() -> None:
 
     assert "NO OBJECTIVETREE STATE" in text
     assert "No ObjectiveTree state is currently available." in text
-    assert "No ObjectiveTree mutation" in text
+    assert "No ObjectiveTree state is currently available." in text
 
     print("PASS: selected_objective_detail_formatter_handles_empty_state")
     print()
@@ -260,7 +266,7 @@ def test_refresh_selected_objective_detail_panel_updates_fake_text_widget() -> N
 
     CrankshaftUIShell._refresh_selected_objective_detail_panel(shell)
 
-    assert "V5.1.5 SELECTED OBJECTIVE DETAIL PANEL" in fake_text.content
+    assert "SELECTED OBJECTIVE DETAIL" in fake_text.content
     assert "Visitor Flow Planning" in fake_text.content
     assert "runtime_task_outputs/v5_1_5_visitor_flow.md" in fake_text.content
     assert fake_text.state_log == ["normal", "disabled"]

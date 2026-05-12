@@ -309,6 +309,7 @@ class CrankshaftUIShell:
         self.objective_tree_main_view_text: Optional[ScrolledText] = None
         self.objective_tree_main_view_node_tag_map: dict[str, str] = {}
         self.objective_tree_selected_detail_text: Optional[ScrolledText] = None
+        self.objective_tree_workflow_state_text: Optional[ScrolledText] = None
         self.artifact_text: Optional[ScrolledText] = None
         self.inspector_text: Optional[ScrolledText] = None
         self.drawer_text: Optional[ScrolledText] = None
@@ -1108,37 +1109,36 @@ class CrankshaftUIShell:
 
     def _build_center_map(self, parent: ttk.Frame) -> None:
         """
-        V5.1.3 ObjectiveTree Main View Skeleton.
+        V5.2.2 ObjectiveTree Mode Layout Rebuild.
 
-        Begins shifting the primary center UI from old single-triad map only
-        toward an ObjectiveTree-first main operating surface.
+        Rebuilds the center/main area so ObjectiveTree Mode is visibly the primary
+        operating surface.
 
         Boundary:
-        - displays ObjectiveTree structure only
-        - does not click-select nodes yet
+        - layout/visibility only
         - does not mutate ObjectiveTree
         - does not create ParentOrchestrationUnit
         - does not create ChildWorkAssignment
         - does not create RuntimeTask
         - does not mutate RuntimeTopology
         - does not execute work
-        - does not redraw the map from ObjectiveTree structure
+        - keeps legacy triad map accessible as a compact runtime preview
         """
 
         center_frame = ttk.LabelFrame(
             parent,
-            text="Main Structure View",
+            text="ObjectiveTree Mode — Main Work Surface",
             padding=8,
             style="Dark.TLabelframe",
         )
         center_frame.grid(row=0, column=1, sticky="nsew", padx=8)
         center_frame.columnconfigure(0, weight=1)
-        center_frame.rowconfigure(0, weight=2)
-        center_frame.rowconfigure(1, weight=3)
+        center_frame.rowconfigure(0, weight=8)
+        center_frame.rowconfigure(1, weight=1)
 
         objective_tree_frame = ttk.LabelFrame(
             center_frame,
-            text="ObjectiveTree Main View",
+            text="ObjectiveTree Main View — Primary Structure",
             padding=8,
             style="DarkAlt.TLabelframe",
         )
@@ -1151,7 +1151,7 @@ class CrankshaftUIShell:
             style="Dark.TFrame",
         )
         objective_tree_button_frame.grid(row=0, column=0, sticky="ew", pady=(0, 6))
-        objective_tree_button_frame.columnconfigure(3, weight=1)
+        objective_tree_button_frame.columnconfigure(4, weight=1)
 
         ttk.Button(
             objective_tree_button_frame,
@@ -1174,29 +1174,59 @@ class CrankshaftUIShell:
             style="Dark.TButton",
         ).grid(row=0, column=2, padx=(0, 6), sticky="w")
 
+        ttk.Button(
+            objective_tree_button_frame,
+            text="Runtime / Triad Mode",
+            command=lambda: self.set_main_ui_mode(UI_MODE_RUNTIME_TRIAD),
+            style="Dark.TButton",
+        ).grid(row=0, column=3, padx=(0, 6), sticky="w")
+
+        ttk.Label(
+            objective_tree_button_frame,
+            text="ObjectiveTree is the primary V5.2 operating surface.",
+            style="Dark.TLabel",
+        ).grid(row=0, column=4, sticky="e")
+
         self.objective_tree_main_view_text = self._make_text_widget(
             objective_tree_frame,
-            height=12,
+            height=22,
         )
         self.objective_tree_main_view_text.grid(row=1, column=0, sticky="nsew")
 
-        map_frame = ttk.LabelFrame(
+        legacy_map_frame = ttk.LabelFrame(
             center_frame,
-            text="Legacy Triad Map",
+            text="Legacy Triad Map — Compact Runtime Preview",
             padding=8,
             style="DarkAlt.TLabelframe",
         )
-        map_frame.grid(row=1, column=0, sticky="nsew")
-        map_frame.columnconfigure(0, weight=1)
-        map_frame.rowconfigure(0, weight=1)
+        legacy_map_frame.grid(row=1, column=0, sticky="nsew")
+        legacy_map_frame.columnconfigure(0, weight=1)
+        legacy_map_frame.rowconfigure(1, weight=1)
+
+        legacy_map_header = ttk.Frame(
+            legacy_map_frame,
+            style="Dark.TFrame",
+        )
+        legacy_map_header.grid(row=0, column=0, sticky="ew", pady=(0, 4))
+        legacy_map_header.columnconfigure(0, weight=1)
+
+        ttk.Label(
+            legacy_map_header,
+            text=(
+                "Demoted in ObjectiveTree Mode. Use Runtime / Triad Mode for "
+                "full triad/runtime testing."
+            ),
+            style="Dark.TLabel",
+        ).grid(row=0, column=0, sticky="w")
 
         self.map_canvas = tk.Canvas(
-            map_frame,
+            legacy_map_frame,
             bg=self.colors["canvas_bg"],
             highlightthickness=0,
             bd=0,
+            height=130,
         )
-        self.map_canvas.grid(row=0, column=0, sticky="nsew")
+        self.map_canvas.grid(row=1, column=0, sticky="nsew")
         self.map_canvas.bind("<Configure>", self._on_canvas_resize)
 
     # ============================================================
@@ -1345,34 +1375,316 @@ class CrankshaftUIShell:
             missing_message="Link ObjectiveTree to Parent Assignments action is not available.",
         )
 
+    # ============================================================
+    # V5.2.4 WORKFLOW STATE CLARITY PANEL
+    # ============================================================
+
+    def _workflow_state_badge(self, is_done: bool) -> str:
+        return "[DONE]" if is_done else "[TODO]"
+
+
+    def _workflow_state_count(self, value) -> int:
+        try:
+            return len(value or [])
+        except TypeError:
+            return 0
+
+
+    def _workflow_state_proposal_exists(self) -> bool:
+        return getattr(self, "latest_decomposition_proposal", None) is not None
+
+
+    def _workflow_state_preview_exists(self) -> bool:
+        return getattr(self, "latest_objective_tree_preview", None) is not None
+
+
+    def _workflow_state_application_exists(self) -> bool:
+        return getattr(self, "latest_objective_tree_application_result", None) is not None
+
+
+    def _workflow_state_parent_assignments_exist(self) -> bool:
+        return (
+            getattr(self, "latest_decomposition_parent_approval_result", None) is not None
+            or getattr(self, "parent_orchestration_unit", None) is not None
+        )
+
+
+    def _workflow_state_linkage_exists(self) -> bool:
+        return getattr(self, "latest_objective_tree_linkage_result", None) is not None
+
+
+    def _workflow_state_selected_subchildren_exists(self) -> bool:
+        return getattr(self, "latest_selected_node_decomposition_result", None) is not None
+
+
+    def _workflow_state_line(
+        self,
+        *,
+        label: str,
+        is_done: bool,
+        detail: str,
+    ) -> str:
+        return f"{CrankshaftUIShell._workflow_state_badge(self, is_done)} {label}: {detail}"
+
+
+    def _workflow_state_recommended_next_step(self) -> str:
+        proposal_exists = CrankshaftUIShell._workflow_state_proposal_exists(self)
+        preview_exists = CrankshaftUIShell._workflow_state_preview_exists(self)
+        application_exists = CrankshaftUIShell._workflow_state_application_exists(self)
+        parent_assignments_exist = CrankshaftUIShell._workflow_state_parent_assignments_exist(self)
+        linkage_exists = CrankshaftUIShell._workflow_state_linkage_exists(self)
+        selected_subchildren_exists = CrankshaftUIShell._workflow_state_selected_subchildren_exists(self)
+
+        if not proposal_exists:
+            return "Create/propose child assignments from the current objective."
+
+        if not preview_exists:
+            return "Review/save proposal edits, then click Preview Tree Nodes."
+
+        if not application_exists:
+            return "Apply Preview to ObjectiveTree when ready."
+
+        if not parent_assignments_exist:
+            return "Form Parent Assignments."
+
+        if not linkage_exists:
+            return "Link ObjectiveTree to Parent Assignments."
+
+        if selected_subchildren_exists:
+            return "Open Proposal Review to inspect selected-node subchildren proposal."
+
+        return "Select a node, review detail, or propose subchildren for the selected node."
+
+
+    def _format_objective_tree_workflow_state_panel(self) -> str:
+        """
+        V5.2.4 operator-facing workflow state panel.
+
+        Plain-language summary of proposal / preview / apply / parent assignment /
+        linkage state. This is display-only and does not perform workflow actions.
+        """
+
+        proposal = getattr(self, "latest_decomposition_proposal", None)
+        validation = getattr(self, "latest_decomposition_proposal_validation", None)
+        preview = getattr(self, "latest_objective_tree_preview", None)
+        application = getattr(self, "latest_objective_tree_application_result", None)
+        parent_approval = getattr(self, "latest_decomposition_parent_approval_result", None)
+        parent_unit = getattr(self, "parent_orchestration_unit", None)
+        linkage = getattr(self, "latest_objective_tree_linkage_result", None)
+        selected_subchildren = getattr(self, "latest_selected_node_decomposition_result", None)
+
+        selected_id = getattr(self, "selected_objective_node_id", None)
+        tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
+
+        selected_label = "none"
+        if tree is not None and selected_id in getattr(tree, "nodes_by_id", {}):
+            selected_label = tree.get_node(selected_id).label
+
+        proposal_exists = proposal is not None
+        preview_exists = preview is not None
+        application_exists = application is not None
+        parent_assignments_exist = parent_approval is not None or parent_unit is not None
+        linkage_exists = linkage is not None
+        selected_subchildren_exists = selected_subchildren is not None
+
+        proposal_child_count = CrankshaftUIShell._workflow_state_count(self,
+            getattr(proposal, "proposed_children", [])
+            if proposal is not None
+            else []
+        )
+
+        preview_child_count = CrankshaftUIShell._workflow_state_count(self,
+            getattr(preview, "child_previews", [])
+            if preview is not None
+            else []
+        )
+
+        parent_child_count = CrankshaftUIShell._workflow_state_count(self,
+            getattr(parent_unit, "child_assignments", [])
+            if parent_unit is not None
+            else []
+        )
+
+        linked_node_count = 0
+        if linkage is not None:
+            linked_map = getattr(linkage, "objective_node_to_assignment_refs_map", {})
+            if isinstance(linked_map, dict):
+                linked_node_count = len(linked_map)
+
+        validation_text = "not checked"
+        if validation is not None:
+            validation_text = "valid" if getattr(validation, "is_valid", False) else "has warnings"
+
+        proposal_status = getattr(proposal, "proposal_status", "none") if proposal else "none"
+
+        selected_subchildren_message = getattr(
+            self,
+            "latest_selected_node_decomposition_message",
+            "No selected-node sub-decomposition proposal has been generated yet.",
+        )
+
+        lines = [
+            "WORKFLOW STATE",
+            "==============",
+            "",
+            "V5.2.4 plain-language workflow state panel.",
+            "",
+            "Current selection:",
+            f"- Selected node: {selected_label}",
+            f"- Selected node id: {selected_id or 'none'}",
+            "",
+            "Main workflow:",
+            CrankshaftUIShell._workflow_state_line(
+                self,
+                label="Proposal",
+                is_done=proposal_exists,
+                detail=(
+                    f"available; status={proposal_status}; children={proposal_child_count}; validation={validation_text}"
+                    if proposal_exists
+                    else "not created yet"
+                ),
+            ),
+            CrankshaftUIShell._workflow_state_line(
+                self,
+                label="Proposal edits",
+                is_done=proposal_exists,
+                detail=(
+                    "proposal exists; use Save Proposal Edits before previewing"
+                    if proposal_exists
+                    else "no proposal to edit yet"
+                ),
+            ),
+            CrankshaftUIShell._workflow_state_line(
+                self,
+                label="ObjectiveTree preview",
+                is_done=preview_exists,
+                detail=(
+                    f"built; preview children={preview_child_count}"
+                    if preview_exists
+                    else getattr(self, "latest_objective_tree_preview_message", "not built yet")
+                ),
+            ),
+            CrankshaftUIShell._workflow_state_line(
+                self,
+                label="ObjectiveTree applied",
+                is_done=application_exists,
+                detail=(
+                    "applied to ObjectiveTree"
+                    if application_exists
+                    else getattr(
+                        self,
+                        "latest_objective_tree_application_message",
+                        "not applied yet",
+                    )
+                ),
+            ),
+            CrankshaftUIShell._workflow_state_line(
+                self,
+                label="Parent assignments",
+                is_done=parent_assignments_exist,
+                detail=(
+                    f"formed; child assignments={parent_child_count}"
+                    if parent_assignments_exist
+                    else "not formed yet"
+                ),
+            ),
+            CrankshaftUIShell._workflow_state_line(
+                self,
+                label="Tree/assignment linkage",
+                is_done=linkage_exists,
+                detail=(
+                    f"linked; objective nodes linked={linked_node_count}"
+                    if linkage_exists
+                    else getattr(
+                        self,
+                        "latest_objective_tree_linkage_message",
+                        "not linked yet",
+                    )
+                ),
+            ),
+            CrankshaftUIShell._workflow_state_line(
+                self,
+                label="Selected-node subchildren",
+                is_done=selected_subchildren_exists,
+                detail=(
+                    selected_subchildren_message
+                    if selected_subchildren_exists
+                    else "not generated for current selected node"
+                ),
+            ),
+            "",
+            "Recommended next step:",
+            f"- {CrankshaftUIShell._workflow_state_recommended_next_step(self)}",
+            "",
+            "Boundary:",
+            "- Display only.",
+            "- Does not approve proposals.",
+            "- Does not apply tree previews.",
+            "- Does not form parent assignments.",
+            "- Does not link assignments.",
+            "- Does not create RuntimeTasks.",
+            "- Does not mutate RuntimeTopology.",
+            "- Does not execute work.",
+        ]
+
+        return "\n".join(lines)
+
+
+    def _refresh_objective_tree_workflow_state_panel(self) -> None:
+        text_widget = getattr(self, "objective_tree_workflow_state_text", None)
+
+        if text_widget is None:
+            return
+
+        text_widget.configure(state="normal")
+        text_widget.delete("1.0", "end")
+        text_widget.insert(
+            "1.0",
+            CrankshaftUIShell._format_objective_tree_workflow_state_panel(self),
+        )
+        text_widget.configure(state="disabled")
+
+
+    def _safe_refresh_objective_tree_workflow_state_panel(self) -> None:
+        refresh = getattr(self, "_refresh_objective_tree_workflow_state_panel", None)
+
+        if callable(refresh):
+            refresh()
+            return
+
+        CrankshaftUIShell._refresh_objective_tree_workflow_state_panel(self)
+
     def _build_right_panels(self, parent: ttk.Frame) -> None:
         """
-        V5.1.5 Selected Objective Detail Panel.
+        V5.2.3 Selected Objective Detail Expansion.
 
-        V5.1.7:
-        Adds main UI workflow entry points for selected-node/objective-tree flows
-        that already exist elsewhere.
+        V5.2.4:
+        Adds a compact workflow state clarity panel inside ObjectiveTree Mode so
+        the operator can see proposal / preview / apply / parent assignment /
+        linkage state without opening raw inspector output.
 
         Boundary:
-        - main UI entry points only
-        - does not implement new mutation logic
-        - does not create RuntimeTasks
+        - layout/display only
+        - does not mutate ObjectiveTree
+        - does not create ParentOrchestrationUnit
+        - does not create ChildWorkAssignment
+        - does not create RuntimeTask
         - does not mutate RuntimeTopology
         - does not execute work
-        - does not redraw the map
+        - keeps full inspector/debug surfaces available
         """
 
         right_frame = ttk.Frame(parent, style="Dark.TFrame")
         right_frame.grid(row=0, column=2, sticky="nsew", padx=(8, 0))
         right_frame.columnconfigure(0, weight=1)
         right_frame.rowconfigure(0, weight=0)
-        right_frame.rowconfigure(1, weight=2)
-        right_frame.rowconfigure(2, weight=3)
-        right_frame.rowconfigure(3, weight=2)
+        right_frame.rowconfigure(1, weight=7)
+        right_frame.rowconfigure(2, weight=2)
+        right_frame.rowconfigure(3, weight=1)
 
         workflow_frame = ttk.LabelFrame(
             right_frame,
-            text="Main Workflow Actions",
+            text="Main Workflow Actions + State",
             padding=8,
             style="Dark.TLabelframe",
         )
@@ -1380,6 +1692,7 @@ class CrankshaftUIShell:
         workflow_frame.columnconfigure(0, weight=1)
         workflow_frame.columnconfigure(1, weight=1)
         workflow_frame.columnconfigure(2, weight=1)
+        workflow_frame.rowconfigure(2, weight=1)
 
         ttk.Button(
             workflow_frame,
@@ -1404,28 +1717,44 @@ class CrankshaftUIShell:
 
         ttk.Button(
             workflow_frame,
-            text="Apply Preview to ObjectiveTree",
+            text="Apply Preview",
             command=self._main_workflow_apply_preview_to_objective_tree,
             style="Dark.TButton",
-        ).grid(row=1, column=0, padx=(0, 6), sticky="ew")
+        ).grid(row=1, column=0, padx=(0, 6), pady=(0, 6), sticky="ew")
 
         ttk.Button(
             workflow_frame,
             text="Form Parent Assignments",
             command=self._main_workflow_form_parent_assignments,
             style="Dark.TButton",
-        ).grid(row=1, column=1, padx=(0, 6), sticky="ew")
+        ).grid(row=1, column=1, padx=(0, 6), pady=(0, 6), sticky="ew")
 
         ttk.Button(
             workflow_frame,
-            text="Link ObjectiveTree to Parent Assignments",
+            text="Link Tree + Assignments",
             command=self._main_workflow_link_objective_tree_to_parent_assignments,
             style="Dark.TButton",
-        ).grid(row=1, column=2, sticky="ew")
+        ).grid(row=1, column=2, pady=(0, 6), sticky="ew")
+
+        workflow_state_frame = ttk.LabelFrame(
+            workflow_frame,
+            text="Workflow State",
+            padding=6,
+            style="DarkAlt.TLabelframe",
+        )
+        workflow_state_frame.grid(row=2, column=0, columnspan=3, sticky="ew")
+        workflow_state_frame.columnconfigure(0, weight=1)
+        workflow_state_frame.rowconfigure(0, weight=1)
+
+        self.objective_tree_workflow_state_text = self._make_text_widget(
+            workflow_state_frame,
+            height=8,
+        )
+        self.objective_tree_workflow_state_text.grid(row=0, column=0, sticky="ew")
 
         selected_objective_frame = ttk.LabelFrame(
             right_frame,
-            text="Selected Objective Detail",
+            text="Selected Objective Detail — Expanded",
             padding=8,
             style="Dark.TLabelframe",
         )
@@ -1438,7 +1767,7 @@ class CrankshaftUIShell:
             style="Dark.TFrame",
         )
         selected_button_frame.grid(row=0, column=0, sticky="ew", pady=(0, 6))
-        selected_button_frame.columnconfigure(3, weight=1)
+        selected_button_frame.columnconfigure(4, weight=1)
 
         ttk.Button(
             selected_button_frame,
@@ -1461,15 +1790,21 @@ class CrankshaftUIShell:
             style="Dark.TButton",
         ).grid(row=0, column=2, padx=(0, 6), sticky="w")
 
+        ttk.Label(
+            selected_button_frame,
+            text="Primary verification panel",
+            style="Dark.TLabel",
+        ).grid(row=0, column=4, sticky="e")
+
         self.objective_tree_selected_detail_text = self._make_text_widget(
             selected_objective_frame,
-            height=10,
+            height=22,
         )
         self.objective_tree_selected_detail_text.grid(row=1, column=0, sticky="nsew")
 
         artifact_frame = ttk.LabelFrame(
             right_frame,
-            text="Artifact Panel",
+            text="Artifact / Output Summary",
             padding=8,
             style="Dark.TLabelframe",
         )
@@ -1477,11 +1812,14 @@ class CrankshaftUIShell:
         artifact_frame.columnconfigure(0, weight=1)
         artifact_frame.rowconfigure(0, weight=1)
 
-        self.artifact_text = self._make_text_widget(artifact_frame)
+        self.artifact_text = self._make_text_widget(
+            artifact_frame,
+            height=7,
+        )
 
         inspector_frame = ttk.LabelFrame(
             right_frame,
-            text="Metadata / Inspector Panel",
+            text="Compact Metadata / Inspector Summary",
             padding=8,
             style="Dark.TLabelframe",
         )
@@ -1489,12 +1827,22 @@ class CrankshaftUIShell:
         inspector_frame.columnconfigure(0, weight=1)
         inspector_frame.rowconfigure(0, weight=1)
 
-        self.inspector_text = self._make_text_widget(inspector_frame)
+        self.inspector_text = self._make_text_widget(
+            inspector_frame,
+            height=4,
+        )
 
     def _build_bottom_drawer(self) -> None:
+        """
+        V5.2.2 compact command/report drawer.
+
+        The drawer remains available, but it no longer dominates vertical space in
+        the default ObjectiveTree-first layout.
+        """
+
         drawer_frame = ttk.LabelFrame(
             self.root,
-            text="Command / Report Drawer",
+            text="Command / Report Drawer — Compact",
             padding=8,
             style="Dark.TLabelframe",
         )
@@ -1523,7 +1871,7 @@ class CrankshaftUIShell:
 
         self.drawer_text = self._make_text_widget(
             drawer_frame,
-            height=7,
+            height=4,
         )
         self.drawer_text.grid(row=1, column=0, columnspan=3, sticky="ew")
 
@@ -2747,6 +3095,7 @@ class CrankshaftUIShell:
         CrankshaftUIShell._refresh_main_ui_mode_state(self)
         CrankshaftUIShell._safe_refresh_objective_tree_main_view(self)
         CrankshaftUIShell._safe_refresh_selected_objective_detail_panel(self)
+        CrankshaftUIShell._safe_refresh_objective_tree_workflow_state_panel(self)
         self._refresh_artifact_panel(triad_workspace, node_workspace)
         self._refresh_inspector(triad_workspace, node_workspace)
         self._refresh_drawer()
@@ -3729,10 +4078,10 @@ class CrankshaftUIShell:
 
     def _format_selected_objective_detail_panel(self) -> str:
         """
-        V5.1.5 selected ObjectiveTree detail panel.
+        V5.2.3 expanded selected ObjectiveTree detail panel.
 
-        Main-UI summary of the selected/root objective node using the existing
-        read-only ObjectiveTree inspector backend.
+        Main-UI verification surface for the selected/root objective node. This is
+        intentionally more readable and less raw than the full diagnostic inspector.
 
         Boundary:
         - Does not mutate ObjectiveTree.
@@ -3747,21 +4096,10 @@ class CrankshaftUIShell:
         tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
 
         lines = [
-            "V5.1.5 SELECTED OBJECTIVE DETAIL PANEL",
-            "======================================",
+            "SELECTED OBJECTIVE DETAIL",
+            "=========================",
             "",
-            "Main UI summary for the selected/root ObjectiveTree node.",
-            "",
-            "BOUNDARY",
-            "--------",
-            "- Read-only selected-objective detail.",
-            "- No ObjectiveTree mutation.",
-            "- No ParentOrchestrationUnit creation.",
-            "- No ChildWorkAssignment creation.",
-            "- No RuntimeTask creation.",
-            "- No RuntimeTopology mutation.",
-            "- No execution.",
-            "- No map redraw.",
+            "V5.2.3 expanded main-screen verification panel.",
             "",
         ]
 
@@ -3771,7 +4109,9 @@ class CrankshaftUIShell:
                     "NO OBJECTIVETREE STATE",
                     "----------------------",
                     "No ObjectiveTree state is currently available.",
-                    "Create or refresh an ObjectiveTree before selected-node details can be shown.",
+                    "",
+                    "Next step:",
+                    "- Create a new objective or refresh ObjectiveTree state.",
                 ]
             )
             return "\n".join(lines)
@@ -3816,51 +4156,112 @@ class CrankshaftUIShell:
             )
         )
 
-        children = report.child_node_labels or []
+        child_count = len(report.child_node_refs or [])
+
+        linked_assignment_refs = list(report.linked_child_assignment_refs or [])
+        linked_assignments = list(report.linked_assignments or [])
+        linked_assignment_count = max(
+            len(linked_assignment_refs),
+            len(linked_assignments),
+        )
+
+        linked_artifact_refs = list(report.linked_artifact_refs or [])
+        linked_assignment_artifact_refs = [
+            assignment.accepted_output_artifact_path
+            for assignment in linked_assignments
+            if getattr(assignment, "accepted_output_artifact_path", "")
+        ]
+        linked_artifact_count = max(
+            len(linked_artifact_refs),
+            len(linked_assignment_artifact_refs),
+        )
+
         lineage = " -> ".join(report.lineage_labels) if report.lineage_labels else "none"
+
+        if report.selected_node_depth == 0:
+            node_position = "Root / top objective"
+        elif child_count > 0:
+            node_position = "Branch / workstream objective"
+        else:
+            node_position = "Leaf / terminal task candidate"
+
+        next_actions: list[str] = []
+
+        if child_count == 0:
+            next_actions.append("Propose Subchildren if this objective needs decomposition.")
+        else:
+            next_actions.append("Select a child node to inspect or continue decomposition.")
+
+        if linked_assignment_count == 0:
+            next_actions.append("Form and link parent assignments when ready.")
+        else:
+            next_actions.append("Review linked child assignment status before runtime work.")
+
+        if linked_artifact_count == 0:
+            next_actions.append("No accepted artifact is linked yet.")
+        else:
+            next_actions.append("Review linked artifact refs for accepted output.")
 
         lines.extend(
             [
-                "SELECTED OBJECTIVE",
-                "------------------",
-                f"Label: {report.selected_node_label}",
-                f"Node ID: {report.selected_node_id}",
-                f"Role: {role}",
-                f"Role Label: {role_label}",
-                f"Role Source: {role_source}",
+                "AT-A-GLANCE",
+                "-----------",
+                f"Selected: {report.selected_node_label}",
+                f"Role: {role} — {role_label}",
                 f"Status: {report.selected_node_status}",
                 f"Depth: {report.selected_node_depth}",
+                f"Position: {node_position}",
+                f"Children: {child_count}",
+                f"Linked Assignments: {linked_assignment_count}",
+                f"Linked Artifacts: {linked_artifact_count}",
+                "",
+                "IDENTITY",
+                "--------",
+                f"Node ID: {report.selected_node_id}",
                 f"Parent: {report.parent_node_label or 'none'}",
                 f"Parent Node ID: {report.parent_node_id or 'none'}",
+                f"Role Source: {role_source}",
                 "",
                 "LINEAGE",
                 "-------",
                 lineage,
+                "",
+                "NEXT AVAILABLE ACTIONS",
+                "----------------------",
+            ]
+        )
+
+        for action in next_actions:
+            lines.append(f"- {action}")
+
+        lines.extend(
+            [
                 "",
                 "CHILDREN",
                 "--------",
             ]
         )
 
-        if children:
-            for index, child_label in enumerate(children, start=1):
+        if report.child_node_labels:
+            for index, child_label in enumerate(report.child_node_labels, start=1):
                 child_ref = (
                     report.child_node_refs[index - 1]
                     if index - 1 < len(report.child_node_refs)
                     else "unknown"
                 )
-                lines.append(f"{index}. {child_label} ({child_ref})")
+                lines.append(f"{index}. {child_label}")
+                lines.append(f"   id={child_ref}")
         else:
             lines.append("none")
 
         lines.extend(
             [
                 "",
-                "LINKAGE / ARTIFACTS",
-                "-------------------",
-                f"Linked Parent Unit Refs: {report.linked_parent_orchestration_unit_refs or 'none'}",
-                f"Linked Child Assignment Refs: {report.linked_child_assignment_refs or 'none'}",
-                f"Linked Artifact Refs: {report.linked_artifact_refs or 'none'}",
+                "LINKAGE SUMMARY",
+                "---------------",
+                f"Parent Unit Refs: {report.linked_parent_orchestration_unit_refs or 'none'}",
+                f"Child Assignment Refs: {report.linked_child_assignment_refs or 'none'}",
+                f"Artifact Refs: {report.linked_artifact_refs or 'none'}",
                 "",
                 "LINKED ASSIGNMENTS",
                 "------------------",
@@ -3871,9 +4272,9 @@ class CrankshaftUIShell:
             for assignment in report.linked_assignments:
                 lines.extend(
                     [
-                        f"- {assignment.label} ({assignment.assignment_ref})",
+                        f"- {assignment.label}",
+                        f"  Assignment Ref: {assignment.assignment_ref}",
                         f"  Status: {assignment.status}",
-                        f"  Parent Unit: {assignment.parent_unit_ref or 'none'}",
                         f"  Runtime Target: {assignment.runtime_target_ref or 'none'}",
                         f"  Runtime Task: {assignment.runtime_task_ref or 'none'}",
                         f"  Result Summary: {assignment.result_summary_ref or 'none'}",
@@ -3900,6 +4301,10 @@ class CrankshaftUIShell:
                 f"Metadata Contract Warnings: {report.metadata_contract_warnings if report.metadata_contract_warnings else 'none'}",
                 f"Tree Validation Valid: {report.tree_validation_valid}",
                 f"Tree Validation Warnings: {report.tree_validation_warnings if report.tree_validation_warnings else 'none'}",
+                "",
+                "BOUNDARY",
+                "--------",
+                "Read-only main-screen detail. Use Open Full Inspector for raw diagnostic output.",
             ]
         )
 

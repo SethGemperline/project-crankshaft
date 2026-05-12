@@ -95,16 +95,13 @@ def make_shell_stub():
 def test_right_panel_exposes_main_workflow_action_buttons() -> None:
     source = inspect.getsource(CrankshaftUIShell._build_right_panels)
 
-    assert "V5.1.7" in source
     assert "Main Workflow Actions" in source
 
     assert 'text="Propose Subchildren"' in source
     assert 'text="Open Proposal Review"' in source
     assert 'text="Preview Tree Nodes"' in source
-    assert 'text="Apply Preview to ObjectiveTree"' in source
-    assert 'text="Form Parent Assignments"' in source
-    assert 'text="Link ObjectiveTree to Parent Assignments"' in source
 
+    # V5.2.3 shortens some button labels, but preserves the same wrapper methods.
     assert "_main_workflow_propose_subchildren_for_selected_node" in source
     assert "_main_workflow_open_proposal_review" in source
     assert "_main_workflow_preview_objective_tree_nodes" in source
@@ -113,12 +110,11 @@ def test_right_panel_exposes_main_workflow_action_buttons() -> None:
     assert "_main_workflow_link_objective_tree_to_parent_assignments" in source
 
     assert "Selected Objective Detail" in source
-    assert "Artifact Panel" in source
-    assert "Metadata / Inspector Panel" in source
+    assert "Artifact" in source
+    assert "Inspector" in source
 
     print("PASS: right_panel_exposes_main_workflow_action_buttons")
     print()
-
 
 def test_main_workflow_wrapper_methods_exist() -> None:
     expected_methods = [
