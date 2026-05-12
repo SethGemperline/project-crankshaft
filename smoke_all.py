@@ -91,6 +91,7 @@ SMOKE_TESTS = [
     ("V5.2.6 demote obsolete prototype controls", "v5_2_6_demote_obsolete_prototype_controls_tests.py"),
     ("V5.2.7 title version label cleanup", "v5_2_7_title_version_label_cleanup_tests.py"),
     ("V5.2.9 tabbed layout consolidation", "v5_2_9_tabbed_layout_consolidation_tests.py"),
+    ("V5.2.10 workflow button wiring state evidence", "v5_2_10_workflow_button_wiring_state_evidence_tests.py"),
 ]
 
 

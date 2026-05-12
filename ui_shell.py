@@ -1456,18 +1456,45 @@ class CrankshaftUIShell:
     def _run_main_workflow_entry_action(
         self,
         *,
-        action_name: str,
+        action_name: str = "",
+        action_names: Optional[list[str]] = None,
         missing_message: str,
+        success_message: str = "",
     ) -> bool:
         """
-        V5.1.7 safe wrapper for main UI workflow buttons.
+        V5.2.10 workflow button wiring / state evidence fix.
 
-        The wrapper delegates to already-existing UI actions. It does not implement
-        new proposal, preview, application, parent-assignment, linkage, runtime, or
-        tree-mutation logic by itself.
+        Delegates to already-existing UI actions, supports multiple candidate
+        action names, catches action failures, and always refreshes the main
+        ObjectiveTree workflow state after the attempted action.
+
+        Boundary:
+        - does not implement backend proposal/preview/application/linkage logic
+        - does not create RuntimeTasks
+        - does not mutate RuntimeTopology
+        - does not execute work
         """
 
-        action = getattr(self, action_name, None)
+        candidate_names: list[str] = []
+
+        if action_name:
+            candidate_names.append(action_name)
+
+        if action_names:
+            for candidate in action_names:
+                if candidate and candidate not in candidate_names:
+                    candidate_names.append(candidate)
+
+        action = None
+        resolved_action_name = ""
+
+        for candidate in candidate_names:
+            possible_action = getattr(self, candidate, None)
+
+            if callable(possible_action):
+                action = possible_action
+                resolved_action_name = candidate
+                break
 
         if not callable(action):
             status_var = getattr(self, "status_var", None)
@@ -1478,24 +1505,59 @@ class CrankshaftUIShell:
             if callable(append_line):
                 append_line(f"[main-workflow] {missing_message}")
 
+            CrankshaftUIShell._main_workflow_refresh_after_action(self)
             return False
 
-        action()
+        try:
+            action()
+        except Exception as exc:
+            failure_message = (
+                f"Main workflow action failed: {resolved_action_name}; error={exc}"
+            )
+
+            status_var = getattr(self, "status_var", None)
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set(failure_message)
+
+            append_line = getattr(self, "_append_drawer_line", None)
+            if callable(append_line):
+                append_line(f"[main-workflow] {failure_message}")
+
+            CrankshaftUIShell._main_workflow_refresh_after_action(self)
+            return False
+
         CrankshaftUIShell._main_workflow_refresh_after_action(self)
+
+        message = success_message or (
+            f"Main workflow action completed: {resolved_action_name}"
+        )
+
+        status_var = getattr(self, "status_var", None)
+        if status_var is not None and hasattr(status_var, "set"):
+            status_var.set(message)
+
+        append_line = getattr(self, "_append_drawer_line", None)
+        if callable(append_line):
+            append_line(f"[main-workflow] {message}")
+
         return True
 
 
     def _main_workflow_propose_subchildren_for_selected_node(self) -> bool:
         """
-        V5.1.7 main UI entry point for selected-node sub-decomposition.
+        V5.2.10 selected-node sub-decomposition workflow button.
 
-        Delegates to the existing V4.13.6 selected-node proposal action.
+        Supports the known V4.13.6 selected-node method name and a defensive alias.
         """
 
         return CrankshaftUIShell._run_main_workflow_entry_action(
             self,
-            action_name="propose_subchildren_for_selected_objective_tree_node",
+            action_names=[
+                "propose_subchildren_for_selected_objective_tree_node",
+                "propose_subchildren_for_selected_objective_node",
+            ],
             missing_message="Selected-node sub-decomposition action is not available.",
+            success_message="Selected-node sub-decomposition action completed.",
         )
 
 
@@ -1555,16 +1617,19 @@ class CrankshaftUIShell:
 
     def _main_workflow_link_objective_tree_to_parent_assignments(self) -> bool:
         """
-        V5.1.7 main UI entry point for ObjectiveTree / ParentOrchestration linkage.
+        V5.2.10 ObjectiveTree / Parent Assignment linkage workflow button.
 
-        Delegates to the existing V4.13.5 linkage action.
+        Delegates to the existing V4.13.5 linkage action and refreshes workflow
+        state after completion.
         """
 
         return CrankshaftUIShell._run_main_workflow_entry_action(
             self,
             action_name="link_current_objective_tree_to_parent_assignments",
             missing_message="Link ObjectiveTree to Parent Assignments action is not available.",
+            success_message="ObjectiveTree / Parent Assignment linkage action completed.",
         )
+
 
     # ============================================================
     # V5.2.4 WORKFLOW STATE CLARITY PANEL
@@ -1600,8 +1665,66 @@ class CrankshaftUIShell:
         )
 
 
-    def _workflow_state_linkage_exists(self) -> bool:
-        return getattr(self, "latest_objective_tree_linkage_result", None) is not None
+    def _workflow_state_value_has_linked_assignment_refs(self, value) -> bool:
+        """
+        V5.2.10 fallback detector for linked assignment refs in ObjectiveTree metadata.
+
+        This is display-state evidence only. It does not perform linkage.
+        """
+
+        if isinstance(value, dict):
+            for key, item in value.items():
+                key_text = str(key)
+
+                if (
+                    "linked_child_assignment_refs" in key_text
+                    or "linked_assignment_refs" in key_text
+                ):
+                    if item:
+                        return True
+
+                if CrankshaftUIShell._workflow_state_value_has_linked_assignment_refs(
+                    self,
+                    item,
+                ):
+                    return True
+
+        if isinstance(value, (list, tuple, set)):
+            for item in value:
+                if CrankshaftUIShell._workflow_state_value_has_linked_assignment_refs(
+                    self,
+                    item,
+                ):
+                    return True
+
+        return False
+
+
+    def _workflow_state_inferred_linked_objective_node_count(self) -> int:
+        """
+        V5.2.10 infer linkage evidence from ObjectiveTree node metadata.
+
+        Used only when latest_objective_tree_linkage_result was not populated but
+        selected detail / node metadata already shows linked child assignment refs.
+        """
+
+        tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
+
+        if tree is None or not getattr(tree, "nodes_by_id", None):
+            return 0
+
+        count = 0
+
+        for node in tree.nodes_by_id.values():
+            metadata = getattr(node, "metadata", {}) or {}
+
+            if CrankshaftUIShell._workflow_state_value_has_linked_assignment_refs(
+                self,
+                metadata,
+            ):
+                count += 1
+
+        return count
 
 
     def _workflow_state_selected_subchildren_exists(self) -> bool:
@@ -1617,6 +1740,83 @@ class CrankshaftUIShell:
     ) -> str:
         return f"{CrankshaftUIShell._workflow_state_badge(self, is_done)} {label}: {detail}"
 
+    def _workflow_state_value_has_linked_assignment_refs(self, value) -> bool:
+        """
+        V5.2.10 fallback detector for linked assignment refs in ObjectiveTree metadata.
+
+        This is display-state evidence only. It does not perform linkage.
+        """
+
+        if isinstance(value, dict):
+            for key, item in value.items():
+                key_text = str(key)
+
+                if (
+                    "linked_child_assignment_refs" in key_text
+                    or "linked_assignment_refs" in key_text
+                ):
+                    if item:
+                        return True
+
+                if CrankshaftUIShell._workflow_state_value_has_linked_assignment_refs(
+                    self,
+                    item,
+                ):
+                    return True
+
+        if isinstance(value, (list, tuple, set)):
+            for item in value:
+                if CrankshaftUIShell._workflow_state_value_has_linked_assignment_refs(
+                    self,
+                    item,
+                ):
+                    return True
+
+        return False
+
+
+    def _workflow_state_inferred_linked_objective_node_count(self) -> int:
+        """
+        V5.2.10 infer linkage evidence from ObjectiveTree node metadata.
+
+        Used only when latest_objective_tree_linkage_result was not populated but
+        selected detail / node metadata already shows linked child assignment refs.
+        """
+
+        tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
+
+        if tree is None or not getattr(tree, "nodes_by_id", None):
+            return 0
+
+        count = 0
+
+        for node in tree.nodes_by_id.values():
+            metadata = getattr(node, "metadata", {}) or {}
+
+            if CrankshaftUIShell._workflow_state_value_has_linked_assignment_refs(
+                self,
+                metadata,
+            ):
+                count += 1
+
+        return count
+
+
+    def _workflow_state_linkage_exists(self) -> bool:
+        """
+        V5.2.10 workflow-state linkage detector.
+
+        Primary source is latest_objective_tree_linkage_result. Fallback source is
+        ObjectiveTree node metadata that already contains linked assignment refs.
+        """
+
+        if getattr(self, "latest_objective_tree_linkage_result", None) is not None:
+            return True
+
+        return (
+            CrankshaftUIShell._workflow_state_inferred_linked_objective_node_count(self)
+            > 0
+        )
 
     def _workflow_state_recommended_next_step(self) -> str:
         proposal_exists = CrankshaftUIShell._workflow_state_proposal_exists(self)
@@ -1675,7 +1875,7 @@ class CrankshaftUIShell:
         preview_exists = preview is not None
         application_exists = application is not None
         parent_assignments_exist = parent_approval is not None or parent_unit is not None
-        linkage_exists = linkage is not None
+        linkage_exists = CrankshaftUIShell._workflow_state_linkage_exists(self)
         selected_subchildren_exists = selected_subchildren is not None
 
         proposal_child_count = CrankshaftUIShell._workflow_state_count(self,
@@ -1701,6 +1901,11 @@ class CrankshaftUIShell:
             linked_map = getattr(linkage, "objective_node_to_assignment_refs_map", {})
             if isinstance(linked_map, dict):
                 linked_node_count = len(linked_map)
+
+        if linked_node_count == 0:
+            linked_node_count = (
+                CrankshaftUIShell._workflow_state_inferred_linked_objective_node_count(self)
+            )
 
         validation_text = "not checked"
         if validation is not None:
