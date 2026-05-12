@@ -9890,8 +9890,26 @@ class CrankshaftUIShell:
                 )
             )
 
-            self.refresh_decomposition_proposal_window()
-            self.open_parent_orchestration_window()
+            try:
+                CrankshaftUIShell._safe_refresh_decomposition_proposal_window(self)
+            except Exception as refresh_exc:
+                self._append_drawer_line(
+                    (
+                        "[decomposition] Skipped stale proposal review refresh after "
+                        f"parent assignment approval. error={refresh_exc}"
+                    )
+                )
+
+            try:
+                self.open_parent_orchestration_window()
+            except Exception as parent_window_exc:
+                self._append_drawer_line(
+                    (
+                        "[decomposition] Parent assignments were created, but Parent "
+                        f"Orchestration window failed to open. error={parent_window_exc}"
+                    )
+                )
+
             self.refresh_views("Approved proposal into parent assignments.")
 
         except Exception as exc:
@@ -9899,6 +9917,16 @@ class CrankshaftUIShell:
                 "Approve Proposal Into Parent Assignments Failed",
                 str(exc),
             )
+
+            append_line = getattr(self, "_append_drawer_line", None)
+            if callable(append_line):
+                append_line(
+                    (
+                        "[decomposition] Approve proposal into parent assignments "
+                        f"failed before completion. error={exc}"
+                    )
+                )
+
             self.refresh_views("Approve proposal into parent assignments failed.")
 
     def open_decomposition_proposal_window(self) -> None:
