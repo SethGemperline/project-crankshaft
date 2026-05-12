@@ -83,6 +83,7 @@ SMOKE_TESTS = [
     ("V5.1.5 selected objective detail panel", "v5_1_5_selected_objective_detail_panel_tests.py"),
     ("V5.1.6 basic role status visual cues", "v5_1_6_basic_role_status_visual_cues_tests.py"),
     ("V5.1.7 main UI workflow entry points", "v5_1_7_main_ui_workflow_entry_points_tests.py"),
+    ("V5.2.1 main UI mode system", "v5_2_1_main_ui_mode_system_tests.py"),
 ]
 
 

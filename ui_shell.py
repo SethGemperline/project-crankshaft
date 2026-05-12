@@ -209,6 +209,57 @@ from decomposition_parent_bridge import (
     format_decomposition_parent_approval_result,
 )
 
+# ============================================================
+# PROJECT CRANKSHAFT V5.2.1
+# MAIN UI MODE SYSTEM
+# ============================================================
+#
+# Purpose:
+# - Introduce a clear top-level UI mode structure.
+# - Make ObjectiveTree Mode the default operator surface.
+# - Preserve Runtime/Triad and Diagnostics surfaces without deleting tools.
+#
+# Boundary:
+# - Does not rebuild ObjectiveTree Mode layout yet.
+# - Does not remove legacy tools.
+# - Does not mutate ObjectiveTree.
+# - Does not mutate RuntimeTopology.
+# - Does not create RuntimeTasks.
+# - Does not execute work.
+# - Does not add multi-triad runtime.
+
+UI_MODE_OBJECTIVE_TREE = "objective_tree"
+UI_MODE_RUNTIME_TRIAD = "runtime_triad"
+UI_MODE_DIAGNOSTICS = "diagnostics"
+
+DEFAULT_UI_MODE = UI_MODE_OBJECTIVE_TREE
+
+_ALLOWED_UI_MODES = {
+    UI_MODE_OBJECTIVE_TREE,
+    UI_MODE_RUNTIME_TRIAD,
+    UI_MODE_DIAGNOSTICS,
+}
+
+_UI_MODE_LABELS = {
+    UI_MODE_OBJECTIVE_TREE: "ObjectiveTree Mode",
+    UI_MODE_RUNTIME_TRIAD: "Runtime / Triad Mode",
+    UI_MODE_DIAGNOSTICS: "Diagnostics Mode",
+}
+
+_UI_MODE_DESCRIPTIONS = {
+    UI_MODE_OBJECTIVE_TREE: (
+        "Default V5.2 operator surface for ObjectiveTree workflow, selected "
+        "objective details, proposal/tree actions, and workflow state."
+    ),
+    UI_MODE_RUNTIME_TRIAD: (
+        "Legacy/runtime testing surface for triad map, scoped runtime tasks, "
+        "checkpoint review, and live single-triad execution tools."
+    ),
+    UI_MODE_DIAGNOSTICS: (
+        "Developer/diagnostic surface for raw inspectors, Judgment diagnostics, "
+        "metadata dumps, logs, and backend evidence."
+    ),
+}
 
 class CrankshaftUIShell:
     def __init__(self, root: tk.Tk) -> None:
@@ -242,6 +293,17 @@ class CrankshaftUIShell:
         self.cycle_var = tk.StringVar(value="")
         self.drawer_target_var = tk.StringVar(value="Target: Agent A")
         self.task_var = tk.StringVar(value="Task: none")
+
+        # V5.2.1 main UI mode system.
+        # ObjectiveTree Mode is now the default operating posture.
+        # This is UI state only; it does not change runtime behavior.
+        self.current_ui_mode = DEFAULT_UI_MODE
+        self.ui_mode_var = tk.StringVar(
+            value=f"Mode: {_UI_MODE_LABELS[DEFAULT_UI_MODE]}"
+        )
+        self.ui_mode_description_var = tk.StringVar(
+            value=_UI_MODE_DESCRIPTIONS[DEFAULT_UI_MODE]
+)
 
         self.map_canvas: Optional[tk.Canvas] = None
         self.objective_tree_main_view_text: Optional[ScrolledText] = None
@@ -542,12 +604,24 @@ class CrankshaftUIShell:
         }
 
     def _build_ui(self) -> None:
+        """
+        Build the main shell.
+
+        V5.2.1 adds a top-level mode strip between the runtime belt and the main
+        body. ObjectiveTree Mode is default, while Runtime/Triad and Diagnostics
+        modes remain available without deleting legacy tools.
+        """
+
         self.root.columnconfigure(0, weight=1)
-        self.root.rowconfigure(2, weight=1)
-        self.root.rowconfigure(3, weight=0)
+        self.root.rowconfigure(0, weight=0)
+        self.root.rowconfigure(1, weight=0)
+        self.root.rowconfigure(2, weight=0)
+        self.root.rowconfigure(3, weight=1)
+        self.root.rowconfigure(4, weight=0)
 
         self._build_menu_strip()
         self._build_runtime_strip()
+        self._build_mode_strip()
         self._build_main_body()
         self._build_bottom_drawer()
 
@@ -817,9 +891,67 @@ class CrankshaftUIShell:
             style="Dark.TLabel",
         ).grid(row=0, column=4, sticky="e")
 
+    def _build_mode_strip(self) -> None:
+        """
+        V5.2.1 main UI mode strip.
+
+        This introduces ObjectiveTree / Runtime-Triad / Diagnostics modes without
+        deleting old tools or rebuilding the whole layout yet.
+        """
+
+        mode_strip = ttk.LabelFrame(
+            self.root,
+            text="Main UI Mode",
+            padding=8,
+            style="Dark.TLabelframe",
+        )
+        mode_strip.grid(row=2, column=0, sticky="ew", padx=10, pady=(0, 8))
+        mode_strip.columnconfigure(0, weight=0)
+        mode_strip.columnconfigure(1, weight=0)
+        mode_strip.columnconfigure(2, weight=0)
+        mode_strip.columnconfigure(3, weight=1)
+
+        ttk.Button(
+            mode_strip,
+            text="ObjectiveTree Mode",
+            command=lambda: self.set_main_ui_mode(UI_MODE_OBJECTIVE_TREE),
+            style="Dark.TButton",
+        ).grid(row=0, column=0, padx=(0, 6), sticky="w")
+
+        ttk.Button(
+            mode_strip,
+            text="Runtime / Triad Mode",
+            command=lambda: self.set_main_ui_mode(UI_MODE_RUNTIME_TRIAD),
+            style="Dark.TButton",
+        ).grid(row=0, column=1, padx=(0, 6), sticky="w")
+
+        ttk.Button(
+            mode_strip,
+            text="Diagnostics Mode",
+            command=lambda: self.set_main_ui_mode(UI_MODE_DIAGNOSTICS),
+            style="Dark.TButton",
+        ).grid(row=0, column=2, padx=(0, 12), sticky="w")
+
+        mode_info_frame = ttk.Frame(mode_strip, style="Dark.TFrame")
+        mode_info_frame.grid(row=0, column=3, sticky="ew")
+        mode_info_frame.columnconfigure(0, weight=1)
+
+        ttk.Label(
+            mode_info_frame,
+            textvariable=self.ui_mode_var,
+            style="Dark.TLabel",
+        ).grid(row=0, column=0, sticky="w")
+
+        ttk.Label(
+            mode_info_frame,
+            textvariable=self.ui_mode_description_var,
+            style="Dark.TLabel",
+            wraplength=760,
+        ).grid(row=1, column=0, sticky="w", pady=(2, 0))
+
     def _build_main_body(self) -> None:
         main_frame = ttk.Frame(self.root, padding=(10, 0, 10, 8), style="Dark.TFrame")
-        main_frame.grid(row=2, column=0, sticky="nsew")
+        main_frame.grid(row=3, column=0, sticky="nsew")
         main_frame.columnconfigure(0, weight=0, minsize=220)
         main_frame.columnconfigure(1, weight=5, minsize=760)
         main_frame.columnconfigure(2, weight=4, minsize=560)
@@ -1366,45 +1498,52 @@ class CrankshaftUIShell:
             padding=8,
             style="Dark.TLabelframe",
         )
-        drawer_frame.grid(row=3, column=0, sticky="ew", padx=10, pady=(0, 10))
+        drawer_frame.grid(row=4, column=0, sticky="ew", padx=10, pady=(0, 10))
         drawer_frame.columnconfigure(0, weight=1)
         drawer_frame.columnconfigure(1, weight=0)
         drawer_frame.columnconfigure(2, weight=0)
-        drawer_frame.rowconfigure(0, weight=1)
+        drawer_frame.rowconfigure(1, weight=1)
 
-        self.drawer_text = self._make_text_widget(drawer_frame, height=12)
-        self.drawer_text.grid(row=0, column=0, columnspan=3, sticky="nsew", pady=(0, 8))
+        status_frame = ttk.Frame(drawer_frame, style="Dark.TFrame")
+        status_frame.grid(row=0, column=0, columnspan=3, sticky="ew", pady=(0, 6))
+        status_frame.columnconfigure(0, weight=1)
+        status_frame.columnconfigure(1, weight=0)
 
-        footer_frame = ttk.Frame(drawer_frame, style="Dark.TFrame")
-        footer_frame.grid(row=1, column=0, columnspan=3, sticky="ew")
-        footer_frame.columnconfigure(0, weight=1)
-        footer_frame.columnconfigure(1, weight=1)
-        footer_frame.columnconfigure(2, weight=0)
+        ttk.Label(
+            status_frame,
+            textvariable=self.status_var,
+            style="Dark.TLabel",
+        ).grid(row=0, column=0, sticky="w")
 
-        target_label = ttk.Label(
-            footer_frame,
+        ttk.Label(
+            status_frame,
             textvariable=self.drawer_target_var,
             style="Dark.TLabel",
+        ).grid(row=0, column=1, sticky="e")
+
+        self.drawer_text = self._make_text_widget(
+            drawer_frame,
+            height=7,
         )
-        target_label.grid(row=0, column=0, sticky="w", padx=(0, 12))
+        self.drawer_text.grid(row=1, column=0, columnspan=3, sticky="ew")
 
-        self.command_entry = ttk.Entry(footer_frame, style="Dark.TEntry")
-        self.command_entry.grid(row=0, column=1, sticky="ew", padx=(0, 8), ipadx=260)
-        self.command_entry.bind("<Return>", lambda event: self.send_drawer_message())
+        self.command_entry = ttk.Entry(drawer_frame, style="Dark.TEntry")
+        self.command_entry.grid(row=2, column=0, sticky="ew", pady=(8, 0))
+        self.command_entry.bind("<Return>", self._on_command_enter)
 
         ttk.Button(
-            footer_frame,
-            text="Send",
-            command=self.send_drawer_message,
+            drawer_frame,
+            text="Add Guidance",
+            command=self.add_guidance_from_entry,
             style="Dark.TButton",
-        ).grid(row=0, column=2, padx=(0, 8))
+        ).grid(row=2, column=1, padx=(8, 0), pady=(8, 0))
 
         ttk.Button(
-            footer_frame,
-            text="Clear Drawer",
+            drawer_frame,
+            text="Clear",
             command=self.clear_drawer,
             style="Dark.TButton",
-        ).grid(row=0, column=3)
+        ).grid(row=2, column=2, padx=(8, 0), pady=(8, 0))
 
     # ============================================================
     # V4.8 MANUAL STRUCTURE STATE HELPERS
@@ -2605,6 +2744,7 @@ class CrankshaftUIShell:
         )
 
         self._refresh_runtime_labels()
+        CrankshaftUIShell._refresh_main_ui_mode_state(self)
         CrankshaftUIShell._safe_refresh_objective_tree_main_view(self)
         CrankshaftUIShell._safe_refresh_selected_objective_detail_panel(self)
         self._refresh_artifact_panel(triad_workspace, node_workspace)
@@ -2988,6 +3128,142 @@ class CrankshaftUIShell:
         self._set_text(
             self.objective_tree_inspector_text,
             self._format_objective_tree_inspector_window(),
+        )
+
+    # ============================================================
+    # V5.2.1 MAIN UI MODE SYSTEM
+    # ============================================================
+
+    def _normalize_main_ui_mode(self, mode: str) -> str:
+        cleaned = str(mode or "").strip().lower().replace("-", "_").replace(" ", "_")
+
+        aliases = {
+            "objective": UI_MODE_OBJECTIVE_TREE,
+            "objective_tree": UI_MODE_OBJECTIVE_TREE,
+            "objectivetree": UI_MODE_OBJECTIVE_TREE,
+            "tree": UI_MODE_OBJECTIVE_TREE,
+            "runtime": UI_MODE_RUNTIME_TRIAD,
+            "runtime_triad": UI_MODE_RUNTIME_TRIAD,
+            "triad": UI_MODE_RUNTIME_TRIAD,
+            "runtime/triad": UI_MODE_RUNTIME_TRIAD,
+            "runtime_triage": UI_MODE_RUNTIME_TRIAD,
+            "diagnostic": UI_MODE_DIAGNOSTICS,
+            "diagnostics": UI_MODE_DIAGNOSTICS,
+            "debug": UI_MODE_DIAGNOSTICS,
+        }
+
+        normalized = aliases.get(cleaned, cleaned)
+
+        if normalized in _ALLOWED_UI_MODES:
+            return normalized
+
+        return DEFAULT_UI_MODE
+
+
+    def _main_ui_mode_label(self, mode: str) -> str:
+        normalized = CrankshaftUIShell._normalize_main_ui_mode(self, mode)
+
+        return _UI_MODE_LABELS.get(
+            normalized,
+            _UI_MODE_LABELS[DEFAULT_UI_MODE],
+        )
+
+
+    def _main_ui_mode_description(self, mode: str) -> str:
+        normalized = CrankshaftUIShell._normalize_main_ui_mode(self, mode)
+
+        return _UI_MODE_DESCRIPTIONS.get(
+            normalized,
+            _UI_MODE_DESCRIPTIONS[DEFAULT_UI_MODE],
+        )
+
+
+    def _format_main_ui_mode_summary(self) -> str:
+        mode = getattr(self, "current_ui_mode", DEFAULT_UI_MODE)
+        normalized = CrankshaftUIShell._normalize_main_ui_mode(self, mode)
+
+        lines = [
+            "PROJECT CRANKSHAFT — MAIN UI MODE SYSTEM",
+            "========================================",
+            "",
+            "V5.2.1 mode system.",
+            "",
+            f"Current Mode: {CrankshaftUIShell._main_ui_mode_label(self, normalized)}",
+            f"Mode Key: {normalized}",
+            "",
+            "DESCRIPTION",
+            "-----------",
+            CrankshaftUIShell._main_ui_mode_description(self, normalized),
+            "",
+            "AVAILABLE MODES",
+            "---------------",
+            f"- {_UI_MODE_LABELS[UI_MODE_OBJECTIVE_TREE]}: default ObjectiveTree workflow surface",
+            f"- {_UI_MODE_LABELS[UI_MODE_RUNTIME_TRIAD]}: legacy/runtime triad testing surface",
+            f"- {_UI_MODE_LABELS[UI_MODE_DIAGNOSTICS]}: raw inspection and developer evidence surface",
+            "",
+            "BOUNDARY",
+            "--------",
+            "- V5.2.1 adds mode state and mode controls only.",
+            "- It does not delete legacy tools.",
+            "- It does not rebuild ObjectiveTree Mode layout yet.",
+            "- It does not mutate ObjectiveTree.",
+            "- It does not mutate RuntimeTopology.",
+            "- It does not create RuntimeTasks.",
+            "- It does not execute work.",
+        ]
+
+        return "\n".join(lines)
+
+
+    def _refresh_main_ui_mode_state(self) -> None:
+        mode = getattr(self, "current_ui_mode", DEFAULT_UI_MODE)
+        normalized = CrankshaftUIShell._normalize_main_ui_mode(self, mode)
+
+        if hasattr(self, "ui_mode_var"):
+            self.ui_mode_var.set(
+                f"Mode: {CrankshaftUIShell._main_ui_mode_label(self, normalized)}"
+            )
+
+        if hasattr(self, "ui_mode_description_var"):
+            self.ui_mode_description_var.set(
+                CrankshaftUIShell._main_ui_mode_description(self, normalized)
+            )
+
+
+    def set_main_ui_mode(self, mode: str) -> str:
+        """
+        V5.2.1 set main UI mode.
+
+        This changes only UI mode state/labels. It does not hide/delete controls yet
+        and does not change runtime behavior.
+        """
+
+        normalized = CrankshaftUIShell._normalize_main_ui_mode(self, mode)
+        self.current_ui_mode = normalized
+
+        CrankshaftUIShell._refresh_main_ui_mode_state(self)
+
+        label = CrankshaftUIShell._main_ui_mode_label(self, normalized)
+        message = f"Main UI mode set to: {label}"
+
+        status_var = getattr(self, "status_var", None)
+        if status_var is not None and hasattr(status_var, "set"):
+            status_var.set(message)
+
+        append_drawer_line = getattr(self, "_append_drawer_line", None)
+        if callable(append_drawer_line):
+            append_drawer_line(message)
+
+        CrankshaftUIShell._safe_refresh_objective_tree_main_view(self)
+        CrankshaftUIShell._safe_refresh_selected_objective_detail_panel(self)
+
+        return normalized
+
+
+    def get_main_ui_mode(self) -> str:
+        return CrankshaftUIShell._normalize_main_ui_mode(
+            self,
+            getattr(self, "current_ui_mode", DEFAULT_UI_MODE),
         )
 
     # ============================================================
