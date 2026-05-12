@@ -246,6 +246,7 @@ class CrankshaftUIShell:
         self.map_canvas: Optional[tk.Canvas] = None
         self.objective_tree_main_view_text: Optional[ScrolledText] = None
         self.objective_tree_main_view_node_tag_map: dict[str, str] = {}
+        self.objective_tree_selected_detail_text: Optional[ScrolledText] = None
         self.artifact_text: Optional[ScrolledText] = None
         self.inspector_text: Optional[ScrolledText] = None
         self.drawer_text: Optional[ScrolledText] = None
@@ -1067,11 +1068,74 @@ class CrankshaftUIShell:
         self.map_canvas.bind("<Configure>", self._on_canvas_resize)
 
     def _build_right_panels(self, parent: ttk.Frame) -> None:
+        """
+        V5.1.5 Selected Objective Detail Panel.
+
+        Brings selected ObjectiveTree node detail into the main UI/right side so
+        the operator can see role, lineage, children, linkage, artifacts, and
+        metadata health without opening the full diagnostic inspector window.
+
+        Boundary:
+        - display/read-only only
+        - does not mutate ObjectiveTree
+        - does not create ParentOrchestrationUnit
+        - does not create ChildWorkAssignment
+        - does not create RuntimeTask
+        - does not mutate RuntimeTopology
+        - does not execute work
+        - does not redraw the map
+        """
+
         right_frame = ttk.Frame(parent, style="Dark.TFrame")
         right_frame.grid(row=0, column=2, sticky="nsew", padx=(8, 0))
         right_frame.columnconfigure(0, weight=1)
-        right_frame.rowconfigure(0, weight=3)
-        right_frame.rowconfigure(1, weight=2)
+        right_frame.rowconfigure(0, weight=2)
+        right_frame.rowconfigure(1, weight=3)
+        right_frame.rowconfigure(2, weight=2)
+
+        selected_objective_frame = ttk.LabelFrame(
+            right_frame,
+            text="Selected Objective Detail",
+            padding=8,
+            style="Dark.TLabelframe",
+        )
+        selected_objective_frame.grid(row=0, column=0, sticky="nsew", pady=(0, 8))
+        selected_objective_frame.columnconfigure(0, weight=1)
+        selected_objective_frame.rowconfigure(1, weight=1)
+
+        selected_button_frame = ttk.Frame(
+            selected_objective_frame,
+            style="Dark.TFrame",
+        )
+        selected_button_frame.grid(row=0, column=0, sticky="ew", pady=(0, 6))
+        selected_button_frame.columnconfigure(3, weight=1)
+
+        ttk.Button(
+            selected_button_frame,
+            text="Refresh Detail",
+            command=self._refresh_selected_objective_detail_panel,
+            style="Dark.TButton",
+        ).grid(row=0, column=0, padx=(0, 6), sticky="w")
+
+        ttk.Button(
+            selected_button_frame,
+            text="Open Full Inspector",
+            command=self.open_objective_tree_inspector_window,
+            style="Dark.TButton",
+        ).grid(row=0, column=1, padx=(0, 6), sticky="w")
+
+        ttk.Button(
+            selected_button_frame,
+            text="Propose Subchildren",
+            command=self.propose_subchildren_for_selected_objective_node,
+            style="Dark.TButton",
+        ).grid(row=0, column=2, padx=(0, 6), sticky="w")
+
+        self.objective_tree_selected_detail_text = self._make_text_widget(
+            selected_objective_frame,
+            height=10,
+        )
+        self.objective_tree_selected_detail_text.grid(row=1, column=0, sticky="nsew")
 
         artifact_frame = ttk.LabelFrame(
             right_frame,
@@ -1079,7 +1143,7 @@ class CrankshaftUIShell:
             padding=8,
             style="Dark.TLabelframe",
         )
-        artifact_frame.grid(row=0, column=0, sticky="nsew", pady=(0, 8))
+        artifact_frame.grid(row=1, column=0, sticky="nsew", pady=(0, 8))
         artifact_frame.columnconfigure(0, weight=1)
         artifact_frame.rowconfigure(0, weight=1)
 
@@ -1091,7 +1155,7 @@ class CrankshaftUIShell:
             padding=8,
             style="Dark.TLabelframe",
         )
-        inspector_frame.grid(row=1, column=0, sticky="nsew")
+        inspector_frame.grid(row=2, column=0, sticky="nsew")
         inspector_frame.columnconfigure(0, weight=1)
         inspector_frame.rowconfigure(0, weight=1)
 
@@ -2344,6 +2408,7 @@ class CrankshaftUIShell:
 
         self._refresh_runtime_labels()
         CrankshaftUIShell._safe_refresh_objective_tree_main_view(self)
+        CrankshaftUIShell._safe_refresh_selected_objective_detail_panel(self)
         self._refresh_artifact_panel(triad_workspace, node_workspace)
         self._refresh_inspector(triad_workspace, node_workspace)
         self._refresh_drawer()
@@ -3150,6 +3215,227 @@ class CrankshaftUIShell:
             except Exception:
                 continue
 
+
+    # ============================================================
+    # V5.1.5 SELECTED OBJECTIVE DETAIL PANEL
+    # ============================================================
+
+    def _format_selected_objective_detail_panel(self) -> str:
+        """
+        V5.1.5 selected ObjectiveTree detail panel.
+
+        Main-UI summary of the selected/root objective node using the existing
+        read-only ObjectiveTree inspector backend.
+
+        Boundary:
+        - Does not mutate ObjectiveTree.
+        - Does not create ParentOrchestrationUnit.
+        - Does not create ChildWorkAssignment.
+        - Does not create RuntimeTask.
+        - Does not mutate RuntimeTopology.
+        - Does not execute work.
+        - Does not redraw the map.
+        """
+
+        tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
+
+        lines = [
+            "V5.1.5 SELECTED OBJECTIVE DETAIL PANEL",
+            "======================================",
+            "",
+            "Main UI summary for the selected/root ObjectiveTree node.",
+            "",
+            "BOUNDARY",
+            "--------",
+            "- Read-only selected-objective detail.",
+            "- No ObjectiveTree mutation.",
+            "- No ParentOrchestrationUnit creation.",
+            "- No ChildWorkAssignment creation.",
+            "- No RuntimeTask creation.",
+            "- No RuntimeTopology mutation.",
+            "- No execution.",
+            "- No map redraw.",
+            "",
+        ]
+
+        if tree is None or not getattr(tree, "nodes_by_id", None):
+            lines.extend(
+                [
+                    "NO OBJECTIVETREE STATE",
+                    "----------------------",
+                    "No ObjectiveTree state is currently available.",
+                    "Create or refresh an ObjectiveTree before selected-node details can be shown.",
+                ]
+            )
+            return "\n".join(lines)
+
+        target_node_id = CrankshaftUIShell._get_objective_tree_inspector_target_node_id(
+            self,
+            tree,
+        )
+
+        if not target_node_id:
+            lines.extend(
+                [
+                    "NO SELECTED / ROOT NODE",
+                    "-----------------------",
+                    "ObjectiveTree exists, but no selected/root node can be resolved.",
+                ]
+            )
+            return "\n".join(lines)
+
+        try:
+            report = inspect_objective_tree_node(
+                tree=tree,
+                objective_node_id=target_node_id,
+                parent_unit=getattr(self, "parent_orchestration_unit", None),
+            )
+        except Exception as exc:
+            lines.extend(
+                [
+                    "DETAIL ERROR",
+                    "------------",
+                    f"Failed to inspect selected ObjectiveTree node: {exc}",
+                ]
+            )
+            return "\n".join(lines)
+
+        node = tree.get_node(target_node_id)
+        role, role_label, role_source = (
+            CrankshaftUIShell._objective_tree_main_view_role_for_node(
+                self,
+                tree,
+                node,
+            )
+        )
+
+        children = report.child_node_labels or []
+        lineage = " -> ".join(report.lineage_labels) if report.lineage_labels else "none"
+
+        lines.extend(
+            [
+                "SELECTED OBJECTIVE",
+                "------------------",
+                f"Label: {report.selected_node_label}",
+                f"Node ID: {report.selected_node_id}",
+                f"Role: {role}",
+                f"Role Label: {role_label}",
+                f"Role Source: {role_source}",
+                f"Status: {report.selected_node_status}",
+                f"Depth: {report.selected_node_depth}",
+                f"Parent: {report.parent_node_label or 'none'}",
+                f"Parent Node ID: {report.parent_node_id or 'none'}",
+                "",
+                "LINEAGE",
+                "-------",
+                lineage,
+                "",
+                "CHILDREN",
+                "--------",
+            ]
+        )
+
+        if children:
+            for index, child_label in enumerate(children, start=1):
+                child_ref = (
+                    report.child_node_refs[index - 1]
+                    if index - 1 < len(report.child_node_refs)
+                    else "unknown"
+                )
+                lines.append(f"{index}. {child_label} ({child_ref})")
+        else:
+            lines.append("none")
+
+        lines.extend(
+            [
+                "",
+                "LINKAGE / ARTIFACTS",
+                "-------------------",
+                f"Linked Parent Unit Refs: {report.linked_parent_orchestration_unit_refs or 'none'}",
+                f"Linked Child Assignment Refs: {report.linked_child_assignment_refs or 'none'}",
+                f"Linked Artifact Refs: {report.linked_artifact_refs or 'none'}",
+                "",
+                "LINKED ASSIGNMENTS",
+                "------------------",
+            ]
+        )
+
+        if report.linked_assignments:
+            for assignment in report.linked_assignments:
+                lines.extend(
+                    [
+                        f"- {assignment.label} ({assignment.assignment_ref})",
+                        f"  Status: {assignment.status}",
+                        f"  Parent Unit: {assignment.parent_unit_ref or 'none'}",
+                        f"  Runtime Target: {assignment.runtime_target_ref or 'none'}",
+                        f"  Runtime Task: {assignment.runtime_task_ref or 'none'}",
+                        f"  Result Summary: {assignment.result_summary_ref or 'none'}",
+                        f"  Artifact Path: {assignment.accepted_output_artifact_path or 'none'}",
+                    ]
+                )
+        else:
+            lines.append("none")
+
+        lines.extend(
+            [
+                "",
+                "FUTURE JUDGMENT READINESS",
+                "-------------------------",
+                f"Objective Field Ref: {report.future_judgment_objective_field_ref or 'none'}",
+                f"Lineage Ref: {report.future_judgment_lineage_ref or 'none'}",
+                f"Context Policy Ref: {report.future_judgment_context_policy_ref or 'none'}",
+                "Judgment Control: none — display only.",
+                "",
+                "METADATA HEALTH",
+                "---------------",
+                f"Metadata Contract Present: {bool(report.metadata_contract)}",
+                f"Metadata Contract Valid: {report.metadata_contract_valid}",
+                f"Metadata Contract Warnings: {report.metadata_contract_warnings if report.metadata_contract_warnings else 'none'}",
+                f"Tree Validation Valid: {report.tree_validation_valid}",
+                f"Tree Validation Warnings: {report.tree_validation_warnings if report.tree_validation_warnings else 'none'}",
+            ]
+        )
+
+        return "\n".join(lines)
+
+
+    def _refresh_selected_objective_detail_panel(self) -> None:
+        """
+        Refresh the V5.1.5 selected-objective detail panel.
+
+        Safe to call before the widget exists.
+        """
+
+        text_widget = getattr(self, "objective_tree_selected_detail_text", None)
+
+        if text_widget is None:
+            return
+
+        text_widget.configure(state="normal")
+        text_widget.delete("1.0", "end")
+        text_widget.insert(
+            "1.0",
+            CrankshaftUIShell._format_selected_objective_detail_panel(self),
+        )
+        text_widget.configure(state="disabled")
+
+
+    def _safe_refresh_selected_objective_detail_panel(self) -> None:
+        """
+        Safe refresh wrapper for the V5.1.5 selected-objective detail panel.
+
+        Works for both real CrankshaftUIShell instances and SimpleNamespace-style
+        smoke-test stubs.
+        """
+
+        refresh = getattr(self, "_refresh_selected_objective_detail_panel", None)
+
+        if callable(refresh):
+            refresh()
+            return
+
+        CrankshaftUIShell._refresh_selected_objective_detail_panel(self)
+
     def _get_objective_tree_for_inspector(self):
         """
         V4.13.2 safe ObjectiveTree lookup.
@@ -3221,6 +3507,7 @@ class CrankshaftUIShell:
                 message or "ObjectiveTree state cleared."
             )
             CrankshaftUIShell._safe_refresh_objective_tree_main_view(self)
+            CrankshaftUIShell._safe_refresh_selected_objective_detail_panel(self)
             return
 
         if (
@@ -3233,6 +3520,7 @@ class CrankshaftUIShell:
                 or f"Selected ObjectiveTree node: {selected_objective_node_id}"
             )
             CrankshaftUIShell._safe_refresh_objective_tree_main_view(self)
+            CrankshaftUIShell._safe_refresh_selected_objective_detail_panel(self)
             return
 
         self.selected_objective_node_id = None
@@ -3241,6 +3529,7 @@ class CrankshaftUIShell:
             or "ObjectiveTree state set. Inspector will use root until a valid node is selected."
         )
         CrankshaftUIShell._safe_refresh_objective_tree_main_view(self)
+        CrankshaftUIShell._safe_refresh_selected_objective_detail_panel(self)
 
     def refresh_objective_tree_state(self) -> None:
         """
@@ -3318,12 +3607,19 @@ class CrankshaftUIShell:
     def set_selected_objective_node_id(
         self,
         objective_node_id: Optional[str],
+        *,
+        message: str = "",
     ) -> bool:
         """
-        V4.13.2 selected-node bridge.
+        V4.13.2 ObjectiveTree selected-node bridge.
 
-        Selects an existing ObjectiveTree node for inspector focus.
-        Invalid refs are rejected safely and do not mutate the tree.
+        Selection only. Does not mutate ObjectiveTree structure.
+
+        V5.1.3:
+        Refreshes the main ObjectiveTree view.
+
+        V5.1.5:
+        Refreshes the selected-objective detail panel.
         """
 
         tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
@@ -3331,11 +3627,11 @@ class CrankshaftUIShell:
         if tree is None:
             self.selected_objective_node_id = None
             self.objective_tree_selection_message = (
-                "Cannot select ObjectiveTree node because no ObjectiveTree state is available."
+                "No ObjectiveTree state is available for selection."
             )
+            CrankshaftUIShell._safe_refresh_objective_tree_main_view(self)
+            CrankshaftUIShell._safe_refresh_selected_objective_detail_panel(self)
             return False
-
-        objective_node_id = str(objective_node_id or "").strip()
 
         if not objective_node_id:
             self.selected_objective_node_id = None
@@ -3343,21 +3639,27 @@ class CrankshaftUIShell:
                 "ObjectiveTree node selection cleared. Inspector will use root."
             )
             CrankshaftUIShell._safe_refresh_objective_tree_main_view(self)
+            CrankshaftUIShell._safe_refresh_selected_objective_detail_panel(self)
             return True
 
         if objective_node_id not in tree.nodes_by_id:
             self.objective_tree_selection_message = (
-                f"ObjectiveTree node not found: {objective_node_id}. Inspector will keep current/root target."
+                f"ObjectiveTree node not found: {objective_node_id}. "
+                "Selection was not changed."
             )
+            CrankshaftUIShell._safe_refresh_objective_tree_main_view(self)
+            CrankshaftUIShell._safe_refresh_selected_objective_detail_panel(self)
             return False
 
-        self.selected_objective_node_id = objective_node_id
         node = tree.get_node(objective_node_id)
+        self.selected_objective_node_id = objective_node_id
         self.objective_tree_selection_message = (
-            f"Selected ObjectiveTree node: {node.label} ({node.objective_node_id})"
+            message
+            or f"Selected ObjectiveTree node: {node.label} ({objective_node_id})"
         )
 
         CrankshaftUIShell._safe_refresh_objective_tree_main_view(self)
+        CrankshaftUIShell._safe_refresh_selected_objective_detail_panel(self)
 
         refresh = getattr(self, "_refresh_objective_tree_inspector_window", None)
         if callable(refresh):
@@ -3583,6 +3885,7 @@ class CrankshaftUIShell:
             )
 
         CrankshaftUIShell._safe_refresh_decomposition_proposal_window(self)
+        
 
         refresh_inspector = getattr(
             self,
@@ -3932,6 +4235,8 @@ class CrankshaftUIShell:
             )
 
         CrankshaftUIShell._safe_refresh_decomposition_proposal_window(self)
+        CrankshaftUIShell._safe_refresh_objective_tree_main_view(self)
+        CrankshaftUIShell._safe_refresh_selected_objective_detail_panel(self)
 
         refresh_inspector = getattr(
             self,
