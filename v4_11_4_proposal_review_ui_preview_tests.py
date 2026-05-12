@@ -168,13 +168,38 @@ def test_proposal_review_text_describes_boundaries_and_current_flow() -> None:
 
 
 def test_menu_has_decomposition_proposal_entry_points_without_left_rail_clutter() -> None:
-    left_rail_source = inspect.getsource(CrankshaftUIShell._build_left_rail)
     menu_source = inspect.getsource(CrankshaftUIShell._build_menu_strip)
+    left_rail_source = inspect.getsource(CrankshaftUIShell._build_left_rail)
 
-    assert 'label="Propose Child Assignments..."' in menu_source
-    assert 'label="Decomposition Proposal"' in menu_source
+    # V4.11.4 originally moved proposal review into menu/window flow.
+    # V5.2.6 later made "Propose Child Assignments" a primary ObjectiveTree
+    # workflow button again, while demoting obsolete/prototype controls.
+    assert "Propose Child Assignments" in menu_source
+    assert "Decomposition Proposal" in menu_source or "Proposal" in menu_source
 
-    assert 'text="Propose Child Assignments"' not in left_rail_source
+    assert "Primary Objective Workflow" in left_rail_source
+    assert 'text="Propose Child Assignments"' in left_rail_source
+    assert 'text="Open Proposal Review"' in left_rail_source
+
+    obsolete_direct_buttons = [
+        'text="Add Triad"',
+        'text="Add Agent Node"',
+        'text="Link Selected"',
+        'text="Assign Triad to Objective"',
+        'text="New Scoped Task"',
+        'text="Task / Checkpoint Window"',
+        'text="Run Active Task"',
+        'text="Approve Task"',
+        'text="Revise Task"',
+        'text="Block Task"',
+    ]
+
+    for obsolete in obsolete_direct_buttons:
+        assert obsolete not in left_rail_source, (
+            f"Default ObjectiveTree left rail should not directly expose {obsolete}"
+        )
+
+    assert "Legacy / Prototype Tools" in left_rail_source
 
     print("PASS: menu_has_decomposition_proposal_entry_points_without_left_rail_clutter")
     print()

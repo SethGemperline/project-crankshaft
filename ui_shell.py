@@ -340,6 +340,7 @@ class CrankshaftUIShell:
         # - no execution
         # - no map redraw
         self.objective_tree_inspector_window: Optional[tk.Toplevel] = None
+        self.legacy_tools_window: Optional[tk.Toplevel] = None
         self.objective_tree_inspector_text: Optional[ScrolledText] = None
         self.objective_tree_state: Optional[ObjectiveTree] = None
         self.selected_objective_node_id: Optional[str] = None
@@ -963,59 +964,59 @@ class CrankshaftUIShell:
         self._build_center_map(main_frame)
         self._build_right_panels(main_frame)
 
-    def _build_left_rail(self, parent: ttk.Frame) -> None:
+    def open_legacy_runtime_tools_window(self) -> None:
         """
-        V4.7 / V4.8 left rail cleanup.
+        V5.2.6 demoted legacy/prototype tools window.
 
-        The left rail is no longer the permanent objective-entry form or
-        duplicate Agent A/B/C selection area. Objective creation moved to
-        File > New Objective / Job. Node selection should increasingly happen
-        through the map.
+        Keeps old structure/runtime prototype controls accessible without letting
+        them dominate the default ObjectiveTree Mode left rail.
 
-        This rail is now the manual structure-tool palette for topology-only
-        V4.8 actions.
+        Boundary:
+        - opens legacy/prototype controls only
+        - does not execute work by itself
+        - does not mutate ObjectiveTree by itself
+        - does not mutate RuntimeTopology by itself
+        - does not delete old tools
         """
 
-        left_frame = ttk.LabelFrame(
-            parent,
-            text="Structure Tools",
-            padding=8,
-            style="Dark.TLabelframe",
+        if (
+            self.legacy_tools_window is not None
+            and self.legacy_tools_window.winfo_exists()
+        ):
+            self.legacy_tools_window.lift()
+            return
+
+        self.legacy_tools_window = tk.Toplevel(self.root)
+        self.legacy_tools_window.title("Legacy / Prototype Tools")
+        self.legacy_tools_window.geometry("520x620")
+
+        container = ttk.Frame(
+            self.legacy_tools_window,
+            padding=10,
+            style="Dark.TFrame",
         )
-        left_frame.grid(row=0, column=0, sticky="ns", padx=(0, 8))
-        left_frame.configure(width=260)
-        left_frame.columnconfigure(0, weight=1)
+        container.pack(fill="both", expand=True)
+        container.columnconfigure(0, weight=1)
 
-        objective_tools = ttk.LabelFrame(
-            left_frame,
-            text="Objective / Project",
-            padding=6,
-            style="DarkAlt.TLabelframe",
+        intro = (
+            "These controls are preserved for runtime/prototype/debug work, but "
+            "they are demoted out of the default ObjectiveTree Mode surface."
         )
-        objective_tools.grid(row=0, column=0, sticky="ew", pady=(0, 8))
-        objective_tools.columnconfigure(0, weight=1)
 
-        ttk.Button(
-            objective_tools,
-            text="New Objective / Job",
-            command=self.open_new_objective_dialog,
-            style="Dark.TButton",
-        ).grid(row=0, column=0, sticky="ew", pady=2)
-
-        ttk.Button(
-            objective_tools,
-            text="Objective Hierarchy",
-            command=self.open_objective_hierarchy_window,
-            style="Dark.TButton",
-        ).grid(row=1, column=0, sticky="ew", pady=2)
+        ttk.Label(
+            container,
+            text=intro,
+            style="Dark.TLabel",
+            wraplength=470,
+        ).grid(row=0, column=0, sticky="ew", pady=(0, 10))
 
         structure_tools = ttk.LabelFrame(
-            left_frame,
-            text="Manual Structure Tools",
-            padding=6,
+            container,
+            text="Legacy Manual Structure Tools",
+            padding=8,
             style="DarkAlt.TLabelframe",
         )
-        structure_tools.grid(row=1, column=0, sticky="ew", pady=(0, 8))
+        structure_tools.grid(row=1, column=0, sticky="ew", pady=(0, 10))
         structure_tools.columnconfigure(0, weight=1)
 
         ttk.Button(
@@ -1056,57 +1057,223 @@ class CrankshaftUIShell:
             style="Dark.TButton",
         ).grid(row=4, column=0, sticky="ew", pady=2)
 
-        runtime_task_tools = ttk.LabelFrame(
-            left_frame,
-            text="Scoped Runtime Task",
-            padding=6,
+        runtime_tools = ttk.LabelFrame(
+            container,
+            text="Legacy Scoped Runtime Task Tools",
+            padding=8,
             style="DarkAlt.TLabelframe",
         )
-        runtime_task_tools.grid(row=2, column=0, sticky="ew", pady=(0, 8))
-        runtime_task_tools.columnconfigure(0, weight=1)
+        runtime_tools.grid(row=2, column=0, sticky="ew", pady=(0, 10))
+        runtime_tools.columnconfigure(0, weight=1)
 
         ttk.Button(
-            runtime_task_tools,
+            runtime_tools,
             text="New Scoped Task",
             command=self.open_new_scoped_runtime_task_dialog,
             style="Dark.TButton",
         ).grid(row=0, column=0, sticky="ew", pady=2)
 
         ttk.Button(
-            runtime_task_tools,
+            runtime_tools,
             text="Task / Checkpoint Window",
             command=self.open_runtime_task_window,
             style="Dark.TButton",
         ).grid(row=1, column=0, sticky="ew", pady=2)
 
         ttk.Button(
-            runtime_task_tools,
+            runtime_tools,
             text="Run Active Task",
             command=self.run_active_scoped_runtime_task,
             style="Dark.TButton",
         ).grid(row=2, column=0, sticky="ew", pady=2)
 
         ttk.Button(
-            runtime_task_tools,
+            runtime_tools,
             text="Approve Task",
             command=lambda: self.review_active_scoped_runtime_task(OPERATOR_REVIEW_APPROVE),
             style="Dark.TButton",
         ).grid(row=3, column=0, sticky="ew", pady=2)
 
         ttk.Button(
-            runtime_task_tools,
+            runtime_tools,
             text="Revise Task",
             command=lambda: self.review_active_scoped_runtime_task(OPERATOR_REVIEW_REVISE),
             style="Dark.TButton",
         ).grid(row=4, column=0, sticky="ew", pady=2)
 
         ttk.Button(
-            runtime_task_tools,
+            runtime_tools,
             text="Block Task",
             command=lambda: self.review_active_scoped_runtime_task(OPERATOR_REVIEW_BLOCK),
             style="Dark.TButton",
         ).grid(row=5, column=0, sticky="ew", pady=2)
 
+        diagnostics_tools = ttk.LabelFrame(
+            container,
+            text="Diagnostics / Raw Views",
+            padding=8,
+            style="DarkAlt.TLabelframe",
+        )
+        diagnostics_tools.grid(row=3, column=0, sticky="ew")
+        diagnostics_tools.columnconfigure(0, weight=1)
+
+        ttk.Button(
+            diagnostics_tools,
+            text="Runtime Task / Checkpoint",
+            command=self.open_runtime_task_window,
+            style="Dark.TButton",
+        ).grid(row=0, column=0, sticky="ew", pady=2)
+
+        ttk.Button(
+            diagnostics_tools,
+            text="Parent Orchestration",
+            command=self.open_parent_orchestration_window,
+            style="Dark.TButton",
+        ).grid(row=1, column=0, sticky="ew", pady=2)
+
+        ttk.Button(
+            diagnostics_tools,
+            text="Judgment Diagnostics",
+            command=self.open_judgment_diagnostics_window,
+            style="Dark.TButton",
+        ).grid(row=2, column=0, sticky="ew", pady=2)
+
+    def _build_left_rail(self, parent: ttk.Frame) -> None:
+        """
+        V5.2.6 demoted default left rail.
+
+        The default ObjectiveTree Mode left rail now shows only primary
+        ObjectiveTree workflow entry points. Older manual structure/runtime
+        prototype controls are preserved in a separate Legacy / Prototype Tools
+        window.
+
+        Boundary:
+        - layout/visibility cleanup only
+        - does not remove legacy tools
+        - does not mutate ObjectiveTree
+        - does not create RuntimeTasks
+        - does not mutate RuntimeTopology
+        - does not execute work
+        """
+
+        left_frame = ttk.LabelFrame(
+            parent,
+            text="ObjectiveTree Controls",
+            padding=8,
+            style="Dark.TLabelframe",
+        )
+        left_frame.grid(row=0, column=0, sticky="ns", padx=(0, 8))
+        left_frame.configure(width=260)
+        left_frame.columnconfigure(0, weight=1)
+
+        objective_tools = ttk.LabelFrame(
+            left_frame,
+            text="Primary Objective Workflow",
+            padding=6,
+            style="DarkAlt.TLabelframe",
+        )
+        objective_tools.grid(row=0, column=0, sticky="ew", pady=(0, 8))
+        objective_tools.columnconfigure(0, weight=1)
+
+        ttk.Button(
+            objective_tools,
+            text="New Objective / Job",
+            command=self.open_new_objective_dialog,
+            style="Dark.TButton",
+        ).grid(row=0, column=0, sticky="ew", pady=2)
+
+        ttk.Button(
+            objective_tools,
+            text="Propose Child Assignments",
+            command=self.build_decomposition_proposal_for_current_job,
+            style="Dark.TButton",
+        ).grid(row=1, column=0, sticky="ew", pady=2)
+
+        ttk.Button(
+            objective_tools,
+            text="Open Proposal Review",
+            command=self.open_decomposition_proposal_window,
+            style="Dark.TButton",
+        ).grid(row=2, column=0, sticky="ew", pady=2)
+
+        tree_tools = ttk.LabelFrame(
+            left_frame,
+            text="ObjectiveTree Views",
+            padding=6,
+            style="DarkAlt.TLabelframe",
+        )
+        tree_tools.grid(row=1, column=0, sticky="ew", pady=(0, 8))
+        tree_tools.columnconfigure(0, weight=1)
+
+        ttk.Button(
+            tree_tools,
+            text="Refresh ObjectiveTree",
+            command=self.refresh_objective_tree_state,
+            style="Dark.TButton",
+        ).grid(row=0, column=0, sticky="ew", pady=2)
+
+        ttk.Button(
+            tree_tools,
+            text="ObjectiveTree Inspector",
+            command=self.open_objective_tree_inspector_window,
+            style="Dark.TButton",
+        ).grid(row=1, column=0, sticky="ew", pady=2)
+
+        ttk.Button(
+            tree_tools,
+            text="Objective Hierarchy",
+            command=self.open_objective_hierarchy_window,
+            style="Dark.TButton",
+        ).grid(row=2, column=0, sticky="ew", pady=2)
+
+        mode_tools = ttk.LabelFrame(
+            left_frame,
+            text="Mode / Legacy Access",
+            padding=6,
+            style="DarkAlt.TLabelframe",
+        )
+        mode_tools.grid(row=2, column=0, sticky="ew", pady=(0, 8))
+        mode_tools.columnconfigure(0, weight=1)
+
+        ttk.Button(
+            mode_tools,
+            text="Runtime / Triad Mode",
+            command=lambda: self.set_main_ui_mode(UI_MODE_RUNTIME_TRIAD),
+            style="Dark.TButton",
+        ).grid(row=0, column=0, sticky="ew", pady=2)
+
+        ttk.Button(
+            mode_tools,
+            text="Diagnostics Mode",
+            command=lambda: self.set_main_ui_mode(UI_MODE_DIAGNOSTICS),
+            style="Dark.TButton",
+        ).grid(row=1, column=0, sticky="ew", pady=2)
+
+        ttk.Button(
+            mode_tools,
+            text="Legacy / Prototype Tools",
+            command=self.open_legacy_runtime_tools_window,
+            style="Dark.TButton",
+        ).grid(row=2, column=0, sticky="ew", pady=2)
+
+        note_frame = ttk.LabelFrame(
+            left_frame,
+            text="V5.2.6 Note",
+            padding=6,
+            style="DarkAlt.TLabelframe",
+        )
+        note_frame.grid(row=3, column=0, sticky="ew")
+        note_frame.columnconfigure(0, weight=1)
+
+        ttk.Label(
+            note_frame,
+            text=(
+                "Old triad/manual/runtime controls are still available, but no "
+                "longer dominate the default ObjectiveTree workflow."
+            ),
+            style="Dark.TLabel",
+            wraplength=220,
+        ).grid(row=0, column=0, sticky="ew")
 
     def _build_center_map(self, parent: ttk.Frame) -> None:
         """
