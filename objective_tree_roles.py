@@ -409,6 +409,340 @@ def validate_objective_tree_role_metadata_contract(
         ),
     )
 
+@dataclass
+class ObjectiveTreeRoleInferenceResult:
+    """
+    Result of conservative V5.1.2 role inference for one ObjectiveTree node.
+
+    This is advisory metadata only. It does not drive runtime behavior.
+    """
+
+    objective_node_id: str
+    node_label: str
+
+    inferred_role: str
+    role_label: str
+    confidence: float
+
+    rationale: str = ""
+    inferred_from: Dict[str, Any] = field(default_factory=dict)
+
+    used_existing_explicit_override: bool = False
+    existing_role: str = ""
+    source: str = "v5_1_2_role_inference_assignment_helpers"
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+def _role_metadata_has_valid_explicit_override(
+    metadata: Dict[str, Any],
+) -> bool:
+    return (
+        isinstance(metadata, dict)
+        and metadata.get("explicit_override") is True
+        and metadata.get("role") in _ALLOWED_OBJECTIVE_STRUCTURAL_ROLES
+    )
+
+
+def _node_text_for_role_inference(node: ObjectiveTreeNode) -> str:
+    parts = [
+        node.label,
+        node.description,
+        node.notes,
+    ]
+
+    return " ".join(_clean_text(part).lower() for part in parts if _clean_text(part))
+
+
+def _node_has_integration_language(node: ObjectiveTreeNode) -> bool:
+    text = _node_text_for_role_inference(node)
+
+    integration_terms = [
+        "integration",
+        "integrate",
+        "synthesis",
+        "synthesize",
+        "combine",
+        "combines",
+        "consolidate",
+        "consolidation",
+        "rollup",
+        "roll-up",
+        "merge",
+        "final assembly",
+        "final output",
+        "parent synthesis",
+    ]
+
+    return any(term in text for term in integration_terms)
+
+
+def _node_linkage_context_signals(node: ObjectiveTreeNode) -> Dict[str, Any]:
+    metadata_keys = sorted(str(key) for key in node.metadata.keys())
+
+    linkage_like_keys = [
+        key
+        for key in metadata_keys
+        if "link" in key.lower()
+        or "orchestration" in key.lower()
+        or "assignment" in key.lower()
+        or "artifact" in key.lower()
+    ]
+
+    return {
+        "metadata_keys": metadata_keys,
+        "linkage_like_metadata_keys": linkage_like_keys,
+        "has_linkage_like_metadata": bool(linkage_like_keys),
+    }
+
+
+def infer_objective_structural_role(
+    *,
+    tree: Optional[ObjectiveTree] = None,
+    node: ObjectiveTreeNode,
+    respect_explicit_override: bool = True,
+) -> ObjectiveTreeRoleInferenceResult:
+    """
+    Conservatively infer an initial structural role for one ObjectiveTree node.
+
+    V5.1.2 inference rules:
+    - existing explicit override wins when respected
+    - depth/root node -> root
+    - integration/synthesis language -> integration
+    - nodes with children -> workstream
+    - nodes without children -> leaf
+    - fallback -> unknown
+
+    This is display/planning metadata only.
+    """
+
+    existing_metadata = get_objective_tree_role_metadata_contract(node)
+
+    lineage_refs, lineage_labels = _lineage_for_node(tree, node)
+    child_count = len(node.child_objective_node_ids)
+    is_root = (
+        node.parent_objective_node_id is None
+        or node.depth == 0
+        or (
+            tree is not None
+            and tree.root_objective_node_id == node.objective_node_id
+        )
+    )
+
+    linkage_signals = _node_linkage_context_signals(node)
+
+    inferred_from: Dict[str, Any] = {
+        "node_depth": node.depth,
+        "child_count": child_count,
+        "node_status": node.status,
+        "assigned_triad_ref": node.assigned_triad_ref or "",
+        "is_root": is_root,
+        "has_integration_language": _node_has_integration_language(node),
+        "parent_objective_node_id": node.parent_objective_node_id or "",
+        "objective_lineage_refs": lineage_refs,
+        "objective_lineage_labels": lineage_labels,
+    }
+    inferred_from.update(linkage_signals)
+
+    if (
+        respect_explicit_override
+        and _role_metadata_has_valid_explicit_override(existing_metadata)
+    ):
+        existing_role = normalize_objective_structural_role(
+            existing_metadata.get("role")
+        )
+
+        return ObjectiveTreeRoleInferenceResult(
+            objective_node_id=node.objective_node_id,
+            node_label=node.label,
+            inferred_role=existing_role,
+            role_label=objective_role_label(existing_role),
+            confidence=_safe_float(existing_metadata.get("confidence"), fallback=1.0),
+            rationale=(
+                "Existing explicit structural role override preserved. "
+                "V5.1.2 inference did not replace operator/developer role metadata."
+            ),
+            inferred_from=inferred_from,
+            used_existing_explicit_override=True,
+            existing_role=existing_role,
+        )
+
+    if is_root:
+        inferred_role = OBJECTIVE_ROLE_ROOT
+        confidence = 1.0
+        rationale = "Node is the root/top ObjectiveTree node."
+    elif _node_has_integration_language(node):
+        inferred_role = OBJECTIVE_ROLE_INTEGRATION
+        confidence = 0.85
+        rationale = (
+            "Node label/description/notes contain integration or synthesis language."
+        )
+    elif child_count > 0:
+        inferred_role = OBJECTIVE_ROLE_WORKSTREAM
+        confidence = 0.8
+        rationale = "Node has child objective nodes and acts as a workstream container."
+    elif child_count == 0:
+        inferred_role = OBJECTIVE_ROLE_LEAF
+        confidence = 0.75
+        rationale = "Node has no child objective nodes and is a leaf-task candidate."
+    else:
+        inferred_role = OBJECTIVE_ROLE_UNKNOWN
+        confidence = 0.25
+        rationale = "Insufficient structure for confident role inference."
+
+    return ObjectiveTreeRoleInferenceResult(
+        objective_node_id=node.objective_node_id,
+        node_label=node.label,
+        inferred_role=inferred_role,
+        role_label=objective_role_label(inferred_role),
+        confidence=confidence,
+        rationale=rationale,
+        inferred_from=inferred_from,
+        used_existing_explicit_override=False,
+        existing_role=_clean_text(existing_metadata.get("role", "")),
+    )
+
+
+def build_inferred_objective_tree_role_metadata_contract(
+    *,
+    tree: Optional[ObjectiveTree] = None,
+    node: ObjectiveTreeNode,
+    respect_explicit_override: bool = True,
+    notes: str = "",
+) -> ObjectiveTreeRoleMetadataContract:
+    """
+    Build a V5.1.1 role metadata contract from V5.1.2 inference.
+
+    This does not attach by itself.
+    """
+
+    inference = infer_objective_structural_role(
+        tree=tree,
+        node=node,
+        respect_explicit_override=respect_explicit_override,
+    )
+
+    return build_objective_tree_role_metadata_contract(
+        tree=tree,
+        node=node,
+        role=inference.inferred_role,
+        role_source=inference.source,
+        explicit_override=False,
+        confidence=inference.confidence,
+        rationale=inference.rationale,
+        inferred_from=inference.inferred_from,
+        notes=(
+            _clean_text(notes)
+            or "V5.1.2 inferred structural role metadata. Advisory/display only."
+        ),
+    )
+
+
+def assign_inferred_objective_tree_role_metadata(
+    *,
+    tree: Optional[ObjectiveTree] = None,
+    node: ObjectiveTreeNode,
+    respect_explicit_override: bool = True,
+    notes: str = "",
+) -> ObjectiveTreeRoleInferenceResult:
+    """
+    Attach inferred structural role metadata to one existing node.
+
+    If the node already has a valid explicit override and overrides are respected,
+    the existing metadata is preserved.
+    """
+
+    inference = infer_objective_structural_role(
+        tree=tree,
+        node=node,
+        respect_explicit_override=respect_explicit_override,
+    )
+
+    if inference.used_existing_explicit_override:
+        return inference
+
+    contract = build_objective_tree_role_metadata_contract(
+        tree=tree,
+        node=node,
+        role=inference.inferred_role,
+        role_source=inference.source,
+        explicit_override=False,
+        confidence=inference.confidence,
+        rationale=inference.rationale,
+        inferred_from=inference.inferred_from,
+        notes=(
+            _clean_text(notes)
+            or "V5.1.2 inferred structural role metadata. Advisory/display only."
+        ),
+    )
+
+    attach_objective_tree_role_metadata_contract(
+        node,
+        contract,
+    )
+
+    return inference
+
+
+def assign_inferred_objective_tree_roles_for_tree(
+    tree: ObjectiveTree,
+    *,
+    respect_explicit_overrides: bool = True,
+    notes: str = "",
+) -> Dict[str, ObjectiveTreeRoleInferenceResult]:
+    """
+    Attach inferred role metadata to all nodes in an ObjectiveTree.
+
+    This mutates only ObjectiveTreeNode.metadata role payloads.
+    It does not change tree structure or runtime state.
+    """
+
+    results: Dict[str, ObjectiveTreeRoleInferenceResult] = {}
+
+    for node_id in sorted(tree.nodes_by_id.keys()):
+        node = tree.nodes_by_id[node_id]
+
+        results[node.objective_node_id] = assign_inferred_objective_tree_role_metadata(
+            tree=tree,
+            node=node,
+            respect_explicit_override=respect_explicit_overrides,
+            notes=notes,
+        )
+
+    return results
+
+
+def format_objective_tree_role_inference_result(
+    result: ObjectiveTreeRoleInferenceResult,
+) -> str:
+    lines = [
+        "OBJECTIVETREE STRUCTURAL ROLE INFERENCE",
+        "=======================================",
+        f"Node ID: {result.objective_node_id}",
+        f"Node Label: {result.node_label}",
+        f"Inferred Role: {result.inferred_role}",
+        f"Role Label: {result.role_label}",
+        f"Confidence: {result.confidence}",
+        f"Used Existing Explicit Override: {result.used_existing_explicit_override}",
+        f"Existing Role: {result.existing_role or 'none'}",
+        f"Source: {result.source}",
+        "",
+        "RATIONALE",
+        "---------",
+        result.rationale or "none",
+        "",
+        "INFERENCE SIGNALS",
+        "-----------------",
+    ]
+
+    if result.inferred_from:
+        for key in sorted(result.inferred_from.keys()):
+            lines.append(f"{key}: {result.inferred_from[key]}")
+    else:
+        lines.append("none")
+
+    return "\n".join(lines)
 
 def format_objective_tree_role_metadata_contract(
     node: ObjectiveTreeNode,
