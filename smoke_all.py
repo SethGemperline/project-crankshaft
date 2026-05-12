@@ -76,6 +76,7 @@ SMOKE_TESTS = [
     ("V4.13.5 parent assignment linkage UI", "v4_13_5_parent_assignment_linkage_ui_tests.py"),
     ("V4.13.6 selected-node sub-decomposition UI", "v4_13_6_selected_node_subdecomposition_ui_tests.py"),
     ("V4.13.7 inspector detail artifact judgment UI", "v4_13_7_inspector_detail_artifact_judgment_ui_tests.py"),
+    ("V5.1.1 objective structural role contract", "v5_1_1_objective_structural_role_contract_tests.py"),
 ]
 
 
