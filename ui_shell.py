@@ -2902,6 +2902,9 @@ class CrankshaftUIShell:
 
         Read-only main UI summary. This does not select nodes, mutate tree
         structure, create runtime work, or redraw the map.
+
+        V5.1.6:
+        Adds lightweight role/status visual cues using text badges.
         """
 
         tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
@@ -2917,11 +2920,12 @@ class CrankshaftUIShell:
             "============================================",
             "",
             "V5.1.3 ObjectiveTree-first main UI skeleton.",
+            "V5.1.6 Basic role/status visual cues.",
             "",
             "BOUNDARY",
             "--------",
             "- Read-only structure display.",
-            "- Does not click-select nodes yet; V5.1.4 handles main-view selection.",
+            "- Click selection is allowed through V5.1.4 selection bridge.",
             "- Does not mutate ObjectiveTree.",
             "- Does not create ParentOrchestrationUnit.",
             "- Does not create ChildWorkAssignment.",
@@ -2960,14 +2964,26 @@ class CrankshaftUIShell:
                 f"Selected Node ID: {selected_id or 'none'}",
                 f"Selection Message: {selection_message}",
                 "",
+                "VISUAL CUE LEGEND",
+                "-----------------",
+                "[ROOT] top objective",
+                "[INTEGRATION] synthesis / combining node",
+                "[WORKSTREAM] child objective / branch of work",
+                "[LEAF] terminal one-shot task candidate",
+                "[ACTIVE] / [PROPOSED] / [COMPLETE] / [BLOCKED] / [PAUSED] node status",
+                ">> selected ObjectiveTree node",
+                "",
                 "VISIBLE OBJECTIVE STRUCTURE",
                 "---------------------------",
             ]
         )
 
         for node in nodes:
-            indent = "  " * max(0, int(getattr(node, "depth", 0)))
-            selected_marker = ">> " if node.objective_node_id == selected_id else "   "
+            depth = max(0, int(getattr(node, "depth", 0)))
+            indent = "  " * depth
+            selected = node.objective_node_id == selected_id
+            selected_marker = ">> " if selected else "   "
+
             role, role_label, role_source = (
                 CrankshaftUIShell._objective_tree_main_view_role_for_node(
                     self,
@@ -2978,14 +2994,30 @@ class CrankshaftUIShell:
 
             child_count = len(getattr(node, "child_objective_node_ids", []) or [])
 
+            cue = CrankshaftUIShell._objective_tree_main_view_visual_cue(
+                self,
+                role=role,
+                status=node.status,
+                selected=selected,
+                depth=depth,
+                child_count=child_count,
+            )
+
             lines.append(
                 (
                     f"{indent}{selected_marker}{node.label} "
+                    f"{cue['role_badge']} {cue['status_badge']} "
                     f"[role={role}, status={node.status}, depth={node.depth}, children={child_count}]"
                 )
             )
             lines.append(
                 f"{indent}   role_label={role_label}; role_source={role_source}"
+            )
+            lines.append(
+                (
+                    f"{indent}   visual_cue="
+                    f"{cue['selection_cue']}, {cue['structure_cue']}, {cue['depth_cue']}"
+                )
             )
             lines.append(
                 f"{indent}   id={node.objective_node_id}"
@@ -3000,6 +3032,7 @@ class CrankshaftUIShell:
                 "It intentionally keeps objective_node_id visible as secondary developer text. "
                 "Click-to-select from this main view comes in V5.1.4.",
                 "V5.1.4 update: rendered objective node label/id lines are now clickable for selection.",
+                "V5.1.6 update: role and status badges now make root/integration/workstream/leaf structure easier to scan.",
             ]
         )
 
@@ -3398,6 +3431,92 @@ class CrankshaftUIShell:
 
         return "\n".join(lines)
 
+    # ============================================================
+    # V5.1.6 BASIC ROLE / STATUS VISUAL CUES
+    # ============================================================
+
+    def _objective_tree_role_visual_badge(self, role: str) -> str:
+        """
+        V5.1.6 lightweight role badge for main ObjectiveTree display.
+
+        Text-only cue. Does not create graphics, mutate tree state, or affect runtime.
+        """
+
+        normalized = str(role or "unknown").strip().lower()
+
+        badges = {
+            "root": "[ROOT]",
+            "integration": "[INTEGRATION]",
+            "workstream": "[WORKSTREAM]",
+            "leaf": "[LEAF]",
+            "unknown": "[UNKNOWN]",
+        }
+
+        return badges.get(normalized, "[UNKNOWN]")
+
+
+    def _objective_tree_status_visual_badge(self, status: str) -> str:
+        """
+        V5.1.6 lightweight status badge for main ObjectiveTree display.
+
+        Text-only cue. Does not change status or runtime behavior.
+        """
+
+        normalized = str(status or "unknown").strip().lower()
+
+        badges = {
+            "active": "[ACTIVE]",
+            "proposed": "[PROPOSED]",
+            "complete": "[COMPLETE]",
+            "blocked": "[BLOCKED]",
+            "paused": "[PAUSED]",
+            "unknown": "[UNKNOWN]",
+        }
+
+        return badges.get(normalized, f"[{normalized.upper() or 'UNKNOWN'}]")
+
+
+    def _objective_tree_main_view_visual_cue(
+        self,
+        *,
+        role: str,
+        status: str,
+        selected: bool,
+        depth: int,
+        child_count: int,
+    ) -> dict[str, str]:
+        """
+        V5.1.6 compact cue bundle for one ObjectiveTree main-view row.
+
+        This is display-only metadata for the main UI text view.
+        """
+
+        role_badge = CrankshaftUIShell._objective_tree_role_visual_badge(
+            self,
+            role,
+        )
+        status_badge = CrankshaftUIShell._objective_tree_status_visual_badge(
+            self,
+            status,
+        )
+
+        if selected:
+            selection_cue = "selected"
+        else:
+            selection_cue = "not_selected"
+
+        if child_count > 0:
+            structure_cue = "branch"
+        else:
+            structure_cue = "terminal"
+
+        return {
+            "role_badge": role_badge,
+            "status_badge": status_badge,
+            "selection_cue": selection_cue,
+            "structure_cue": structure_cue,
+            "depth_cue": f"depth_{max(0, int(depth))}",
+        }
 
     def _refresh_selected_objective_detail_panel(self) -> None:
         """
