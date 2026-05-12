@@ -310,6 +310,7 @@ class CrankshaftUIShell:
         self.objective_tree_main_view_node_tag_map: dict[str, str] = {}
         self.objective_tree_selected_detail_text: Optional[ScrolledText] = None
         self.objective_tree_workflow_state_text: Optional[ScrolledText] = None
+        self.objective_tree_main_view_scroll_target_node_id: Optional[str] = None
         self.artifact_text: Optional[ScrolledText] = None
         self.inspector_text: Optional[ScrolledText] = None
         self.drawer_text: Optional[ScrolledText] = None
@@ -3862,21 +3863,112 @@ class CrankshaftUIShell:
         return "\n".join(lines)
 
 
+    # ============================================================
+    # V5.2.5 OBJECTIVETREE CLICK SELECTION STABILITY
+    # ============================================================
+
+    def _get_objective_tree_main_view_scroll_fraction(self) -> float:
+        """
+        V5.2.5 capture current ObjectiveTree Main View scroll position.
+
+        Safe for real widgets and test stubs.
+        """
+
+        text_widget = getattr(self, "objective_tree_main_view_text", None)
+
+        if text_widget is None or not hasattr(text_widget, "yview"):
+            return 0.0
+
+        try:
+            yview = text_widget.yview()
+        except Exception:
+            return 0.0
+
+        try:
+            return float(yview[0])
+        except Exception:
+            return 0.0
+
+
+    def _restore_objective_tree_main_view_scroll_fraction(self, fraction: float) -> None:
+        """
+        V5.2.5 restore ObjectiveTree Main View scroll position.
+
+        Safe for real widgets and test stubs.
+        """
+
+        text_widget = getattr(self, "objective_tree_main_view_text", None)
+
+        if text_widget is None or not hasattr(text_widget, "yview_moveto"):
+            return
+
+        try:
+            text_widget.yview_moveto(max(0.0, min(1.0, float(fraction))))
+        except Exception:
+            return
+
+
+    def _scroll_objective_tree_main_view_to_node(self, objective_node_id: str) -> bool:
+        """
+        V5.2.5 scroll ObjectiveTree Main View near a selected node after refresh.
+
+        Uses the rendered id line because it is stable developer text.
+        """
+
+        text_widget = getattr(self, "objective_tree_main_view_text", None)
+        objective_node_id = str(objective_node_id or "").strip()
+
+        if text_widget is None or not objective_node_id:
+            return False
+
+        try:
+            id_index = text_widget.search(
+                f"id={objective_node_id}",
+                "1.0",
+                "end",
+            )
+        except Exception:
+            id_index = ""
+
+        if not id_index:
+            return False
+
+        try:
+            line_number = int(str(id_index).split(".")[0])
+        except (TypeError, ValueError):
+            line_number = 1
+
+        target_line = max(1, line_number - 2)
+
+        try:
+            text_widget.see(f"{target_line}.0")
+            return True
+        except Exception:
+            return False
+
     def _refresh_objective_tree_main_view(self) -> None:
         """
-        Refresh the V5.1.3 / V5.1.4 ObjectiveTree main-view text widget.
+        Refresh the ObjectiveTree main-view text widget.
 
-        V5.1.4:
-        - adds clickable node text tags after rendering
-        - selection updates selected_objective_node_id
-        - does not mutate ObjectiveTree structure
-        - does not create runtime work
+        V5.2.5:
+        - preserves scroll position on ordinary refresh
+        - after click selection, re-scrolls near the selected node instead of
+        jumping permanently to the top
         """
 
         text_widget = getattr(self, "objective_tree_main_view_text", None)
 
         if text_widget is None:
             return
+
+        previous_scroll = CrankshaftUIShell._get_objective_tree_main_view_scroll_fraction(
+            self
+        )
+        scroll_target_node_id = getattr(
+            self,
+            "objective_tree_main_view_scroll_target_node_id",
+            None,
+        )
 
         text_widget.configure(state="normal")
         text_widget.delete("1.0", "end")
@@ -3887,14 +3979,42 @@ class CrankshaftUIShell:
 
         CrankshaftUIShell._bind_objective_tree_main_view_selection_tags(self)
 
+        if scroll_target_node_id:
+            did_scroll = CrankshaftUIShell._scroll_objective_tree_main_view_to_node(
+                self,
+                scroll_target_node_id,
+            )
+
+            if not did_scroll:
+                CrankshaftUIShell._restore_objective_tree_main_view_scroll_fraction(
+                    self,
+                    previous_scroll,
+                )
+
+            self.objective_tree_main_view_scroll_target_node_id = None
+        else:
+            CrankshaftUIShell._restore_objective_tree_main_view_scroll_fraction(
+                self,
+                previous_scroll,
+            )
+
         text_widget.configure(state="disabled")
 
-
     def _safe_refresh_objective_tree_main_view(self) -> None:
+        """
+        Safe refresh wrapper for the ObjectiveTree main view.
+
+        Works for both real CrankshaftUIShell instances and SimpleNamespace-style
+        smoke-test stubs.
+        """
+
         refresh = getattr(self, "_refresh_objective_tree_main_view", None)
 
         if callable(refresh):
             refresh()
+            return
+
+        CrankshaftUIShell._refresh_objective_tree_main_view(self)
 
     # ============================================================
     # V5.1.4 OBJECTIVETREE MAIN VIEW CLICK SELECTION
@@ -3923,12 +4043,18 @@ class CrankshaftUIShell:
         """
         V5.1.4 main-view node click handler.
 
+        V5.2.5:
+        Stores a temporary scroll target so the main view re-scrolls near the
+        selected node after refresh instead of jumping back to the top.
+
         Selection only:
         - updates selected_objective_node_id through existing V4.13.2 bridge
         - refreshes read-only selected-node displays
         - does not mutate ObjectiveTree structure
         - does not create runtime work
         """
+
+        self.objective_tree_main_view_scroll_target_node_id = objective_node_id
 
         selected = CrankshaftUIShell.set_selected_objective_node_id(
             self,
@@ -3953,6 +4079,8 @@ class CrankshaftUIShell:
                 status_var.set(
                     f"Selected ObjectiveTree node: {node_label}"
                 )
+        else:
+            self.objective_tree_main_view_scroll_target_node_id = None
 
         return selected
 

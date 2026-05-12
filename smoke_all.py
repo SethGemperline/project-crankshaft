@@ -87,6 +87,7 @@ SMOKE_TESTS = [
     ("V5.2.2 objective tree mode layout rebuild", "v5_2_2_objective_tree_mode_layout_rebuild_tests.py"),
     ("V5.2.3 selected objective detail expansion", "v5_2_3_selected_objective_detail_expansion_tests.py"),
     ("V5.2.4 workflow state clarity panel", "v5_2_4_workflow_state_clarity_panel_tests.py"),
+    ("V5.2.5 click selection stability", "v5_2_5_click_selection_stability_tests.py"),
 ]
 
 
