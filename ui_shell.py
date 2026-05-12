@@ -9755,9 +9755,54 @@ class CrankshaftUIShell:
         self.refresh_decomposition_proposal_window()
         self.refresh_views("Approved decomposition proposal preview.")
 
+    def _safe_sync_decomposition_proposal_edits_from_widgets(self) -> bool:
+        """
+        V5.2.11 stale proposal-review widget guard.
+
+        The Proposal Review window can be closed/refreshed/rebuilt while
+        decomposition_child_editor_widgets still contains old Tkinter widget
+        references. Reading those stale widgets raises TclError like
+        "invalid command name ...entry".
+
+        This helper preserves the latest already-saved proposal state and clears
+        stale editor widget refs instead of crashing workflow actions.
+
+        Returns True if widget edits were synced, False if no sync happened.
+        """
+
+        widgets = getattr(self, "decomposition_child_editor_widgets", None)
+
+        if not widgets:
+            return False
+
+        try:
+            self._sync_decomposition_proposal_edits_from_widgets()
+            return True
+        except Exception as exc:
+            append_line = getattr(self, "_append_drawer_line", None)
+            if callable(append_line):
+                append_line(
+                    (
+                        "[decomposition] Skipped stale proposal editor widget sync; "
+                        f"using latest saved proposal state. error={exc}"
+                    )
+                )
+
+            try:
+                widgets.clear()
+            except Exception:
+                self.decomposition_child_editor_widgets = []
+
+            return False
+
     def approve_current_decomposition_proposal_into_parent_assignments(self) -> None:
         """
         V4.11.5 approval bridge.
+
+        V5.2.11:
+        Guards against stale Proposal Review editor widgets before forming
+        parent assignments. If the editor widgets are stale/dead, the action
+        uses the latest already-saved decomposition proposal instead of crashing.
 
         Converts the current approved/reviewed decomposition proposal into a live
         ParentOrchestrationUnit with ChildWorkAssignments.
@@ -9772,9 +9817,8 @@ class CrankshaftUIShell:
 
         proposal = self.latest_decomposition_proposal
 
-        if self.decomposition_child_editor_widgets:
-            self._sync_decomposition_proposal_edits_from_widgets()
-            proposal = self.latest_decomposition_proposal
+        CrankshaftUIShell._safe_sync_decomposition_proposal_edits_from_widgets(self)
+        proposal = self.latest_decomposition_proposal
 
         if proposal is None:
             messagebox.showinfo(
@@ -9815,14 +9859,14 @@ class CrankshaftUIShell:
 
             CrankshaftUIShell._record_decomposition_proposal_source_history(
                 self,
-            event="formed_parent_assignments",
-            proposal=proposal,
-            validation=self.latest_decomposition_proposal_validation,
-            note=(
-                f"Created parent assignments: "
-                f"{result.created_child_count if result else 'unknown'}"
-            ),
-        )
+                event="formed_parent_assignments",
+                proposal=proposal,
+                validation=self.latest_decomposition_proposal_validation,
+                note=(
+                    f"Created parent assignments: "
+                    f"{result.created_child_count if result else 'unknown'}"
+                ),
+            )
 
             self.latest_parent_rollup = build_parent_orchestration_rollup(
                 result.parent_unit
@@ -10027,8 +10071,7 @@ class CrankshaftUIShell:
         self.refresh_decomposition_proposal_window()
 
     def refresh_decomposition_proposal_window(self) -> None:
-        if self.decomposition_child_editor_widgets:
-            self._sync_decomposition_proposal_edits_from_widgets()
+        CrankshaftUIShell._safe_sync_decomposition_proposal_edits_from_widgets(self)
 
         if self.decomposition_proposal_editor_frame is not None:
             self._render_decomposition_proposal_editor()
