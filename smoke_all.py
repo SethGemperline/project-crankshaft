@@ -79,6 +79,7 @@ SMOKE_TESTS = [
     ("V5.1.1 objective structural role contract", "v5_1_1_objective_structural_role_contract_tests.py"),
     ("V5.1.2 role inference assignment helpers", "v5_1_2_role_inference_assignment_helpers_tests.py"),
     ("V5.1.3 objective tree main view skeleton", "v5_1_3_objective_tree_main_view_skeleton_tests.py"),
+    ("V5.1.4 click to select objective nodes", "v5_1_4_click_to_select_objective_nodes_tests.py"),
 ]
 
 

@@ -245,6 +245,7 @@ class CrankshaftUIShell:
 
         self.map_canvas: Optional[tk.Canvas] = None
         self.objective_tree_main_view_text: Optional[ScrolledText] = None
+        self.objective_tree_main_view_node_tag_map: dict[str, str] = {}
         self.artifact_text: Optional[ScrolledText] = None
         self.inspector_text: Optional[ScrolledText] = None
         self.drawer_text: Optional[ScrolledText] = None
@@ -2933,6 +2934,7 @@ class CrankshaftUIShell:
                 "This is the first main-window ObjectiveTree skeleton view. "
                 "It intentionally keeps objective_node_id visible as secondary developer text. "
                 "Click-to-select from this main view comes in V5.1.4.",
+                "V5.1.4 update: rendered objective node label/id lines are now clickable for selection.",
             ]
         )
 
@@ -2941,9 +2943,13 @@ class CrankshaftUIShell:
 
     def _refresh_objective_tree_main_view(self) -> None:
         """
-        Refresh the V5.1.3 ObjectiveTree main-view text widget.
+        Refresh the V5.1.3 / V5.1.4 ObjectiveTree main-view text widget.
 
-        Safe to call before the widget exists.
+        V5.1.4:
+        - adds clickable node text tags after rendering
+        - selection updates selected_objective_node_id
+        - does not mutate ObjectiveTree structure
+        - does not create runtime work
         """
 
         text_widget = getattr(self, "objective_tree_main_view_text", None)
@@ -2957,6 +2963,9 @@ class CrankshaftUIShell:
             "1.0",
             CrankshaftUIShell._format_objective_tree_main_view(self),
         )
+
+        CrankshaftUIShell._bind_objective_tree_main_view_selection_tags(self)
+
         text_widget.configure(state="disabled")
 
 
@@ -2965,6 +2974,181 @@ class CrankshaftUIShell:
 
         if callable(refresh):
             refresh()
+
+    # ============================================================
+    # V5.1.4 OBJECTIVETREE MAIN VIEW CLICK SELECTION
+    # ============================================================
+
+    def _objective_tree_main_view_tag_for_node(self, node) -> str:
+        """
+        Build a safe tkinter Text tag name for one ObjectiveTree node.
+        """
+
+        raw_id = str(getattr(node, "objective_node_id", "") or "")
+        safe_id = (
+            raw_id.replace("-", "_")
+            .replace(":", "_")
+            .replace(".", "_")
+            .replace(" ", "_")
+        )
+
+        return f"objective_tree_main_node_{safe_id}"
+
+
+    def _handle_objective_tree_main_view_node_click(
+        self,
+        objective_node_id: str,
+    ) -> bool:
+        """
+        V5.1.4 main-view node click handler.
+
+        Selection only:
+        - updates selected_objective_node_id through existing V4.13.2 bridge
+        - refreshes read-only selected-node displays
+        - does not mutate ObjectiveTree structure
+        - does not create runtime work
+        """
+
+        selected = CrankshaftUIShell.set_selected_objective_node_id(
+            self,
+            objective_node_id,
+        )
+
+        if selected:
+            tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
+            node_label = objective_node_id
+
+            if tree is not None and objective_node_id in tree.nodes_by_id:
+                node_label = tree.get_node(objective_node_id).label
+
+            append_drawer_line = getattr(self, "_append_drawer_line", None)
+            if callable(append_drawer_line):
+                append_drawer_line(
+                    f"ObjectiveTree main view selected node: {node_label} ({objective_node_id})"
+                )
+
+            status_var = getattr(self, "status_var", None)
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set(
+                    f"Selected ObjectiveTree node: {node_label}"
+                )
+
+        return selected
+
+
+    def _bind_objective_tree_main_view_selection_tags(self) -> None:
+        """
+        V5.1.4 clickable ObjectiveTree main-view tags.
+
+        Tags the rendered label/id lines for each ObjectiveTree node so the
+        operator can click-select from the main view instead of copy/pasting raw IDs.
+
+        This is selection-only. It does not support drag/drop, reparenting,
+        structural editing, runtime routing, or execution.
+        """
+
+        text_widget = getattr(self, "objective_tree_main_view_text", None)
+
+        if text_widget is None:
+            return
+
+        tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
+
+        if tree is None or not getattr(tree, "nodes_by_id", None):
+            self.objective_tree_main_view_node_tag_map = {}
+            return
+
+        nodes = CrankshaftUIShell._objective_tree_main_view_nodes_in_display_order(
+            self,
+            tree,
+        )
+
+        self.objective_tree_main_view_node_tag_map = {}
+
+        for node in nodes:
+            tag_name = CrankshaftUIShell._objective_tree_main_view_tag_for_node(
+                self,
+                node,
+            )
+            self.objective_tree_main_view_node_tag_map[tag_name] = node.objective_node_id
+
+            try:
+                id_index = text_widget.search(
+                    f"id={node.objective_node_id}",
+                    "1.0",
+                    "end",
+                )
+            except Exception:
+                id_index = ""
+
+            if not id_index:
+                continue
+
+            try:
+                id_line_number = int(str(id_index).split(".")[0])
+            except (TypeError, ValueError):
+                continue
+
+            label_line_number = max(1, id_line_number - 2)
+
+            label_line_start = f"{label_line_number}.0"
+            label_line_end = f"{label_line_number}.end"
+            id_line_start = f"{id_line_number}.0"
+            id_line_end = f"{id_line_number}.end"
+
+            try:
+                text_widget.tag_add(
+                    tag_name,
+                    label_line_start,
+                    label_line_end,
+                )
+                text_widget.tag_add(
+                    tag_name,
+                    id_line_start,
+                    id_line_end,
+                )
+
+                text_widget.tag_configure(
+                    tag_name,
+                    underline=True,
+                )
+
+                def _click_handler(event, selected_node_id=node.objective_node_id):
+                    CrankshaftUIShell._handle_objective_tree_main_view_node_click(
+                        self,
+                        selected_node_id,
+                    )
+                    return "break"
+
+                def _enter_handler(event):
+                    try:
+                        text_widget.configure(cursor="hand2")
+                    except Exception:
+                        pass
+
+                def _leave_handler(event):
+                    try:
+                        text_widget.configure(cursor="")
+                    except Exception:
+                        pass
+
+                text_widget.tag_bind(
+                    tag_name,
+                    "<Button-1>",
+                    _click_handler,
+                )
+                text_widget.tag_bind(
+                    tag_name,
+                    "<Enter>",
+                    _enter_handler,
+                )
+                text_widget.tag_bind(
+                    tag_name,
+                    "<Leave>",
+                    _leave_handler,
+                )
+            except Exception:
+                continue
 
     def _get_objective_tree_for_inspector(self):
         """
