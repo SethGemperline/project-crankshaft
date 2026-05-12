@@ -116,11 +116,15 @@ def make_shell_stub(
 def test_right_panel_exposes_workflow_state_panel() -> None:
     source = inspect.getsource(CrankshaftUIShell._build_right_panels)
 
-    assert "V5.2.4" in source
-    assert "Main Workflow Actions + State" in source
+    assert "V5.2.9" in source or "V5.2.4" in source
+    assert "Main Workflow Actions" in source
     assert "Workflow State" in source
     assert "objective_tree_workflow_state_text" in source
-    assert "height=8" in source
+    assert "height=24" in source
+
+    # V5.2.9 puts Workflow State in a tab instead of stacking it above detail.
+    assert "ttk.Notebook" in source
+    assert 'text="Workflow"' in source
 
     print("PASS: right_panel_exposes_workflow_state_panel")
     print()

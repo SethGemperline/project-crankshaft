@@ -91,17 +91,17 @@ def make_shell_stub(*, tree=None, selected_objective_node_id=None):
 def test_center_layout_prioritizes_objective_tree_surface_and_demotes_triad_map() -> None:
     source = inspect.getsource(CrankshaftUIShell._build_center_map)
 
-    assert "V5.2.2 ObjectiveTree Mode Layout Rebuild" in source
-    assert "ObjectiveTree Mode — Main Work Surface" in source
-    assert "ObjectiveTree Main View — Primary Structure" in source
-    assert "Legacy Triad Map — Compact Runtime Preview" in source
+    assert "ObjectiveTree Mode" in source
+    assert "ObjectiveTree" in source
+    assert "objective_tree_main_view_text" in source
+    assert "Legacy Triad Map" in source
     assert "Demoted in ObjectiveTree Mode" in source
     assert "Runtime / Triad Mode" in source
+    assert "map_canvas" in source
 
-    assert "center_frame.rowconfigure(0, weight=8)" in source
-    assert "center_frame.rowconfigure(1, weight=1)" in source
-    assert "height=22" in source
-    assert "height=130" in source
+    # V5.2.9 moves ObjectiveTree and Legacy Map into tabs rather than stacking them.
+    assert "ttk.Notebook" in source
+    assert "objective_tree_center_notebook" in source
 
     print("PASS: center_layout_prioritizes_objective_tree_surface_and_demotes_triad_map")
     print()

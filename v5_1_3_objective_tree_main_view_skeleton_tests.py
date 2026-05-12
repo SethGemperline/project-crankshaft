@@ -138,17 +138,25 @@ def make_shell_stub(*, tree=None, selected_objective_node_id=None):
 def test_center_map_builds_objective_tree_main_view_without_removing_legacy_map() -> None:
     source = inspect.getsource(CrankshaftUIShell._build_center_map)
 
+    # Original V5.1.3 contract:
+    # ObjectiveTree main UI surface exists, and the legacy triad map is not removed.
+    #
+    # V5.2.9 update:
+    # ObjectiveTree and Legacy Triad Map now live in tabs instead of stacked panels.
     assert "ObjectiveTree" in source
-    assert "ObjectiveTree Main View" in source
     assert "objective_tree_main_view_text" in source
     assert "Refresh ObjectiveTree View" in source
     assert "Open Inspector" in source
     assert "Open Proposal Review" in source
 
-    # V5.2.2 intentionally renamed/demoted the legacy map while preserving it.
     assert "Legacy Triad Map" in source
     assert "map_canvas" in source
     assert "_on_canvas_resize" in source
+
+    assert "ttk.Notebook" in source
+    assert "objective_tree_center_notebook" in source
+    assert 'text="ObjectiveTree"' in source
+    assert 'text="Legacy Triad Map"' in source
 
     print("PASS: center_map_builds_objective_tree_main_view_without_removing_legacy_map")
     print()

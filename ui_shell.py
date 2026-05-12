@@ -322,6 +322,10 @@ class CrankshaftUIShell:
         self.objective_tree_selected_detail_text: Optional[ScrolledText] = None
         self.objective_tree_workflow_state_text: Optional[ScrolledText] = None
         self.objective_tree_main_view_scroll_target_node_id: Optional[str] = None
+
+        self.objective_tree_center_notebook: Optional[ttk.Notebook] = None
+        self.objective_tree_right_notebook: Optional[ttk.Notebook] = None
+
         self.artifact_text: Optional[ScrolledText] = None
         self.inspector_text: Optional[ScrolledText] = None
         self.drawer_text: Optional[ScrolledText] = None
@@ -1285,10 +1289,11 @@ class CrankshaftUIShell:
 
     def _build_center_map(self, parent: ttk.Frame) -> None:
         """
-        V5.2.2 ObjectiveTree Mode Layout Rebuild.
+        V5.2.9 Tabbed Layout Consolidation.
 
-        Rebuilds the center/main area so ObjectiveTree Mode is visibly the primary
-        operating surface.
+        Center panel now shows one major surface at a time:
+        - ObjectiveTree tab: primary V5.2 operator structure view.
+        - Legacy Map tab: preserved compact triad/runtime preview.
 
         Boundary:
         - layout/visibility only
@@ -1298,7 +1303,7 @@ class CrankshaftUIShell:
         - does not create RuntimeTask
         - does not mutate RuntimeTopology
         - does not execute work
-        - keeps legacy triad map accessible as a compact runtime preview
+        - keeps legacy triad map accessible without letting it dominate default view
         """
 
         center_frame = ttk.LabelFrame(
@@ -1309,21 +1314,25 @@ class CrankshaftUIShell:
         )
         center_frame.grid(row=0, column=1, sticky="nsew", padx=8)
         center_frame.columnconfigure(0, weight=1)
-        center_frame.rowconfigure(0, weight=8)
-        center_frame.rowconfigure(1, weight=1)
+        center_frame.rowconfigure(0, weight=1)
 
-        objective_tree_frame = ttk.LabelFrame(
-            center_frame,
-            text="ObjectiveTree Main View — Primary Structure",
-            padding=8,
-            style="DarkAlt.TLabelframe",
+        self.objective_tree_center_notebook = ttk.Notebook(center_frame)
+        self.objective_tree_center_notebook.grid(row=0, column=0, sticky="nsew")
+
+        objective_tree_tab = ttk.Frame(
+            self.objective_tree_center_notebook,
+            style="Dark.TFrame",
         )
-        objective_tree_frame.grid(row=0, column=0, sticky="nsew", pady=(0, 8))
-        objective_tree_frame.columnconfigure(0, weight=1)
-        objective_tree_frame.rowconfigure(1, weight=1)
+        objective_tree_tab.columnconfigure(0, weight=1)
+        objective_tree_tab.rowconfigure(1, weight=1)
+
+        self.objective_tree_center_notebook.add(
+            objective_tree_tab,
+            text="ObjectiveTree",
+        )
 
         objective_tree_button_frame = ttk.Frame(
-            objective_tree_frame,
+            objective_tree_tab,
             style="Dark.TFrame",
         )
         objective_tree_button_frame.grid(row=0, column=0, sticky="ew", pady=(0, 6))
@@ -1364,46 +1373,52 @@ class CrankshaftUIShell:
         ).grid(row=0, column=4, sticky="e")
 
         self.objective_tree_main_view_text = self._make_text_widget(
-            objective_tree_frame,
-            height=22,
+            objective_tree_tab,
+            height=30,
         )
         self.objective_tree_main_view_text.grid(row=1, column=0, sticky="nsew")
 
-        legacy_map_frame = ttk.LabelFrame(
-            center_frame,
-            text="Legacy Triad Map — Compact Runtime Preview",
-            padding=8,
-            style="DarkAlt.TLabelframe",
-        )
-        legacy_map_frame.grid(row=1, column=0, sticky="nsew")
-        legacy_map_frame.columnconfigure(0, weight=1)
-        legacy_map_frame.rowconfigure(1, weight=1)
-
-        legacy_map_header = ttk.Frame(
-            legacy_map_frame,
+        legacy_map_tab = ttk.Frame(
+            self.objective_tree_center_notebook,
             style="Dark.TFrame",
         )
-        legacy_map_header.grid(row=0, column=0, sticky="ew", pady=(0, 4))
+        legacy_map_tab.columnconfigure(0, weight=1)
+        legacy_map_tab.rowconfigure(1, weight=1)
+
+        self.objective_tree_center_notebook.add(
+            legacy_map_tab,
+            text="Legacy Triad Map",
+        )
+
+        legacy_map_header = ttk.Frame(
+            legacy_map_tab,
+            style="Dark.TFrame",
+        )
+        legacy_map_header.grid(row=0, column=0, sticky="ew", pady=(0, 6))
         legacy_map_header.columnconfigure(0, weight=1)
 
         ttk.Label(
             legacy_map_header,
             text=(
-                "Demoted in ObjectiveTree Mode. Use Runtime / Triad Mode for "
-                "full triad/runtime testing."
+                "Legacy Triad Map — Compact Runtime Preview. "
+                "Demoted in ObjectiveTree Mode; use Runtime / Triad Mode for full runtime testing."
             ),
             style="Dark.TLabel",
+            wraplength=760,
         ).grid(row=0, column=0, sticky="w")
 
         self.map_canvas = tk.Canvas(
-            legacy_map_frame,
+            legacy_map_tab,
             bg=self.colors["canvas_bg"],
             highlightthickness=0,
             bd=0,
-            height=130,
+            height=260,
         )
         self.map_canvas.grid(row=1, column=0, sticky="nsew")
         self.map_canvas.bind("<Configure>", self._on_canvas_resize)
+
+        # Default to the ObjectiveTree tab.
+        self.objective_tree_center_notebook.select(objective_tree_tab)
 
     # ============================================================
     # V5.1.7 MAIN UI WORKFLOW ENTRY POINTS
@@ -1832,20 +1847,12 @@ class CrankshaftUIShell:
 
     def _build_right_panels(self, parent: ttk.Frame) -> None:
         """
-        V5.2.8 validation-fix polish for the right-side ObjectiveTree panel.
+        V5.2.9 Tabbed Layout Consolidation.
 
-        V5.2.3:
-        Selected Objective Detail Expansion.
-
-        V5.2.4:
-        Workflow State Clarity Panel.
-
-        V5.2.8 validation fix:
-        Makes Workflow State + Selected Objective Detail the useful right-side
-        homepage content. Artifact / Output Summary and Compact Metadata /
-        Inspector Summary are demoted out of the default homepage surface while
-        their backing text widgets remain available internally for existing refresh
-        code paths.
+        Right panel now shows one support surface at a time:
+        - Workflow tab: action buttons + workflow state.
+        - Selected Detail tab: primary selected-node verification panel.
+        - Diagnostics tab: raw/developer views access.
 
         Boundary:
         - layout/display only
@@ -1861,93 +1868,106 @@ class CrankshaftUIShell:
         right_frame = ttk.Frame(parent, style="Dark.TFrame")
         right_frame.grid(row=0, column=2, sticky="nsew", padx=(8, 0))
         right_frame.columnconfigure(0, weight=1)
-        right_frame.rowconfigure(0, weight=0)
-        right_frame.rowconfigure(1, weight=7)
-        right_frame.rowconfigure(2, weight=2)
-        right_frame.rowconfigure(3, weight=1)
+        right_frame.rowconfigure(0, weight=1)
 
-        workflow_frame = ttk.LabelFrame(
-            right_frame,
-            text="Main Workflow Actions + State",
+        self.objective_tree_right_notebook = ttk.Notebook(right_frame)
+        self.objective_tree_right_notebook.grid(row=0, column=0, sticky="nsew")
+
+        workflow_tab = ttk.Frame(
+            self.objective_tree_right_notebook,
+            style="Dark.TFrame",
+        )
+        workflow_tab.columnconfigure(0, weight=1)
+        workflow_tab.rowconfigure(1, weight=1)
+
+        self.objective_tree_right_notebook.add(
+            workflow_tab,
+            text="Workflow",
+        )
+
+        workflow_actions_frame = ttk.LabelFrame(
+            workflow_tab,
+            text="Main Workflow Actions",
             padding=8,
             style="Dark.TLabelframe",
         )
-        workflow_frame.grid(row=0, column=0, sticky="ew", pady=(0, 8))
-        workflow_frame.columnconfigure(0, weight=1)
-        workflow_frame.columnconfigure(1, weight=1)
-        workflow_frame.columnconfigure(2, weight=1)
-        workflow_frame.rowconfigure(2, weight=1)
+        workflow_actions_frame.grid(row=0, column=0, sticky="ew", pady=(0, 8))
+        workflow_actions_frame.columnconfigure(0, weight=1)
+        workflow_actions_frame.columnconfigure(1, weight=1)
+        workflow_actions_frame.columnconfigure(2, weight=1)
 
         ttk.Button(
-            workflow_frame,
+            workflow_actions_frame,
             text="Propose Subchildren",
             command=self._main_workflow_propose_subchildren_for_selected_node,
             style="Dark.TButton",
         ).grid(row=0, column=0, padx=(0, 6), pady=(0, 4), sticky="ew")
 
         ttk.Button(
-            workflow_frame,
+            workflow_actions_frame,
             text="Open Proposal Review",
             command=self._main_workflow_open_proposal_review,
             style="Dark.TButton",
         ).grid(row=0, column=1, padx=(0, 6), pady=(0, 4), sticky="ew")
 
         ttk.Button(
-            workflow_frame,
+            workflow_actions_frame,
             text="Preview Tree Nodes",
             command=self._main_workflow_preview_objective_tree_nodes,
             style="Dark.TButton",
         ).grid(row=0, column=2, pady=(0, 4), sticky="ew")
 
         ttk.Button(
-            workflow_frame,
+            workflow_actions_frame,
             text="Apply Preview",
             command=self._main_workflow_apply_preview_to_objective_tree,
             style="Dark.TButton",
-        ).grid(row=1, column=0, padx=(0, 6), pady=(0, 6), sticky="ew")
+        ).grid(row=1, column=0, padx=(0, 6), sticky="ew")
 
         ttk.Button(
-            workflow_frame,
+            workflow_actions_frame,
             text="Form Parent Assignments",
             command=self._main_workflow_form_parent_assignments,
             style="Dark.TButton",
-        ).grid(row=1, column=1, padx=(0, 6), pady=(0, 6), sticky="ew")
+        ).grid(row=1, column=1, padx=(0, 6), sticky="ew")
 
         ttk.Button(
-            workflow_frame,
+            workflow_actions_frame,
             text="Link Tree + Assignments",
             command=self._main_workflow_link_objective_tree_to_parent_assignments,
             style="Dark.TButton",
-        ).grid(row=1, column=2, pady=(0, 6), sticky="ew")
+        ).grid(row=1, column=2, sticky="ew")
 
         workflow_state_frame = ttk.LabelFrame(
-            workflow_frame,
+            workflow_tab,
             text="Workflow State",
-            padding=6,
-            style="DarkAlt.TLabelframe",
+            padding=8,
+            style="Dark.TLabelframe",
         )
-        workflow_state_frame.grid(row=2, column=0, columnspan=3, sticky="ew")
+        workflow_state_frame.grid(row=1, column=0, sticky="nsew")
         workflow_state_frame.columnconfigure(0, weight=1)
         workflow_state_frame.rowconfigure(0, weight=1)
 
         self.objective_tree_workflow_state_text = self._make_text_widget(
             workflow_state_frame,
-            height=8,
+            height=24,
         )
-        self.objective_tree_workflow_state_text.grid(row=0, column=0, sticky="ew")
+        self.objective_tree_workflow_state_text.grid(row=0, column=0, sticky="nsew")
 
-        selected_objective_frame = ttk.LabelFrame(
-            right_frame,
-            text="Selected Objective Detail — Primary Verification Panel",
-            padding=8,
-            style="Dark.TLabelframe",
+        selected_detail_tab = ttk.Frame(
+            self.objective_tree_right_notebook,
+            style="Dark.TFrame",
         )
-        selected_objective_frame.grid(row=1, column=0, sticky="nsew", pady=(0, 8))
-        selected_objective_frame.columnconfigure(0, weight=1)
-        selected_objective_frame.rowconfigure(1, weight=1)
+        selected_detail_tab.columnconfigure(0, weight=1)
+        selected_detail_tab.rowconfigure(1, weight=1)
+
+        self.objective_tree_right_notebook.add(
+            selected_detail_tab,
+            text="Selected Detail",
+        )
 
         selected_button_frame = ttk.Frame(
-            selected_objective_frame,
+            selected_detail_tab,
             style="Dark.TFrame",
         )
         selected_button_frame.grid(row=0, column=0, sticky="ew", pady=(0, 6))
@@ -1976,23 +1996,46 @@ class CrankshaftUIShell:
 
         ttk.Label(
             selected_button_frame,
-            text="Primary verification panel",
+            text="Selected Objective Detail — Primary Verification Panel",
             style="Dark.TLabel",
         ).grid(row=0, column=4, sticky="e")
 
-        self.objective_tree_selected_detail_text = self._make_text_widget(
-            selected_objective_frame,
-            height=28,
+        selected_detail_frame = ttk.LabelFrame(
+            selected_detail_tab,
+            text="Selected Objective Detail — Primary Verification Panel",
+            padding=8,
+            style="Dark.TLabelframe",
         )
-        self.objective_tree_selected_detail_text.grid(row=1, column=0, sticky="nsew")
+        selected_detail_frame.grid(row=1, column=0, sticky="nsew")
+        selected_detail_frame.columnconfigure(0, weight=1)
+        selected_detail_frame.rowconfigure(0, weight=1)
+
+        self.objective_tree_selected_detail_text = self._make_text_widget(
+            selected_detail_frame,
+            height=30,
+        )
+        self.objective_tree_selected_detail_text.grid(row=0, column=0, sticky="nsew")
+
+        diagnostics_tab = ttk.Frame(
+            self.objective_tree_right_notebook,
+            style="Dark.TFrame",
+        )
+        diagnostics_tab.columnconfigure(0, weight=1)
+        diagnostics_tab.rowconfigure(1, weight=1)
+        diagnostics_tab.rowconfigure(2, weight=1)
+
+        self.objective_tree_right_notebook.add(
+            diagnostics_tab,
+            text="Diagnostics",
+        )
 
         diagnostic_access_frame = ttk.LabelFrame(
-            right_frame,
+            diagnostics_tab,
             text="Diagnostics / Raw Views Access",
             padding=8,
             style="Dark.TLabelframe",
         )
-        diagnostic_access_frame.grid(row=2, column=0, sticky="ew", pady=(0, 8))
+        diagnostic_access_frame.grid(row=0, column=0, sticky="ew", pady=(0, 8))
         diagnostic_access_frame.columnconfigure(0, weight=1)
         diagnostic_access_frame.columnconfigure(1, weight=1)
         diagnostic_access_frame.columnconfigure(2, weight=1)
@@ -2001,7 +2044,7 @@ class CrankshaftUIShell:
             diagnostic_access_frame,
             text=(
                 "Artifact / Output Summary and Compact Metadata / Inspector Summary "
-                "are demoted from the default homepage. Use raw views when needed."
+                "are diagnostics surfaces, not default ObjectiveTree homepage panels."
             ),
             style="Dark.TLabel",
             wraplength=520,
@@ -2028,22 +2071,41 @@ class CrankshaftUIShell:
             style="Dark.TButton",
         ).grid(row=1, column=2, sticky="ew")
 
-        hidden_raw_view_frame = ttk.Frame(
-            right_frame,
-            style="Dark.TFrame",
+        artifact_frame = ttk.LabelFrame(
+            diagnostics_tab,
+            text="Artifact / Output Summary",
+            padding=8,
+            style="DarkAlt.TLabelframe",
         )
+        artifact_frame.grid(row=1, column=0, sticky="nsew", pady=(0, 8))
+        artifact_frame.columnconfigure(0, weight=1)
+        artifact_frame.rowconfigure(0, weight=1)
 
-        # Keep these widgets alive for existing refresh paths, but do not show them
-        # as default homepage panels in ObjectiveTree Mode.
         self.artifact_text = self._make_text_widget(
-            hidden_raw_view_frame,
-            height=1,
+            artifact_frame,
+            height=8,
         )
+        self.artifact_text.grid(row=0, column=0, sticky="nsew")
+
+        inspector_frame = ttk.LabelFrame(
+            diagnostics_tab,
+            text="Compact Metadata / Inspector Summary",
+            padding=8,
+            style="DarkAlt.TLabelframe",
+        )
+        inspector_frame.grid(row=2, column=0, sticky="nsew")
+        inspector_frame.columnconfigure(0, weight=1)
+        inspector_frame.rowconfigure(0, weight=1)
 
         self.inspector_text = self._make_text_widget(
-            hidden_raw_view_frame,
-            height=1,
+            inspector_frame,
+            height=8,
         )
+        self.inspector_text.grid(row=0, column=0, sticky="nsew")
+
+        # Default to Workflow tab; Selected Detail is one click away and gets the
+        # whole right-side panel instead of being squeezed below other sections.
+        self.objective_tree_right_notebook.select(workflow_tab)
 
     def _build_bottom_drawer(self) -> None:
         """

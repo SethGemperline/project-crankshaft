@@ -90,6 +90,7 @@ SMOKE_TESTS = [
     ("V5.2.5 click selection stability", "v5_2_5_click_selection_stability_tests.py"),
     ("V5.2.6 demote obsolete prototype controls", "v5_2_6_demote_obsolete_prototype_controls_tests.py"),
     ("V5.2.7 title version label cleanup", "v5_2_7_title_version_label_cleanup_tests.py"),
+    ("V5.2.9 tabbed layout consolidation", "v5_2_9_tabbed_layout_consolidation_tests.py"),
 ]
 
 
