@@ -158,21 +158,25 @@ def make_shell_stub(
 def test_right_panel_expands_selected_objective_detail_area() -> None:
     source = inspect.getsource(CrankshaftUIShell._build_right_panels)
 
-    assert "V5.2.3 Selected Objective Detail Expansion" in source
-    assert "Selected Objective Detail — Expanded" in source
-    assert "Primary verification panel" in source
-    assert "height=22" in source
+    # V5.2.8 validation polish keeps the V5.2.3 selected-detail purpose,
+    # but changes the right panel layout so selected detail is the primary
+    # readable verification surface.
+    assert "Selected Objective Detail" in source
+    assert "Primary Verification Panel" in source
+    assert "objective_tree_selected_detail_text" in source
+    assert "height=28" in source
     assert "Open Full Inspector" in source
+
+    # Artifact/metadata homepage panels are now demoted into diagnostics/raw access.
+    assert "Diagnostics / Raw Views Access" in source
     assert "Artifact / Output Summary" in source
     assert "Compact Metadata / Inspector Summary" in source
 
     assert "right_frame.rowconfigure(1, weight=7)" in source
-    assert "right_frame.rowconfigure(2, weight=2)" in source
-    assert "right_frame.rowconfigure(3, weight=1)" in source
+    assert "objective_tree_workflow_state_text" in source
 
     print("PASS: right_panel_expands_selected_objective_detail_area")
     print()
-
 
 def test_expanded_selected_detail_shows_at_a_glance_summary_and_next_actions() -> None:
     tree, root, child, leaf = build_sample_tree()

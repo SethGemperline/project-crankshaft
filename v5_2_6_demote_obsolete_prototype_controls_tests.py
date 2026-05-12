@@ -28,9 +28,11 @@ from ui_shell import CrankshaftUIShell
 def test_default_left_rail_focuses_on_objective_tree_workflow() -> None:
     source = inspect.getsource(CrankshaftUIShell._build_left_rail)
 
-    assert "V5.2.6 demoted default left rail" in source
+    # V5.2.8 validation polish keeps the V5.2.6 demotion behavior,
+    # but removes the old note block and tightens labels/padding so the
+    # left rail fits better on laptop screens.
     assert "ObjectiveTree Controls" in source
-    assert "Primary Objective Workflow" in source
+    assert "Primary Workflow" in source
     assert "ObjectiveTree Views" in source
     assert "Mode / Legacy Access" in source
 

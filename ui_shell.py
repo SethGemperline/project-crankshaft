@@ -1169,12 +1169,10 @@ class CrankshaftUIShell:
 
     def _build_left_rail(self, parent: ttk.Frame) -> None:
         """
-        V5.2.6 demoted default left rail.
+        V5.2.8 validation-fix polish for the left ObjectiveTree controls rail.
 
-        The default ObjectiveTree Mode left rail now shows only primary
-        ObjectiveTree workflow entry points. Older manual structure/runtime
-        prototype controls are preserved in a separate Legacy / Prototype Tools
-        window.
+        Keeps the V5.2.6 demotion of old prototype controls, but removes the note
+        block that was causing Mode / Legacy Access to be cut off on laptop screens.
 
         Boundary:
         - layout/visibility cleanup only
@@ -1188,20 +1186,20 @@ class CrankshaftUIShell:
         left_frame = ttk.LabelFrame(
             parent,
             text="ObjectiveTree Controls",
-            padding=8,
+            padding=6,
             style="Dark.TLabelframe",
         )
         left_frame.grid(row=0, column=0, sticky="ns", padx=(0, 8))
-        left_frame.configure(width=260)
+        left_frame.configure(width=240)
         left_frame.columnconfigure(0, weight=1)
 
         objective_tools = ttk.LabelFrame(
             left_frame,
-            text="Primary Objective Workflow",
-            padding=6,
+            text="Primary Workflow",
+            padding=5,
             style="DarkAlt.TLabelframe",
         )
-        objective_tools.grid(row=0, column=0, sticky="ew", pady=(0, 8))
+        objective_tools.grid(row=0, column=0, sticky="ew", pady=(0, 6))
         objective_tools.columnconfigure(0, weight=1)
 
         ttk.Button(
@@ -1209,29 +1207,29 @@ class CrankshaftUIShell:
             text="New Objective / Job",
             command=self.open_new_objective_dialog,
             style="Dark.TButton",
-        ).grid(row=0, column=0, sticky="ew", pady=2)
+        ).grid(row=0, column=0, sticky="ew", pady=1)
 
         ttk.Button(
             objective_tools,
             text="Propose Child Assignments",
             command=self.build_decomposition_proposal_for_current_job,
             style="Dark.TButton",
-        ).grid(row=1, column=0, sticky="ew", pady=2)
+        ).grid(row=1, column=0, sticky="ew", pady=1)
 
         ttk.Button(
             objective_tools,
             text="Open Proposal Review",
             command=self.open_decomposition_proposal_window,
             style="Dark.TButton",
-        ).grid(row=2, column=0, sticky="ew", pady=2)
+        ).grid(row=2, column=0, sticky="ew", pady=1)
 
         tree_tools = ttk.LabelFrame(
             left_frame,
             text="ObjectiveTree Views",
-            padding=6,
+            padding=5,
             style="DarkAlt.TLabelframe",
         )
-        tree_tools.grid(row=1, column=0, sticky="ew", pady=(0, 8))
+        tree_tools.grid(row=1, column=0, sticky="ew", pady=(0, 6))
         tree_tools.columnconfigure(0, weight=1)
 
         ttk.Button(
@@ -1239,29 +1237,29 @@ class CrankshaftUIShell:
             text="Refresh ObjectiveTree",
             command=self.refresh_objective_tree_state,
             style="Dark.TButton",
-        ).grid(row=0, column=0, sticky="ew", pady=2)
+        ).grid(row=0, column=0, sticky="ew", pady=1)
 
         ttk.Button(
             tree_tools,
             text="ObjectiveTree Inspector",
             command=self.open_objective_tree_inspector_window,
             style="Dark.TButton",
-        ).grid(row=1, column=0, sticky="ew", pady=2)
+        ).grid(row=1, column=0, sticky="ew", pady=1)
 
         ttk.Button(
             tree_tools,
             text="Objective Hierarchy",
             command=self.open_objective_hierarchy_window,
             style="Dark.TButton",
-        ).grid(row=2, column=0, sticky="ew", pady=2)
+        ).grid(row=2, column=0, sticky="ew", pady=1)
 
         mode_tools = ttk.LabelFrame(
             left_frame,
             text="Mode / Legacy Access",
-            padding=6,
+            padding=5,
             style="DarkAlt.TLabelframe",
         )
-        mode_tools.grid(row=2, column=0, sticky="ew", pady=(0, 8))
+        mode_tools.grid(row=2, column=0, sticky="ew")
         mode_tools.columnconfigure(0, weight=1)
 
         ttk.Button(
@@ -1269,40 +1267,21 @@ class CrankshaftUIShell:
             text="Runtime / Triad Mode",
             command=lambda: self.set_main_ui_mode(UI_MODE_RUNTIME_TRIAD),
             style="Dark.TButton",
-        ).grid(row=0, column=0, sticky="ew", pady=2)
+        ).grid(row=0, column=0, sticky="ew", pady=1)
 
         ttk.Button(
             mode_tools,
             text="Diagnostics Mode",
             command=lambda: self.set_main_ui_mode(UI_MODE_DIAGNOSTICS),
             style="Dark.TButton",
-        ).grid(row=1, column=0, sticky="ew", pady=2)
+        ).grid(row=1, column=0, sticky="ew", pady=1)
 
         ttk.Button(
             mode_tools,
             text="Legacy / Prototype Tools",
             command=self.open_legacy_runtime_tools_window,
             style="Dark.TButton",
-        ).grid(row=2, column=0, sticky="ew", pady=2)
-
-        note_frame = ttk.LabelFrame(
-            left_frame,
-            text="V5.2.6 Note",
-            padding=6,
-            style="DarkAlt.TLabelframe",
-        )
-        note_frame.grid(row=3, column=0, sticky="ew")
-        note_frame.columnconfigure(0, weight=1)
-
-        ttk.Label(
-            note_frame,
-            text=(
-                "Old triad/manual/runtime controls are still available, but no "
-                "longer dominate the default ObjectiveTree workflow."
-            ),
-            style="Dark.TLabel",
-            wraplength=220,
-        ).grid(row=0, column=0, sticky="ew")
+        ).grid(row=2, column=0, sticky="ew", pady=1)
 
     def _build_center_map(self, parent: ttk.Frame) -> None:
         """
@@ -1853,12 +1832,20 @@ class CrankshaftUIShell:
 
     def _build_right_panels(self, parent: ttk.Frame) -> None:
         """
-        V5.2.3 Selected Objective Detail Expansion.
+        V5.2.8 validation-fix polish for the right-side ObjectiveTree panel.
+
+        V5.2.3:
+        Selected Objective Detail Expansion.
 
         V5.2.4:
-        Adds a compact workflow state clarity panel inside ObjectiveTree Mode so
-        the operator can see proposal / preview / apply / parent assignment /
-        linkage state without opening raw inspector output.
+        Workflow State Clarity Panel.
+
+        V5.2.8 validation fix:
+        Makes Workflow State + Selected Objective Detail the useful right-side
+        homepage content. Artifact / Output Summary and Compact Metadata /
+        Inspector Summary are demoted out of the default homepage surface while
+        their backing text widgets remain available internally for existing refresh
+        code paths.
 
         Boundary:
         - layout/display only
@@ -1951,7 +1938,7 @@ class CrankshaftUIShell:
 
         selected_objective_frame = ttk.LabelFrame(
             right_frame,
-            text="Selected Objective Detail — Expanded",
+            text="Selected Objective Detail — Primary Verification Panel",
             padding=8,
             style="Dark.TLabelframe",
         )
@@ -1995,38 +1982,67 @@ class CrankshaftUIShell:
 
         self.objective_tree_selected_detail_text = self._make_text_widget(
             selected_objective_frame,
-            height=22,
+            height=28,
         )
         self.objective_tree_selected_detail_text.grid(row=1, column=0, sticky="nsew")
 
-        artifact_frame = ttk.LabelFrame(
+        diagnostic_access_frame = ttk.LabelFrame(
             right_frame,
-            text="Artifact / Output Summary",
+            text="Diagnostics / Raw Views Access",
             padding=8,
             style="Dark.TLabelframe",
         )
-        artifact_frame.grid(row=2, column=0, sticky="nsew", pady=(0, 8))
-        artifact_frame.columnconfigure(0, weight=1)
-        artifact_frame.rowconfigure(0, weight=1)
+        diagnostic_access_frame.grid(row=2, column=0, sticky="ew", pady=(0, 8))
+        diagnostic_access_frame.columnconfigure(0, weight=1)
+        diagnostic_access_frame.columnconfigure(1, weight=1)
+        diagnostic_access_frame.columnconfigure(2, weight=1)
 
+        ttk.Label(
+            diagnostic_access_frame,
+            text=(
+                "Artifact / Output Summary and Compact Metadata / Inspector Summary "
+                "are demoted from the default homepage. Use raw views when needed."
+            ),
+            style="Dark.TLabel",
+            wraplength=520,
+        ).grid(row=0, column=0, columnspan=3, sticky="ew", pady=(0, 6))
+
+        ttk.Button(
+            diagnostic_access_frame,
+            text="Open Full Inspector",
+            command=self.open_objective_tree_inspector_window,
+            style="Dark.TButton",
+        ).grid(row=1, column=0, padx=(0, 6), sticky="ew")
+
+        ttk.Button(
+            diagnostic_access_frame,
+            text="Parent Orchestration",
+            command=self.open_parent_orchestration_window,
+            style="Dark.TButton",
+        ).grid(row=1, column=1, padx=(0, 6), sticky="ew")
+
+        ttk.Button(
+            diagnostic_access_frame,
+            text="Judgment Diagnostics",
+            command=self.open_judgment_diagnostics_window,
+            style="Dark.TButton",
+        ).grid(row=1, column=2, sticky="ew")
+
+        hidden_raw_view_frame = ttk.Frame(
+            right_frame,
+            style="Dark.TFrame",
+        )
+
+        # Keep these widgets alive for existing refresh paths, but do not show them
+        # as default homepage panels in ObjectiveTree Mode.
         self.artifact_text = self._make_text_widget(
-            artifact_frame,
-            height=7,
+            hidden_raw_view_frame,
+            height=1,
         )
-
-        inspector_frame = ttk.LabelFrame(
-            right_frame,
-            text="Compact Metadata / Inspector Summary",
-            padding=8,
-            style="Dark.TLabelframe",
-        )
-        inspector_frame.grid(row=3, column=0, sticky="nsew")
-        inspector_frame.columnconfigure(0, weight=1)
-        inspector_frame.rowconfigure(0, weight=1)
 
         self.inspector_text = self._make_text_widget(
-            inspector_frame,
-            height=4,
+            hidden_raw_view_frame,
+            height=1,
         )
 
     def _build_bottom_drawer(self) -> None:
@@ -13207,6 +13223,27 @@ class CrankshaftUIShell:
     # ============================================================
     # DRAWER / COMMAND INPUT
     # ============================================================
+
+    def _on_command_enter(self, event=None):
+        """
+        V5.2.8 launch fix.
+
+        Tkinter Return-key handler for the compact command/report drawer.
+        Delegates to the existing drawer message behavior.
+        """
+
+        self.send_drawer_message()
+        return "break"
+
+    def add_guidance_from_entry(self) -> None:
+        """
+        V5.2.8 launch fix.
+
+        Button handler for the compact command/report drawer.
+        Delegates to the existing drawer message behavior.
+        """
+
+        self.send_drawer_message()
 
     def send_drawer_message(self) -> None:
         if self.command_entry is None:

@@ -177,7 +177,7 @@ def test_menu_has_decomposition_proposal_entry_points_without_left_rail_clutter(
     assert "Propose Child Assignments" in menu_source
     assert "Decomposition Proposal" in menu_source or "Proposal" in menu_source
 
-    assert "Primary Objective Workflow" in left_rail_source
+    assert "Primary Workflow" in left_rail_source
     assert 'text="Propose Child Assignments"' in left_rail_source
     assert 'text="Open Proposal Review"' in left_rail_source
 
