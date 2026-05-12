@@ -1067,20 +1067,164 @@ class CrankshaftUIShell:
         self.map_canvas.grid(row=0, column=0, sticky="nsew")
         self.map_canvas.bind("<Configure>", self._on_canvas_resize)
 
+    # ============================================================
+    # V5.1.7 MAIN UI WORKFLOW ENTRY POINTS
+    # ============================================================
+
+    def _main_workflow_refresh_after_action(self) -> None:
+        """
+        V5.1.7 shared refresh after a main UI workflow entry action.
+
+        Refresh only. Does not mutate ObjectiveTree, ParentOrchestration,
+        RuntimeTasks, RuntimeTopology, or execution state.
+        """
+
+        CrankshaftUIShell._safe_refresh_objective_tree_main_view(self)
+        CrankshaftUIShell._safe_refresh_selected_objective_detail_panel(self)
+        CrankshaftUIShell._safe_refresh_decomposition_proposal_window(self)
+
+        refresh_inspector = getattr(
+            self,
+            "_refresh_objective_tree_inspector_window",
+            None,
+        )
+        if callable(refresh_inspector):
+            refresh_inspector()
+
+        refresh_parent = getattr(self, "_refresh_parent_orchestration_window", None)
+        if callable(refresh_parent):
+            refresh_parent()
+
+        refresh_hierarchy = getattr(self, "_refresh_objective_hierarchy_window", None)
+        if callable(refresh_hierarchy):
+            refresh_hierarchy()
+
+
+    def _run_main_workflow_entry_action(
+        self,
+        *,
+        action_name: str,
+        missing_message: str,
+    ) -> bool:
+        """
+        V5.1.7 safe wrapper for main UI workflow buttons.
+
+        The wrapper delegates to already-existing UI actions. It does not implement
+        new proposal, preview, application, parent-assignment, linkage, runtime, or
+        tree-mutation logic by itself.
+        """
+
+        action = getattr(self, action_name, None)
+
+        if not callable(action):
+            status_var = getattr(self, "status_var", None)
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set(missing_message)
+
+            append_line = getattr(self, "_append_drawer_line", None)
+            if callable(append_line):
+                append_line(f"[main-workflow] {missing_message}")
+
+            return False
+
+        action()
+        CrankshaftUIShell._main_workflow_refresh_after_action(self)
+        return True
+
+
+    def _main_workflow_propose_subchildren_for_selected_node(self) -> bool:
+        """
+        V5.1.7 main UI entry point for selected-node sub-decomposition.
+
+        Delegates to the existing V4.13.6 selected-node proposal action.
+        """
+
+        return CrankshaftUIShell._run_main_workflow_entry_action(
+            self,
+            action_name="propose_subchildren_for_selected_objective_tree_node",
+            missing_message="Selected-node sub-decomposition action is not available.",
+        )
+
+
+    def _main_workflow_open_proposal_review(self) -> bool:
+        """
+        V5.1.7 main UI entry point for opening Decomposition Proposal Review.
+        """
+
+        return CrankshaftUIShell._run_main_workflow_entry_action(
+            self,
+            action_name="open_decomposition_proposal_window",
+            missing_message="Decomposition Proposal Review action is not available.",
+        )
+
+
+    def _main_workflow_preview_objective_tree_nodes(self) -> bool:
+        """
+        V5.1.7 main UI entry point for ObjectiveTree preview generation.
+
+        Delegates to the existing V4.13.3 non-mutating preview action.
+        """
+
+        return CrankshaftUIShell._run_main_workflow_entry_action(
+            self,
+            action_name="preview_current_decomposition_proposal_as_objective_tree",
+            missing_message="Preview ObjectiveTree Nodes action is not available.",
+        )
+
+
+    def _main_workflow_apply_preview_to_objective_tree(self) -> bool:
+        """
+        V5.1.7 main UI entry point for applying the latest ObjectiveTree preview.
+
+        Delegates to the existing V4.13.4 explicit-approval apply action.
+        """
+
+        return CrankshaftUIShell._run_main_workflow_entry_action(
+            self,
+            action_name="apply_current_objective_tree_preview_to_objective_tree",
+            missing_message="Apply Preview to ObjectiveTree action is not available.",
+        )
+
+
+    def _main_workflow_form_parent_assignments(self) -> bool:
+        """
+        V5.1.7 main UI entry point for forming ParentOrchestration assignments.
+
+        Delegates to the existing V4.11.5 proposal-to-parent assignment action.
+        """
+
+        return CrankshaftUIShell._run_main_workflow_entry_action(
+            self,
+            action_name="approve_current_decomposition_proposal_into_parent_assignments",
+            missing_message="Form Parent Assignments action is not available.",
+        )
+
+
+    def _main_workflow_link_objective_tree_to_parent_assignments(self) -> bool:
+        """
+        V5.1.7 main UI entry point for ObjectiveTree / ParentOrchestration linkage.
+
+        Delegates to the existing V4.13.5 linkage action.
+        """
+
+        return CrankshaftUIShell._run_main_workflow_entry_action(
+            self,
+            action_name="link_current_objective_tree_to_parent_assignments",
+            missing_message="Link ObjectiveTree to Parent Assignments action is not available.",
+        )
+
     def _build_right_panels(self, parent: ttk.Frame) -> None:
         """
         V5.1.5 Selected Objective Detail Panel.
 
-        Brings selected ObjectiveTree node detail into the main UI/right side so
-        the operator can see role, lineage, children, linkage, artifacts, and
-        metadata health without opening the full diagnostic inspector window.
+        V5.1.7:
+        Adds main UI workflow entry points for selected-node/objective-tree flows
+        that already exist elsewhere.
 
         Boundary:
-        - display/read-only only
-        - does not mutate ObjectiveTree
-        - does not create ParentOrchestrationUnit
-        - does not create ChildWorkAssignment
-        - does not create RuntimeTask
+        - main UI entry points only
+        - does not implement new mutation logic
+        - does not create RuntimeTasks
         - does not mutate RuntimeTopology
         - does not execute work
         - does not redraw the map
@@ -1089,9 +1233,63 @@ class CrankshaftUIShell:
         right_frame = ttk.Frame(parent, style="Dark.TFrame")
         right_frame.grid(row=0, column=2, sticky="nsew", padx=(8, 0))
         right_frame.columnconfigure(0, weight=1)
-        right_frame.rowconfigure(0, weight=2)
-        right_frame.rowconfigure(1, weight=3)
-        right_frame.rowconfigure(2, weight=2)
+        right_frame.rowconfigure(0, weight=0)
+        right_frame.rowconfigure(1, weight=2)
+        right_frame.rowconfigure(2, weight=3)
+        right_frame.rowconfigure(3, weight=2)
+
+        workflow_frame = ttk.LabelFrame(
+            right_frame,
+            text="Main Workflow Actions",
+            padding=8,
+            style="Dark.TLabelframe",
+        )
+        workflow_frame.grid(row=0, column=0, sticky="ew", pady=(0, 8))
+        workflow_frame.columnconfigure(0, weight=1)
+        workflow_frame.columnconfigure(1, weight=1)
+        workflow_frame.columnconfigure(2, weight=1)
+
+        ttk.Button(
+            workflow_frame,
+            text="Propose Subchildren",
+            command=self._main_workflow_propose_subchildren_for_selected_node,
+            style="Dark.TButton",
+        ).grid(row=0, column=0, padx=(0, 6), pady=(0, 4), sticky="ew")
+
+        ttk.Button(
+            workflow_frame,
+            text="Open Proposal Review",
+            command=self._main_workflow_open_proposal_review,
+            style="Dark.TButton",
+        ).grid(row=0, column=1, padx=(0, 6), pady=(0, 4), sticky="ew")
+
+        ttk.Button(
+            workflow_frame,
+            text="Preview Tree Nodes",
+            command=self._main_workflow_preview_objective_tree_nodes,
+            style="Dark.TButton",
+        ).grid(row=0, column=2, pady=(0, 4), sticky="ew")
+
+        ttk.Button(
+            workflow_frame,
+            text="Apply Preview to ObjectiveTree",
+            command=self._main_workflow_apply_preview_to_objective_tree,
+            style="Dark.TButton",
+        ).grid(row=1, column=0, padx=(0, 6), sticky="ew")
+
+        ttk.Button(
+            workflow_frame,
+            text="Form Parent Assignments",
+            command=self._main_workflow_form_parent_assignments,
+            style="Dark.TButton",
+        ).grid(row=1, column=1, padx=(0, 6), sticky="ew")
+
+        ttk.Button(
+            workflow_frame,
+            text="Link ObjectiveTree to Parent Assignments",
+            command=self._main_workflow_link_objective_tree_to_parent_assignments,
+            style="Dark.TButton",
+        ).grid(row=1, column=2, sticky="ew")
 
         selected_objective_frame = ttk.LabelFrame(
             right_frame,
@@ -1099,7 +1297,7 @@ class CrankshaftUIShell:
             padding=8,
             style="Dark.TLabelframe",
         )
-        selected_objective_frame.grid(row=0, column=0, sticky="nsew", pady=(0, 8))
+        selected_objective_frame.grid(row=1, column=0, sticky="nsew", pady=(0, 8))
         selected_objective_frame.columnconfigure(0, weight=1)
         selected_objective_frame.rowconfigure(1, weight=1)
 
@@ -1127,7 +1325,7 @@ class CrankshaftUIShell:
         ttk.Button(
             selected_button_frame,
             text="Propose Subchildren",
-            command=self.propose_subchildren_for_selected_objective_node,
+            command=self._main_workflow_propose_subchildren_for_selected_node,
             style="Dark.TButton",
         ).grid(row=0, column=2, padx=(0, 6), sticky="w")
 
@@ -1143,7 +1341,7 @@ class CrankshaftUIShell:
             padding=8,
             style="Dark.TLabelframe",
         )
-        artifact_frame.grid(row=1, column=0, sticky="nsew", pady=(0, 8))
+        artifact_frame.grid(row=2, column=0, sticky="nsew", pady=(0, 8))
         artifact_frame.columnconfigure(0, weight=1)
         artifact_frame.rowconfigure(0, weight=1)
 
@@ -1155,7 +1353,7 @@ class CrankshaftUIShell:
             padding=8,
             style="Dark.TLabelframe",
         )
-        inspector_frame.grid(row=2, column=0, sticky="nsew")
+        inspector_frame.grid(row=3, column=0, sticky="nsew")
         inspector_frame.columnconfigure(0, weight=1)
         inspector_frame.rowconfigure(0, weight=1)
 
