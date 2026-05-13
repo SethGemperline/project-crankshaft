@@ -27,16 +27,32 @@ from ui_shell import CrankshaftUIShell
 def test_center_panel_uses_tabs_for_objective_tree_and_legacy_map() -> None:
     source = inspect.getsource(CrankshaftUIShell._build_center_map)
 
-    assert "V5.2.9 Tabbed Layout Consolidation" in source
+    # V5.2.9 introduced the tabbed center layout.
+    # V5.4.2 extends that layout by adding Selected-Path Map as the new
+    # primary visual skeleton surface while preserving ObjectiveTree and
+    # Legacy Triad Map as fallback/diagnostic surfaces.
+    assert "V5.4.2 Four-Band Visual Skeleton Surface" in source
     assert "ttk.Notebook" in source
     assert "objective_tree_center_notebook" in source
+
+    assert 'text="Selected-Path Map"' in source
     assert 'text="ObjectiveTree"' in source
     assert 'text="Legacy Triad Map"' in source
 
+    assert "objective_tree_visual_skeleton_text" in source
     assert "objective_tree_main_view_text" in source
-    assert "map_canvas" in source
+    assert "self.map_canvas" in source
+
+    assert "Refresh Selected-Path Map" in source
+    assert "Refresh ObjectiveTree View" in source
+    assert "Runtime / Triad Mode" in source
+
+    # V5.4.2 makes the selected-path visual surface the default.
+    assert "self.objective_tree_center_notebook.select(visual_skeleton_tab)" in source
+
+    # The old text tree and legacy map are still preserved.
+    assert "fallback / diagnostic surface" in source
     assert "Legacy Triad Map — Compact Runtime Preview" in source
-    assert "Demoted in ObjectiveTree Mode" in source
 
     print("PASS: center_panel_uses_tabs_for_objective_tree_and_legacy_map")
     print()

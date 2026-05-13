@@ -50,6 +50,11 @@ from objective_tree_inspector import (
     format_objective_tree_node_inspection_with_metadata_detail,
 )
 
+from objective_tree_visual_skeleton import (
+    build_selected_path_visual_map,
+    format_selected_path_visual_map,
+)
+
 from objective_tree_application import (
     ObjectiveTreePreviewApplicationResult,
     apply_objective_tree_preview_to_tree,
@@ -318,6 +323,7 @@ class CrankshaftUIShell:
 
         self.map_canvas: Optional[tk.Canvas] = None
         self.objective_tree_main_view_text: Optional[ScrolledText] = None
+        self.objective_tree_visual_skeleton_text: Optional[ScrolledText] = None
         self.objective_tree_main_view_node_tag_map: dict[str, str] = {}
         self.objective_tree_selected_detail_text: Optional[ScrolledText] = None
         self.objective_tree_workflow_state_text: Optional[ScrolledText] = None
@@ -1289,11 +1295,12 @@ class CrankshaftUIShell:
 
     def _build_center_map(self, parent: ttk.Frame) -> None:
         """
-        V5.2.9 Tabbed Layout Consolidation.
+        V5.4.2 Four-Band Visual Skeleton Surface.
 
         Center panel now shows one major surface at a time:
-        - ObjectiveTree tab: primary V5.2 operator structure view.
-        - Legacy Map tab: preserved compact triad/runtime preview.
+        - Selected-Path Map tab: primary V5.4 visual skeleton surface.
+        - ObjectiveTree tab: preserved V5.3 text-tree fallback / diagnostics.
+        - Legacy Triad Map tab: preserved compact triad/runtime preview.
 
         Boundary:
         - layout/visibility only
@@ -1303,7 +1310,9 @@ class CrankshaftUIShell:
         - does not create RuntimeTask
         - does not mutate RuntimeTopology
         - does not execute work
-        - keeps legacy triad map accessible without letting it dominate default view
+        - does not route via Judgment
+        - does not add leaf execution semantics
+        - keeps text ObjectiveTree and legacy triad map accessible
         """
 
         center_frame = ttk.LabelFrame(
@@ -1318,6 +1327,78 @@ class CrankshaftUIShell:
 
         self.objective_tree_center_notebook = ttk.Notebook(center_frame)
         self.objective_tree_center_notebook.grid(row=0, column=0, sticky="nsew")
+
+        visual_skeleton_tab = ttk.Frame(
+            self.objective_tree_center_notebook,
+            style="Dark.TFrame",
+        )
+        visual_skeleton_tab.columnconfigure(0, weight=1)
+        visual_skeleton_tab.rowconfigure(1, weight=1)
+
+        self.objective_tree_center_notebook.add(
+            visual_skeleton_tab,
+            text="Selected-Path Map",
+        )
+
+        visual_skeleton_button_frame = ttk.Frame(
+            visual_skeleton_tab,
+            style="Dark.TFrame",
+        )
+        visual_skeleton_button_frame.grid(
+            row=0,
+            column=0,
+            sticky="ew",
+            pady=(0, 6),
+        )
+        visual_skeleton_button_frame.columnconfigure(4, weight=1)
+
+        ttk.Button(
+            visual_skeleton_button_frame,
+            text="Refresh Selected-Path Map",
+            command=self._safe_refresh_objective_tree_visual_skeleton_surface,
+            style="Dark.TButton",
+        ).grid(row=0, column=0, padx=(0, 6), sticky="w")
+
+        ttk.Button(
+            visual_skeleton_button_frame,
+            text="Refresh ObjectiveTree",
+            command=self.refresh_objective_tree_state,
+            style="Dark.TButton",
+        ).grid(row=0, column=1, padx=(0, 6), sticky="w")
+
+        ttk.Button(
+            visual_skeleton_button_frame,
+            text="Open Inspector",
+            command=self.open_objective_tree_inspector_window,
+            style="Dark.TButton",
+        ).grid(row=0, column=2, padx=(0, 6), sticky="w")
+
+        ttk.Button(
+            visual_skeleton_button_frame,
+            text="Open Proposal Review",
+            command=self.open_decomposition_proposal_window,
+            style="Dark.TButton",
+        ).grid(row=0, column=3, padx=(0, 6), sticky="w")
+
+        ttk.Label(
+            visual_skeleton_button_frame,
+            text=(
+                "V5.4 Selected-Path Map: Root / Workstream / Child / "
+                "Leaf-style bands."
+            ),
+            style="Dark.TLabel",
+            wraplength=520,
+        ).grid(row=0, column=4, sticky="e")
+
+        self.objective_tree_visual_skeleton_text = self._make_text_widget(
+            visual_skeleton_tab,
+            height=30,
+        )
+        self.objective_tree_visual_skeleton_text.grid(
+            row=1,
+            column=0,
+            sticky="nsew",
+        )
 
         objective_tree_tab = ttk.Frame(
             self.objective_tree_center_notebook,
@@ -1368,8 +1449,12 @@ class CrankshaftUIShell:
 
         ttk.Label(
             objective_tree_button_frame,
-            text="ObjectiveTree is the primary V5.2 operating surface.",
+            text=(
+                "ObjectiveTree text view remains available as the V5.3 "
+                "fallback / diagnostic surface."
+            ),
             style="Dark.TLabel",
+            wraplength=520,
         ).grid(row=0, column=4, sticky="e")
 
         self.objective_tree_main_view_text = self._make_text_widget(
@@ -1401,7 +1486,8 @@ class CrankshaftUIShell:
             legacy_map_header,
             text=(
                 "Legacy Triad Map — Compact Runtime Preview. "
-                "Demoted in ObjectiveTree Mode; use Runtime / Triad Mode for full runtime testing."
+                "Demoted in ObjectiveTree Mode; use Runtime / Triad Mode "
+                "for full runtime testing."
             ),
             style="Dark.TLabel",
             wraplength=760,
@@ -1417,8 +1503,8 @@ class CrankshaftUIShell:
         self.map_canvas.grid(row=1, column=0, sticky="nsew")
         self.map_canvas.bind("<Configure>", self._on_canvas_resize)
 
-        # Default to the ObjectiveTree tab.
-        self.objective_tree_center_notebook.select(objective_tree_tab)
+        # V5.4.2: default to the Selected-Path Map visual skeleton surface.
+        self.objective_tree_center_notebook.select(visual_skeleton_tab)
 
     # ============================================================
     # V5.1.7 MAIN UI WORKFLOW ENTRY POINTS
@@ -1432,6 +1518,7 @@ class CrankshaftUIShell:
         RuntimeTasks, RuntimeTopology, or execution state.
         """
 
+        CrankshaftUIShell._safe_refresh_objective_tree_visual_skeleton_surface(self)
         CrankshaftUIShell._safe_refresh_objective_tree_main_view(self)
         CrankshaftUIShell._safe_refresh_selected_objective_detail_panel(self)
         CrankshaftUIShell._safe_refresh_decomposition_proposal_window(self)
@@ -3700,6 +3787,7 @@ class CrankshaftUIShell:
 
         self._refresh_runtime_labels()
         CrankshaftUIShell._refresh_main_ui_mode_state(self)
+        CrankshaftUIShell._safe_refresh_objective_tree_visual_skeleton_surface(self)
         CrankshaftUIShell._safe_refresh_objective_tree_main_view(self)
         CrankshaftUIShell._safe_refresh_selected_objective_detail_panel(self)
         CrankshaftUIShell._safe_refresh_objective_tree_workflow_state_panel(self)
@@ -4786,6 +4874,168 @@ class CrankshaftUIShell:
 
         return "\n".join(lines)
 
+    def _format_objective_tree_visual_skeleton_surface(self) -> str:
+        """
+        V5.4.2 Four-Band Visual Skeleton Surface.
+
+        Builds a display-only selected-path map surface from the V5.4.1
+        ObjectiveTree visual skeleton model.
+
+        Boundary:
+        - Does not mutate ObjectiveTree.
+        - Does not create ParentOrchestrationUnit.
+        - Does not create ChildWorkAssignment.
+        - Does not create RuntimeTask.
+        - Does not mutate RuntimeTopology.
+        - Does not execute work.
+        - Does not route via Judgment.
+        - Does not add leaf execution semantics.
+        """
+
+        tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
+        selected_id = getattr(self, "selected_objective_node_id", None)
+
+        model = build_selected_path_visual_map(
+            tree=tree,
+            selected_objective_node_id=selected_id,
+        )
+
+        lines = [
+            "PROJECT CRANKSHAFT — SELECTED-PATH OBJECTIVE MAP",
+            "================================================",
+            "",
+            "V5.4.2 Four-Band Visual Skeleton Surface.",
+            "",
+            "Purpose:",
+            "- Show the current ObjectiveTree path as a compact visual skeleton.",
+            "- Make root / workstream / child / leaf-style structure easier to see.",
+            "- Keep the text ObjectiveTree available as fallback / diagnostics.",
+            "",
+            "Boundary:",
+            "- Display only.",
+            "- Does not mutate ObjectiveTree.",
+            "- Does not create ParentOrchestrationUnit.",
+            "- Does not create ChildWorkAssignment.",
+            "- Does not create RuntimeTask.",
+            "- Does not mutate RuntimeTopology.",
+            "- Does not execute work.",
+            "- Does not add leaf execution semantics.",
+            "",
+            "SELECTED PATH",
+            "-------------",
+            f"Tree: {model.tree_label}",
+            f"Selected: {model.selected_label}",
+            f"Selected Depth: {model.selected_depth}",
+            f"Path: {model.selected_path_summary}",
+            f"Direct Descendants: {len(model.direct_descendant_node_ids)}",
+            "",
+            "FOUR-BAND VISUAL SKELETON",
+            "-------------------------",
+            "Legend:",
+            "- [SELECTED] current selected node",
+            "- [PATH] ancestor/current node in selected path",
+            "- [OPTION] sibling or direct descendant option",
+            "- shape=circle objective/branch node",
+            "- shape=triangle leaf / bounded one-shot candidate marker",
+            "",
+        ]
+
+        for band in model.bands:
+            lines.extend(
+                [
+                    f"=== {band.label.upper()} ===",
+                    f"Band ID: {band.band_id}",
+                    f"Depth: {band.depth}",
+                    f"Visible Nodes: {band.node_count}",
+                ]
+            )
+
+            if band.empty_message:
+                lines.append(f"Empty: {band.empty_message}")
+
+            if not band.nodes:
+                lines.append("- none")
+            else:
+                for node in band.nodes:
+                    flags = []
+
+                    if node.is_selected:
+                        flags.append("SELECTED")
+                    elif node.is_in_selected_path:
+                        flags.append("PATH")
+                    else:
+                        flags.append("OPTION")
+
+                    if node.is_direct_child_of_selected:
+                        flags.append("DIRECT_CHILD_OF_SELECTED")
+
+                    if node.is_leaf_candidate:
+                        flags.append("LEAF_CANDIDATE")
+
+                    flag_text = " ".join(f"[{flag}]" for flag in flags)
+
+                    lines.extend(
+                        [
+                            (
+                                f"- {flag_text} {node.label} "
+                                f"(shape={node.visual_shape}; "
+                                f"level={node.structural_level}; "
+                                f"status={node.status}; "
+                                f"children={node.child_count})"
+                            ),
+                            f"  role_hint={node.display_role_hint}",
+                            f"  id={node.compact_id}",
+                        ]
+                    )
+
+            lines.append("")
+
+        lines.extend(
+            [
+                "RAW MODEL DEBUG",
+                "---------------",
+                "The compact formatter below is provided for diagnostics and tests.",
+                "",
+                format_selected_path_visual_map(model),
+            ]
+        )
+
+        return "\n".join(lines)
+
+
+    def _refresh_objective_tree_visual_skeleton_surface(self) -> None:
+        """
+        V5.4.2 refresh the selected-path visual skeleton surface.
+
+        Display refresh only.
+        """
+
+        text_widget = getattr(self, "objective_tree_visual_skeleton_text", None)
+
+        if text_widget is None:
+            return
+
+        text_widget.configure(state="normal")
+        text_widget.delete("1.0", "end")
+        text_widget.insert(
+            "1.0",
+            CrankshaftUIShell._format_objective_tree_visual_skeleton_surface(self),
+        )
+        text_widget.configure(state="disabled")
+
+
+    def _safe_refresh_objective_tree_visual_skeleton_surface(self) -> None:
+        refresh = getattr(
+            self,
+            "_refresh_objective_tree_visual_skeleton_surface",
+            None,
+        )
+
+        if callable(refresh):
+            refresh()
+            return
+
+        CrankshaftUIShell._refresh_objective_tree_visual_skeleton_surface(self)
 
     # ============================================================
     # V5.2.5 OBJECTIVETREE CLICK SELECTION STABILITY
