@@ -131,27 +131,61 @@ def test_right_panel_exposes_workflow_state_panel() -> None:
 
 
 def test_workflow_state_panel_reports_empty_initial_state_and_next_step() -> None:
-    tree, root = build_sample_tree()
-
-    shell = make_shell_stub(
-        tree=tree,
-        selected_objective_node_id=root.objective_node_id,
+    shell = SimpleNamespace(
+        objective_tree_state=None,
+        selected_objective_node_id=None,
+        objective_tree_selection_message="",
+        latest_decomposition_proposal=None,
+        latest_decomposition_proposal_validation=None,
+        latest_objective_tree_preview=None,
+        latest_objective_tree_preview_message="No ObjectiveTree preview built yet.",
+        latest_objective_tree_application_result=None,
+        latest_objective_tree_application_message=(
+            "No ObjectiveTree preview application has been performed yet."
+        ),
+        latest_decomposition_parent_approval_result=None,
+        parent_orchestration_unit=None,
+        latest_objective_tree_linkage_result=None,
+        latest_objective_tree_linkage_message=(
+            "No ObjectiveTree / ParentOrchestration linkage has been performed yet."
+        ),
+        latest_selected_node_decomposition_result=None,
+        latest_selected_node_decomposition_message=(
+            "No selected-node sub-decomposition proposal has been generated yet."
+        ),
     )
 
     text = CrankshaftUIShell._format_objective_tree_workflow_state_panel(shell)
 
     assert "WORKFLOW STATE" in text
-    assert "V5.2.4 plain-language workflow state panel." in text
-    assert "Selected node: Tiny Mobile Museum Exhibit" in text
+    assert "V5.3.1 workflow state source cleanup." in text
+
+    assert "Current selection:" in text
+    assert "Selected node: none" in text
+    assert "Selected node id: none" in text
+    assert "Selected node children: 0" in text
 
     assert "[TODO] Proposal: not created yet" in text
+    assert "[TODO] Proposal edits: no proposal to edit yet" in text
     assert "[TODO] ObjectiveTree preview" in text
     assert "[TODO] ObjectiveTree applied" in text
     assert "[TODO] Parent assignments: not formed yet" in text
     assert "[TODO] Tree/assignment linkage" in text
-    assert "[TODO] Selected-node subchildren" in text
+    assert "[TODO] Selected-node subchildren: not generated for current selected node" in text
 
+    assert "Durable state evidence:" in text
+    assert "ObjectiveTree node count: 0" in text
+    assert "Applied nodes beyond root: 0" in text
+    assert "Selected node child count: 0" in text
+    assert "Linked assignment count: 0" in text
+
+    assert "Recommended next step:" in text
     assert "Create/propose child assignments from the current objective." in text
+
+    assert "Display only." in text
+    assert "Does not create RuntimeTasks." in text
+    assert "Does not mutate RuntimeTopology." in text
+    assert "Does not execute work." in text
 
     print("PASS: workflow_state_panel_reports_empty_initial_state_and_next_step")
     print()

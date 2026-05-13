@@ -1654,22 +1654,128 @@ class CrankshaftUIShell:
         return getattr(self, "latest_objective_tree_preview", None) is not None
 
 
+    def _workflow_state_tree(self):
+        return CrankshaftUIShell._get_objective_tree_for_inspector(self)
+
+
+    def _workflow_state_tree_node_count(self) -> int:
+        tree = CrankshaftUIShell._workflow_state_tree(self)
+
+        if tree is None or not getattr(tree, "nodes_by_id", None):
+            return 0
+
+        return len(tree.nodes_by_id)
+
+
+    def _workflow_state_applied_objective_node_count(self) -> int:
+        """
+        V5.3.1 durable ObjectiveTree application evidence.
+
+        Counts applied ObjectiveTree nodes beyond the root. This lets Workflow
+        State report applied tree structure even if latest application result
+        objects/messages are stale or missing.
+        """
+
+        node_count = CrankshaftUIShell._workflow_state_tree_node_count(self)
+
+        if node_count <= 1:
+            return 0
+
+        return node_count - 1
+
+
     def _workflow_state_application_exists(self) -> bool:
-        return getattr(self, "latest_objective_tree_application_result", None) is not None
+        if getattr(self, "latest_objective_tree_application_result", None) is not None:
+            return True
+
+        return CrankshaftUIShell._workflow_state_applied_objective_node_count(self) > 0
+
+
+    def _workflow_state_parent_assignment_count(self) -> int:
+        parent_unit = getattr(self, "parent_orchestration_unit", None)
+
+        if parent_unit is not None:
+            return CrankshaftUIShell._workflow_state_count(
+                self,
+                getattr(parent_unit, "child_assignments", []),
+            )
+
+        parent_approval = getattr(
+            self,
+            "latest_decomposition_parent_approval_result",
+            None,
+        )
+
+        if parent_approval is not None:
+            parent_unit = getattr(parent_approval, "parent_unit", None)
+
+            if parent_unit is not None:
+                return CrankshaftUIShell._workflow_state_count(
+                    self,
+                    getattr(parent_unit, "child_assignments", []),
+                )
+
+        return 0
 
 
     def _workflow_state_parent_assignments_exist(self) -> bool:
-        return (
-            getattr(self, "latest_decomposition_parent_approval_result", None) is not None
-            or getattr(self, "parent_orchestration_unit", None) is not None
+        if getattr(self, "latest_decomposition_parent_approval_result", None) is not None:
+            return True
+
+        if getattr(self, "parent_orchestration_unit", None) is not None:
+            return True
+
+        return CrankshaftUIShell._workflow_state_parent_assignment_count(self) > 0
+
+
+    def _workflow_state_target_node_id(self) -> str:
+        tree = CrankshaftUIShell._workflow_state_tree(self)
+
+        if tree is None or not getattr(tree, "nodes_by_id", None):
+            return ""
+
+        try:
+            target_id = CrankshaftUIShell._get_objective_tree_inspector_target_node_id(
+                self,
+                tree,
+            )
+        except Exception:
+            target_id = getattr(self, "selected_objective_node_id", "") or ""
+
+        return target_id or ""
+
+
+    def _workflow_state_target_node_label(self) -> str:
+        tree = CrankshaftUIShell._workflow_state_tree(self)
+        target_id = CrankshaftUIShell._workflow_state_target_node_id(self)
+
+        if tree is not None and target_id in getattr(tree, "nodes_by_id", {}):
+            return tree.get_node(target_id).label
+
+        return "none"
+
+
+    def _workflow_state_selected_node_child_count(self) -> int:
+        tree = CrankshaftUIShell._workflow_state_tree(self)
+        target_id = CrankshaftUIShell._workflow_state_target_node_id(self)
+
+        if tree is None or target_id not in getattr(tree, "nodes_by_id", {}):
+            return 0
+
+        node = tree.get_node(target_id)
+
+        return CrankshaftUIShell._workflow_state_count(
+            self,
+            getattr(node, "child_objective_node_ids", []),
         )
 
 
     def _workflow_state_value_has_linked_assignment_refs(self, value) -> bool:
         """
-        V5.2.10 fallback detector for linked assignment refs in ObjectiveTree metadata.
+        V5.3.1 durable linkage detector.
 
-        This is display-state evidence only. It does not perform linkage.
+        Recursively searches metadata-like values for linked assignment refs.
+        Display-state evidence only. Does not perform linkage.
         """
 
         if isinstance(value, dict):
@@ -1679,6 +1785,7 @@ class CrankshaftUIShell:
                 if (
                     "linked_child_assignment_refs" in key_text
                     or "linked_assignment_refs" in key_text
+                    or "child_assignment_refs" in key_text
                 ):
                     if item:
                         return True
@@ -1702,13 +1809,13 @@ class CrankshaftUIShell:
 
     def _workflow_state_inferred_linked_objective_node_count(self) -> int:
         """
-        V5.2.10 infer linkage evidence from ObjectiveTree node metadata.
+        V5.3.1 infer linkage evidence from ObjectiveTree node metadata.
 
-        Used only when latest_objective_tree_linkage_result was not populated but
-        selected detail / node metadata already shows linked child assignment refs.
+        Used when latest_objective_tree_linkage_result is missing or stale but
+        ObjectiveTree / Selected Detail facts show linked child assignment refs.
         """
 
-        tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
+        tree = CrankshaftUIShell._workflow_state_tree(self)
 
         if tree is None or not getattr(tree, "nodes_by_id", None):
             return 0
@@ -1727,8 +1834,58 @@ class CrankshaftUIShell:
         return count
 
 
+    def _workflow_state_linked_assignment_count(self) -> int:
+        """
+        V5.3.1 durable linked-assignment count.
+
+        First tries the same inspector path used by Selected Detail. Falls back
+        to ObjectiveTree metadata inference.
+        """
+
+        tree = CrankshaftUIShell._workflow_state_tree(self)
+        target_id = CrankshaftUIShell._workflow_state_target_node_id(self)
+
+        if tree is not None and target_id:
+            try:
+                report = inspect_objective_tree_node(
+                    tree=tree,
+                    objective_node_id=target_id,
+                    parent_unit=getattr(self, "parent_orchestration_unit", None),
+                )
+
+                linked_ref_count = CrankshaftUIShell._workflow_state_count(
+                    self,
+                    getattr(report, "linked_child_assignment_refs", []),
+                )
+                linked_assignment_count = CrankshaftUIShell._workflow_state_count(
+                    self,
+                    getattr(report, "linked_assignments", []),
+                )
+
+                count = max(linked_ref_count, linked_assignment_count)
+
+                if count > 0:
+                    return count
+            except Exception:
+                pass
+
+        return CrankshaftUIShell._workflow_state_inferred_linked_objective_node_count(
+            self
+        )
+
+
+    def _workflow_state_linkage_exists(self) -> bool:
+        if getattr(self, "latest_objective_tree_linkage_result", None) is not None:
+            return True
+
+        return CrankshaftUIShell._workflow_state_linked_assignment_count(self) > 0
+
+
     def _workflow_state_selected_subchildren_exists(self) -> bool:
-        return getattr(self, "latest_selected_node_decomposition_result", None) is not None
+        if getattr(self, "latest_selected_node_decomposition_result", None) is not None:
+            return True
+
+        return CrankshaftUIShell._workflow_state_selected_node_child_count(self) > 0
 
 
     def _workflow_state_line(
@@ -1740,83 +1897,6 @@ class CrankshaftUIShell:
     ) -> str:
         return f"{CrankshaftUIShell._workflow_state_badge(self, is_done)} {label}: {detail}"
 
-    def _workflow_state_value_has_linked_assignment_refs(self, value) -> bool:
-        """
-        V5.2.10 fallback detector for linked assignment refs in ObjectiveTree metadata.
-
-        This is display-state evidence only. It does not perform linkage.
-        """
-
-        if isinstance(value, dict):
-            for key, item in value.items():
-                key_text = str(key)
-
-                if (
-                    "linked_child_assignment_refs" in key_text
-                    or "linked_assignment_refs" in key_text
-                ):
-                    if item:
-                        return True
-
-                if CrankshaftUIShell._workflow_state_value_has_linked_assignment_refs(
-                    self,
-                    item,
-                ):
-                    return True
-
-        if isinstance(value, (list, tuple, set)):
-            for item in value:
-                if CrankshaftUIShell._workflow_state_value_has_linked_assignment_refs(
-                    self,
-                    item,
-                ):
-                    return True
-
-        return False
-
-
-    def _workflow_state_inferred_linked_objective_node_count(self) -> int:
-        """
-        V5.2.10 infer linkage evidence from ObjectiveTree node metadata.
-
-        Used only when latest_objective_tree_linkage_result was not populated but
-        selected detail / node metadata already shows linked child assignment refs.
-        """
-
-        tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
-
-        if tree is None or not getattr(tree, "nodes_by_id", None):
-            return 0
-
-        count = 0
-
-        for node in tree.nodes_by_id.values():
-            metadata = getattr(node, "metadata", {}) or {}
-
-            if CrankshaftUIShell._workflow_state_value_has_linked_assignment_refs(
-                self,
-                metadata,
-            ):
-                count += 1
-
-        return count
-
-
-    def _workflow_state_linkage_exists(self) -> bool:
-        """
-        V5.2.10 workflow-state linkage detector.
-
-        Primary source is latest_objective_tree_linkage_result. Fallback source is
-        ObjectiveTree node metadata that already contains linked assignment refs.
-        """
-
-        if getattr(self, "latest_objective_tree_linkage_result", None) is not None:
-            return True
-
-        return (
-            CrankshaftUIShell._workflow_state_inferred_linked_objective_node_count(self)
-            > 0
-        )
 
     def _workflow_state_recommended_next_step(self) -> str:
         proposal_exists = CrankshaftUIShell._workflow_state_proposal_exists(self)
@@ -1825,11 +1905,12 @@ class CrankshaftUIShell:
         parent_assignments_exist = CrankshaftUIShell._workflow_state_parent_assignments_exist(self)
         linkage_exists = CrankshaftUIShell._workflow_state_linkage_exists(self)
         selected_subchildren_exists = CrankshaftUIShell._workflow_state_selected_subchildren_exists(self)
+        selected_child_count = CrankshaftUIShell._workflow_state_selected_node_child_count(self)
 
         if not proposal_exists:
             return "Create/propose child assignments from the current objective."
 
-        if not preview_exists:
+        if not preview_exists and not application_exists:
             return "Review/save proposal edits, then click Preview Tree Nodes."
 
         if not application_exists:
@@ -1841,59 +1922,63 @@ class CrankshaftUIShell:
         if not linkage_exists:
             return "Link ObjectiveTree to Parent Assignments."
 
-        if selected_subchildren_exists:
+        if selected_subchildren_exists and selected_child_count == 0:
             return "Open Proposal Review to inspect selected-node subchildren proposal."
+
+        if selected_child_count > 0:
+            return "Selected node already has child nodes; select a child or continue review."
 
         return "Select a node, review detail, or propose subchildren for the selected node."
 
 
     def _format_objective_tree_workflow_state_panel(self) -> str:
         """
-        V5.2.4 operator-facing workflow state panel.
+        V5.3.1 Workflow State Source Cleanup.
 
-        Plain-language summary of proposal / preview / apply / parent assignment /
-        linkage state. This is display-only and does not perform workflow actions.
+        Plain-language workflow state panel derived from durable ObjectiveTree /
+        Selected Detail facts first, with latest_* objects/messages used as
+        secondary evidence.
+
+        Display-only. Does not perform workflow actions.
         """
 
         proposal = getattr(self, "latest_decomposition_proposal", None)
         validation = getattr(self, "latest_decomposition_proposal_validation", None)
         preview = getattr(self, "latest_objective_tree_preview", None)
         application = getattr(self, "latest_objective_tree_application_result", None)
-        parent_approval = getattr(self, "latest_decomposition_parent_approval_result", None)
-        parent_unit = getattr(self, "parent_orchestration_unit", None)
         linkage = getattr(self, "latest_objective_tree_linkage_result", None)
         selected_subchildren = getattr(self, "latest_selected_node_decomposition_result", None)
 
-        selected_id = getattr(self, "selected_objective_node_id", None)
-        tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
+        selected_id = CrankshaftUIShell._workflow_state_target_node_id(self)
+        selected_label = CrankshaftUIShell._workflow_state_target_node_label(self)
 
-        selected_label = "none"
-        if tree is not None and selected_id in getattr(tree, "nodes_by_id", {}):
-            selected_label = tree.get_node(selected_id).label
-
-        proposal_exists = proposal is not None
-        preview_exists = preview is not None
-        application_exists = application is not None
-        parent_assignments_exist = parent_approval is not None or parent_unit is not None
+        proposal_exists = CrankshaftUIShell._workflow_state_proposal_exists(self)
+        preview_exists = CrankshaftUIShell._workflow_state_preview_exists(self)
+        application_exists = CrankshaftUIShell._workflow_state_application_exists(self)
+        parent_assignments_exist = CrankshaftUIShell._workflow_state_parent_assignments_exist(self)
         linkage_exists = CrankshaftUIShell._workflow_state_linkage_exists(self)
-        selected_subchildren_exists = selected_subchildren is not None
+        selected_subchildren_exists = CrankshaftUIShell._workflow_state_selected_subchildren_exists(self)
 
-        proposal_child_count = CrankshaftUIShell._workflow_state_count(self,
+        applied_node_count = CrankshaftUIShell._workflow_state_applied_objective_node_count(self)
+        selected_child_count = CrankshaftUIShell._workflow_state_selected_node_child_count(self)
+        linked_assignment_count = CrankshaftUIShell._workflow_state_linked_assignment_count(self)
+
+        proposal_child_count = CrankshaftUIShell._workflow_state_count(
+            self,
             getattr(proposal, "proposed_children", [])
             if proposal is not None
-            else []
+            else [],
         )
 
-        preview_child_count = CrankshaftUIShell._workflow_state_count(self,
+        preview_child_count = CrankshaftUIShell._workflow_state_count(
+            self,
             getattr(preview, "child_previews", [])
             if preview is not None
-            else []
+            else [],
         )
 
-        parent_child_count = CrankshaftUIShell._workflow_state_count(self,
-            getattr(parent_unit, "child_assignments", [])
-            if parent_unit is not None
-            else []
+        parent_child_count = CrankshaftUIShell._workflow_state_parent_assignment_count(
+            self
         )
 
         linked_node_count = 0
@@ -1904,14 +1989,24 @@ class CrankshaftUIShell:
 
         if linked_node_count == 0:
             linked_node_count = (
-                CrankshaftUIShell._workflow_state_inferred_linked_objective_node_count(self)
+                CrankshaftUIShell._workflow_state_inferred_linked_objective_node_count(
+                    self
+                )
             )
 
         validation_text = "not checked"
         if validation is not None:
-            validation_text = "valid" if getattr(validation, "is_valid", False) else "has warnings"
+            validation_text = (
+                "valid"
+                if getattr(validation, "is_valid", False)
+                else "has warnings"
+            )
 
-        proposal_status = getattr(proposal, "proposal_status", "none") if proposal else "none"
+        proposal_status = (
+            getattr(proposal, "proposal_status", "none")
+            if proposal is not None
+            else "none"
+        )
 
         selected_subchildren_message = getattr(
             self,
@@ -1919,15 +2014,54 @@ class CrankshaftUIShell:
             "No selected-node sub-decomposition proposal has been generated yet.",
         )
 
+        if application_exists:
+            if applied_node_count > 0:
+                application_detail = (
+                    f"applied to ObjectiveTree; applied nodes beyond root={applied_node_count}"
+                )
+            elif application is not None:
+                application_detail = "applied to ObjectiveTree"
+            else:
+                application_detail = "applied structure detected"
+        else:
+            application_detail = getattr(
+                self,
+                "latest_objective_tree_application_message",
+                "not applied yet",
+            )
+
+        if linkage_exists:
+            linkage_detail = (
+                f"linked; objective nodes linked={linked_node_count}; "
+                f"linked assignments={linked_assignment_count}"
+            )
+        else:
+            linkage_detail = getattr(
+                self,
+                "latest_objective_tree_linkage_message",
+                "not linked yet",
+            )
+
+        if selected_subchildren_exists:
+            if selected_child_count > 0:
+                selected_subchildren_detail = (
+                    f"selected node has child nodes={selected_child_count}"
+                )
+            else:
+                selected_subchildren_detail = selected_subchildren_message
+        else:
+            selected_subchildren_detail = "not generated for current selected node"
+
         lines = [
             "WORKFLOW STATE",
             "==============",
             "",
-            "V5.2.4 plain-language workflow state panel.",
+            "V5.3.1 workflow state source cleanup.",
             "",
             "Current selection:",
             f"- Selected node: {selected_label}",
             f"- Selected node id: {selected_id or 'none'}",
+            f"- Selected node children: {selected_child_count}",
             "",
             "Main workflow:",
             CrankshaftUIShell._workflow_state_line(
@@ -1964,15 +2098,7 @@ class CrankshaftUIShell:
                 self,
                 label="ObjectiveTree applied",
                 is_done=application_exists,
-                detail=(
-                    "applied to ObjectiveTree"
-                    if application_exists
-                    else getattr(
-                        self,
-                        "latest_objective_tree_application_message",
-                        "not applied yet",
-                    )
-                ),
+                detail=application_detail,
             ),
             CrankshaftUIShell._workflow_state_line(
                 self,
@@ -1988,26 +2114,20 @@ class CrankshaftUIShell:
                 self,
                 label="Tree/assignment linkage",
                 is_done=linkage_exists,
-                detail=(
-                    f"linked; objective nodes linked={linked_node_count}"
-                    if linkage_exists
-                    else getattr(
-                        self,
-                        "latest_objective_tree_linkage_message",
-                        "not linked yet",
-                    )
-                ),
+                detail=linkage_detail,
             ),
             CrankshaftUIShell._workflow_state_line(
                 self,
                 label="Selected-node subchildren",
                 is_done=selected_subchildren_exists,
-                detail=(
-                    selected_subchildren_message
-                    if selected_subchildren_exists
-                    else "not generated for current selected node"
-                ),
+                detail=selected_subchildren_detail,
             ),
+            "",
+            "Durable state evidence:",
+            f"- ObjectiveTree node count: {CrankshaftUIShell._workflow_state_tree_node_count(self)}",
+            f"- Applied nodes beyond root: {applied_node_count}",
+            f"- Selected node child count: {selected_child_count}",
+            f"- Linked assignment count: {linked_assignment_count}",
             "",
             "Recommended next step:",
             f"- {CrankshaftUIShell._workflow_state_recommended_next_step(self)}",
@@ -2024,7 +2144,6 @@ class CrankshaftUIShell:
         ]
 
         return "\n".join(lines)
-
 
     def _refresh_objective_tree_workflow_state_panel(self) -> None:
         text_widget = getattr(self, "objective_tree_workflow_state_text", None)
