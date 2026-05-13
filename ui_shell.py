@@ -2042,15 +2042,23 @@ class CrankshaftUIShell:
                 "not linked yet",
             )
 
+        selected_target_summary = CrankshaftUIShell._selected_node_target_summary_line(
+            self
+        )
+
         if selected_subchildren_exists:
             if selected_child_count > 0:
                 selected_subchildren_detail = (
-                    f"selected node has child nodes={selected_child_count}"
+                    f"{selected_target_summary}; selected node has child nodes={selected_child_count}"
                 )
             else:
-                selected_subchildren_detail = selected_subchildren_message
+                selected_subchildren_detail = (
+                    f"{selected_target_summary}; {selected_subchildren_message}"
+                )
         else:
-            selected_subchildren_detail = "not generated for current selected node"
+            selected_subchildren_detail = (
+                f"{selected_target_summary}; not generated for current selected node"
+            )
 
         lines = [
             "WORKFLOW STATE",
@@ -6172,10 +6180,28 @@ class CrankshaftUIShell:
             self._refresh_objective_tree_inspector_window()
             return
 
+        lineage_labels = list(getattr(result, "lineage_labels", []) or [])
+        lineage_text = (
+            " -> ".join(lineage_labels)
+            if lineage_labels
+            else result.selected_objective_label
+        )
+
         self.latest_selected_node_decomposition_result = result
         self.latest_selected_node_decomposition_message = (
-            f"Selected-node sub-decomposition generated for {result.selected_objective_label}; "
+            f"Selected-node sub-decomposition generated. "
+            f"Subchildren for: {result.selected_objective_label}; "
+            f"depth={result.selected_objective_depth}; "
+            f"lineage={lineage_text}; "
             f"source={result.source}; usable={result.is_usable()}."
+        )
+
+        self.latest_decomposition_proposal_source = result.source
+        self.latest_decomposition_proposal_source_message = (
+            f"Selected-node proposal generated. "
+            f"Subchildren for: {result.selected_objective_label}; "
+            f"lineage={lineage_text}; "
+            f"source={result.source}."
         )
 
         if result.proposal is not None:
@@ -6238,7 +6264,10 @@ class CrankshaftUIShell:
 
     def _format_selected_node_decomposition_status(self) -> str:
         """
-        V4.13.6 selected-node sub-decomposition status shown in the inspector.
+        V5.3.3 selected-node target clarity.
+
+        Shows selected-node sub-decomposition status in a way that makes the
+        target node, depth, lineage, and proposed subchildren obvious.
         """
 
         result = getattr(self, "latest_selected_node_decomposition_result", None)
@@ -6273,13 +6302,33 @@ class CrankshaftUIShell:
             )
             return "\n".join(lines)
 
+        target_label = getattr(result, "selected_objective_label", "") or "unknown"
+        target_id = getattr(result, "selected_objective_node_id", "") or "unknown"
+        target_depth = getattr(result, "selected_objective_depth", "unknown")
+        source = getattr(result, "source", "") or "unknown"
+        lineage_labels = list(getattr(result, "lineage_labels", []) or [])
+        lineage = " -> ".join(lineage_labels) if lineage_labels else target_label
+
         lines.extend(
             [
                 "",
+                "SUBCHILDREN TARGET",
+                "------------------",
+                f"Subchildren for: {target_label}",
+                f"Selected Node ID: {target_id}",
+                f"Selected Depth: {target_depth}",
+                f"Lineage: {lineage}",
+                f"Source: {source}",
+                "",
+                "Target Rule:",
+                "This proposal is for immediate children of the selected node only.",
+                "It is not a full-tree decomposition.",
+                "",
                 format_selected_objective_node_decomposition_result(result),
                 "",
-                "PROPOSED SUBCHILDREN",
-                "--------------------",
+                f"PROPOSED SUBCHILDREN FOR: {target_label}",
+                "-----------------------------"
+                + ("-" * min(len(target_label), 40)),
             ]
         )
 
@@ -6293,6 +6342,7 @@ class CrankshaftUIShell:
                 lines.extend(
                     [
                         f"{index}. {getattr(child, 'label', '')}",
+                        f"   Parent Target: {target_label}",
                         f"   Proposed Child ID: {getattr(child, 'proposed_child_id', '')}",
                         f"   Artifact Target: {getattr(child, 'suggested_artifact_target', '') or 'none'}",
                         f"   Dependency Refs: {getattr(child, 'suggested_dependency_refs', []) or 'none'}",
@@ -9631,6 +9681,100 @@ class CrankshaftUIShell:
 
         return "\n".join(lines)
 
+    def _selected_node_target_summary_line(self) -> str:
+        """
+        V5.3.3 compact selected-node target summary.
+
+        Display only. Makes selected-node sub-decomposition target obvious in
+        Workflow State, Proposal Review, and inspector text.
+        """
+
+        result = getattr(self, "latest_selected_node_decomposition_result", None)
+
+        if result is not None:
+            label = getattr(result, "selected_objective_label", "") or "unknown"
+            depth = getattr(result, "selected_objective_depth", "unknown")
+            lineage_labels = list(getattr(result, "lineage_labels", []) or [])
+            lineage = " -> ".join(lineage_labels) if lineage_labels else label
+
+            return f"target={label}; depth={depth}; lineage={lineage}"
+
+        selected_label = CrankshaftUIShell._workflow_state_target_node_label(self)
+
+        if selected_label and selected_label != "none":
+            return f"target={selected_label}"
+
+        return "target=none"
+
+
+    def _format_selected_node_target_clarity_block(self) -> str:
+        """
+        V5.3.3 selected-node target clarity block.
+
+        Shown in Proposal Review source/status text so generic fallback labels
+        like "Audience and Purpose Framing" are clearly framed as subchildren
+        of the selected ObjectiveTree node.
+        """
+
+        result = getattr(self, "latest_selected_node_decomposition_result", None)
+        proposal = getattr(self, "latest_decomposition_proposal", None)
+
+        if result is None:
+            return ""
+
+        result_proposal = getattr(result, "proposal", None)
+
+        if proposal is not None and result_proposal is not None:
+            proposal_id = getattr(proposal, "proposal_id", "")
+            result_proposal_id = getattr(result_proposal, "proposal_id", "")
+
+            if proposal_id and result_proposal_id and proposal_id != result_proposal_id:
+                return ""
+
+        label = getattr(result, "selected_objective_label", "") or getattr(
+            proposal,
+            "source_objective_label",
+            "",
+        )
+
+        if not label:
+            return ""
+
+        selected_id = getattr(result, "selected_objective_node_id", "") or "unknown"
+        depth = getattr(result, "selected_objective_depth", "unknown")
+        parent_id = getattr(result, "parent_objective_node_id", "") or "none"
+        source = getattr(result, "source", "") or "unknown"
+        message = getattr(result, "message", "") or "none"
+        lineage_labels = list(getattr(result, "lineage_labels", []) or [])
+        lineage = " -> ".join(lineage_labels) if lineage_labels else label
+
+        child_count = CrankshaftUIShell._workflow_state_count(
+            self,
+            getattr(proposal, "proposed_children", [])
+            if proposal is not None
+            else [],
+        )
+
+        lines = [
+            "SELECTED-NODE TARGET",
+            "--------------------",
+            f"Subchildren for: {label}",
+            f"Selected Node ID: {selected_id}",
+            f"Selected Depth: {depth}",
+            f"Parent Node ID: {parent_id}",
+            f"Lineage: {lineage}",
+            f"Proposal Source: {source}",
+            f"Proposal Message: {message}",
+            f"Proposed Subchildren: {child_count}",
+            "",
+            "Target Rule:",
+            "This proposal targets only the selected ObjectiveTree node.",
+            "It does not decompose the full project tree.",
+            "Preview/apply will create immediate child nodes under this selected node only.",
+        ]
+
+        return "\n".join(lines)
+
     def _format_decomposition_proposal_source_status(self) -> str:
         source = getattr(
             self,
@@ -9654,6 +9798,18 @@ class CrankshaftUIShell:
             f"Source: {source}",
             f"Message: {message}",
         ]
+
+        selected_target_block = (
+            CrankshaftUIShell._format_selected_node_target_clarity_block(self)
+        )
+
+        if selected_target_block:
+            lines.extend(
+                [
+                    "",
+                    selected_target_block,
+                ]
+            )
 
         if ai_result is not None:
             lines.extend(

@@ -181,7 +181,9 @@ def test_workflow_state_reports_selected_node_subchildren_from_child_count() -> 
     text = CrankshaftUIShell._format_objective_tree_workflow_state_panel(shell)
 
     assert "Selected node: TEST PARENT NODE" in text
-    assert "[DONE] Selected-node subchildren: selected node has child nodes=3" in text
+    assert "[DONE] Selected-node subchildren:" in text
+    assert "target=TEST PARENT NODE" in text
+    assert "selected node has child nodes=3" in text
     assert "Selected node child count: 3" in text
 
     print("PASS: workflow_state_reports_selected_node_subchildren_from_child_count")

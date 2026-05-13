@@ -171,7 +171,8 @@ def test_workflow_state_panel_reports_empty_initial_state_and_next_step() -> Non
     assert "[TODO] ObjectiveTree applied" in text
     assert "[TODO] Parent assignments: not formed yet" in text
     assert "[TODO] Tree/assignment linkage" in text
-    assert "[TODO] Selected-node subchildren: not generated for current selected node" in text
+    assert "[TODO] Selected-node subchildren:" in text
+    assert "not generated for current selected node" in text
 
     assert "Durable state evidence:" in text
     assert "ObjectiveTree node count: 0" in text
