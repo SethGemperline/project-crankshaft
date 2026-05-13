@@ -100,6 +100,7 @@ SMOKE_TESTS = [
     ("V5.4.1 selected-path visual map model", "v5_4_1_selected_path_visual_map_model_tests.py"),
     ("V5.4.2 four-band visual skeleton surface", "v5_4_2_four_band_visual_skeleton_surface_tests.py"),
     ("V5.4.3 node and leaf visual language", "v5_4_3_node_leaf_visual_language_tests.py"),
+    ("V5.4.4 click-to-select visual map", "v5_4_4_click_to_select_visual_map_tests.py"),
 ]
 
 

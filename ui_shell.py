@@ -324,6 +324,7 @@ class CrankshaftUIShell:
         self.map_canvas: Optional[tk.Canvas] = None
         self.objective_tree_main_view_text: Optional[ScrolledText] = None
         self.objective_tree_visual_skeleton_text: Optional[ScrolledText] = None
+        self.objective_tree_visual_skeleton_node_tag_map: dict[str, str] = {}
         self.objective_tree_main_view_node_tag_map: dict[str, str] = {}
         self.objective_tree_selected_detail_text: Optional[ScrolledText] = None
         self.objective_tree_workflow_state_text: Optional[ScrolledText] = None
@@ -5016,7 +5017,11 @@ class CrankshaftUIShell:
         """
         V5.4.2 refresh the selected-path visual skeleton surface.
 
-        Display refresh only.
+        V5.4.4:
+        After rendering the selected-path map, bind visible visual-map nodes
+        for click-to-select behavior.
+
+        Display/selection refresh only.
         """
 
         text_widget = getattr(self, "objective_tree_visual_skeleton_text", None)
@@ -5030,6 +5035,9 @@ class CrankshaftUIShell:
             "1.0",
             CrankshaftUIShell._format_objective_tree_visual_skeleton_surface(self),
         )
+
+        CrankshaftUIShell._bind_objective_tree_visual_skeleton_selection_tags(self)
+
         text_widget.configure(state="disabled")
 
 
@@ -5045,6 +5053,188 @@ class CrankshaftUIShell:
             return
 
         CrankshaftUIShell._refresh_objective_tree_visual_skeleton_surface(self)
+
+    def _objective_tree_visual_skeleton_tag_for_node(self, objective_node_id: str) -> str:
+        """
+        V5.4.4 stable tag name for a visual skeleton node.
+        """
+
+        node_id = str(objective_node_id or "missing")
+        safe_id = "".join(
+            character if character.isalnum() else "_"
+            for character in node_id
+        )
+
+        return f"objective_tree_visual_skeleton_node_{safe_id}"
+
+
+    def _objective_tree_visual_skeleton_text_content(self, text_widget) -> str:
+        """
+        V5.4.4 text-widget content helper.
+
+        Real Tk Text widgets expose get("1.0", "end"). Test fake widgets often
+        expose a plain .content string. Support both.
+        """
+
+        try:
+            return text_widget.get("1.0", "end")
+        except Exception:
+            return str(getattr(text_widget, "content", "") or "")
+
+
+    def _handle_objective_tree_visual_skeleton_node_click(
+        self,
+        objective_node_id: str,
+    ) -> bool:
+        """
+        V5.4.4 click-to-select handler for Selected-Path Map nodes.
+
+        Delegates selection to the existing ObjectiveTree main-view selection
+        bridge, then refreshes the selected-path visual map.
+
+        Selection only:
+        - no drag/drop
+        - no reparenting
+        - no ObjectiveTree mutation
+        - no RuntimeTask creation
+        - no RuntimeTopology mutation
+        - no execution
+        """
+
+        selected = CrankshaftUIShell._handle_objective_tree_main_view_node_click(
+            self,
+            objective_node_id,
+        )
+
+        CrankshaftUIShell._safe_refresh_objective_tree_visual_skeleton_surface(self)
+
+        return selected
+
+
+    def _bind_objective_tree_visual_skeleton_selection_tags(self) -> None:
+        """
+        V5.4.4 clickable Selected-Path Map tags.
+
+        Tags visible visual skeleton node lines so the operator can click-select
+        map nodes without copy/pasting objective_node_id values.
+
+        Selection only. This does not support drag/drop, reparenting, runtime
+        routing, Judgment control, leaf execution, or graph editing.
+        """
+
+        text_widget = getattr(self, "objective_tree_visual_skeleton_text", None)
+
+        if text_widget is None:
+            return
+
+        tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
+
+        if tree is None or not getattr(tree, "nodes_by_id", None):
+            self.objective_tree_visual_skeleton_node_tag_map = {}
+            return
+
+        selected_id = getattr(self, "selected_objective_node_id", None)
+        model = build_selected_path_visual_map(
+            tree=tree,
+            selected_objective_node_id=selected_id,
+        )
+
+        content = CrankshaftUIShell._objective_tree_visual_skeleton_text_content(
+            self,
+            text_widget,
+        )
+        rendered_lines = content.splitlines()
+
+        self.objective_tree_visual_skeleton_node_tag_map = {}
+
+        for band in model.bands:
+            for node in band.nodes:
+                tag_name = CrankshaftUIShell._objective_tree_visual_skeleton_tag_for_node(
+                    self,
+                    node.objective_node_id,
+                )
+                self.objective_tree_visual_skeleton_node_tag_map[
+                    tag_name
+                ] = node.objective_node_id
+
+                label_line_number = 0
+
+                # Prefer actual visual node lines, not header/debug lines.
+                for index, line in enumerate(rendered_lines, start=1):
+                    stripped = line.strip()
+
+                    if not stripped.startswith("- "):
+                        continue
+
+                    if node.label in line:
+                        label_line_number = index
+                        break
+
+                # Fallbacks for unusual label formatting.
+                if label_line_number == 0:
+                    for index, line in enumerate(rendered_lines, start=1):
+                        if (
+                            node.label in line
+                            or node.compact_id in line
+                            or node.objective_node_id in line
+                        ):
+                            label_line_number = index
+                            break
+
+                if label_line_number <= 0:
+                    continue
+
+                line_start = f"{label_line_number}.0"
+                line_end = f"{label_line_number}.end"
+
+                try:
+                    text_widget.tag_add(
+                        tag_name,
+                        line_start,
+                        line_end,
+                    )
+
+                    text_widget.tag_configure(
+                        tag_name,
+                        underline=True,
+                    )
+
+                    def _click_handler(event, selected_node_id=node.objective_node_id):
+                        CrankshaftUIShell._handle_objective_tree_visual_skeleton_node_click(
+                            self,
+                            selected_node_id,
+                        )
+                        return "break"
+
+                    def _enter_handler(event):
+                        try:
+                            text_widget.configure(cursor="hand2")
+                        except Exception:
+                            pass
+
+                    def _leave_handler(event):
+                        try:
+                            text_widget.configure(cursor="")
+                        except Exception:
+                            pass
+
+                    text_widget.tag_bind(
+                        tag_name,
+                        "<Button-1>",
+                        _click_handler,
+                    )
+                    text_widget.tag_bind(
+                        tag_name,
+                        "<Enter>",
+                        _enter_handler,
+                    )
+                    text_widget.tag_bind(
+                        tag_name,
+                        "<Leave>",
+                        _leave_handler,
+                    )
+                except Exception:
+                    continue
 
     # ============================================================
     # V5.2.5 OBJECTIVETREE CLICK SELECTION STABILITY
