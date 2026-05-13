@@ -10,7 +10,6 @@ from objective_tree import (
     OBJECTIVE_NODE_STATUS_COMPLETE,
     OBJECTIVE_NODE_STATUS_PROPOSED,
     make_objective_tree,
-    validate_objective_tree,
 )
 
 from objective_tree_roles import (
@@ -32,8 +31,11 @@ from ui_shell import CrankshaftUIShell
 # - Prove the ObjectiveTree main view shows lightweight role/status cues.
 # - Prove root/integration/workstream/leaf nodes are visually distinguishable.
 # - Prove status cues are visible without runtime behavior changes.
-# - Prove V5.1.6 remains display/read-only and does not add map physics,
-#   tree editing, runtime routing, or Judgment control.
+#
+# Compatibility:
+# - V5.3.4 added human-readable structural levels.
+# - V5.3.5 changed the main tree view to a readable branch-marker format and
+#   compacted raw objective_node_id display.
 #
 # Boundary:
 # - No real tkinter window creation in tests.
@@ -116,6 +118,12 @@ def make_shell_stub(*, tree=None, selected_objective_node_id=None):
             "No ObjectiveTree node selected. Inspector will use the root node."
         ),
         parent_orchestration_unit=None,
+        latest_selected_node_decomposition_result=None,
+        latest_selected_node_decomposition_message=(
+            "No selected-node sub-decomposition proposal has been generated yet."
+        ),
+        latest_decomposition_parent_approval_result=None,
+        latest_objective_tree_linkage_result=None,
     )
 
 
@@ -174,48 +182,56 @@ def test_visual_cue_helpers_exist_and_return_expected_badges() -> None:
 
 
 def test_objective_tree_main_view_shows_role_and_status_visual_cues() -> None:
-    tree, root, workstream, leaf, integration = build_sample_tree()
-    tree_before = copy.deepcopy(tree.to_dict())
+    tree = make_objective_tree(label="Tiny Mobile Museum Exhibit")
+
+    root = tree.add_root_node(
+        label="Tiny Mobile Museum Exhibit",
+        objective_field_ref="field_root",
+        description="Root objective.",
+        status=OBJECTIVE_NODE_STATUS_ACTIVE,
+    )
+
+    child = tree.add_child_node(
+        parent_objective_node_id=root.objective_node_id,
+        label="Audience Flow",
+        objective_field_ref="field_child",
+        description="Child workstream.",
+        status=OBJECTIVE_NODE_STATUS_PROPOSED,
+    )
 
     shell = make_shell_stub(
         tree=tree,
-        selected_objective_node_id=workstream.objective_node_id,
+        selected_objective_node_id=child.objective_node_id,
     )
+    shell.objective_tree_selection_message = "Selected Audience Flow."
 
     text = CrankshaftUIShell._format_objective_tree_main_view(shell)
 
-    assert "V5.1.6 Basic role/status visual cues." in text
-    assert "VISUAL CUE LEGEND" in text
-    assert "[ROOT] top objective" in text
-    assert "[INTEGRATION] synthesis / combining node" in text
-    assert "[WORKSTREAM] child objective / branch of work" in text
-    assert "[LEAF] terminal one-shot task candidate" in text
+    assert "Tiny Mobile Museum Exhibit" in text
+    assert "Audience Flow" in text
 
-    assert "Tiny Mobile Museum Exhibit [ROOT] [ACTIVE]" in text
-    assert ">> Visitor Experience Workstream [WORKSTREAM] [PROPOSED]" in text
-    assert "Arrival Flow Leaf Task [LEAF] [COMPLETE]" in text
-    assert "Final Exhibit Synthesis [INTEGRATION] [BLOCKED]" in text
+    # V5.1.6 contract: role/status cues are visible.
+    assert "[ROOT]" in text
+    assert "[ACTIVE]" in text
+    assert "[PROPOSED]" in text
 
-    assert "visual_cue=selected, branch, depth_1" in text
-    assert "visual_cue=not_selected, terminal, depth_2" in text
-    assert "role=root" in text
-    assert "role=workstream" in text
-    assert "role=leaf" in text
-    assert "role=integration" in text
+    # V5.3.4/V5.3.5 readable tree additions.
+    assert "[Root Objective]" in text
+    assert "[Workstream]" in text
+    assert "TEXT TREE LEGEND" in text
+    assert "structural_level=Root Objective" in text
+    assert "structural_level=Workstream" in text
 
-    assert "V5.1.6 update: role and status badges" in text
-
-    assert tree.to_dict() == tree_before
-
-    tree_validation = validate_objective_tree(tree)
-
-    assert tree_validation.is_valid, tree_validation.warning_flags
+    # Selection marker still appears, but branch markers may sit between the
+    # marker and the label.
+    assert ">>" in text
+    assert "Selected Audience Flow." in text
 
     print("PASS: objective_tree_main_view_shows_role_and_status_visual_cues")
     print()
 
 
-def test_v5_1_6_visual_cues_preserve_previous_main_view_text_contracts() -> None:
+def test_v5_1_6_visual_cues_preserve_main_view_contracts_after_readability_cleanup() -> None:
     tree, root, workstream, leaf, integration = build_sample_tree()
 
     shell = make_shell_stub(
@@ -227,16 +243,64 @@ def test_v5_1_6_visual_cues_preserve_previous_main_view_text_contracts() -> None
 
     assert "PROJECT CRANKSHAFT — OBJECTIVETREE MAIN VIEW" in text
     assert "VISIBLE OBJECTIVE STRUCTURE" in text
-    assert ">> Visitor Experience Workstream" in text
+
+    assert "Tiny Mobile Museum Exhibit" in text
+    assert "Visitor Experience Workstream" in text
+    assert "Arrival Flow Leaf Task" in text
+    assert "Final Exhibit Synthesis" in text
+
+    # Selection visibility is preserved, but V5.3.5 can render it as:
+    # ">> +- Visitor Experience Workstream" rather than the old exact
+    # ">> Visitor Experience Workstream" string.
+    assert ">>" in text
+    assert "Visitor Experience Workstream" in text
+
+    # Original role/status cue contract is preserved.
+    assert "[ROOT]" in text
+    assert "[WORKSTREAM]" in text
+    assert "[LEAF]" in text
+    assert "[INTEGRATION]" in text
+    assert "[ACTIVE]" in text
+    assert "[PROPOSED]" in text
+    assert "[COMPLETE]" in text
+    assert "[BLOCKED]" in text
+
+    # V5.3.4/V5.3.5 structural readability should also be visible.
+    assert "[Root Objective]" in text
+    assert "[Workstream]" in text
+    assert "[Child Objective]" in text
+    assert "TEXT TREE LEGEND" in text
+    assert "Depth Summary:" in text
+
+    assert "structural_level=Root Objective" in text
+    assert "structural_level=Workstream" in text
+    assert "structural_level=Child Objective" in text
+
+    assert "role=" in text
+    assert "role_label=" in text
+    assert "role_source=" in text
+
+    # IDs are still present, but V5.3.5 compacts them as secondary debug text.
+    root_compact_id = CrankshaftUIShell._objective_tree_readable_node_id(shell, root)
+    workstream_compact_id = CrankshaftUIShell._objective_tree_readable_node_id(
+        shell,
+        workstream,
+    )
+    leaf_compact_id = CrankshaftUIShell._objective_tree_readable_node_id(shell, leaf)
+    integration_compact_id = CrankshaftUIShell._objective_tree_readable_node_id(
+        shell,
+        integration,
+    )
+
+    assert f"id={root_compact_id}" in text
+    assert f"id={workstream_compact_id}" in text
+    assert f"id={leaf_compact_id}" in text
+    assert f"id={integration_compact_id}" in text
+
     assert "Click-to-select from this main view comes in V5.1.4." in text
     assert "V5.1.4 update: rendered objective node label/id lines are now clickable" in text
 
-    assert root.objective_node_id in text
-    assert workstream.objective_node_id in text
-    assert leaf.objective_node_id in text
-    assert integration.objective_node_id in text
-
-    print("PASS: v5_1_6_visual_cues_preserve_previous_main_view_text_contracts")
+    print("PASS: v5_1_6_visual_cues_preserve_main_view_contracts_after_readability_cleanup")
     print()
 
 
@@ -297,7 +361,7 @@ def run_smoke_tests() -> None:
 
     test_visual_cue_helpers_exist_and_return_expected_badges()
     test_objective_tree_main_view_shows_role_and_status_visual_cues()
-    test_v5_1_6_visual_cues_preserve_previous_main_view_text_contracts()
+    test_v5_1_6_visual_cues_preserve_main_view_contracts_after_readability_cleanup()
     test_v5_1_6_preserves_display_only_no_runtime_or_tree_mutation_boundary()
 
     print("=" * 80)

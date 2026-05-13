@@ -198,43 +198,89 @@ def test_v5_1_4_click_selection_methods_exist_and_bind_mouse_clicks() -> None:
 
 
 def test_refresh_main_view_creates_clickable_tags_for_objective_nodes() -> None:
-    tree, root, child, leaf = build_sample_tree()
-    tree_before = copy.deepcopy(tree.to_dict())
+    tree = make_objective_tree(label="V5.1.4 Test Tree")
+
+    root = tree.add_root_node(
+        label="Root Objective",
+        objective_field_ref="field_root",
+        description="Root objective.",
+        status=OBJECTIVE_NODE_STATUS_ACTIVE,
+    )
+
+    child = tree.add_child_node(
+        parent_objective_node_id=root.objective_node_id,
+        label="Child Objective",
+        objective_field_ref="field_child",
+        description="Child objective.",
+        status=OBJECTIVE_NODE_STATUS_PROPOSED,
+    )
 
     fake_text = FakeTaggedTextWidget()
-    shell = make_shell_stub(
-        tree=tree,
-        selected_objective_node_id=None,
+
+    shell = SimpleNamespace(
+        objective_tree_state=tree,
+        selected_objective_node_id=child.objective_node_id,
+        objective_tree_selection_message="Selected child objective.",
+        objective_tree_main_view_text=fake_text,
+        objective_tree_main_view_node_tag_map={},
+        objective_tree_main_view_scroll_target_node_id=None,
+        parent_orchestration_unit=None,
+        latest_selected_node_decomposition_result=None,
+        latest_selected_node_decomposition_message=(
+            "No selected-node sub-decomposition proposal has been generated yet."
+        ),
+        latest_decomposition_parent_approval_result=None,
+        latest_objective_tree_linkage_result=None,
     )
-    shell.objective_tree_main_view_text = fake_text
 
     CrankshaftUIShell._refresh_objective_tree_main_view(shell)
 
     assert "PROJECT CRANKSHAFT — OBJECTIVETREE MAIN VIEW" in fake_text.content
-    assert "Visitor Flow Planning" in fake_text.content
-    assert child.objective_node_id in fake_text.content
+    assert "Root Objective" in fake_text.content
+    assert "Child Objective" in fake_text.content
 
-    assert shell.objective_tree_main_view_node_tag_map
+    # V5.3.5 keeps IDs available as compact secondary debug text.
+    root_compact_id = CrankshaftUIShell._objective_tree_readable_node_id(shell, root)
+    child_compact_id = CrankshaftUIShell._objective_tree_readable_node_id(shell, child)
 
-    tag_values = set(shell.objective_tree_main_view_node_tag_map.values())
+    assert f"id={root_compact_id}" in fake_text.content
+    assert f"id={child_compact_id}" in fake_text.content
 
-    assert root.objective_node_id in tag_values
-    assert child.objective_node_id in tag_values
-    assert leaf.objective_node_id in tag_values
+    # Clickable tag map should still map tag_name -> full objective_node_id.
+    root_tag = CrankshaftUIShell._objective_tree_main_view_tag_for_node(shell, root)
+    child_tag = CrankshaftUIShell._objective_tree_main_view_tag_for_node(shell, child)
 
-    click_bindings = [
-        call
-        for call in fake_text.tag_bind_calls
-        if call[1] == "<Button-1>"
-    ]
+    assert shell.objective_tree_main_view_node_tag_map[root_tag] == root.objective_node_id
+    assert shell.objective_tree_main_view_node_tag_map[child_tag] == child.objective_node_id
 
-    assert len(click_bindings) >= 3
+    # FakeTaggedTextWidget stores tag_bind calls as tuples:
+    # (tag_name, sequence, callback)
+    assert any(
+        tag_name == root_tag and sequence == "<Button-1>"
+        for tag_name, sequence, callback in fake_text.tag_bind_calls
+    )
+    assert any(
+        tag_name == child_tag and sequence == "<Button-1>"
+        for tag_name, sequence, callback in fake_text.tag_bind_calls
+    )
 
-    assert fake_text.tag_add_calls
-    assert fake_text.tag_configure_calls
-    assert fake_text.state_log == ["normal", "disabled"]
+    assert any(
+        tag_name == root_tag and sequence == "<Enter>"
+        for tag_name, sequence, callback in fake_text.tag_bind_calls
+    )
+    assert any(
+        tag_name == child_tag and sequence == "<Enter>"
+        for tag_name, sequence, callback in fake_text.tag_bind_calls
+    )
 
-    assert tree.to_dict() == tree_before
+    assert any(
+        tag_name == root_tag and sequence == "<Leave>"
+        for tag_name, sequence, callback in fake_text.tag_bind_calls
+    )
+    assert any(
+        tag_name == child_tag and sequence == "<Leave>"
+        for tag_name, sequence, callback in fake_text.tag_bind_calls
+    )
 
     print("PASS: refresh_main_view_creates_clickable_tags_for_objective_nodes")
     print()

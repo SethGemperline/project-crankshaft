@@ -4458,6 +4458,190 @@ class CrankshaftUIShell:
             f"operator_role_hint={operator_hint}"
         )
 
+    def _objective_tree_node_children_for_display(self, tree, node) -> list:
+        """
+        V5.3.5 helper for readable multi-level tree display.
+
+        Returns child nodes in the ObjectiveTree's stored child order.
+        Display only.
+        """
+
+        child_ids = list(getattr(node, "child_objective_node_ids", []) or [])
+        children = []
+
+        for child_id in child_ids:
+            if child_id in getattr(tree, "nodes_by_id", {}):
+                children.append(tree.get_node(child_id))
+
+        return children
+
+
+    def _objective_tree_node_parent_label_for_display(self, tree, node) -> str:
+        """
+        V5.3.5 readable parent label helper.
+        """
+
+        parent_id = getattr(node, "parent_objective_node_id", None)
+
+        if not parent_id:
+            return "none"
+
+        if parent_id not in getattr(tree, "nodes_by_id", {}):
+            return str(parent_id)
+
+        return tree.get_node(parent_id).label
+
+
+    def _objective_tree_readable_node_id(self, node) -> str:
+        """
+        V5.3.5 compact objective_node_id display.
+
+        Keeps raw IDs available for debugging without making them the main
+        operator-facing language.
+        """
+
+        node_id = str(getattr(node, "objective_node_id", "") or "")
+
+        if not node_id:
+            return "none"
+
+        if len(node_id) <= 18:
+            return node_id
+
+        return f"{node_id[:18]}..."
+
+
+    def _objective_tree_branch_marker_for_node(self, tree, node) -> str:
+        """
+        V5.3.5 branch marker for text-tree readability.
+
+        Uses simple ASCII-safe markers so the display remains stable in Tk text.
+        """
+
+        depth = max(0, int(getattr(node, "depth", 0)))
+
+        if depth == 0:
+            return "*"
+
+        parent_id = getattr(node, "parent_objective_node_id", None)
+
+        if not parent_id or parent_id not in getattr(tree, "nodes_by_id", {}):
+            return "+"
+
+        parent = tree.get_node(parent_id)
+        siblings = list(getattr(parent, "child_objective_node_ids", []) or [])
+
+        if siblings and siblings[-1] == getattr(node, "objective_node_id", None):
+            return "`-"
+
+        return "+-"
+
+
+    def _objective_tree_readable_indent_for_node(self, node) -> str:
+        """
+        V5.3.5 compact indentation for text-tree hierarchy.
+        """
+
+        depth = max(0, int(getattr(node, "depth", 0)))
+
+        if depth <= 0:
+            return ""
+
+        return "  " * depth
+
+
+    def _objective_tree_node_line_for_main_view(self, tree, node, selected_id) -> list[str]:
+        """
+        V5.3.5 readable ObjectiveTree node block.
+
+        Returns a small list of lines for one node. Display only.
+        """
+
+        depth = max(0, int(getattr(node, "depth", 0)))
+        child_count = len(getattr(node, "child_objective_node_ids", []) or [])
+        selected = node.objective_node_id == selected_id
+
+        role, role_label, role_source = (
+            CrankshaftUIShell._objective_tree_main_view_role_for_node(
+                self,
+                tree,
+                node,
+            )
+        )
+
+        cue = CrankshaftUIShell._objective_tree_main_view_visual_cue(
+            self,
+            role=role,
+            status=node.status,
+            selected=selected,
+            depth=depth,
+            child_count=child_count,
+        )
+
+        structural_level = (
+            CrankshaftUIShell._objective_tree_structural_depth_label(
+                self,
+                depth=depth,
+                child_count=child_count,
+                role=role,
+            )
+        )
+
+        structural_role_line = (
+            CrankshaftUIShell._format_objective_tree_structural_role_line(
+                self,
+                depth=depth,
+                child_count=child_count,
+                role=role,
+            )
+        )
+
+        indent = CrankshaftUIShell._objective_tree_readable_indent_for_node(
+            self,
+            node,
+        )
+        branch = CrankshaftUIShell._objective_tree_branch_marker_for_node(
+            self,
+            tree,
+            node,
+        )
+        selected_marker = ">>" if selected else "  "
+        parent_label = CrankshaftUIShell._objective_tree_node_parent_label_for_display(
+            self,
+            tree,
+            node,
+        )
+        readable_id = CrankshaftUIShell._objective_tree_readable_node_id(
+            self,
+            node,
+        )
+
+        first_line = (
+            f"{indent}{selected_marker} {branch} {node.label} "
+            f"[{structural_level}] {cue['role_badge']} {cue['status_badge']}"
+        )
+
+        second_line = (
+            f"{indent}     depth={depth}; children={child_count}; "
+            f"parent={parent_label}"
+        )
+
+        third_line = (
+            f"{indent}     {structural_role_line}"
+        )
+
+        fourth_line = (
+            f"{indent}     role={role}; role_label={role_label}; "
+            f"role_source={role_source}; id={readable_id}"
+        )
+
+        return [
+            first_line,
+            second_line,
+            third_line,
+            fourth_line,
+        ]
+
     def _format_objective_tree_main_view(self) -> str:
         """
         V5.1.3 ObjectiveTree main-view formatter.
@@ -4471,6 +4655,10 @@ class CrankshaftUIShell:
         V5.3.4:
         Adds human-readable structural depth labels:
         Root Objective -> Workstream -> Child Objective -> Leaf Task.
+
+        V5.3.5:
+        Improves multi-level readability with branch markers, compact node
+        blocks, parent/child summaries, and less operator-hostile ID display.
         """
 
         tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
@@ -4488,6 +4676,7 @@ class CrankshaftUIShell:
             "V5.1.3 ObjectiveTree-first main UI skeleton.",
             "V5.1.6 Basic role/status visual cues.",
             "V5.3.4 Structural role/depth UX.",
+            "V5.3.5 Multi-level tree readability cleanup.",
             "",
             "BOUNDARY",
             "--------",
@@ -4520,6 +4709,17 @@ class CrankshaftUIShell:
             tree,
         )
 
+        depth_counts: dict[int, int] = {}
+
+        for node in nodes:
+            depth = max(0, int(getattr(node, "depth", 0)))
+            depth_counts[depth] = depth_counts.get(depth, 0) + 1
+
+        depth_summary = ", ".join(
+            f"depth {depth}: {count}"
+            for depth, count in sorted(depth_counts.items())
+        )
+
         lines.extend(
             [
                 "TREE SUMMARY",
@@ -4528,6 +4728,7 @@ class CrankshaftUIShell:
                 f"Tree Label: {tree.label}",
                 f"Root Node: {root.label if root else 'none'}",
                 f"Node Count: {len(tree.nodes_by_id)}",
+                f"Depth Summary: {depth_summary or 'none'}",
                 f"Selected Node ID: {selected_id or 'none'}",
                 f"Selection Message: {selection_message}",
                 "",
@@ -4538,6 +4739,14 @@ class CrankshaftUIShell:
                 "Depth 2 = Child Objective",
                 "Depth 3+ = Leaf Task",
                 "",
+                "TEXT TREE LEGEND",
+                "----------------",
+                "*  root objective",
+                "+- branch node with siblings after it",
+                "`- final sibling at this level",
+                ">> selected ObjectiveTree node",
+                "IDs are kept as compact secondary debug text.",
+                "",
                 "VISUAL CUE LEGEND",
                 "-----------------",
                 "[ROOT] top objective",
@@ -4545,7 +4754,6 @@ class CrankshaftUIShell:
                 "[WORKSTREAM] child objective / branch of work",
                 "[LEAF] terminal one-shot task candidate",
                 "[ACTIVE] / [PROPOSED] / [COMPLETE] / [BLOCKED] / [PAUSED] node status",
-                ">> selected ObjectiveTree node",
                 "",
                 "VISIBLE OBJECTIVE STRUCTURE",
                 "---------------------------",
@@ -4553,71 +4761,13 @@ class CrankshaftUIShell:
         )
 
         for node in nodes:
-            depth = max(0, int(getattr(node, "depth", 0)))
-            indent = "  " * depth
-            selected = node.objective_node_id == selected_id
-            selected_marker = ">> " if selected else "   "
-
-            role, role_label, role_source = (
-                CrankshaftUIShell._objective_tree_main_view_role_for_node(
-                    self,
-                    tree,
-                    node,
-                )
-            )
-
-            child_count = len(getattr(node, "child_objective_node_ids", []) or [])
-
-            cue = CrankshaftUIShell._objective_tree_main_view_visual_cue(
+            node_lines = CrankshaftUIShell._objective_tree_node_line_for_main_view(
                 self,
-                role=role,
-                status=node.status,
-                selected=selected,
-                depth=depth,
-                child_count=child_count,
+                tree,
+                node,
+                selected_id,
             )
-
-            structural_level = (
-                CrankshaftUIShell._objective_tree_structural_depth_label(
-                    self,
-                    depth=depth,
-                    child_count=child_count,
-                    role=role,
-                )
-            )
-
-            structural_role_line = (
-                CrankshaftUIShell._format_objective_tree_structural_role_line(
-                    self,
-                    depth=depth,
-                    child_count=child_count,
-                    role=role,
-                )
-            )
-
-            lines.append(
-                (
-                    f"{indent}{selected_marker}{node.label} "
-                    f"{cue['role_badge']} {cue['status_badge']} "
-                    f"[{structural_level}] "
-                    f"[role={role}, status={node.status}, depth={node.depth}, children={child_count}]"
-                )
-            )
-            lines.append(
-                f"{indent}   {structural_role_line}"
-            )
-            lines.append(
-                f"{indent}   role_label={role_label}; role_source={role_source}"
-            )
-            lines.append(
-                (
-                    f"{indent}   visual_cue="
-                    f"{cue['selection_cue']}, {cue['structure_cue']}, {cue['depth_cue']}"
-                )
-            )
-            lines.append(
-                f"{indent}   id={node.objective_node_id}"
-            )
+            lines.extend(node_lines)
 
         lines.extend(
             [
@@ -4630,6 +4780,7 @@ class CrankshaftUIShell:
                 "V5.1.4 update: rendered objective node label/id lines are now clickable for selection.",
                 "V5.1.6 update: role and status badges now make root/integration/workstream/leaf structure easier to scan.",
                 "V5.3.4 update: human-readable structural levels now show Root Objective, Workstream, Child Objective, and Leaf Task.",
+                "V5.3.5 update: branch markers and compact node blocks make multi-level structure easier to verify without opening raw inspectors.",
             ]
         )
 
@@ -4680,12 +4831,26 @@ class CrankshaftUIShell:
         except Exception:
             return
 
+    def _objective_tree_text_widget_content(self, text_widget) -> str:
+        """
+        V5.3.5 compatibility helper.
+
+        Real Tk Text widgets expose get("1.0", "end"). Test fake widgets often
+        expose a plain .content string. Support both.
+        """
+
+        try:
+            return text_widget.get("1.0", "end")
+        except Exception:
+            return str(getattr(text_widget, "content", "") or "")
 
     def _scroll_objective_tree_main_view_to_node(self, objective_node_id: str) -> bool:
         """
         V5.2.5 scroll ObjectiveTree Main View near a selected node after refresh.
 
-        Uses the rendered id line because it is stable developer text.
+        V5.3.5 compatibility:
+        Main view now renders compact secondary IDs, so locate the node by
+        scanning rendered text for label, compact ID, or full ID.
         """
 
         text_widget = getattr(self, "objective_tree_main_view_text", None)
@@ -4694,24 +4859,44 @@ class CrankshaftUIShell:
         if text_widget is None or not objective_node_id:
             return False
 
-        try:
-            id_index = text_widget.search(
-                f"id={objective_node_id}",
-                "1.0",
-                "end",
-            )
-        except Exception:
-            id_index = ""
+        tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
 
-        if not id_index:
+        if tree is None or objective_node_id not in getattr(tree, "nodes_by_id", {}):
             return False
 
-        try:
-            line_number = int(str(id_index).split(".")[0])
-        except (TypeError, ValueError):
-            line_number = 1
+        node = tree.get_node(objective_node_id)
+        compact_id = CrankshaftUIShell._objective_tree_readable_node_id(self, node)
+        label = str(getattr(node, "label", "") or "").strip()
 
-        target_line = max(1, line_number - 2)
+        search_terms = [
+            term
+            for term in [
+                label,
+                f"id={compact_id}",
+                f"id={objective_node_id}",
+                compact_id,
+                objective_node_id,
+            ]
+            if term
+        ]
+
+        content = CrankshaftUIShell._objective_tree_text_widget_content(
+            self,
+            text_widget,
+        )
+        lines = content.splitlines()
+
+        found_line_number = 0
+
+        for index, line in enumerate(lines, start=1):
+            if any(term in line for term in search_terms):
+                found_line_number = index
+                break
+
+        if found_line_number <= 0:
+            return False
+
+        target_line = max(1, found_line_number - 2)
 
         try:
             text_widget.see(f"{target_line}.0")
@@ -4862,11 +5047,12 @@ class CrankshaftUIShell:
         """
         V5.1.4 clickable ObjectiveTree main-view tags.
 
-        Tags the rendered label/id lines for each ObjectiveTree node so the
-        operator can click-select from the main view instead of copy/pasting raw IDs.
+        V5.3.5 compatibility:
+        The rendered tree now uses compact IDs and branch-marker lines. Bind by
+        scanning rendered content line-by-line for node labels/IDs instead of
+        depending on exact old raw-ID text lines.
 
-        This is selection-only. It does not support drag/drop, reparenting,
-        structural editing, runtime routing, or execution.
+        Selection only. No drag/drop, reparenting, runtime routing, or execution.
         """
 
         text_widget = getattr(self, "objective_tree_main_view_text", None)
@@ -4885,6 +5071,12 @@ class CrankshaftUIShell:
             tree,
         )
 
+        content = CrankshaftUIShell._objective_tree_text_widget_content(
+            self,
+            text_widget,
+        )
+        rendered_lines = content.splitlines()
+
         self.objective_tree_main_view_node_tag_map = {}
 
         for node in nodes:
@@ -4894,24 +5086,52 @@ class CrankshaftUIShell:
             )
             self.objective_tree_main_view_node_tag_map[tag_name] = node.objective_node_id
 
-            try:
-                id_index = text_widget.search(
-                    f"id={node.objective_node_id}",
-                    "1.0",
-                    "end",
-                )
-            except Exception:
-                id_index = ""
+            compact_id = CrankshaftUIShell._objective_tree_readable_node_id(
+                self,
+                node,
+            )
+            label = str(getattr(node, "label", "") or "").strip()
+            full_id = str(getattr(node, "objective_node_id", "") or "").strip()
 
-            if not id_index:
+            search_terms = [
+                term
+                for term in [
+                    label,
+                    f"id={compact_id}",
+                    f"id={full_id}",
+                    compact_id,
+                    full_id,
+                ]
+                if term
+            ]
+
+            label_line_number = 0
+            id_line_number = 0
+
+            for index, line in enumerate(rendered_lines, start=1):
+                if label and label in line and label_line_number == 0:
+                    label_line_number = index
+
+                if (
+                    (compact_id and f"id={compact_id}" in line)
+                    or (full_id and f"id={full_id}" in line)
+                ):
+                    id_line_number = index
+
+                if label_line_number and id_line_number:
+                    break
+
+            if label_line_number == 0:
+                for index, line in enumerate(rendered_lines, start=1):
+                    if any(term in line for term in search_terms):
+                        label_line_number = index
+                        break
+
+            if id_line_number == 0:
+                id_line_number = label_line_number
+
+            if label_line_number <= 0:
                 continue
-
-            try:
-                id_line_number = int(str(id_index).split(".")[0])
-            except (TypeError, ValueError):
-                continue
-
-            label_line_number = max(1, id_line_number - 2)
 
             label_line_start = f"{label_line_number}.0"
             label_line_end = f"{label_line_number}.end"
@@ -4924,11 +5144,13 @@ class CrankshaftUIShell:
                     label_line_start,
                     label_line_end,
                 )
-                text_widget.tag_add(
-                    tag_name,
-                    id_line_start,
-                    id_line_end,
-                )
+
+                if id_line_number != label_line_number:
+                    text_widget.tag_add(
+                        tag_name,
+                        id_line_start,
+                        id_line_end,
+                    )
 
                 text_widget.tag_configure(
                     tag_name,

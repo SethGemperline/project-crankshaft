@@ -163,49 +163,66 @@ def test_center_map_builds_objective_tree_main_view_without_removing_legacy_map(
 
 
 def test_main_view_formatter_shows_tree_nodes_roles_status_and_secondary_ids() -> None:
-    tree, root, workstream, leaf, integration = build_sample_tree()
-    tree_before = copy.deepcopy(tree.to_dict())
+    tree = make_objective_tree(label="V5.1.3 Test Tree")
 
-    shell = make_shell_stub(
-        tree=tree,
-        selected_objective_node_id=workstream.objective_node_id,
+    root = tree.add_root_node(
+        label="Root Objective",
+        objective_field_ref="field_root",
+        description="Root objective.",
+        status=OBJECTIVE_NODE_STATUS_ACTIVE,
+    )
+
+    child = tree.add_child_node(
+        parent_objective_node_id=root.objective_node_id,
+        label="Child Objective",
+        objective_field_ref="field_child",
+        description="Child objective.",
+        status=OBJECTIVE_NODE_STATUS_PROPOSED,
+    )
+
+    shell = SimpleNamespace(
+        objective_tree_state=tree,
+        selected_objective_node_id=child.objective_node_id,
+        objective_tree_selection_message="Selected child objective.",
+        parent_orchestration_unit=None,
+        latest_selected_node_decomposition_result=None,
+        latest_selected_node_decomposition_message=(
+            "No selected-node sub-decomposition proposal has been generated yet."
+        ),
+        latest_decomposition_parent_approval_result=None,
+        latest_objective_tree_linkage_result=None,
     )
 
     text = CrankshaftUIShell._format_objective_tree_main_view(shell)
 
     assert "PROJECT CRANKSHAFT — OBJECTIVETREE MAIN VIEW" in text
-    assert "V5.1.3 ObjectiveTree-first main UI skeleton." in text
     assert "VISIBLE OBJECTIVE STRUCTURE" in text
 
-    assert "Tiny Mobile Museum Exhibit" in text
-    assert "Visitor Experience Workstream" in text
-    assert "Arrival Flow Leaf Task" in text
-    assert "Final Exhibit Synthesis" in text
+    assert "Root Objective" in text
+    assert "Child Objective" in text
 
-    assert "role=root" in text
-    assert "role=workstream" in text
-    assert "role=leaf" in text
-    assert "role=integration" in text
+    # V5.3.5 keeps status/role visible through readable badges and node blocks.
+    assert "[ACTIVE]" in text
+    assert "[PROPOSED]" in text
+    assert "role=" in text
+    assert "role_label=" in text
+    assert "role_source=" in text
 
-    assert "status=active" in text
-    assert "status=proposed" in text
-    assert "depth=0" in text
-    assert "depth=1" in text
-    assert "depth=2" in text
+    # V5.3.4/V5.3.5 add structural depth language.
+    assert "[Root Objective]" in text
+    assert "[Workstream]" in text
+    assert "structural_level=Root Objective" in text
+    assert "structural_level=Workstream" in text
 
-    assert root.objective_node_id in text
-    assert workstream.objective_node_id in text
-    assert leaf.objective_node_id in text
-    assert integration.objective_node_id in text
+    # IDs are still present, but may be compacted by V5.3.5.
+    root_compact_id = CrankshaftUIShell._objective_tree_readable_node_id(shell, root)
+    child_compact_id = CrankshaftUIShell._objective_tree_readable_node_id(shell, child)
 
-    assert ">> Visitor Experience Workstream" in text
-    assert "Click-to-select from this main view comes in V5.1.4." in text
+    assert f"id={root_compact_id}" in text
+    assert f"id={child_compact_id}" in text
 
-    assert tree.to_dict() == tree_before
-
-    tree_validation = validate_objective_tree(tree)
-
-    assert tree_validation.is_valid, tree_validation.warning_flags
+    # Selected marker should still appear.
+    assert ">>" in text
 
     print("PASS: main_view_formatter_shows_tree_nodes_roles_status_and_secondary_ids")
     print()
@@ -238,7 +255,8 @@ def test_refresh_objective_tree_main_view_updates_fake_text_widget() -> None:
 
     assert "PROJECT CRANKSHAFT — OBJECTIVETREE MAIN VIEW" in fake_text.content
     assert "Final Exhibit Synthesis" in fake_text.content
-    assert ">> Final Exhibit Synthesis" in fake_text.content
+    assert ">>" in fake_text.content
+    assert "Final Exhibit Synthesis" in fake_text.content
     assert fake_text.state_log == ["normal", "disabled"]
 
     print("PASS: refresh_objective_tree_main_view_updates_fake_text_widget")

@@ -134,11 +134,14 @@ def test_objective_tree_main_view_still_formats_nodes_after_layout_rebuild() -> 
     assert "PROJECT CRANKSHAFT — OBJECTIVETREE MAIN VIEW" in text
     assert "Tiny Mobile Museum Exhibit" in text
     assert "Visitor Flow Planning" in text
-    assert ">> Visitor Flow Planning" in text
+    assert ">>" in text
+    assert "Visitor Flow Planning" in text
     assert "[ROOT]" in text
     assert "[WORKSTREAM]" in text
-    assert root.objective_node_id in text
-    assert child.objective_node_id in text
+    root_compact_id = CrankshaftUIShell._objective_tree_readable_node_id(shell, root)
+    assert f"id={root_compact_id}" in text
+    child_compact_id = CrankshaftUIShell._objective_tree_readable_node_id(shell, child)
+    assert f"id={child_compact_id}" in text
 
     assert tree.to_dict() == tree_before
 

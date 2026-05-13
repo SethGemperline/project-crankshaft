@@ -164,8 +164,11 @@ def test_main_view_shows_structural_depth_legend_and_node_labels() -> None:
     assert "operator_role_hint=" in text
 
     # Raw IDs stay available as secondary developer text.
-    assert f"id={root.objective_node_id}" in text
-    assert f"id={leaf.objective_node_id}" in text
+    root_compact_id = CrankshaftUIShell._objective_tree_readable_node_id(shell, root)
+    leaf_compact_id = CrankshaftUIShell._objective_tree_readable_node_id(shell, leaf)
+
+    assert f"id={root_compact_id}" in text
+    assert f"id={leaf_compact_id}" in text
 
     print("PASS: main_view_shows_structural_depth_legend_and_node_labels")
     print()
