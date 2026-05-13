@@ -181,7 +181,7 @@ def test_visual_skeleton_click_methods_exist_and_are_selection_only() -> None:
     assert "_bind_objective_tree_visual_skeleton_selection_tags" in refresh_source
 
     assert "_handle_objective_tree_main_view_node_click" in handler_source
-    assert "_safe_refresh_objective_tree_visual_skeleton_surface" in handler_source
+    assert "_sync_objective_tree_visual_skeleton_selection_surfaces" in handler_source
 
     print("PASS: visual_skeleton_click_methods_exist_and_are_selection_only")
     print()

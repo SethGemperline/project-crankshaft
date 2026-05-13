@@ -4939,6 +4939,8 @@ class CrankshaftUIShell:
             f"Path: {model.selected_path_summary}",
             f"Direct Descendants: {len(model.direct_descendant_node_ids)}",
             "",
+            CrankshaftUIShell._format_objective_tree_visual_skeleton_sync_status(self),
+            "",
             "VISUAL LANGUAGE",
             "---------------",
             "● selected objective node",
@@ -5054,6 +5056,108 @@ class CrankshaftUIShell:
 
         CrankshaftUIShell._refresh_objective_tree_visual_skeleton_surface(self)
 
+    def _format_objective_tree_visual_skeleton_sync_status(self) -> str:
+        """
+        V5.4.5 Selected Detail / Workflow Sync status block.
+
+        Display only. Shows that the Selected-Path Map, text ObjectiveTree,
+        Selected Detail, Workflow State, and Inspector all share the same
+        selected_objective_node_id source of truth.
+        """
+
+        tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
+        selected_id = getattr(self, "selected_objective_node_id", "") or ""
+
+        inspector_target_id = ""
+        selected_label = "none"
+        inspector_label = "none"
+        visual_model_label = "none"
+        visual_model_path = "none"
+
+        if tree is not None and getattr(tree, "nodes_by_id", None):
+            try:
+                inspector_target_id = (
+                    CrankshaftUIShell._get_objective_tree_inspector_target_node_id(
+                        self,
+                        tree,
+                    )
+                )
+            except Exception:
+                inspector_target_id = selected_id
+
+            if selected_id in getattr(tree, "nodes_by_id", {}):
+                selected_label = tree.get_node(selected_id).label
+
+            if inspector_target_id in getattr(tree, "nodes_by_id", {}):
+                inspector_label = tree.get_node(inspector_target_id).label
+
+            try:
+                model = build_selected_path_visual_map(
+                    tree=tree,
+                    selected_objective_node_id=selected_id,
+                )
+                visual_model_label = model.selected_label
+                visual_model_path = model.selected_path_summary
+            except Exception:
+                visual_model_label = "unavailable"
+                visual_model_path = "unavailable"
+
+        sync_ok = (
+            bool(selected_id)
+            and bool(inspector_target_id)
+            and selected_id == inspector_target_id
+        )
+
+        lines = [
+            "SYNC STATUS",
+            "-----------",
+            f"Shared Selected Node ID: {selected_id or 'none'}",
+            f"Selected Label: {selected_label}",
+            f"Inspector Target Node ID: {inspector_target_id or 'none'}",
+            f"Inspector Target Label: {inspector_label}",
+            f"Visual Map Selected Label: {visual_model_label}",
+            f"Visual Map Path: {visual_model_path}",
+            f"Selection Sync: {'OK' if sync_ok else 'pending / fallback'}",
+            "",
+            "Sync Rule:",
+            "Selected-Path Map, text ObjectiveTree, Selected Detail, Workflow State, and Inspector use selected_objective_node_id as the shared selection state.",
+        ]
+
+        return "\n".join(lines)
+
+
+    def _sync_objective_tree_visual_skeleton_selection_surfaces(self) -> None:
+        """
+        V5.4.5 synchronize selected-node display surfaces.
+
+        Refreshes the visual skeleton, text ObjectiveTree, Selected Detail,
+        Workflow State, and Inspector after Selected-Path Map selection changes.
+
+        Selection/display sync only:
+        - does not mutate ObjectiveTree
+        - does not create ParentOrchestrationUnit
+        - does not create ChildWorkAssignment
+        - does not create RuntimeTask
+        - does not mutate RuntimeTopology
+        - does not execute work
+        - does not route via Judgment
+        - does not add leaf execution semantics
+        """
+
+        CrankshaftUIShell._safe_refresh_objective_tree_visual_skeleton_surface(self)
+        CrankshaftUIShell._safe_refresh_objective_tree_main_view(self)
+        CrankshaftUIShell._safe_refresh_selected_objective_detail_panel(self)
+        CrankshaftUIShell._safe_refresh_objective_tree_workflow_state_panel(self)
+
+        refresh_inspector = getattr(
+            self,
+            "_refresh_objective_tree_inspector_window",
+            None,
+        )
+
+        if callable(refresh_inspector):
+            refresh_inspector()
+
     def _objective_tree_visual_skeleton_tag_for_node(self, objective_node_id: str) -> str:
         """
         V5.4.4 stable tag name for a visual skeleton node.
@@ -5089,8 +5193,10 @@ class CrankshaftUIShell:
         """
         V5.4.4 click-to-select handler for Selected-Path Map nodes.
 
-        Delegates selection to the existing ObjectiveTree main-view selection
-        bridge, then refreshes the selected-path visual map.
+        V5.4.5:
+        After delegating to the existing ObjectiveTree selection bridge, refresh
+        the synchronized display surfaces: Selected-Path Map, text ObjectiveTree,
+        Selected Detail, Workflow State, and Inspector.
 
         Selection only:
         - no drag/drop
@@ -5106,7 +5212,9 @@ class CrankshaftUIShell:
             objective_node_id,
         )
 
-        CrankshaftUIShell._safe_refresh_objective_tree_visual_skeleton_surface(self)
+        CrankshaftUIShell._sync_objective_tree_visual_skeleton_selection_surfaces(
+            self
+        )
 
         return selected
 
