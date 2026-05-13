@@ -201,7 +201,9 @@ def test_expanded_selected_detail_shows_at_a_glance_summary_and_next_actions() -
     assert "Role: workstream — Workstream / Child Objective" in text
     assert "Status: proposed" in text
     assert "Depth: 1" in text
-    assert "Position: Branch / workstream objective" in text
+    assert "Structural Level: Workstream" in text
+    assert "Position: Parent workstream with child objectives" in text
+    assert "Operator Role Hint: Parent workstream with child objectives" in text
     assert "Children: 1" in text
     assert "Linked Assignments: 1" in text
 
@@ -248,7 +250,10 @@ def test_expanded_selected_detail_handles_leaf_node_next_actions() -> None:
     text = CrankshaftUIShell._format_selected_objective_detail_panel(shell)
 
     assert "Selected: Arrival and Entry Flow" in text
-    assert "Position: Leaf / terminal task candidate" in text
+    assert "Structural Level:" in text
+    assert "Position:" in text
+    assert "Operator Role Hint:" in text
+    assert "Children: 0" in text
     assert "Children: 0" in text
     assert "Propose Subchildren if this objective needs decomposition." in text
     assert "Form and link parent assignments when ready." in text

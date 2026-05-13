@@ -4361,6 +4361,102 @@ class CrankshaftUIShell:
             "inferred_read_only",
         )
 
+    def _objective_tree_structural_depth_label(
+        self,
+        *,
+        depth: int,
+        child_count: int = 0,
+        role: str = "",
+    ) -> str:
+        """
+        V5.3.4 human-readable structural depth label.
+
+        Display only. This does not alter ObjectiveTree role metadata,
+        tree structure, runtime behavior, or execution semantics.
+        """
+
+        try:
+            normalized_depth = max(0, int(depth))
+        except (TypeError, ValueError):
+            normalized_depth = 0
+
+        if normalized_depth == 0:
+            return "Root Objective"
+
+        if normalized_depth == 1:
+            return "Workstream"
+
+        if normalized_depth == 2:
+            return "Child Objective"
+
+        return "Leaf Task"
+
+
+    def _objective_tree_operator_role_hint(
+        self,
+        *,
+        structural_level: str,
+        depth: int,
+        child_count: int,
+        role: str = "",
+    ) -> str:
+        """
+        V5.3.4 plain-language operator hint for structural position.
+
+        This is intentionally separate from the lower-level inferred role. The
+        inferred role remains useful for diagnostics; this hint is operator-facing.
+        """
+
+        normalized_level = str(structural_level or "").strip()
+
+        if normalized_level == "Root Objective":
+            return "Top-level objective / grandparent frame"
+
+        if normalized_level == "Workstream":
+            if child_count > 0:
+                return "Parent workstream with child objectives"
+            return "Workstream candidate; can be decomposed into child objectives"
+
+        if normalized_level == "Child Objective":
+            if child_count > 0:
+                return "Child objective with deeper substructure"
+            return "Child objective; may become a leaf task if not decomposed further"
+
+        if normalized_level == "Leaf Task":
+            return "Leaf task / terminal execution candidate"
+
+        return "Unknown structural position"
+
+
+    def _format_objective_tree_structural_role_line(
+        self,
+        *,
+        depth: int,
+        child_count: int,
+        role: str,
+    ) -> str:
+        """
+        V5.3.4 compact structural role/depth summary line.
+        """
+
+        structural_level = CrankshaftUIShell._objective_tree_structural_depth_label(
+            self,
+            depth=depth,
+            child_count=child_count,
+            role=role,
+        )
+        operator_hint = CrankshaftUIShell._objective_tree_operator_role_hint(
+            self,
+            structural_level=structural_level,
+            depth=depth,
+            child_count=child_count,
+            role=role,
+        )
+
+        return (
+            f"structural_level={structural_level}; "
+            f"operator_role_hint={operator_hint}"
+        )
 
     def _format_objective_tree_main_view(self) -> str:
         """
@@ -4371,6 +4467,10 @@ class CrankshaftUIShell:
 
         V5.1.6:
         Adds lightweight role/status visual cues using text badges.
+
+        V5.3.4:
+        Adds human-readable structural depth labels:
+        Root Objective -> Workstream -> Child Objective -> Leaf Task.
         """
 
         tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
@@ -4387,6 +4487,7 @@ class CrankshaftUIShell:
             "",
             "V5.1.3 ObjectiveTree-first main UI skeleton.",
             "V5.1.6 Basic role/status visual cues.",
+            "V5.3.4 Structural role/depth UX.",
             "",
             "BOUNDARY",
             "--------",
@@ -4430,6 +4531,13 @@ class CrankshaftUIShell:
                 f"Selected Node ID: {selected_id or 'none'}",
                 f"Selection Message: {selection_message}",
                 "",
+                "STRUCTURAL DEPTH LEGEND",
+                "-----------------------",
+                "Depth 0 = Root Objective",
+                "Depth 1 = Workstream",
+                "Depth 2 = Child Objective",
+                "Depth 3+ = Leaf Task",
+                "",
                 "VISUAL CUE LEGEND",
                 "-----------------",
                 "[ROOT] top objective",
@@ -4469,12 +4577,34 @@ class CrankshaftUIShell:
                 child_count=child_count,
             )
 
+            structural_level = (
+                CrankshaftUIShell._objective_tree_structural_depth_label(
+                    self,
+                    depth=depth,
+                    child_count=child_count,
+                    role=role,
+                )
+            )
+
+            structural_role_line = (
+                CrankshaftUIShell._format_objective_tree_structural_role_line(
+                    self,
+                    depth=depth,
+                    child_count=child_count,
+                    role=role,
+                )
+            )
+
             lines.append(
                 (
                     f"{indent}{selected_marker}{node.label} "
                     f"{cue['role_badge']} {cue['status_badge']} "
+                    f"[{structural_level}] "
                     f"[role={role}, status={node.status}, depth={node.depth}, children={child_count}]"
                 )
+            )
+            lines.append(
+                f"{indent}   {structural_role_line}"
             )
             lines.append(
                 f"{indent}   role_label={role_label}; role_source={role_source}"
@@ -4499,6 +4629,7 @@ class CrankshaftUIShell:
                 "Click-to-select from this main view comes in V5.1.4.",
                 "V5.1.4 update: rendered objective node label/id lines are now clickable for selection.",
                 "V5.1.6 update: role and status badges now make root/integration/workstream/leaf structure easier to scan.",
+                "V5.3.4 update: human-readable structural levels now show Root Objective, Workstream, Child Objective, and Leaf Task.",
             ]
         )
 
@@ -4948,12 +5079,21 @@ class CrankshaftUIShell:
 
         lineage = " -> ".join(report.lineage_labels) if report.lineage_labels else "none"
 
-        if report.selected_node_depth == 0:
-            node_position = "Root / top objective"
-        elif child_count > 0:
-            node_position = "Branch / workstream objective"
-        else:
-            node_position = "Leaf / terminal task candidate"
+        structural_level = CrankshaftUIShell._objective_tree_structural_depth_label(
+            self,
+            depth=report.selected_node_depth,
+            child_count=child_count,
+            role=role,
+        )
+        structural_role_hint = CrankshaftUIShell._objective_tree_operator_role_hint(
+            self,
+            structural_level=structural_level,
+            depth=report.selected_node_depth,
+            child_count=child_count,
+            role=role,
+        )
+
+        node_position = structural_role_hint
 
         next_actions: list[str] = []
 
@@ -4980,7 +5120,9 @@ class CrankshaftUIShell:
                 f"Role: {role} — {role_label}",
                 f"Status: {report.selected_node_status}",
                 f"Depth: {report.selected_node_depth}",
+                f"Structural Level: {structural_level}",
                 f"Position: {node_position}",
+                f"Operator Role Hint: {structural_role_hint}",
                 f"Children: {child_count}",
                 f"Linked Assignments: {linked_assignment_count}",
                 f"Linked Artifacts: {linked_artifact_count}",

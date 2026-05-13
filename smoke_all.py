@@ -95,6 +95,7 @@ SMOKE_TESTS = [
     ("V5.3.1 workflow state source cleanup", "v5_3_1_workflow_state_source_cleanup_tests.py"),
     ("V5.3.2 proposal review role cleanup", "v5_3_2_proposal_review_role_cleanup_tests.py"),
     ("V5.3.3 selected-node target clarity", "v5_3_3_selected_node_target_clarity_tests.py"),
+    ("V5.3.4 structural role depth UX", "v5_3_4_structural_role_depth_ux_tests.py"),
 ]
 
 
