@@ -145,7 +145,7 @@ def test_visual_skeleton_surface_formats_four_bands_for_selected_path() -> None:
 
     assert "[SELECTED]" in text
     assert "[PATH]" in text
-    assert "[DIRECT_CHILD_OF_SELECTED]" in text
+    assert "[DIRECT CHILD]" in text
     assert "shape=circle" in text
     assert "shape=triangle" in text
 

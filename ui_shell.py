@@ -4881,6 +4881,14 @@ class CrankshaftUIShell:
         Builds a display-only selected-path map surface from the V5.4.1
         ObjectiveTree visual skeleton model.
 
+        V5.4.3:
+        Adds node/leaf visual language:
+        - circle-like tokens for objective nodes
+        - triangle-like tokens for leaf / one-shot candidates
+        - filled token for selected node
+        - path/option emphasis
+        - compact structural/status/display badges
+
         Boundary:
         - Does not mutate ObjectiveTree.
         - Does not create ParentOrchestrationUnit.
@@ -4905,6 +4913,7 @@ class CrankshaftUIShell:
             "================================================",
             "",
             "V5.4.2 Four-Band Visual Skeleton Surface.",
+            "V5.4.3 Node and Leaf Visual Language.",
             "",
             "Purpose:",
             "- Show the current ObjectiveTree path as a compact visual skeleton.",
@@ -4929,14 +4938,25 @@ class CrankshaftUIShell:
             f"Path: {model.selected_path_summary}",
             f"Direct Descendants: {len(model.direct_descendant_node_ids)}",
             "",
+            "VISUAL LANGUAGE",
+            "---------------",
+            "● selected objective node",
+            "◉ objective node in selected path",
+            "○ objective node option",
+            "▲ selected leaf / one-shot candidate",
+            "△ leaf / one-shot candidate option",
+            "[OBJECTIVE NODE] stable/coordinating objective structure",
+            "[LEAF CANDIDATE] display-only bounded task candidate",
+            "",
             "FOUR-BAND VISUAL SKELETON",
             "-------------------------",
             "Legend:",
             "- [SELECTED] current selected node",
             "- [PATH] ancestor/current node in selected path",
             "- [OPTION] sibling or direct descendant option",
-            "- shape=circle objective/branch node",
-            "- shape=triangle leaf / bounded one-shot candidate marker",
+            "- [DIRECT CHILD] immediate descendant of selected node",
+            "- circle tokens are objective/branch nodes",
+            "- triangle tokens are leaf / bounded one-shot candidate markers",
             "",
         ]
 
@@ -4957,31 +4977,20 @@ class CrankshaftUIShell:
                 lines.append("- none")
             else:
                 for node in band.nodes:
-                    flags = []
-
-                    if node.is_selected:
-                        flags.append("SELECTED")
-                    elif node.is_in_selected_path:
-                        flags.append("PATH")
-                    else:
-                        flags.append("OPTION")
-
-                    if node.is_direct_child_of_selected:
-                        flags.append("DIRECT_CHILD_OF_SELECTED")
-
-                    if node.is_leaf_candidate:
-                        flags.append("LEAF_CANDIDATE")
-
-                    flag_text = " ".join(f"[{flag}]" for flag in flags)
+                    badge_text = " ".join(node.display_badges)
 
                     lines.extend(
                         [
                             (
-                                f"- {flag_text} {node.label} "
-                                f"(shape={node.visual_shape}; "
-                                f"level={node.structural_level}; "
-                                f"status={node.status}; "
-                                f"children={node.child_count})"
+                                f"- {node.visual_token} {node.label} "
+                                f"{badge_text}"
+                            ),
+                            (
+                                f"  shape={node.visual_shape}; "
+                                f"fill={node.visual_fill}; "
+                                f"emphasis={node.visual_emphasis}; "
+                                f"visual_language={node.visual_language}; "
+                                f"children={node.child_count}"
                             ),
                             f"  role_hint={node.display_role_hint}",
                             f"  id={node.compact_id}",

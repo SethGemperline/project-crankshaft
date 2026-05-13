@@ -50,8 +50,13 @@ class ObjectiveTreeVisualNode:
     is_direct_child_of_selected: bool
     is_leaf_candidate: bool
     visual_shape: str
+    visual_token: str
+    visual_fill: str
+    visual_emphasis: str
+    visual_language: str
     compact_id: str
     role_badges: list[str] = field(default_factory=list)
+    display_badges: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -252,29 +257,161 @@ def display_role_hint_for_node(node: Any) -> str:
     return "Leaf / bounded one-shot task candidate"
 
 
-def visual_shape_for_node(node: Any) -> str:
+def is_leaf_candidate_node(node: Any) -> bool:
+    """
+    V5.4.3 display-only leaf candidate inference.
+
+    Leaf candidates are visual/structural markers only. They do not create
+    RuntimeTasks, execution objects, routing behavior, or new backend semantics.
+
+    Root nodes are never leaf candidates in this first visual skeleton pass.
+    Non-root nodes with no visible children may be displayed as leaf candidates,
+    and depth 3+ nodes are displayed as leaf-style terminal candidates.
+    """
+
     depth = _node_depth(node)
     child_count = len(_node_child_ids(node))
 
-    if depth >= 3 or child_count == 0:
+    if depth == 0:
+        return False
+
+    if depth >= 3:
+        return True
+
+    return child_count == 0
+
+
+def visual_shape_for_node(node: Any) -> str:
+    """
+    V5.4.3 first-pass visual shape language.
+
+    - circle: objective / branch / coordinating node
+    - triangle: leaf / bounded one-shot candidate marker
+    """
+
+    if is_leaf_candidate_node(node):
         return "triangle"
 
     return "circle"
 
-
-def is_leaf_candidate_node(node: Any) -> bool:
+def visual_language_for_node(node: Any) -> str:
     """
-    Display-only leaf candidate inference.
-
-    For V5.4, leaf does not mean new execution semantics. It only marks a
-    bounded terminal-looking candidate in the visual skeleton.
+    V5.4.3 operator-facing visual language category.
     """
 
-    depth = _node_depth(node)
-    child_count = len(_node_child_ids(node))
+    if is_leaf_candidate_node(node):
+        return "leaf_candidate"
 
-    return depth >= 3 or child_count == 0
+    return "objective_node"
 
+
+def visual_emphasis_for_node(
+    *,
+    is_selected: bool,
+    is_in_selected_path: bool,
+) -> str:
+    """
+    V5.4.3 visual emphasis language.
+
+    selected: current node
+    path: ancestor/current selected path context
+    option: visible sibling or descendant option
+    """
+
+    if is_selected:
+        return "selected"
+
+    if is_in_selected_path:
+        return "path"
+
+    return "option"
+
+
+def visual_fill_for_emphasis(visual_emphasis: str) -> str:
+    """
+    V5.4.3 fill language for first-pass visual skeleton display.
+    """
+
+    if visual_emphasis == "selected":
+        return "filled"
+
+    if visual_emphasis == "path":
+        return "path_highlight"
+
+    return "outline"
+
+
+def visual_token_for_node(
+    *,
+    visual_shape: str,
+    visual_emphasis: str,
+) -> str:
+    """
+    V5.4.3 text-safe visual token.
+
+    Uses simple circle/triangle glyphs for the first visual skeleton pass.
+    This is not a graph engine or canvas layout.
+    """
+
+    if visual_shape == "triangle":
+        if visual_emphasis == "selected":
+            return "▲"
+
+        return "△"
+
+    if visual_shape == "circle":
+        if visual_emphasis == "selected":
+            return "●"
+
+        if visual_emphasis == "path":
+            return "◉"
+
+        return "○"
+
+    return "□"
+
+
+def status_badge_for_node(node: Any) -> str:
+    status = _node_status(node).strip().upper() or "UNKNOWN"
+    return f"[{status}]"
+
+
+def structural_badge_for_node(node: Any) -> str:
+    return f"[{structural_level_for_depth(_node_depth(node))}]"
+
+
+def display_badges_for_node(
+    *,
+    node: Any,
+    is_selected: bool,
+    is_in_selected_path: bool,
+    is_direct_child_of_selected: bool,
+) -> list[str]:
+    """
+    V5.4.3 compact visual badges for display surfaces.
+    """
+
+    badges = [
+        structural_badge_for_node(node),
+        status_badge_for_node(node),
+    ]
+
+    if is_leaf_candidate_node(node):
+        badges.append("[LEAF CANDIDATE]")
+    else:
+        badges.append("[OBJECTIVE NODE]")
+
+    if is_selected:
+        badges.append("[SELECTED]")
+    elif is_in_selected_path:
+        badges.append("[PATH]")
+    else:
+        badges.append("[OPTION]")
+
+    if is_direct_child_of_selected:
+        badges.append("[DIRECT CHILD]")
+
+    return badges
 
 def lineage_nodes_for_selected(tree: Any, selected_node_id: Optional[str]) -> list[Any]:
     nodes = _tree_nodes_by_id(tree)
@@ -367,6 +504,21 @@ def visual_node_from_objective_node(
             sibling_index = index
             break
 
+    is_selected = node_id == selected_node_id
+    is_in_selected_path = node_id in lineage_node_ids
+    is_direct_child = _node_parent_id(node) == selected_node_id
+    visual_shape = visual_shape_for_node(node)
+    visual_language = visual_language_for_node(node)
+    visual_emphasis = visual_emphasis_for_node(
+        is_selected=is_selected,
+        is_in_selected_path=is_in_selected_path,
+    )
+    visual_fill = visual_fill_for_emphasis(visual_emphasis)
+    visual_token = visual_token_for_node(
+        visual_shape=visual_shape,
+        visual_emphasis=visual_emphasis,
+    )
+
     return ObjectiveTreeVisualNode(
         objective_node_id=node_id,
         label=_node_label(node),
@@ -378,13 +530,23 @@ def visual_node_from_objective_node(
         child_count=child_count,
         sibling_count=len(siblings),
         sibling_index=sibling_index,
-        is_selected=node_id == selected_node_id,
-        is_in_selected_path=node_id in lineage_node_ids,
-        is_direct_child_of_selected=_node_parent_id(node) == selected_node_id,
+        is_selected=is_selected,
+        is_in_selected_path=is_in_selected_path,
+        is_direct_child_of_selected=is_direct_child,
         is_leaf_candidate=is_leaf_candidate_node(node),
-        visual_shape=visual_shape_for_node(node),
+        visual_shape=visual_shape,
+        visual_token=visual_token,
+        visual_fill=visual_fill,
+        visual_emphasis=visual_emphasis,
+        visual_language=visual_language,
         compact_id=compact_objective_node_id(node_id),
         role_badges=_role_badges_for_node(node),
+        display_badges=display_badges_for_node(
+            node=node,
+            is_selected=is_selected,
+            is_in_selected_path=is_in_selected_path,
+            is_direct_child_of_selected=is_direct_child,
+        ),
     )
 
 
@@ -601,11 +763,16 @@ def format_selected_path_visual_map(model: ObjectiveTreeSelectedPathVisualMap) -
 
             lines.append(
                 (
-                    f"  - {node.label} "
+                    f"  - {node.visual_token} {node.label} "
                     f"({selected}; {path}; shape={node.visual_shape}; "
+                    f"fill={node.visual_fill}; "
+                    f"visual_language={node.visual_language}; "
                     f"level={node.structural_level}; children={node.child_count}; "
                     f"id={node.compact_id})"
                 )
+            )
+            lines.append(
+                f"    badges={' '.join(node.display_badges)}"
             )
 
         lines.append("")
