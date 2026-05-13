@@ -52,6 +52,7 @@ from objective_tree_inspector import (
 
 from objective_tree_visual_skeleton import (
     build_selected_path_visual_map,
+    format_leaf_concept_display_notes,
     format_selected_path_visual_map,
 )
 
@@ -4883,12 +4884,14 @@ class CrankshaftUIShell:
         ObjectiveTree visual skeleton model.
 
         V5.4.3:
-        Adds node/leaf visual language:
-        - circle-like tokens for objective nodes
-        - triangle-like tokens for leaf / one-shot candidates
-        - filled token for selected node
-        - path/option emphasis
-        - compact structural/status/display badges
+        Adds node/leaf visual language.
+
+        V5.4.5:
+        Adds selected-detail / workflow / inspector sync status.
+
+        V5.4.6:
+        Integrates the leaf concept as display-only structural language.
+        No leaf execution semantics are added.
 
         Boundary:
         - Does not mutate ObjectiveTree.
@@ -4915,6 +4918,8 @@ class CrankshaftUIShell:
             "",
             "V5.4.2 Four-Band Visual Skeleton Surface.",
             "V5.4.3 Node and Leaf Visual Language.",
+            "V5.4.5 Selected Detail / Workflow Sync.",
+            "V5.4.6 Leaf Concept Integration — Display Only.",
             "",
             "Purpose:",
             "- Show the current ObjectiveTree path as a compact visual skeleton.",
@@ -4950,6 +4955,8 @@ class CrankshaftUIShell:
             "△ leaf / one-shot candidate option",
             "[OBJECTIVE NODE] stable/coordinating objective structure",
             "[LEAF CANDIDATE] display-only bounded task candidate",
+            "",
+            format_leaf_concept_display_notes(),
             "",
             "FOUR-BAND VISUAL SKELETON",
             "-------------------------",
@@ -4996,6 +5003,11 @@ class CrankshaftUIShell:
                                 f"children={node.child_count}"
                             ),
                             f"  role_hint={node.display_role_hint}",
+                            (
+                                f"  leaf_reason={node.leaf_candidate_reason}; "
+                                f"leaf_semantics={node.leaf_display_semantics}"
+                            ),
+                            f"  leaf_future_notes={node.leaf_future_notes or 'none'}",
                             f"  id={node.compact_id}",
                         ]
                     )

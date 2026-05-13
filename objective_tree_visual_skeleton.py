@@ -6,6 +6,10 @@ from typing import Any, Optional
 
 VISUAL_SKELETON_MODEL_VERSION = "v5_4_1_selected_path_visual_map_model"
 
+LEAF_CONCEPT_VERSION = "v5_4_6_leaf_concept_display_only"
+LEAF_DISPLAY_SEMANTICS = "display_only_no_execution_semantics"
+LEAF_VISUAL_ROLE = "leaf_visual_structural_marker"
+
 BAND_ROOT_GRANDPARENT = "root_grandparent"
 BAND_PARENT_WORKSTREAM = "parent_workstream"
 BAND_CHILD_OBJECTIVE = "child_objective"
@@ -57,6 +61,9 @@ class ObjectiveTreeVisualNode:
     compact_id: str
     role_badges: list[str] = field(default_factory=list)
     display_badges: list[str] = field(default_factory=list)
+    leaf_candidate_reason: str = ""
+    leaf_display_semantics: str = LEAF_DISPLAY_SEMANTICS
+    leaf_future_notes: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -293,6 +300,93 @@ def visual_shape_for_node(node: Any) -> str:
         return "triangle"
 
     return "circle"
+
+def leaf_candidate_reason_for_node(node: Any) -> str:
+    """
+    V5.4.6 display-only reason for leaf-candidate classification.
+
+    This is visual interpretation only. It does not create leaf execution
+    semantics, RuntimeTasks, routing behavior, or new backend objects.
+    """
+
+    depth = _node_depth(node)
+    child_count = len(_node_child_ids(node))
+
+    if depth == 0:
+        return "root_not_leaf_candidate"
+
+    if depth >= 3 and child_count == 0:
+        return "depth_3_plus_terminal_candidate"
+
+    if depth >= 3 and child_count > 0:
+        return "depth_3_plus_deep_structure_candidate"
+
+    if child_count == 0:
+        return "non_root_no_visible_children"
+
+    return "has_visible_children_not_leaf_candidate"
+
+
+def leaf_display_semantics_for_node(node: Any) -> str:
+    """
+    V5.4.6 leaf display semantics label.
+
+    Leaf candidates remain visual/structural markers only.
+    """
+
+    if is_leaf_candidate_node(node):
+        return LEAF_DISPLAY_SEMANTICS
+
+    return "objective_node_not_leaf_candidate"
+
+
+def leaf_future_notes_for_node(node: Any) -> list[str]:
+    """
+    V5.4.6 near-front icebox notes for leaf candidates.
+
+    These notes preserve the architecture idea without implementing it.
+    """
+
+    if not is_leaf_candidate_node(node):
+        return []
+
+    return [
+        "future_leaf_execution_semantics_not_implemented",
+        "future_question_one_shot_task_or_runtime_task",
+        "future_question_report_upward_as_artifact",
+        "no_runtime_behavior_added_in_v5_4_6",
+    ]
+
+
+def format_leaf_concept_display_notes() -> str:
+    """
+    V5.4.6 shared leaf concept explanation for UI/debug surfaces.
+    """
+
+    lines = [
+        "LEAF CONCEPT — DISPLAY ONLY",
+        "---------------------------",
+        f"Leaf Concept Version: {LEAF_CONCEPT_VERSION}",
+        f"Display Semantics: {LEAF_DISPLAY_SEMANTICS}",
+        f"Visual Role: {LEAF_VISUAL_ROLE}",
+        "",
+        "Meaning:",
+        "- Leaf candidates are bounded terminal-looking work candidates.",
+        "- In V5.4 they are visual/structural markers only.",
+        "- They do not create RuntimeTasks.",
+        "- They do not execute work.",
+        "- They do not route through Judgment.",
+        "- They do not add Completion behavior.",
+        "- They do not add sibling-circuit behavior.",
+        "",
+        "Future questions preserved:",
+        "- When does an objective become a leaf?",
+        "- Should a leaf run as a one-shot task?",
+        "- Does a leaf report upward as artifact/history?",
+        "- Can parent/workstream/child nodes all spawn leaves directly?",
+    ]
+
+    return "\n".join(lines)
 
 def visual_language_for_node(node: Any) -> str:
     """
@@ -547,6 +641,9 @@ def visual_node_from_objective_node(
             is_in_selected_path=is_in_selected_path,
             is_direct_child_of_selected=is_direct_child,
         ),
+        leaf_candidate_reason=leaf_candidate_reason_for_node(node),
+        leaf_display_semantics=leaf_display_semantics_for_node(node),
+        leaf_future_notes=leaf_future_notes_for_node(node),
     )
 
 
@@ -774,6 +871,17 @@ def format_selected_path_visual_map(model: ObjectiveTreeSelectedPathVisualMap) -
             lines.append(
                 f"    badges={' '.join(node.display_badges)}"
             )
+            if node.is_leaf_candidate:
+                lines.append(
+                    (
+                        f"    leaf_reason={node.leaf_candidate_reason}; "
+                        f"leaf_semantics={node.leaf_display_semantics}"
+                    )
+                )
+                lines.append(
+                    f"    leaf_future_notes={node.leaf_future_notes}"
+                )
+
 
         lines.append("")
 
