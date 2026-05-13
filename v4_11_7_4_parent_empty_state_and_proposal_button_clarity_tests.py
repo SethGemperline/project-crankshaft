@@ -43,31 +43,69 @@ def test_parent_empty_state_no_longer_references_create_demo_parent() -> None:
 def test_proposal_review_buttons_use_clearer_labels() -> None:
     source = inspect.getsource(CrankshaftUIShell.open_decomposition_proposal_window)
 
-    assert 'text="Regenerate Proposal"' in source
+    # V4.11.7.4 originally clarified proposal-review button labels.
+    # V5.3.2 further reframes Proposal Review as an editor/review surface,
+    # with lifecycle actions owned by the main Workflow tab or routed through
+    # the same safe workflow wrappers.
     assert 'text="Save Proposal Edits"' in source
-    assert 'text="Mark Preview Reviewed"' in source
-    assert 'text="Form Parent Assignments"' in source
-    assert 'text="Reject Proposal"' in source
 
-    assert 'text="Build / Refresh Proposal"' not in source
-    assert 'text="Approve Proposal Preview"' not in source
-    assert 'text="Approve Into Parent Assignments"' not in source
+    assert 'text="Mark Reviewed"' in source
+    assert "command=self.approve_current_decomposition_proposal_preview" in source
+
+    assert 'text="Reject Proposal"' in source
+    assert 'text="Refresh"' in source
+
+    assert "Proposal Review is an editor/review surface" in source
+    assert "Use the main Workflow tab for lifecycle actions" in source
+    assert "Workflow Shortcuts" in source
+
+    assert 'text="Preview ObjectiveTree Nodes"' in source
+    assert "command=self._main_workflow_preview_objective_tree_nodes" in source
+
+    assert 'text="Apply Preview to ObjectiveTree"' in source
+    assert "command=self._main_workflow_apply_preview_to_objective_tree" in source
+
+    assert 'text="Form Parent Assignments"' in source
+    assert "command=self._main_workflow_form_parent_assignments" in source
+
+    assert 'text="Link ObjectiveTree to Parent Assignments"' in source
+    assert "command=self._main_workflow_link_objective_tree_to_parent_assignments" in source
+
+    # Old direct lifecycle wiring should not be the Proposal Review path anymore.
+    forbidden_direct_commands = [
+        "command=self.preview_current_decomposition_proposal_as_objective_tree",
+        "command=self.apply_current_objective_tree_preview_to_objective_tree",
+        "command=self.approve_current_decomposition_proposal_into_parent_assignments",
+        "command=self.link_current_objective_tree_to_parent_assignments",
+    ]
+
+    for forbidden in forbidden_direct_commands:
+        assert forbidden not in source, forbidden
 
     print("PASS: proposal_review_buttons_use_clearer_labels")
     print()
 
 
 def test_proposal_review_text_distinguishes_preview_from_mutation() -> None:
-    source = inspect.getsource(
-        CrankshaftUIShell._format_decomposition_proposal_window_content
-    )
+    source = inspect.getsource(CrankshaftUIShell)
 
-    assert "mark preview reviewed" in source.lower()
+    # V5.3.2 reframes Proposal Review as an editor/review surface.
+    # The old "mark preview reviewed" wording became "Mark Reviewed".
+    assert "proposal editor/review surface" in source.lower()
+    assert "main workflow tab owns lifecycle actions" in source.lower()
+
+    assert "preview tree nodes" in source.lower()
+    assert "apply preview" in source.lower()
     assert "form parent assignments" in source.lower()
-    assert "Form Parent Assignments explicitly converts a valid proposal" in source
-    assert "ParentOrchestrationUnit with ChildWorkAssignments" in source
-    assert "editable proposed child assignments" in source.lower()
-    assert "Save Proposal Edits" in source
+    assert "link tree + assignments" in source.lower()
+
+    assert "mark reviewed" in source.lower()
+    assert "mark reviewed records operator review status only" in source.lower()
+
+    assert "does not create runtimetasks" in source.lower()
+    assert "does not mutate runtimetopology" in source.lower()
+    assert "does not execute proposed children" in source.lower()
+    assert "does not approve child outputs" in source.lower()
 
     print("PASS: proposal_review_text_distinguishes_preview_from_mutation")
     print()

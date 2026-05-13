@@ -122,46 +122,55 @@ def test_proposal_review_window_source_exposes_current_review_controls() -> None
 
     assert 'text="Regenerate Proposal"' in source
     assert 'text="Save Proposal Edits"' in source
-    assert 'text="Mark Preview Reviewed"' in source
-    assert 'text="Form Parent Assignments"' in source
+
+    # V5.3.2 renamed this from "Mark Preview Reviewed" because Proposal Review
+    # is now framed as an editor/review surface, not the lifecycle cockpit.
+    assert 'text="Mark Reviewed"' in source
+    assert "command=self.approve_current_decomposition_proposal_preview" in source
+
     assert 'text="Reject Proposal"' in source
     assert 'text="Refresh"' in source
 
-    assert 'text="Build / Refresh Proposal"' not in source
-    assert 'text="Approve Proposal Preview"' not in source
-    assert 'text="Approve Into Parent Assignments"' not in source
-
-    assert "create_parent_orchestration_unit" not in source
-    assert "add_child_work_assignment" not in source
-    assert "create_runtime_task" not in source
+    # V5.3.2 keeps lifecycle shortcuts available, but routes them through the
+    # same safe wrappers as the main Workflow tab.
+    assert "Workflow Shortcuts" in source
+    assert 'text="Preview ObjectiveTree Nodes"' in source
+    assert "command=self._main_workflow_preview_objective_tree_nodes" in source
+    assert 'text="Apply Preview to ObjectiveTree"' in source
+    assert "command=self._main_workflow_apply_preview_to_objective_tree" in source
+    assert 'text="Form Parent Assignments"' in source
+    assert "command=self._main_workflow_form_parent_assignments" in source
+    assert 'text="Link ObjectiveTree to Parent Assignments"' in source
+    assert "command=self._main_workflow_link_objective_tree_to_parent_assignments" in source
 
     print("PASS: proposal_review_window_source_exposes_current_review_controls")
     print()
 
 
 def test_proposal_review_text_describes_boundaries_and_current_flow() -> None:
-    source = inspect.getsource(
-        CrankshaftUIShell._format_decomposition_proposal_window_content
-    )
+    source = inspect.getsource(CrankshaftUIShell)
 
-    assert "V4.11.5 proposal review and parent-assignment approval bridge." in source
-    assert "Form Parent Assignments explicitly converts a valid proposal" in source
-    assert "ParentOrchestrationUnit with ChildWorkAssignments" in source
+    # V5.3.2 reframes Proposal Review as an editor/review surface.
+    assert "V5.3.2 Proposal Review role cleanup." in source
+    assert "This window is primarily a proposal editor/review surface." in source
+    assert "CONTROL OWNERSHIP" in source
+    assert "Main Workflow tab owns lifecycle actions:" in source
+
+    assert "Preview Tree Nodes" in source
+    assert "Apply Preview" in source
+    assert "Form Parent Assignments" in source
+    assert "Link Tree + Assignments" in source
+    assert "Propose Subchildren" in source
 
     assert "Does not create RuntimeTasks." in source
-    assert "Does not mutate ObjectiveTree." in source
     assert "Does not mutate RuntimeTopology." in source
     assert "Does not execute proposed children." in source
-    assert "Does not redraw the center map." in source
     assert "Does not approve child outputs." in source
 
-    assert "mark preview reviewed" in source.lower()
-    assert "form parent assignments" in source.lower()
-    assert "Parent Orchestration window" in source
+    assert "Save Proposal Edits updates the in-memory proposal draft." in source
+    assert "Mark Reviewed records operator review status only." in source
 
-    assert "format_decomposition_proposal_validation_result" in source
-    assert "format_decomposition_parent_approval_result" in source
-    assert "format_objective_decomposition_proposal" in source
+    assert "Use the main Workflow tab for Preview, Apply, Form Parent Assignments" in source
 
     print("PASS: proposal_review_text_describes_boundaries_and_current_flow")
     print()

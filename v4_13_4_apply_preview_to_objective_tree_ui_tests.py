@@ -179,7 +179,16 @@ def test_proposal_review_window_exposes_apply_preview_button() -> None:
     source = inspect.getsource(CrankshaftUIShell.open_decomposition_proposal_window)
 
     assert 'text="Apply Preview to ObjectiveTree"' in source
-    assert "apply_current_objective_tree_preview_to_objective_tree" in source
+
+    # V5.3.2 Proposal Review role cleanup:
+    # Proposal Review keeps the shortcut, but routes it through the same safe
+    # wrapper used by the main Workflow tab instead of directly calling the
+    # apply method from the review window.
+    assert "command=self._main_workflow_apply_preview_to_objective_tree" in source
+    assert "Workflow Shortcuts" in source
+    assert "same handlers as main Workflow tab" in source
+
+    assert "command=self.apply_current_objective_tree_preview_to_objective_tree" not in source
 
     print("PASS: proposal_review_window_exposes_apply_preview_button")
     print()

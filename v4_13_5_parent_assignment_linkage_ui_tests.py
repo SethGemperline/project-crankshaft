@@ -215,7 +215,16 @@ def test_proposal_review_window_exposes_linkage_button() -> None:
     source = inspect.getsource(CrankshaftUIShell.open_decomposition_proposal_window)
 
     assert 'text="Link ObjectiveTree to Parent Assignments"' in source
-    assert "link_current_objective_tree_to_parent_assignments" in source
+
+    # V5.3.2 Proposal Review role cleanup:
+    # Proposal Review keeps the shortcut, but routes it through the same safe
+    # wrapper used by the main Workflow tab instead of directly calling the
+    # linkage method from the review window.
+    assert "command=self._main_workflow_link_objective_tree_to_parent_assignments" in source
+    assert "Workflow Shortcuts" in source
+    assert "same handlers as main Workflow tab" in source
+
+    assert "command=self.link_current_objective_tree_to_parent_assignments" not in source
 
     print("PASS: proposal_review_window_exposes_linkage_button")
     print()

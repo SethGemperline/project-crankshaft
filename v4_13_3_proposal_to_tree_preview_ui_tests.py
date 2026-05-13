@@ -146,7 +146,16 @@ def test_proposal_review_window_exposes_preview_objective_tree_button() -> None:
     source = inspect.getsource(CrankshaftUIShell.open_decomposition_proposal_window)
 
     assert 'text="Preview ObjectiveTree Nodes"' in source
-    assert "preview_current_decomposition_proposal_as_objective_tree" in source
+
+    # V5.3.2 Proposal Review role cleanup:
+    # Proposal Review keeps the shortcut, but routes it through the same safe
+    # wrapper used by the main Workflow tab instead of directly calling the
+    # preview method from the review window.
+    assert "command=self._main_workflow_preview_objective_tree_nodes" in source
+    assert "Workflow Shortcuts" in source
+    assert "same handlers as main Workflow tab" in source
+
+    assert "command=self.preview_current_decomposition_proposal_as_objective_tree" not in source
 
     print("PASS: proposal_review_window_exposes_preview_objective_tree_button")
     print()

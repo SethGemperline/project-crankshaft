@@ -10087,6 +10087,20 @@ class CrankshaftUIShell:
 
         button_frame = ttk.Frame(frame, style="Dark.TFrame")
         button_frame.grid(row=0, column=0, sticky="ew", pady=(0, 8))
+        button_frame.columnconfigure(5, weight=1)
+
+        # V5.3.2 Proposal Review role cleanup.
+        #
+        # Proposal Review is now framed primarily as an editor/review surface.
+        # Main Workflow owns lifecycle actions. Any lifecycle shortcuts shown
+        # here route through the same safe wrapper methods used by the main
+        # Workflow tab, instead of directly calling fragile/stale window paths.
+        #
+        # Boundary:
+        # - opening/reviewing this window does not create RuntimeTasks
+        # - opening/reviewing this window does not mutate RuntimeTopology
+        # - Save Proposal Edits / Mark Reviewed / Reject remain operator actions
+        # - Preview / Apply / Form / Link shortcuts delegate through main workflow wrappers
 
         ttk.Button(
             button_frame,
@@ -10104,52 +10118,76 @@ class CrankshaftUIShell:
 
         ttk.Button(
             button_frame,
-            text="Preview ObjectiveTree Nodes",
-            command=self.preview_current_decomposition_proposal_as_objective_tree,
-            style="Dark.TButton",
-        ).grid(row=0, column=2, padx=(0, 6), sticky="w")
-
-        ttk.Button(
-            button_frame,
-            text="Apply Preview to ObjectiveTree",
-            command=self.apply_current_objective_tree_preview_to_objective_tree,
-            style="Dark.TButton",
-        ).grid(row=0, column=3, padx=(0, 6), sticky="w")
-
-        ttk.Button(
-            button_frame,
-            text="Mark Preview Reviewed",
+            text="Mark Reviewed",
             command=self.approve_current_decomposition_proposal_preview,
             style="Dark.TButton",
-        ).grid(row=0, column=4, padx=(0, 6), sticky="w")
-
-        ttk.Button(
-            button_frame,
-            text="Form Parent Assignments",
-            command=self.approve_current_decomposition_proposal_into_parent_assignments,
-            style="Dark.TButton",
-        ).grid(row=0, column=5, padx=(0, 6), sticky="w")
-
-        ttk.Button(
-            button_frame,
-            text="Link ObjectiveTree to Parent Assignments",
-            command=self.link_current_objective_tree_to_parent_assignments,
-            style="Dark.TButton",
-        ).grid(row=0, column=6, padx=(0, 6), sticky="w")
+        ).grid(row=0, column=2, padx=(0, 6), sticky="w")
 
         ttk.Button(
             button_frame,
             text="Reject Proposal",
             command=self.reject_current_decomposition_proposal,
             style="Dark.TButton",
-        ).grid(row=0, column=7, padx=(0, 6), sticky="w")
+        ).grid(row=0, column=3, padx=(0, 6), sticky="w")
 
         ttk.Button(
             button_frame,
             text="Refresh",
             command=lambda: self.refresh_decomposition_proposal_window(),
             style="Dark.TButton",
-        ).grid(row=0, column=8, padx=(0, 6), sticky="w")
+        ).grid(row=0, column=4, padx=(0, 6), sticky="w")
+
+        ttk.Label(
+            button_frame,
+            text=(
+                "Proposal Review is an editor/review surface. "
+                "Use the main Workflow tab for lifecycle actions."
+            ),
+            style="Dark.TLabel",
+            wraplength=520,
+        ).grid(row=0, column=5, sticky="w", padx=(12, 0))
+
+        workflow_shortcut_frame = ttk.LabelFrame(
+            button_frame,
+            text="Workflow Shortcuts — same handlers as main Workflow tab",
+            padding=6,
+            style="DarkAlt.TLabelframe",
+        )
+        workflow_shortcut_frame.grid(
+            row=1,
+            column=0,
+            columnspan=6,
+            sticky="ew",
+            pady=(8, 0),
+        )
+
+        ttk.Button(
+            workflow_shortcut_frame,
+            text="Preview ObjectiveTree Nodes",
+            command=self._main_workflow_preview_objective_tree_nodes,
+            style="Dark.TButton",
+        ).grid(row=0, column=0, padx=(0, 6), sticky="w")
+
+        ttk.Button(
+            workflow_shortcut_frame,
+            text="Apply Preview to ObjectiveTree",
+            command=self._main_workflow_apply_preview_to_objective_tree,
+            style="Dark.TButton",
+        ).grid(row=0, column=1, padx=(0, 6), sticky="w")
+
+        ttk.Button(
+            workflow_shortcut_frame,
+            text="Form Parent Assignments",
+            command=self._main_workflow_form_parent_assignments,
+            style="Dark.TButton",
+        ).grid(row=0, column=2, padx=(0, 6), sticky="w")
+
+        ttk.Button(
+            workflow_shortcut_frame,
+            text="Link ObjectiveTree to Parent Assignments",
+            command=self._main_workflow_link_objective_tree_to_parent_assignments,
+            style="Dark.TButton",
+        ).grid(row=0, column=3, padx=(0, 6), sticky="w")
 
         source_outer = ttk.LabelFrame(
             frame,
@@ -10639,26 +10677,38 @@ class CrankshaftUIShell:
             "",
             "WINDOW PURPOSE",
             "--------------",
-            "V4.11.5 proposal review and parent-assignment approval bridge.",
-            "This window shows editable proposed child assignments before they become live parent orchestration work.",
-            "Form Parent Assignments explicitly converts a valid proposal into a ParentOrchestrationUnit with ChildWorkAssignments.",
+            "V5.3.2 Proposal Review role cleanup.",
+            "This window is primarily a proposal editor/review surface.",
+            "It shows proposal source/status, validation, editable proposed child cards, and proposal detail.",
+            "",
+            "CONTROL OWNERSHIP",
+            "-----------------",
+            "Main Workflow tab owns lifecycle actions:",
+            "- Preview Tree Nodes",
+            "- Apply Preview",
+            "- Form Parent Assignments",
+            "- Link Tree + Assignments",
+            "- Propose Subchildren",
+            "",
+            "Proposal Review may expose workflow shortcuts, but those shortcuts route through the same safe main Workflow wrapper methods.",
             "",
             "BOUNDARY",
             "--------",
             "- Does not create RuntimeTasks.",
-            "- Does not mutate ObjectiveTree.",
             "- Does not mutate RuntimeTopology.",
             "- Does not execute proposed children.",
             "- Does not redraw the center map.",
             "- Does not approve child outputs.",
+            "- Save Proposal Edits updates the in-memory proposal draft.",
+            "- Mark Reviewed records operator review status only.",
             "",
             "OPERATOR FLOW",
             "-------------",
             "1. Start or confirm the current objective/job.",
             "2. Build / refresh a decomposition proposal.",
             "3. Review and edit proposed child labels, descriptions, instructions, artifact targets, scope notes, and dependencies.",
-            "4. Save Proposal Edits, Mark Preview Reviewed, Reject Proposal, or Form Parent Assignments.",
-            "5. After parent assignments exist, continue through the Parent Orchestration window.",
+            "4. Use Save Proposal Edits, Mark Reviewed, or Reject Proposal from this editor surface.",
+            "5. Use the main Workflow tab for Preview, Apply, Form Parent Assignments, Link Tree + Assignments, and Propose Subchildren.",
             "",
         ]
 

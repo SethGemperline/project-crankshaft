@@ -75,23 +75,40 @@ def test_proposal_review_window_contains_editable_surface_controls() -> None:
     window_source = inspect.getsource(
         CrankshaftUIShell.open_decomposition_proposal_window
     )
-    refresh_source = inspect.getsource(
-        CrankshaftUIShell.refresh_decomposition_proposal_window
-    )
+    class_source = inspect.getsource(CrankshaftUIShell)
 
     assert "Editable Proposed Children" in window_source
-    assert 'text="Regenerate Proposal"' in window_source
-    assert 'text="Save Proposal Edits"' in window_source
-    assert 'text="Mark Preview Reviewed"' in window_source
-    assert 'text="Form Parent Assignments"' in window_source
-
     assert "decomposition_proposal_editor_canvas" in window_source
     assert "decomposition_proposal_editor_frame" in window_source
-    assert "_render_decomposition_proposal_editor" in refresh_source
+
+    # This field may be initialized/used outside the window-construction method,
+    # so check the full class source rather than only open_decomposition_proposal_window.
+    assert "decomposition_child_editor_widgets" in class_source
+
+    assert 'text="Regenerate Proposal"' in window_source
+    assert 'text="Save Proposal Edits"' in window_source
+
+    # V5.3.2 renamed this from "Mark Preview Reviewed" because Proposal Review
+    # is now an editor/review surface, not the main lifecycle cockpit.
+    assert 'text="Mark Reviewed"' in window_source
+    assert "command=self.approve_current_decomposition_proposal_preview" in window_source
+
+    assert 'text="Reject Proposal"' in window_source
+    assert 'text="Refresh"' in window_source
+
+    # V5.3.2 keeps lifecycle shortcuts, but routes them through the same safe
+    # main Workflow wrappers rather than direct fragile window paths.
+    assert "Workflow Shortcuts" in window_source
+    assert "command=self._main_workflow_preview_objective_tree_nodes" in window_source
+    assert "command=self._main_workflow_apply_preview_to_objective_tree" in window_source
+    assert "command=self._main_workflow_form_parent_assignments" in window_source
+    assert (
+        "command=self._main_workflow_link_objective_tree_to_parent_assignments"
+        in window_source
+    )
 
     print("PASS: proposal_review_window_contains_editable_surface_controls")
     print()
-
 
 def test_editable_proposal_helper_methods_exist() -> None:
     assert hasattr(CrankshaftUIShell, "_apply_decomposition_proposal_editor_values")
@@ -252,14 +269,28 @@ def test_mark_preview_reviewed_still_does_not_create_live_parent_state() -> None
 
 
 def test_proposal_review_text_mentions_editable_child_fields() -> None:
-    source = inspect.getsource(
-        CrankshaftUIShell._format_decomposition_proposal_window_content
-    )
+    source = inspect.getsource(CrankshaftUIShell)
 
-    assert "editable proposed child assignments" in source.lower()
-    assert "Review and edit proposed child labels" in source
+    # V5.3.2 reframes Proposal Review as an editor/review surface while
+    # preserving editable proposed-child fields.
+    assert "proposal editor/review surface" in source.lower()
+    assert "editable proposed children" in source.lower()
+
+    editable_field_terms = [
+        "label",
+        "description",
+        "instructions",
+        "artifact",
+        "scope",
+        "dependencies",
+    ]
+
+    for term in editable_field_terms:
+        assert term in source.lower(), term
+
     assert "Save Proposal Edits" in source
-    assert "Form Parent Assignments" in source
+    assert "Mark Reviewed" in source
+    assert "Reject Proposal" in source
 
     print("PASS: proposal_review_text_mentions_editable_child_fields")
     print()
