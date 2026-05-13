@@ -97,6 +97,7 @@ SMOKE_TESTS = [
     ("V5.3.3 selected-node target clarity", "v5_3_3_selected_node_target_clarity_tests.py"),
     ("V5.3.4 structural role depth UX", "v5_3_4_structural_role_depth_ux_tests.py"),
     ("V5.3.5 multi-level tree readability cleanup", "v5_3_5_multi_level_tree_readability_cleanup_tests.py"),
+    ("V5.4.1 selected-path visual map model", "v5_4_1_selected_path_visual_map_model_tests.py"),
 ]
 
 
