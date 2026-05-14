@@ -956,15 +956,23 @@ def format_selected_path_visual_map(model: ObjectiveTreeSelectedPathVisualMap) -
 
     return "\n".join(lines)
 
+
 # ============================================================
-# PROJECT CRANKSHAFT V5.5.1
+# PROJECT CRANKSHAFT V5.5.1 / V5.5.2
 # OPERATOR MAP FORMATTER / DEBUG MAP SPLIT
 # ============================================================
 #
-# Purpose:
+# V5.5.1:
 # - Keep the V5.4 selected-path visual model as the data source.
 # - Add a clean operator-facing formatter that hides diagnostic clutter.
 # - Preserve the dense V5.4 formatter as the debug/diagnostic map.
+#
+# V5.5.2:
+# - Simplify the operator rendering further so it reads like a map, not a
+#   report.
+# - Keep node label/title first.
+# - Show only token, selected/path/option emphasis, structural level, status,
+#   and child count.
 #
 # Boundary:
 # - Does not mutate ObjectiveTree.
@@ -977,7 +985,7 @@ def format_selected_path_visual_map(model: ObjectiveTreeSelectedPathVisualMap) -
 # - Does not add leaf execution semantics.
 # - Does not build a full graph engine.
 
-OPERATOR_MAP_FORMAT_VERSION = "v5_5_1_operator_map_debug_split"
+OPERATOR_MAP_FORMAT_VERSION = "v5_5_2_simplified_selected_path_rendering"
 
 
 def _operator_map_node_marker(node: ObjectiveTreeVisualNode) -> str:
@@ -993,6 +1001,16 @@ def _operator_map_node_marker(node: ObjectiveTreeVisualNode) -> str:
     return "OPTION"
 
 
+def _operator_map_child_count_label(child_count: int) -> str:
+    if child_count <= 0:
+        return "no children"
+
+    if child_count == 1:
+        return "1 child"
+
+    return f"{child_count} children"
+
+
 def _operator_map_node_line(
     node: ObjectiveTreeVisualNode,
     *,
@@ -1000,22 +1018,16 @@ def _operator_map_node_line(
     total: int,
 ) -> str:
     marker = _operator_map_node_marker(node)
+    child_text = _operator_map_child_count_label(node.child_count)
 
-    child_text = (
-        f"{node.child_count} child"
-        if node.child_count == 1
-        else f"{node.child_count} children"
+    return (
+        f"  {node.visual_token} {node.label}  [{marker}]\n"
+        f"     {node.structural_level} · {node.status} · {child_text}"
     )
 
-    parts = [
-        f"- [{index}/{total}] {node.visual_token} {node.label}",
-        f"[{marker}]",
-        f"{node.structural_level}",
-        f"status={node.status}",
-        child_text,
-    ]
 
-    return " | ".join(parts)
+def _operator_map_band_header(label: str) -> str:
+    return f"--- {label.upper()} ---"
 
 
 def format_selected_path_operator_map(
@@ -1024,9 +1036,17 @@ def format_selected_path_operator_map(
     """
     Clean operator-facing selected-path map.
 
-    V5.5.1 intentionally hides dense diagnostic fields such as raw model debug,
-    compact IDs, leaf reasons, leaf future notes, sync rules, shape/fill fields,
-    and internal visual_language values.
+    V5.5.1 hides dense diagnostic fields such as raw model debug, compact IDs,
+    leaf reasons, leaf future notes, sync rules, shape/fill fields, and
+    internal visual_language values.
+
+    V5.5.2 simplifies the visible rendering further:
+    - node label/title first
+    - visual token
+    - selected/path/option emphasis
+    - structural level
+    - status
+    - child count
 
     The dense V5.4 formatter remains available through
     format_selected_path_visual_map().
@@ -1036,25 +1056,19 @@ def format_selected_path_operator_map(
         "PROJECT CRANKSHAFT — SELECTED-PATH OBJECTIVE MAP",
         "================================================",
         "V5.5.1 Operator Map / Debug Map Split.",
+        "V5.5.2 Simplified Selected-Path Rendering.",
         "FOUR-BAND VISUAL SKELETON",
         "",
         f"Selected: {model.selected_label}",
         f"Path: {model.selected_path_summary}",
         "",
-        "Operator Rule:",
-        "Click a visible objective to make it the selected node.",
-        "Details, IDs, leaf semantics, sync status, and raw model data live in Debug Map / side panels.",
-        "",
     ]
 
     for band in model.bands:
-        lines.append(f"=== {band.label.upper()} ===")
+        lines.append(_operator_map_band_header(band.label))
 
         if not band.nodes:
-            if band.empty_message:
-                lines.append(f"- {band.empty_message}")
-            else:
-                lines.append("- none")
+            lines.append("  none" if not band.empty_message else f"  {band.empty_message}")
             lines.append("")
             continue
 
@@ -1068,11 +1082,9 @@ def format_selected_path_operator_map(
             )
 
         if band.has_overflow:
-            lines.append(
-                f"- More visible options than the soft display target: "
-                f"{band.node_count} shown."
-            )
+            lines.append(f"  + {band.overflow_count} beyond soft visual target")
 
         lines.append("")
 
     return "\n".join(lines)
+  
