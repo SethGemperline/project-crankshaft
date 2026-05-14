@@ -993,6 +993,9 @@ def format_selected_path_visual_map(model: ObjectiveTreeSelectedPathVisualMap) -
 OPERATOR_MAP_FORMAT_VERSION = "v5_5_2_simplified_selected_path_rendering"
 OPERATOR_MAP_CARD_LANGUAGE_VERSION = "v5_5_4_node_labels_minimal_card_language"
 OPERATOR_MAP_REVEAL_VERSION = "v5_5_5_selection_path_descendant_reveal"
+OPERATOR_MAP_UNDECOMPOSED_WORDING_VERSION = (
+    "v5_5_6_leaf_undecomposed_branch_wording_cleanup"
+)
 
 
 def _operator_map_node_marker(node: ObjectiveTreeVisualNode) -> str:
@@ -1033,6 +1036,41 @@ def _operator_map_detail_hint(node: ObjectiveTreeVisualNode) -> str:
 
     return "select for detail"
 
+def _operator_map_structural_display_label(
+    node: ObjectiveTreeVisualNode,
+) -> str:
+    """
+    V5.5.6 operator-facing structural wording.
+
+    The V5.4 model may mark any non-root no-child node as a leaf candidate for
+    visual purposes. In the clean operator map, shallow no-child workstreams
+    should not read like true leaf tasks.
+
+    Display-only wording cleanup:
+    - depth 1 no-child node -> Undecomposed Workstream
+    - depth 3+ no-child/leaf candidate -> Leaf / One-Shot Candidate
+    - other nodes keep the model structural label
+
+    Boundary:
+    - Does not mutate ObjectiveTree.
+    - Does not change leaf execution semantics.
+    - Does not create RuntimeTasks.
+    - Does not mutate RuntimeTopology.
+    """
+
+    child_count = int(getattr(node, "child_count", 0) or 0)
+    depth = int(getattr(node, "depth", 0) or 0)
+
+    if child_count > 0:
+        return node.structural_level
+
+    if depth == 1:
+        return "Undecomposed Workstream"
+
+    if depth >= 3 and getattr(node, "is_leaf_candidate", False):
+        return "Leaf / One-Shot Candidate"
+
+    return node.structural_level
 
 def _operator_map_node_line(
     node: ObjectiveTreeVisualNode,
@@ -1044,10 +1082,11 @@ def _operator_map_node_line(
     title = _operator_map_node_title(node)
     child_text = _operator_map_child_count_label(node.child_count)
     detail_hint = _operator_map_detail_hint(node)
+    structural_label = _operator_map_structural_display_label(node)
 
     return (
         f"  {node.visual_token} {title}  [{marker}]\n"
-        f"     {node.structural_level} · {node.status} · {child_text} · {detail_hint}"
+        f"     {structural_label} · {node.status} · {child_text} · {detail_hint}"
     )
 
 
@@ -1132,6 +1171,7 @@ def format_selected_path_operator_map(
         "V5.5.1 Operator Map / Debug Map Split.",
         "V5.5.2 Simplified Selected-Path Rendering.",
         "V5.5.4 Node Labels / Minimal Card Language.",
+        "V5.5.6 Leaf / Undecomposed Branch Wording Cleanup.",
         "FOUR-BAND VISUAL SKELETON",
         "",
         f"Selected: {model.selected_label}",
