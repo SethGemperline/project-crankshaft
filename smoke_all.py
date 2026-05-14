@@ -108,6 +108,7 @@ SMOKE_TESTS = [
     ("V5.5.2 simplified selected-path rendering", "v5_5_2_simplified_selected_path_rendering_tests.py"),
     ("V5.5.3 default multi-level novel template", "v5_5_3_default_multi_level_novel_template_tests.py"),
     ("V5.5.4 node labels minimal card language", "v5_5_4_node_labels_minimal_card_language_tests.py"),
+    ("V5.5.5 selection path descendant reveal", "v5_5_5_selection_path_descendant_reveal_tests.py"),
 ]
 
 

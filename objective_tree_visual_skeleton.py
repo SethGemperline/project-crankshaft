@@ -992,6 +992,7 @@ def format_selected_path_visual_map(model: ObjectiveTreeSelectedPathVisualMap) -
 
 OPERATOR_MAP_FORMAT_VERSION = "v5_5_2_simplified_selected_path_rendering"
 OPERATOR_MAP_CARD_LANGUAGE_VERSION = "v5_5_4_node_labels_minimal_card_language"
+OPERATOR_MAP_REVEAL_VERSION = "v5_5_5_selection_path_descendant_reveal"
 
 
 def _operator_map_node_marker(node: ObjectiveTreeVisualNode) -> str:
@@ -1053,6 +1054,50 @@ def _operator_map_node_line(
 def _operator_map_band_header(label: str) -> str:
     return f"--- {label.upper()} ---"
 
+def operator_map_selected_path_labels(
+    model: ObjectiveTreeSelectedPathVisualMap,
+) -> list[str]:
+    """
+    V5.5.5 selected-path labels for operator-map reveal behavior.
+
+    Display/helper only. This does not mutate ObjectiveTree, execute work,
+    route through Judgment, or add leaf execution semantics.
+    """
+
+    return [
+        str(label).strip()
+        for label in list(getattr(model, "lineage_labels", []) or [])
+        if str(label).strip()
+    ]
+
+
+def operator_map_revealed_descendant_labels(
+    model: ObjectiveTreeSelectedPathVisualMap,
+) -> list[str]:
+    """
+    V5.5.5 direct-descendant reveal labels.
+
+    Returns the visible nodes directly below the selected node. This formalizes
+    the operator-map behavior:
+    - selected root reveals workstreams
+    - selected workstream reveals child objectives
+    - selected child objective reveals leaf/candidate descendants
+
+    Display/helper only. This does not mutate ObjectiveTree, execute work,
+    route through Judgment, or add leaf execution semantics.
+    """
+
+    labels: list[str] = []
+
+    for band in list(getattr(model, "bands", []) or []):
+        for node in list(getattr(band, "nodes", []) or []):
+            if getattr(node, "is_direct_child_of_selected", False):
+                label = str(getattr(node, "label", "") or "").strip()
+
+                if label:
+                    labels.append(label)
+
+    return labels
 
 def format_selected_path_operator_map(
     model: ObjectiveTreeSelectedPathVisualMap,
