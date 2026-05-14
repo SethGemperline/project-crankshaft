@@ -958,7 +958,7 @@ def format_selected_path_visual_map(model: ObjectiveTreeSelectedPathVisualMap) -
 
 
 # ============================================================
-# PROJECT CRANKSHAFT V5.5.1 / V5.5.2 / V5.5.4 / V5.6.1
+# PROJECT CRANKSHAFT V5.5.1 / V5.5.2 / V5.5.4 / V5.6.1 / V5.6.2
 # OPERATOR MAP FORMATTER / CARD RENDERER PROTOTYPE
 # ============================================================
 #
@@ -992,6 +992,11 @@ def format_selected_path_visual_map(model: ObjectiveTreeSelectedPathVisualMap) -
 # - Keep the implementation text-widget safe for now.
 # - Preserve old debug/report surfaces.
 #
+# V5.6.2:
+# - Make the four conceptual bands visually distinct.
+# - Add clear band numbering, band purpose text, and spacing between bands.
+# - Keep laptop-safe text rendering and avoid full graph-engine overreach.
+#
 # Boundary:
 # - Does not mutate ObjectiveTree.
 # - Does not create ParentOrchestrationUnit.
@@ -1013,8 +1018,23 @@ OPERATOR_MAP_UNDECOMPOSED_WORDING_VERSION = (
 OPERATOR_MAP_CARD_RENDERER_VERSION = (
     "v5_6_1_operator_map_card_renderer_prototype"
 )
+OPERATOR_MAP_CARD_LAYOUT_VERSION = (
+    "v5_6_2_four_band_card_layout_spacing"
+)
 
 _OPERATOR_MAP_CARD_BORDER = "  +------------------------------------------------------------+"
+_OPERATOR_MAP_BAND_RULE = (
+    "================================================================"
+)
+
+_OPERATOR_MAP_BAND_PURPOSE = {
+    "Root / Grandparent": "Project-level frame and selected-path anchor.",
+    "Parent / Workstream": "Major branch choices around the selected path.",
+    "Child Objective": "Coherent sub-objective options below the active branch.",
+    "Leaf / One-Shot Candidate": (
+        "Bounded terminal-looking candidates; display-only for now."
+    ),
+}
 
 
 def _operator_map_node_marker(node: ObjectiveTreeVisualNode) -> str:
@@ -1120,6 +1140,42 @@ def _operator_map_band_header(label: str) -> str:
     return f"--- {label.upper()} ---"
 
 
+def _operator_map_band_purpose(label: str) -> str:
+    return _OPERATOR_MAP_BAND_PURPOSE.get(
+        label,
+        "Visible selected-path map band.",
+    )
+
+
+def _operator_map_band_layout_header(
+    *,
+    label: str,
+    band_index: int,
+    total_bands: int,
+    node_count: int,
+) -> list[str]:
+    """
+    V5.6.2 card-layout band header.
+
+    Adds clear visual spacing and band purpose text while preserving the older
+    V5.5/V5.6.1 band header substring for regression compatibility.
+    """
+
+    node_text = (
+        "1 visible card"
+        if node_count == 1
+        else f"{node_count} visible cards"
+    )
+
+    return [
+        _OPERATOR_MAP_BAND_RULE,
+        f"BAND {band_index}/{total_bands}: {label}",
+        f"Purpose: {_operator_map_band_purpose(label)}",
+        f"Cards: {node_text}",
+        _operator_map_band_header(label),
+    ]
+
+
 def operator_map_selected_path_labels(
     model: ObjectiveTreeSelectedPathVisualMap,
 ) -> list[str]:
@@ -1195,6 +1251,12 @@ def format_selected_path_operator_map(
     - meaning comes from layout, text, border, and selection/path markers
     - no semantic color coding is introduced
 
+    V5.6.2 clarifies four-band layout:
+    - each band gets a visual divider
+    - each band gets band numbering
+    - each band gets a short operator purpose
+    - empty bands stay compact
+
     The dense V5.4 formatter remains available through
     format_selected_path_visual_map().
     """
@@ -1207,6 +1269,7 @@ def format_selected_path_operator_map(
         "V5.5.4 Node Labels / Minimal Card Language.",
         "V5.5.6 Leaf / Undecomposed Branch Wording Cleanup.",
         "V5.6.1 Operator Map Card Renderer Prototype.",
+        "V5.6.2 Four-Band Card Layout and Spacing.",
         "FOUR-BAND VISUAL SKELETON",
         "",
         f"Selected: {model.selected_label}",
@@ -1214,11 +1277,22 @@ def format_selected_path_operator_map(
         "",
     ]
 
-    for band in model.bands:
-        lines.append(_operator_map_band_header(band.label))
+    total_bands = len(model.bands)
+
+    for band_index, band in enumerate(model.bands, start=1):
+        lines.extend(
+            _operator_map_band_layout_header(
+                label=band.label,
+                band_index=band_index,
+                total_bands=total_bands,
+                node_count=band.node_count,
+            )
+        )
 
         if not band.nodes:
-            lines.append("  none" if not band.empty_message else f"  {band.empty_message}")
+            lines.append("  [empty band]")
+            if band.empty_message:
+                lines.append(f"  {band.empty_message}")
             lines.append("")
             continue
 
