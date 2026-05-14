@@ -958,7 +958,7 @@ def format_selected_path_visual_map(model: ObjectiveTreeSelectedPathVisualMap) -
 
 
 # ============================================================
-# PROJECT CRANKSHAFT V5.5.1 / V5.5.2
+# PROJECT CRANKSHAFT V5.5.1 / V5.5.2 / V5.5.4
 # OPERATOR MAP FORMATTER / DEBUG MAP SPLIT
 # ============================================================
 #
@@ -974,6 +974,11 @@ def format_selected_path_visual_map(model: ObjectiveTreeSelectedPathVisualMap) -
 # - Show only token, selected/path/option emphasis, structural level, status,
 #   and child count.
 #
+# V5.5.4:
+# - Strengthen readable node-title/card language.
+# - Keep each node's label as the primary operator-facing element.
+# - Point extra detail to Selected Detail instead of crowding the map.
+#
 # Boundary:
 # - Does not mutate ObjectiveTree.
 # - Does not create ParentOrchestrationUnit.
@@ -986,6 +991,7 @@ def format_selected_path_visual_map(model: ObjectiveTreeSelectedPathVisualMap) -
 # - Does not build a full graph engine.
 
 OPERATOR_MAP_FORMAT_VERSION = "v5_5_2_simplified_selected_path_rendering"
+OPERATOR_MAP_CARD_LANGUAGE_VERSION = "v5_5_4_node_labels_minimal_card_language"
 
 
 def _operator_map_node_marker(node: ObjectiveTreeVisualNode) -> str:
@@ -1011,6 +1017,22 @@ def _operator_map_child_count_label(child_count: int) -> str:
     return f"{child_count} children"
 
 
+def _operator_map_node_title(node: ObjectiveTreeVisualNode) -> str:
+    title = str(getattr(node, "label", "") or "").strip()
+
+    if title:
+        return title
+
+    return "Untitled Objective"
+
+
+def _operator_map_detail_hint(node: ObjectiveTreeVisualNode) -> str:
+    if node.is_selected:
+        return "shown in Selected Detail"
+
+    return "select for detail"
+
+
 def _operator_map_node_line(
     node: ObjectiveTreeVisualNode,
     *,
@@ -1018,11 +1040,13 @@ def _operator_map_node_line(
     total: int,
 ) -> str:
     marker = _operator_map_node_marker(node)
+    title = _operator_map_node_title(node)
     child_text = _operator_map_child_count_label(node.child_count)
+    detail_hint = _operator_map_detail_hint(node)
 
     return (
-        f"  {node.visual_token} {node.label}  [{marker}]\n"
-        f"     {node.structural_level} · {node.status} · {child_text}"
+        f"  {node.visual_token} {title}  [{marker}]\n"
+        f"     {node.structural_level} · {node.status} · {child_text} · {detail_hint}"
     )
 
 
@@ -1048,6 +1072,11 @@ def format_selected_path_operator_map(
     - status
     - child count
 
+    V5.5.4 strengthens minimal card language:
+    - each visible node has a readable title
+    - selected node points to Selected Detail
+    - unselected visible nodes say they can be selected for detail
+
     The dense V5.4 formatter remains available through
     format_selected_path_visual_map().
     """
@@ -1057,6 +1086,7 @@ def format_selected_path_operator_map(
         "================================================",
         "V5.5.1 Operator Map / Debug Map Split.",
         "V5.5.2 Simplified Selected-Path Rendering.",
+        "V5.5.4 Node Labels / Minimal Card Language.",
         "FOUR-BAND VISUAL SKELETON",
         "",
         f"Selected: {model.selected_label}",
