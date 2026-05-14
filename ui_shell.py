@@ -33,6 +33,11 @@ from objective_tree import (
     validate_objective_tree,
 )
 
+from objective_tree_demo_templates import (
+    build_default_novel_objective_tree,
+    summarize_default_novel_objective_tree,
+)
+
 from objective_tree_roles import (
     get_objective_tree_role_metadata_contract,
     infer_objective_structural_role,
@@ -508,6 +513,67 @@ class CrankshaftUIShell:
         self._reset_manual_structure_state_from_cycle()
         self.refresh_views("UI shell initialized.")
 
+    def load_demo_novel_objective_tree(self) -> None:
+        """
+        V5.5.3 Default Multi-Level Novel Template Loader.
+
+        Explicit operator/demo action:
+        - loads a known four-level ObjectiveTree template
+        - selects the root node
+        - refreshes visible ObjectiveTree/operator-map surfaces
+
+        Boundary:
+        - does not run AI
+        - does not create ParentOrchestrationUnit
+        - does not create ChildWorkAssignment
+        - does not create RuntimeTask
+        - does not mutate RuntimeTopology
+        - does not execute work
+        - does not route via Judgment
+        - does not add leaf execution semantics
+        """
+
+        tree = build_default_novel_objective_tree()
+        summary = summarize_default_novel_objective_tree(tree)
+
+        selected_node_id = tree.root_objective_node_id
+
+        set_state = getattr(self, "set_objective_tree_state", None)
+
+        if callable(set_state):
+            set_state(
+                tree,
+                selected_objective_node_id=selected_node_id,
+                message=(
+                    "Loaded V5.5.3 demo novel ObjectiveTree template. "
+                    f"Nodes={summary.total_node_count}; "
+                    f"workstreams={summary.workstream_count}; "
+                    f"child objectives={summary.child_objective_count}; "
+                    f"leaf candidates={summary.leaf_candidate_count}."
+                ),
+            )
+        else:
+            self.objective_tree_state = tree
+            self.selected_objective_node_id = selected_node_id
+            self.objective_tree_selection_message = (
+                "Loaded V5.5.3 demo novel ObjectiveTree template."
+            )
+
+        append_line = getattr(self, "_append_drawer_line", None)
+
+        if callable(append_line):
+            append_line(
+                "Loaded V5.5.3 demo novel ObjectiveTree template "
+                f"({summary.total_node_count} nodes)."
+            )
+
+        refresh_views = getattr(self, "refresh_views", None)
+
+        if callable(refresh_views):
+            refresh_views("Loaded V5.5.3 demo novel ObjectiveTree template.")
+
+        return None
+
     # ============================================================
     # UI BUILD
     # ============================================================
@@ -668,6 +734,10 @@ class CrankshaftUIShell:
         file_menu.add_command(
             label="New Objective / Job...",
             command=self.open_new_objective_dialog,
+        )
+        file_menu.add_command(
+            label="Load Demo Novel ObjectiveTree",
+            command=self.load_demo_novel_objective_tree,
         )
         file_menu.add_command(
             label="Propose Child Assignments...",

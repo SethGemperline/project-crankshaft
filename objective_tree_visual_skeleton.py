@@ -1087,4 +1087,3 @@ def format_selected_path_operator_map(
         lines.append("")
 
     return "\n".join(lines)
-  
