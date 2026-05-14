@@ -1034,6 +1034,10 @@ OPERATOR_MAP_DETAIL_SYNC_VERSION = (
     "v5_6_5_detail_on_demand_sync"
 )
 
+OPERATOR_MAP_DEMO_VALIDATION_VERSION = (
+    "v5_6_6_demo_tree_visual_validation"
+)
+
 _OPERATOR_MAP_CARD_BORDER = "  +------------------------------------------------------------+"
 _OPERATOR_MAP_PATH_CARD_BORDER = "  +============================================================+"
 _OPERATOR_MAP_SELECTED_CARD_BORDER = "  #============================================================#"
@@ -1305,6 +1309,7 @@ def format_selected_path_operator_map(
         "V5.6.3 Node Card Content Rules.",
         "V5.6.4 Selection Emphasis and Click Behavior.",
         "V5.6.5 Detail-on-Demand Sync.",
+        "V5.6.6 Demo Tree Visual Validation.",
         "FOUR-BAND VISUAL SKELETON",
         "",
         f"Selected: {model.selected_label}",
