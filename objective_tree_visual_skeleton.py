@@ -10,6 +10,10 @@ LEAF_CONCEPT_VERSION = "v5_4_6_leaf_concept_display_only"
 LEAF_DISPLAY_SEMANTICS = "display_only_no_execution_semantics"
 LEAF_VISUAL_ROLE = "leaf_visual_structural_marker"
 
+VISUAL_BAND_SOFT_NODE_LIMIT = 5
+VISUAL_BAND_OVERFLOW_MODE = "compact_scroll_ready_band"
+VISUAL_BAND_MAX_FIRST_PASS_EXPECTED_NODES = 8
+
 BAND_ROOT_GRANDPARENT = "root_grandparent"
 BAND_PARENT_WORKSTREAM = "parent_workstream"
 BAND_CHILD_OBJECTIVE = "child_objective"
@@ -74,6 +78,10 @@ class ObjectiveTreeVisualBand:
     The selected-path map is not a full graph layout. Each band shows the
     selected lineage node's siblings, or the selected node's direct descendants
     when looking one level below the selected node.
+
+    V5.4.7:
+    Adds lightweight overflow/readability metadata. This does not hide nodes,
+    paginate, zoom, or become a graph engine.
     """
 
     band_id: str
@@ -87,6 +95,39 @@ class ObjectiveTreeVisualBand:
     @property
     def node_count(self) -> int:
         return len(self.nodes)
+
+    @property
+    def has_overflow(self) -> bool:
+        return self.node_count > VISUAL_BAND_SOFT_NODE_LIMIT
+
+    @property
+    def overflow_count(self) -> int:
+        return max(0, self.node_count - VISUAL_BAND_SOFT_NODE_LIMIT)
+
+    @property
+    def display_density(self) -> str:
+        if self.node_count <= 0:
+            return "empty"
+
+        if self.node_count <= 3:
+            return "comfortable"
+
+        if self.node_count <= VISUAL_BAND_SOFT_NODE_LIMIT:
+            return "dense"
+
+        return "compact_overflow"
+
+    @property
+    def overflow_summary(self) -> str:
+        if not self.has_overflow:
+            return "none"
+
+        return (
+            f"{self.node_count} visible nodes; "
+            f"soft limit={VISUAL_BAND_SOFT_NODE_LIMIT}; "
+            f"overflow_count={self.overflow_count}; "
+            f"mode={VISUAL_BAND_OVERFLOW_MODE}"
+        )
 
 
 @dataclass(frozen=True)
@@ -384,6 +425,31 @@ def format_leaf_concept_display_notes() -> str:
         "- Should a leaf run as a one-shot task?",
         "- Does a leaf report upward as artifact/history?",
         "- Can parent/workstream/child nodes all spawn leaves directly?",
+    ]
+
+    return "\n".join(lines)
+
+def format_visual_band_overflow_notes() -> str:
+    """
+    V5.4.7 shared visual band overflow/readability note.
+
+    First-pass handling only. This keeps the selected-path map readable without
+    building a graph layout engine, zoom system, drag canvas, or runtime map.
+    """
+
+    lines = [
+        "VISUAL BAND OVERFLOW — FIRST PASS",
+        "---------------------------------",
+        f"Soft Node Limit Per Band: {VISUAL_BAND_SOFT_NODE_LIMIT}",
+        f"Expected First-Pass Usable Range: 1-{VISUAL_BAND_MAX_FIRST_PASS_EXPECTED_NODES} nodes",
+        f"Overflow Mode: {VISUAL_BAND_OVERFLOW_MODE}",
+        "",
+        "Meaning:",
+        "- Bands remain readable by switching to compact overflow language.",
+        "- Nodes are not hidden in V5.4.7.",
+        "- Horizontal scrolling / wrapping / centering can be added later.",
+        "- This is not a zoomable graph engine.",
+        "- This is not a RuntimeTopology map.",
     ]
 
     return "\n".join(lines)
@@ -849,18 +915,21 @@ def format_selected_path_visual_map(model: ObjectiveTreeSelectedPathVisualMap) -
                 f"{band.label} [{band.band_id}]",
                 f"- depth={band.depth}",
                 f"- nodes={band.node_count}",
+                f"- display_density={band.display_density}",
+                f"- has_overflow={band.has_overflow}",
+                f"- overflow_summary={band.overflow_summary}",
                 f"- path_node_id={band.path_node_id or 'none'}",
                 f"- empty_message={band.empty_message or 'none'}",
             ]
         )
 
-        for node in band.nodes:
+        for index, node in enumerate(band.nodes, start=1):
             selected = "selected" if node.is_selected else "option"
             path = "path" if node.is_in_selected_path else "off_path"
 
             lines.append(
                 (
-                    f"  - {node.visual_token} {node.label} "
+                    f"  - [{index}/{band.node_count}] {node.visual_token} {node.label} "
                     f"({selected}; {path}; shape={node.visual_shape}; "
                     f"fill={node.visual_fill}; "
                     f"visual_language={node.visual_language}; "

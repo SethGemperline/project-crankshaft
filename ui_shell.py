@@ -54,6 +54,7 @@ from objective_tree_visual_skeleton import (
     build_selected_path_visual_map,
     format_leaf_concept_display_notes,
     format_selected_path_visual_map,
+    format_visual_band_overflow_notes,
 )
 
 from objective_tree_application import (
@@ -4891,7 +4892,10 @@ class CrankshaftUIShell:
 
         V5.4.6:
         Integrates the leaf concept as display-only structural language.
-        No leaf execution semantics are added.
+
+        V5.4.7:
+        Adds lightweight visual readability / overflow handling for bands with
+        approximately 5-8 visible nodes.
 
         Boundary:
         - Does not mutate ObjectiveTree.
@@ -4902,6 +4906,7 @@ class CrankshaftUIShell:
         - Does not execute work.
         - Does not route via Judgment.
         - Does not add leaf execution semantics.
+        - Does not build a full graph engine.
         """
 
         tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
@@ -4920,11 +4925,13 @@ class CrankshaftUIShell:
             "V5.4.3 Node and Leaf Visual Language.",
             "V5.4.5 Selected Detail / Workflow Sync.",
             "V5.4.6 Leaf Concept Integration — Display Only.",
+            "V5.4.7 Visual Readability / Overflow Handling.",
             "",
             "Purpose:",
             "- Show the current ObjectiveTree path as a compact visual skeleton.",
             "- Make root / workstream / child / leaf-style structure easier to see.",
             "- Keep the text ObjectiveTree available as fallback / diagnostics.",
+            "- Keep bands usable when a selected node has several visible descendants.",
             "",
             "Boundary:",
             "- Display only.",
@@ -4935,6 +4942,7 @@ class CrankshaftUIShell:
             "- Does not mutate RuntimeTopology.",
             "- Does not execute work.",
             "- Does not add leaf execution semantics.",
+            "- Does not build a full graph engine.",
             "",
             "SELECTED PATH",
             "-------------",
@@ -4958,6 +4966,8 @@ class CrankshaftUIShell:
             "",
             format_leaf_concept_display_notes(),
             "",
+            format_visual_band_overflow_notes(),
+            "",
             "FOUR-BAND VISUAL SKELETON",
             "-------------------------",
             "Legend:",
@@ -4967,6 +4977,7 @@ class CrankshaftUIShell:
             "- [DIRECT CHILD] immediate descendant of selected node",
             "- circle tokens are objective/branch nodes",
             "- triangle tokens are leaf / bounded one-shot candidate markers",
+            "- overflow is handled with compact count/index/readability hints",
             "",
         ]
 
@@ -4977,6 +4988,9 @@ class CrankshaftUIShell:
                     f"Band ID: {band.band_id}",
                     f"Depth: {band.depth}",
                     f"Visible Nodes: {band.node_count}",
+                    f"Display Density: {band.display_density}",
+                    f"Has Overflow: {band.has_overflow}",
+                    f"Overflow Summary: {band.overflow_summary}",
                 ]
             )
 
@@ -4986,13 +5000,14 @@ class CrankshaftUIShell:
             if not band.nodes:
                 lines.append("- none")
             else:
-                for node in band.nodes:
+                for index, node in enumerate(band.nodes, start=1):
                     badge_text = " ".join(node.display_badges)
 
                     lines.extend(
                         [
                             (
-                                f"- {node.visual_token} {node.label} "
+                                f"- [{index}/{band.node_count}] "
+                                f"{node.visual_token} {node.label} "
                                 f"{badge_text}"
                             ),
                             (
