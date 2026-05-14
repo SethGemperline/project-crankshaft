@@ -114,6 +114,7 @@ SMOKE_TESTS = [
     ("V5.6.1 operator map card renderer", "v5_6_1_operator_map_card_renderer_tests.py"),
     ("V5.6.2 four-band card layout spacing", "v5_6_2_four_band_card_layout_spacing_tests.py"),
     ("V5.6.3 node card content rules", "v5_6_3_node_card_content_rules_tests.py"),
+    ("V5.6.4 selection emphasis click behavior", "v5_6_4_selection_emphasis_click_behavior_tests.py"),
 ]
 
 

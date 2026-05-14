@@ -1026,7 +1026,13 @@ OPERATOR_MAP_CARD_CONTENT_VERSION = (
     "v5_6_3_node_card_content_rules"
 )
 
+OPERATOR_MAP_SELECTION_EMPHASIS_VERSION = (
+    "v5_6_4_selection_emphasis_click_behavior"
+)
+
 _OPERATOR_MAP_CARD_BORDER = "  +------------------------------------------------------------+"
+_OPERATOR_MAP_PATH_CARD_BORDER = "  +============================================================+"
+_OPERATOR_MAP_SELECTED_CARD_BORDER = "  #============================================================#"
 _OPERATOR_MAP_BAND_RULE = (
     "================================================================"
 )
@@ -1117,6 +1123,23 @@ def _operator_map_structural_display_label(
     return node.structural_level
 
 
+def _operator_map_card_border_for_node(node: ObjectiveTreeVisualNode) -> str:
+    """
+    V5.6.4 non-color card emphasis.
+
+    Selected/path/option meaning must not depend on color. Use border strength
+    plus existing text markers instead.
+    """
+
+    if node.is_selected:
+        return _OPERATOR_MAP_SELECTED_CARD_BORDER
+
+    if node.is_in_selected_path:
+        return _OPERATOR_MAP_PATH_CARD_BORDER
+
+    return _OPERATOR_MAP_CARD_BORDER
+
+
 def _operator_map_node_line(
     node: ObjectiveTreeVisualNode,
     *,
@@ -1128,15 +1151,16 @@ def _operator_map_node_line(
     child_text = _operator_map_child_count_label(node.child_count)
     detail_hint = _operator_map_detail_hint(node)
     structural_label = _operator_map_structural_display_label(node)
+    border = _operator_map_card_border_for_node(node)
 
-    # V5.6.1:
-    # Keep the old V5.5 title/meta substrings so earlier semantic tests remain
-    # stable, but wrap each visible node in a simple neutral card border.
+    # V5.6.4:
+    # Use stronger non-color borders for selected/path cards while preserving
+    # the same readable title/meta substrings older tests rely on.
     return (
-        f"{_OPERATOR_MAP_CARD_BORDER}\n"
+        f"{border}\n"
         f"  {node.visual_token} {title}  [{marker}]\n"
         f"     {structural_label} · {node.status} · {child_text} · {detail_hint}\n"
-        f"{_OPERATOR_MAP_CARD_BORDER}"
+        f"{border}"
     )
 
 
@@ -1275,6 +1299,7 @@ def format_selected_path_operator_map(
         "V5.6.1 Operator Map Card Renderer Prototype.",
         "V5.6.2 Four-Band Card Layout and Spacing.",
         "V5.6.3 Node Card Content Rules.",
+        "V5.6.4 Selection Emphasis and Click Behavior.",
         "FOUR-BAND VISUAL SKELETON",
         "",
         f"Selected: {model.selected_label}",
