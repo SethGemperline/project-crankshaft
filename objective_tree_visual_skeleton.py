@@ -1022,6 +1022,10 @@ OPERATOR_MAP_CARD_LAYOUT_VERSION = (
     "v5_6_2_four_band_card_layout_spacing"
 )
 
+OPERATOR_MAP_CARD_CONTENT_VERSION = (
+    "v5_6_3_node_card_content_rules"
+)
+
 _OPERATOR_MAP_CARD_BORDER = "  +------------------------------------------------------------+"
 _OPERATOR_MAP_BAND_RULE = (
     "================================================================"
@@ -1270,6 +1274,7 @@ def format_selected_path_operator_map(
         "V5.5.6 Leaf / Undecomposed Branch Wording Cleanup.",
         "V5.6.1 Operator Map Card Renderer Prototype.",
         "V5.6.2 Four-Band Card Layout and Spacing.",
+        "V5.6.3 Node Card Content Rules.",
         "FOUR-BAND VISUAL SKELETON",
         "",
         f"Selected: {model.selected_label}",
