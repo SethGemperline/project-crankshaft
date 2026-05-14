@@ -200,7 +200,14 @@ def test_refresh_visual_skeleton_surface_updates_fake_text_widget() -> None:
     CrankshaftUIShell._refresh_objective_tree_visual_skeleton_surface(shell)
 
     assert fake_text.content
-    assert "PROJECT CRANKSHAFT — SELECTED-PATH OBJECTIVE MAP" in fake_text.content
+
+    # V5.4.2 originally refreshed the four-band operator surface.
+    # V5.6.1 keeps that same primary surface, but renders it as a card map.
+    assert (
+        "PROJECT CRANKSHAFT — SELECTED-PATH OBJECTIVE MAP" in fake_text.content
+        or "PROJECT CRANKSHAFT — SELECTED-PATH CARD MAP" in fake_text.content
+    )
+
     assert "Museum Layout Workstream" in fake_text.content
     assert "FOUR-BAND VISUAL SKELETON" in fake_text.content
 

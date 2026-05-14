@@ -111,6 +111,7 @@ SMOKE_TESTS = [
     ("V5.5.5 selection path descendant reveal", "v5_5_5_selection_path_descendant_reveal_tests.py"),
     ("V5.5.6 leaf undecomposed branch wording", "v5_5_6_leaf_undecomposed_branch_wording_tests.py"),
     ("V5.5.7 workflow selected detail sync", "v5_5_7_workflow_selected_detail_sync_tests.py"),
+    ("V5.6.1 operator map card renderer", "v5_6_1_operator_map_card_renderer_tests.py"),
 ]
 
 

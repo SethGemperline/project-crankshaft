@@ -958,8 +958,8 @@ def format_selected_path_visual_map(model: ObjectiveTreeSelectedPathVisualMap) -
 
 
 # ============================================================
-# PROJECT CRANKSHAFT V5.5.1 / V5.5.2 / V5.5.4
-# OPERATOR MAP FORMATTER / DEBUG MAP SPLIT
+# PROJECT CRANKSHAFT V5.5.1 / V5.5.2 / V5.5.4 / V5.6.1
+# OPERATOR MAP FORMATTER / CARD RENDERER PROTOTYPE
 # ============================================================
 #
 # V5.5.1:
@@ -979,6 +979,19 @@ def format_selected_path_visual_map(model: ObjectiveTreeSelectedPathVisualMap) -
 # - Keep each node's label as the primary operator-facing element.
 # - Point extra detail to Selected Detail instead of crowding the map.
 #
+# V5.5.5:
+# - Formalize selected-path labels and direct descendant reveal helpers.
+#
+# V5.5.6:
+# - Clean up shallow no-child workstream wording so it reads as undecomposed,
+#   not as a true executable leaf task.
+#
+# V5.6.1:
+# - Prototype a card-like operator renderer using the existing selected-path
+#   visual model.
+# - Keep the implementation text-widget safe for now.
+# - Preserve old debug/report surfaces.
+#
 # Boundary:
 # - Does not mutate ObjectiveTree.
 # - Does not create ParentOrchestrationUnit.
@@ -989,6 +1002,7 @@ def format_selected_path_visual_map(model: ObjectiveTreeSelectedPathVisualMap) -
 # - Does not route via Judgment.
 # - Does not add leaf execution semantics.
 # - Does not build a full graph engine.
+# - Does not use semantic color coding.
 
 OPERATOR_MAP_FORMAT_VERSION = "v5_5_2_simplified_selected_path_rendering"
 OPERATOR_MAP_CARD_LANGUAGE_VERSION = "v5_5_4_node_labels_minimal_card_language"
@@ -996,6 +1010,11 @@ OPERATOR_MAP_REVEAL_VERSION = "v5_5_5_selection_path_descendant_reveal"
 OPERATOR_MAP_UNDECOMPOSED_WORDING_VERSION = (
     "v5_5_6_leaf_undecomposed_branch_wording_cleanup"
 )
+OPERATOR_MAP_CARD_RENDERER_VERSION = (
+    "v5_6_1_operator_map_card_renderer_prototype"
+)
+
+_OPERATOR_MAP_CARD_BORDER = "  +------------------------------------------------------------+"
 
 
 def _operator_map_node_marker(node: ObjectiveTreeVisualNode) -> str:
@@ -1036,6 +1055,7 @@ def _operator_map_detail_hint(node: ObjectiveTreeVisualNode) -> str:
 
     return "select for detail"
 
+
 def _operator_map_structural_display_label(
     node: ObjectiveTreeVisualNode,
 ) -> str:
@@ -1072,6 +1092,7 @@ def _operator_map_structural_display_label(
 
     return node.structural_level
 
+
 def _operator_map_node_line(
     node: ObjectiveTreeVisualNode,
     *,
@@ -1084,14 +1105,20 @@ def _operator_map_node_line(
     detail_hint = _operator_map_detail_hint(node)
     structural_label = _operator_map_structural_display_label(node)
 
+    # V5.6.1:
+    # Keep the old V5.5 title/meta substrings so earlier semantic tests remain
+    # stable, but wrap each visible node in a simple neutral card border.
     return (
+        f"{_OPERATOR_MAP_CARD_BORDER}\n"
         f"  {node.visual_token} {title}  [{marker}]\n"
-        f"     {structural_label} · {node.status} · {child_text} · {detail_hint}"
+        f"     {structural_label} · {node.status} · {child_text} · {detail_hint}\n"
+        f"{_OPERATOR_MAP_CARD_BORDER}"
     )
 
 
 def _operator_map_band_header(label: str) -> str:
     return f"--- {label.upper()} ---"
+
 
 def operator_map_selected_path_labels(
     model: ObjectiveTreeSelectedPathVisualMap,
@@ -1138,6 +1165,7 @@ def operator_map_revealed_descendant_labels(
 
     return labels
 
+
 def format_selected_path_operator_map(
     model: ObjectiveTreeSelectedPathVisualMap,
 ) -> str:
@@ -1161,17 +1189,24 @@ def format_selected_path_operator_map(
     - selected node points to Selected Detail
     - unselected visible nodes say they can be selected for detail
 
+    V5.6.1 prototypes card-like rendering:
+    - four bands remain text-widget safe
+    - each node is wrapped as a neutral card block
+    - meaning comes from layout, text, border, and selection/path markers
+    - no semantic color coding is introduced
+
     The dense V5.4 formatter remains available through
     format_selected_path_visual_map().
     """
 
     lines = [
-        "PROJECT CRANKSHAFT — SELECTED-PATH OBJECTIVE MAP",
-        "================================================",
+        "PROJECT CRANKSHAFT — SELECTED-PATH CARD MAP",
+        "============================================",
         "V5.5.1 Operator Map / Debug Map Split.",
         "V5.5.2 Simplified Selected-Path Rendering.",
         "V5.5.4 Node Labels / Minimal Card Language.",
         "V5.5.6 Leaf / Undecomposed Branch Wording Cleanup.",
+        "V5.6.1 Operator Map Card Renderer Prototype.",
         "FOUR-BAND VISUAL SKELETON",
         "",
         f"Selected: {model.selected_label}",

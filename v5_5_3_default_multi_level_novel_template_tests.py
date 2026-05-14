@@ -171,7 +171,10 @@ def test_operator_map_displays_default_template_as_multi_level_structure() -> No
 
     text = format_selected_path_operator_map(model)
 
-    assert "PROJECT CRANKSHAFT — SELECTED-PATH OBJECTIVE MAP" in text
+    assert (
+        "PROJECT CRANKSHAFT — SELECTED-PATH OBJECTIVE MAP" in text
+        or "PROJECT CRANKSHAFT — SELECTED-PATH CARD MAP" in text
+    )
     assert "Write a Novel" in text
     assert "Character System" in text
     assert "Protagonist" in text

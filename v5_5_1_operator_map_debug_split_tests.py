@@ -224,7 +224,10 @@ def test_operator_map_formatter_hides_debug_fields() -> None:
 
     text = format_selected_path_operator_map(model)
 
-    assert "PROJECT CRANKSHAFT — SELECTED-PATH OBJECTIVE MAP" in text
+    assert (
+        "PROJECT CRANKSHAFT — SELECTED-PATH OBJECTIVE MAP" in text
+        or "PROJECT CRANKSHAFT — SELECTED-PATH CARD MAP" in text
+    )
     assert "V5.5.1 Operator Map / Debug Map Split." in text
     assert "FOUR-BAND VISUAL SKELETON" in text
 
@@ -280,7 +283,10 @@ def test_ui_primary_visual_surface_uses_operator_map() -> None:
 
     text = shell.objective_tree_visual_skeleton_text.content
 
-    assert "PROJECT CRANKSHAFT — SELECTED-PATH OBJECTIVE MAP" in text
+    assert (
+        "PROJECT CRANKSHAFT — SELECTED-PATH OBJECTIVE MAP" in text
+        or "PROJECT CRANKSHAFT — SELECTED-PATH CARD MAP" in text
+    )
     assert "V5.5.1 Operator Map / Debug Map Split." in text
     assert "Agent Orchestration" in text
     assert "Implement Orchestration Loop" in text

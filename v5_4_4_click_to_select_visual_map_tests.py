@@ -199,7 +199,10 @@ def test_refresh_visual_skeleton_surface_creates_clickable_tags_for_visible_node
 
     CrankshaftUIShell._refresh_objective_tree_visual_skeleton_surface(shell)
 
-    assert "PROJECT CRANKSHAFT — SELECTED-PATH OBJECTIVE MAP" in fake_text.content
+    assert (
+        "PROJECT CRANKSHAFT — SELECTED-PATH OBJECTIVE MAP" in fake_text.content
+        or "PROJECT CRANKSHAFT — SELECTED-PATH CARD MAP" in fake_text.content
+    )
     assert "Clickable Workstream" in fake_text.content
     assert "Clickable Child Objective" in fake_text.content
     assert "Clickable Leaf Candidate" in fake_text.content
