@@ -955,3 +955,124 @@ def format_selected_path_visual_map(model: ObjectiveTreeSelectedPathVisualMap) -
         lines.append("")
 
     return "\n".join(lines)
+
+# ============================================================
+# PROJECT CRANKSHAFT V5.5.1
+# OPERATOR MAP FORMATTER / DEBUG MAP SPLIT
+# ============================================================
+#
+# Purpose:
+# - Keep the V5.4 selected-path visual model as the data source.
+# - Add a clean operator-facing formatter that hides diagnostic clutter.
+# - Preserve the dense V5.4 formatter as the debug/diagnostic map.
+#
+# Boundary:
+# - Does not mutate ObjectiveTree.
+# - Does not create ParentOrchestrationUnit.
+# - Does not create ChildWorkAssignment.
+# - Does not create RuntimeTask.
+# - Does not mutate RuntimeTopology.
+# - Does not execute work.
+# - Does not route via Judgment.
+# - Does not add leaf execution semantics.
+# - Does not build a full graph engine.
+
+OPERATOR_MAP_FORMAT_VERSION = "v5_5_1_operator_map_debug_split"
+
+
+def _operator_map_node_marker(node: ObjectiveTreeVisualNode) -> str:
+    if node.is_selected:
+        return "SELECTED"
+
+    if node.is_in_selected_path:
+        return "PATH"
+
+    if node.is_direct_child_of_selected:
+        return "OPTION"
+
+    return "OPTION"
+
+
+def _operator_map_node_line(
+    node: ObjectiveTreeVisualNode,
+    *,
+    index: int,
+    total: int,
+) -> str:
+    marker = _operator_map_node_marker(node)
+
+    child_text = (
+        f"{node.child_count} child"
+        if node.child_count == 1
+        else f"{node.child_count} children"
+    )
+
+    parts = [
+        f"- [{index}/{total}] {node.visual_token} {node.label}",
+        f"[{marker}]",
+        f"{node.structural_level}",
+        f"status={node.status}",
+        child_text,
+    ]
+
+    return " | ".join(parts)
+
+
+def format_selected_path_operator_map(
+    model: ObjectiveTreeSelectedPathVisualMap,
+) -> str:
+    """
+    Clean operator-facing selected-path map.
+
+    V5.5.1 intentionally hides dense diagnostic fields such as raw model debug,
+    compact IDs, leaf reasons, leaf future notes, sync rules, shape/fill fields,
+    and internal visual_language values.
+
+    The dense V5.4 formatter remains available through
+    format_selected_path_visual_map().
+    """
+
+    lines = [
+        "PROJECT CRANKSHAFT — SELECTED-PATH OBJECTIVE MAP",
+        "================================================",
+        "V5.5.1 Operator Map / Debug Map Split.",
+        "FOUR-BAND VISUAL SKELETON",
+        "",
+        f"Selected: {model.selected_label}",
+        f"Path: {model.selected_path_summary}",
+        "",
+        "Operator Rule:",
+        "Click a visible objective to make it the selected node.",
+        "Details, IDs, leaf semantics, sync status, and raw model data live in Debug Map / side panels.",
+        "",
+    ]
+
+    for band in model.bands:
+        lines.append(f"=== {band.label.upper()} ===")
+
+        if not band.nodes:
+            if band.empty_message:
+                lines.append(f"- {band.empty_message}")
+            else:
+                lines.append("- none")
+            lines.append("")
+            continue
+
+        for index, node in enumerate(band.nodes, start=1):
+            lines.append(
+                _operator_map_node_line(
+                    node,
+                    index=index,
+                    total=band.node_count,
+                )
+            )
+
+        if band.has_overflow:
+            lines.append(
+                f"- More visible options than the soft display target: "
+                f"{band.node_count} shown."
+            )
+
+        lines.append("")
+
+    return "\n".join(lines)

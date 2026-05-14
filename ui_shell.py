@@ -53,6 +53,7 @@ from objective_tree_inspector import (
 from objective_tree_visual_skeleton import (
     build_selected_path_visual_map,
     format_leaf_concept_display_notes,
+    format_selected_path_operator_map,
     format_selected_path_visual_map,
     format_visual_band_overflow_notes,
 )
@@ -326,6 +327,7 @@ class CrankshaftUIShell:
         self.map_canvas: Optional[tk.Canvas] = None
         self.objective_tree_main_view_text: Optional[ScrolledText] = None
         self.objective_tree_visual_skeleton_text: Optional[ScrolledText] = None
+        self.objective_tree_visual_debug_text: Optional[ScrolledText] = None
         self.objective_tree_visual_skeleton_node_tag_map: dict[str, str] = {}
         self.objective_tree_main_view_node_tag_map: dict[str, str] = {}
         self.objective_tree_selected_detail_text: Optional[ScrolledText] = None
@@ -1298,10 +1300,11 @@ class CrankshaftUIShell:
 
     def _build_center_map(self, parent: ttk.Frame) -> None:
         """
-        V5.4.2 Four-Band Visual Skeleton Surface.
+        V5.5.1 Operator Map vs Debug Map Split.
 
-        Center panel now shows one major surface at a time:
-        - Selected-Path Map tab: primary V5.4 visual skeleton surface.
+        Center panel now separates:
+        - Selected-Path Map tab: clean operator-facing selected-path map.
+        - Debug Map tab: preserved dense V5.4 diagnostic selected-path report.
         - ObjectiveTree tab: preserved V5.3 text-tree fallback / diagnostics.
         - Legacy Triad Map tab: preserved compact triad/runtime preview.
 
@@ -1353,11 +1356,11 @@ class CrankshaftUIShell:
             sticky="ew",
             pady=(0, 6),
         )
-        visual_skeleton_button_frame.columnconfigure(4, weight=1)
+        visual_skeleton_button_frame.columnconfigure(5, weight=1)
 
         ttk.Button(
             visual_skeleton_button_frame,
-            text="Refresh Selected-Path Map",
+            text="Refresh Operator Map",
             command=self._safe_refresh_objective_tree_visual_skeleton_surface,
             style="Dark.TButton",
         ).grid(row=0, column=0, padx=(0, 6), sticky="w")
@@ -1383,21 +1386,83 @@ class CrankshaftUIShell:
             style="Dark.TButton",
         ).grid(row=0, column=3, padx=(0, 6), sticky="w")
 
+        ttk.Button(
+            visual_skeleton_button_frame,
+            text="Open Debug Map",
+            command=lambda: self.objective_tree_center_notebook.select(debug_map_tab),
+            style="Dark.TButton",
+        ).grid(row=0, column=4, padx=(0, 6), sticky="w")
+
         ttk.Label(
             visual_skeleton_button_frame,
             text=(
-                "V5.4 Selected-Path Map: Root / Workstream / Child / "
-                "Leaf-style bands."
+                "V5.5.1 Operator Map: clean selected path, nearby options, "
+                "minimal labels/status/child counts."
             ),
             style="Dark.TLabel",
             wraplength=520,
-        ).grid(row=0, column=4, sticky="e")
+        ).grid(row=0, column=5, sticky="e")
 
         self.objective_tree_visual_skeleton_text = self._make_text_widget(
             visual_skeleton_tab,
             height=30,
         )
         self.objective_tree_visual_skeleton_text.grid(
+            row=1,
+            column=0,
+            sticky="nsew",
+        )
+
+        debug_map_tab = ttk.Frame(
+            self.objective_tree_center_notebook,
+            style="Dark.TFrame",
+        )
+        debug_map_tab.columnconfigure(0, weight=1)
+        debug_map_tab.rowconfigure(1, weight=1)
+
+        self.objective_tree_center_notebook.add(
+            debug_map_tab,
+            text="Debug Map",
+        )
+
+        debug_map_button_frame = ttk.Frame(
+            debug_map_tab,
+            style="Dark.TFrame",
+        )
+        debug_map_button_frame.grid(row=0, column=0, sticky="ew", pady=(0, 6))
+        debug_map_button_frame.columnconfigure(2, weight=1)
+
+        ttk.Button(
+            debug_map_button_frame,
+            text="Refresh Debug Map",
+            command=self._safe_refresh_objective_tree_visual_debug_surface,
+            style="Dark.TButton",
+        ).grid(row=0, column=0, padx=(0, 6), sticky="w")
+
+        ttk.Button(
+            debug_map_button_frame,
+            text="Back to Operator Map",
+            command=lambda: self.objective_tree_center_notebook.select(
+                visual_skeleton_tab
+            ),
+            style="Dark.TButton",
+        ).grid(row=0, column=1, padx=(0, 6), sticky="w")
+
+        ttk.Label(
+            debug_map_button_frame,
+            text=(
+                "Dense V5.4 selected-path report preserved for diagnostics: "
+                "IDs, sync status, leaf reasons, overflow notes, and raw model debug."
+            ),
+            style="Dark.TLabel",
+            wraplength=680,
+        ).grid(row=0, column=2, sticky="e")
+
+        self.objective_tree_visual_debug_text = self._make_text_widget(
+            debug_map_tab,
+            height=30,
+        )
+        self.objective_tree_visual_debug_text.grid(
             row=1,
             column=0,
             sticky="nsew",
@@ -1506,7 +1571,7 @@ class CrankshaftUIShell:
         self.map_canvas.grid(row=1, column=0, sticky="nsew")
         self.map_canvas.bind("<Configure>", self._on_canvas_resize)
 
-        # V5.4.2: default to the Selected-Path Map visual skeleton surface.
+        # V5.5.1: default to the clean Operator Map surface.
         self.objective_tree_center_notebook.select(visual_skeleton_tab)
 
     # ============================================================
@@ -4877,6 +4942,36 @@ class CrankshaftUIShell:
 
         return "\n".join(lines)
 
+    def _format_objective_tree_operator_map_surface(self) -> str:
+        """
+        V5.5.1 clean operator-facing selected-path map.
+
+        Uses the V5.4 selected-path visual model as the data source, but hides
+        dense diagnostic fields. The old dense formatter remains available
+        through _format_objective_tree_visual_skeleton_surface and the Debug Map
+        tab.
+
+        Boundary:
+        - Does not mutate ObjectiveTree.
+        - Does not create ParentOrchestrationUnit.
+        - Does not create ChildWorkAssignment.
+        - Does not create RuntimeTask.
+        - Does not mutate RuntimeTopology.
+        - Does not execute work.
+        - Does not route via Judgment.
+        - Does not add leaf execution semantics.
+        """
+
+        tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
+        selected_id = getattr(self, "selected_objective_node_id", None)
+
+        model = build_selected_path_visual_map(
+            tree=tree,
+            selected_objective_node_id=selected_id,
+        )
+
+        return format_selected_path_operator_map(model)
+
     def _format_objective_tree_visual_skeleton_surface(self) -> str:
         """
         V5.4.2 Four-Band Visual Skeleton Surface.
@@ -5044,7 +5139,7 @@ class CrankshaftUIShell:
 
     def _refresh_objective_tree_visual_skeleton_surface(self) -> None:
         """
-        V5.4.2 refresh the selected-path visual skeleton surface.
+        V5.5.1 refresh the clean operator-facing Selected-Path Map.
 
         V5.4.4:
         After rendering the selected-path map, bind visible visual-map nodes
@@ -5062,7 +5157,7 @@ class CrankshaftUIShell:
         text_widget.delete("1.0", "end")
         text_widget.insert(
             "1.0",
-            CrankshaftUIShell._format_objective_tree_visual_skeleton_surface(self),
+            CrankshaftUIShell._format_objective_tree_operator_map_surface(self),
         )
 
         CrankshaftUIShell._bind_objective_tree_visual_skeleton_selection_tags(self)
@@ -5082,6 +5177,42 @@ class CrankshaftUIShell:
             return
 
         CrankshaftUIShell._refresh_objective_tree_visual_skeleton_surface(self)
+
+    def _refresh_objective_tree_visual_debug_surface(self) -> None:
+        """
+        V5.5.1 refresh the dense debug selected-path map.
+
+        This preserves the V5.4 report-style visual skeleton output for
+        diagnostics/tests while the primary Selected-Path Map tab becomes a
+        minimal operator map.
+        """
+
+        text_widget = getattr(self, "objective_tree_visual_debug_text", None)
+
+        if text_widget is None:
+            return
+
+        text_widget.configure(state="normal")
+        text_widget.delete("1.0", "end")
+        text_widget.insert(
+            "1.0",
+            CrankshaftUIShell._format_objective_tree_visual_skeleton_surface(self),
+        )
+        text_widget.configure(state="disabled")
+
+
+    def _safe_refresh_objective_tree_visual_debug_surface(self) -> None:
+        refresh = getattr(
+            self,
+            "_refresh_objective_tree_visual_debug_surface",
+            None,
+        )
+
+        if callable(refresh):
+            refresh()
+            return
+
+        CrankshaftUIShell._refresh_objective_tree_visual_debug_surface(self)
 
     def _format_objective_tree_visual_skeleton_sync_status(self) -> str:
         """

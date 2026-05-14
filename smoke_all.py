@@ -104,6 +104,7 @@ SMOKE_TESTS = [
     ("V5.4.5 visual skeleton selection sync", "v5_4_5_visual_skeleton_selection_sync_tests.py"),
     ("V5.4.6 leaf concept display only", "v5_4_6_leaf_concept_display_only_tests.py"),
     ("V5.4.7 visual readability overflow handling", "v5_4_7_visual_readability_overflow_tests.py"),
+    ("V5.5.1 operator map debug split", "v5_5_1_operator_map_debug_split_tests.py"),
 ]
 
 

@@ -28,26 +28,28 @@ def test_center_panel_uses_tabs_for_objective_tree_and_legacy_map() -> None:
     source = inspect.getsource(CrankshaftUIShell._build_center_map)
 
     # V5.2.9 introduced the tabbed center layout.
-    # V5.4.2 extends that layout by adding Selected-Path Map as the new
-    # primary visual skeleton surface while preserving ObjectiveTree and
-    # Legacy Triad Map as fallback/diagnostic surfaces.
-    assert "V5.4.2 Four-Band Visual Skeleton Surface" in source
+    # V5.4.2 added the selected-path visual surface.
+    # V5.5.1 splits that surface into a clean Operator Map and dense Debug Map.
+    assert "V5.5.1 Operator Map vs Debug Map Split" in source
     assert "ttk.Notebook" in source
     assert "objective_tree_center_notebook" in source
 
     assert 'text="Selected-Path Map"' in source
+    assert 'text="Debug Map"' in source
     assert 'text="ObjectiveTree"' in source
     assert 'text="Legacy Triad Map"' in source
 
     assert "objective_tree_visual_skeleton_text" in source
+    assert "objective_tree_visual_debug_text" in source
     assert "objective_tree_main_view_text" in source
     assert "self.map_canvas" in source
 
-    assert "Refresh Selected-Path Map" in source
+    assert "Refresh Operator Map" in source
+    assert "Refresh Debug Map" in source
     assert "Refresh ObjectiveTree View" in source
     assert "Runtime / Triad Mode" in source
 
-    # V5.4.2 makes the selected-path visual surface the default.
+    # V5.5.1 keeps the operator-facing selected-path map as the default.
     assert "self.objective_tree_center_notebook.select(visual_skeleton_tab)" in source
 
     # The old text tree and legacy map are still preserved.
@@ -56,7 +58,6 @@ def test_center_panel_uses_tabs_for_objective_tree_and_legacy_map() -> None:
 
     print("PASS: center_panel_uses_tabs_for_objective_tree_and_legacy_map")
     print()
-
 
 def test_right_panel_uses_tabs_for_workflow_selected_detail_and_diagnostics() -> None:
     source = inspect.getsource(CrankshaftUIShell._build_right_panels)

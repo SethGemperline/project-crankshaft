@@ -107,10 +107,19 @@ def make_shell_stub(*, tree=None, selected_objective_node_id=None, text_widget=N
 def test_center_map_source_adds_selected_path_map_tab_without_removing_existing_tabs() -> None:
     source = inspect.getsource(CrankshaftUIShell._build_center_map)
 
-    assert "V5.4.2" in source
+    # V5.4.2 added the Selected-Path Map tab.
+    # V5.5.1 keeps that tab, but splits the display into:
+    # - clean operator-facing Selected-Path Map
+    # - dense Debug Map preserving the old V5.4 diagnostic report
+    assert "V5.5.1 Operator Map vs Debug Map Split" in source
     assert "Selected-Path Map" in source
     assert "objective_tree_visual_skeleton_text" in source
-    assert "Refresh Selected-Path Map" in source
+    assert "Refresh Operator Map" in source
+
+    # Dense V5.4 report remains available instead of being deleted.
+    assert 'text="Debug Map"' in source
+    assert "objective_tree_visual_debug_text" in source
+    assert "Refresh Debug Map" in source
 
     # Existing fallback/legacy tabs remain available.
     assert 'text="ObjectiveTree"' in source
@@ -118,7 +127,6 @@ def test_center_map_source_adds_selected_path_map_tab_without_removing_existing_
 
     print("PASS: center_map_source_adds_selected_path_map_tab_without_removing_existing_tabs")
     print()
-
 
 def test_visual_skeleton_surface_formats_four_bands_for_selected_path() -> None:
     tree, root, workstream, child, leaf = build_four_level_tree()
