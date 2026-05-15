@@ -222,6 +222,15 @@ from decomposition_parent_bridge import (
     format_decomposition_parent_approval_result,
 )
 
+from upward_synthesis import (
+    ParentSynthesisPacket,
+    UPWARD_COMPLETENESS_PARTIAL,
+    build_parent_synthesis_packet_for_selected_node,
+    build_upward_output_packet_from_child_summary,
+    format_parent_synthesis_packet_preview,
+    validate_parent_synthesis_packet,
+)
+
 # ============================================================
 # PROJECT CRANKSHAFT V5.2.1
 # MAIN UI MODE SYSTEM
@@ -446,6 +455,23 @@ class CrankshaftUIShell:
         self.latest_selected_node_decomposition_message = (
             "No selected-node sub-decomposition proposal has been generated yet."
         )
+
+        # V5.7.3 upward synthesis packet preview UI state.
+        #
+        # Preview only:
+        # - builds a ParentSynthesisPacket for the selected ObjectiveTree node
+        # - uses immediate child packet summaries
+        # - does not run synthesis
+        # - does not create RuntimeTasks
+        # - does not mutate RuntimeTopology
+        # - does not attach artifacts
+        # - does not mutate ObjectiveTree
+        self.latest_parent_synthesis_packet: Optional[ParentSynthesisPacket] = None
+        self.latest_parent_synthesis_packet_message = (
+            "No parent synthesis packet has been built yet."
+        )
+        self.parent_synthesis_packet_preview_window: Optional[tk.Toplevel] = None
+        self.parent_synthesis_packet_preview_text: Optional[ScrolledText] = None
 
         self.runtime_topology_window: Optional[tk.Toplevel] = None
         self.runtime_topology_text: Optional[ScrolledText] = None
@@ -2553,6 +2579,20 @@ class CrankshaftUIShell:
             command=self._main_workflow_link_objective_tree_to_parent_assignments,
             style="Dark.TButton",
         ).grid(row=1, column=2, sticky="ew")
+
+        ttk.Button(
+            workflow_actions_frame,
+            text="Build Synthesis Packet",
+            command=self._main_workflow_build_parent_synthesis_packet,
+            style="Dark.TButton",
+        ).grid(row=2, column=0, padx=(0, 6), pady=(4, 0), sticky="ew")
+
+        ttk.Button(
+            workflow_actions_frame,
+            text="Open Synthesis Preview",
+            command=self.open_parent_synthesis_packet_preview_window,
+            style="Dark.TButton",
+        ).grid(row=2, column=1, padx=(0, 6), pady=(4, 0), sticky="ew")
 
         workflow_state_frame = ttk.LabelFrame(
             workflow_tab,
@@ -7675,6 +7715,413 @@ class CrankshaftUIShell:
         )
 
         return "\n".join(lines)
+
+    # ============================================================
+    # V5.7.3 PARENT SYNTHESIS PACKET PREVIEW UI
+    # ============================================================
+
+    def _lineage_labels_for_objective_tree_node(
+        self,
+        tree,
+        node,
+    ) -> list[str]:
+        labels: list[str] = []
+        seen: set[str] = set()
+        current = node
+
+        while current is not None:
+            current_id = getattr(current, "objective_node_id", "")
+
+            if not current_id or current_id in seen:
+                break
+
+            seen.add(current_id)
+            labels.append(getattr(current, "label", "") or current_id)
+
+            parent_ref = getattr(current, "parent_objective_node_id", None)
+
+            if not parent_ref:
+                break
+
+            if parent_ref not in getattr(tree, "nodes_by_id", {}):
+                break
+
+            current = tree.get_node(parent_ref)
+
+        labels.reverse()
+
+        return labels
+
+
+    def _build_preview_upward_packets_for_selected_parent(
+        self,
+        *,
+        tree,
+        parent_node,
+    ) -> list:
+        """
+        V5.7.3 preview child upward packets for a selected parent.
+
+        This is intentionally honest preview scaffolding. It uses immediate
+        child ObjectiveTree metadata/description as source material when real
+        accepted child outputs are not yet captured.
+
+        Boundary:
+        - does not run AI
+        - does not create RuntimeTasks
+        - does not mutate ObjectiveTree
+        - does not attach artifacts
+        """
+
+        child_nodes = list(tree.get_children(parent_node.objective_node_id))
+        packets = []
+
+        for child in child_nodes:
+            child_description = getattr(child, "description", "") or ""
+            child_notes = getattr(child, "notes", "") or ""
+
+            objective_answered = (
+                child_description
+                or child_notes
+                or f"Prepare child output for {child.label}."
+            )
+
+            parent_ready_summary = (
+                f"{child.label}: preview source packet built from current "
+                "ObjectiveTree child metadata. Replace with accepted child "
+                "output when real child artifacts are available."
+            )
+
+            artifact_text_parts = [
+                f"Child Objective: {child.label}",
+                f"Description: {child_description or 'none'}",
+                f"Notes: {child_notes or 'none'}",
+            ]
+
+            packet = build_upward_output_packet_from_child_summary(
+                packet_id=f"upward_packet_preview_{child.objective_node_id}",
+                source_objective_node_id=child.objective_node_id,
+                parent_objective_node_id=parent_node.objective_node_id,
+                source_label=child.label,
+                source_structural_role=(
+                    "child_objective"
+                    if getattr(child, "depth", 0) >= 2
+                    else "workstream_child"
+                ),
+                objective_answered=objective_answered,
+                artifact_text="\n".join(artifact_text_parts),
+                parent_ready_summary=parent_ready_summary,
+                key_decisions=[
+                    f"Use {child.label} as direct child material for selected parent synthesis preview."
+                ],
+                assumptions=[
+                    "This V5.7.3 preview packet is metadata-derived, not a final accepted child artifact."
+                ],
+                open_questions=[
+                    "Replace this preview packet with real accepted child output before final synthesis."
+                ],
+                conflicts_or_risks=[
+                    "Preview packet may be incomplete because accepted child output capture is not wired yet."
+                ],
+                reusable_context=[
+                    f"{child.label} belongs directly under {parent_node.label}."
+                ],
+                completeness_status=UPWARD_COMPLETENESS_PARTIAL,
+                suggested_parent_use=(
+                    f"Use as source material for the selected parent packet: {parent_node.label}."
+                ),
+                source_run_ref="v5_7_3_preview_ui_metadata_scaffold",
+                metadata={
+                    "v5_7_3_preview_source": "objective_tree_child_metadata",
+                    "selected_parent_node_id": parent_node.objective_node_id,
+                    "selected_parent_label": parent_node.label,
+                },
+            )
+
+            packets.append(packet)
+
+        return packets
+
+
+    def build_parent_synthesis_packet_for_selected_objective_node(self) -> None:
+        """
+        V5.7.3 selected-node upward synthesis packet builder.
+
+        Builds a previewable ParentSynthesisPacket for the selected node using
+        immediate child packet summaries.
+
+        Preview only:
+        - does not run synthesis
+        - does not call AI
+        - does not attach artifacts
+        - does not mutate ObjectiveTree
+        - does not create RuntimeTasks
+        - does not mutate RuntimeTopology
+        """
+
+        tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
+
+        if tree is None or not getattr(tree, "nodes_by_id", None):
+            self.latest_parent_synthesis_packet = None
+            self.latest_parent_synthesis_packet_message = (
+                "Cannot build parent synthesis packet: no ObjectiveTree is available."
+            )
+            return
+
+        selected_id = getattr(self, "selected_objective_node_id", "") or ""
+
+        if not selected_id:
+            selected_id = getattr(tree, "root_objective_node_id", "") or ""
+
+        if selected_id not in getattr(tree, "nodes_by_id", {}):
+            self.latest_parent_synthesis_packet = None
+            self.latest_parent_synthesis_packet_message = (
+                "Cannot build parent synthesis packet: selected ObjectiveTree node is missing."
+            )
+            return
+
+        selected_node = tree.get_node(selected_id)
+        child_packets = CrankshaftUIShell._build_preview_upward_packets_for_selected_parent(
+            self,
+            tree=tree,
+            parent_node=selected_node,
+        )
+
+        lineage_labels = CrankshaftUIShell._lineage_labels_for_objective_tree_node(
+            self,
+            tree,
+            selected_node,
+        )
+
+        packet = build_parent_synthesis_packet_for_selected_node(
+            selected_parent_node_id=selected_node.objective_node_id,
+            selected_parent_label=selected_node.label,
+            selected_parent_objective=(
+                getattr(selected_node, "description", "")
+                or getattr(selected_node, "notes", "")
+                or selected_node.label
+            ),
+            parent_lineage=lineage_labels,
+            child_packets=child_packets,
+            operator_notes=[
+                "V5.7.3 preview packet. Operator should review child source material before synthesis."
+            ],
+            synthesis_instructions=(
+                "Preview only: integrate immediate child packet summaries into a "
+                "parent-ready synthesis artifact in a later V5.7 slice."
+            ),
+            recommended_synthesis_artifact_type=f"{selected_node.label} Synthesis Package",
+            metadata={
+                "v5_7_3_preview_ui": True,
+                "source": "selected_objective_node_immediate_children",
+                "child_count": len(child_packets),
+            },
+        )
+
+        validation = validate_parent_synthesis_packet(packet)
+
+        self.latest_parent_synthesis_packet = packet
+        self.latest_parent_synthesis_packet_message = (
+            f"Built V5.7.3 parent synthesis packet preview for {selected_node.label}. "
+            f"Child packets={len(child_packets)}; "
+            f"valid={validation.is_valid}; "
+            f"warnings={validation.warning_flags or 'none'}; "
+            f"blocking={validation.blocking_flags or 'none'}."
+        )
+
+        append_line = getattr(self, "_append_drawer_line", None)
+
+        if callable(append_line):
+            append_line(self.latest_parent_synthesis_packet_message)
+
+        refresh_preview = getattr(
+            self,
+            "refresh_parent_synthesis_packet_preview_window",
+            None,
+        )
+
+        if callable(refresh_preview):
+            refresh_preview()
+
+
+    def _main_workflow_build_parent_synthesis_packet(self) -> bool:
+        """
+        V5.7.3 main Workflow entry point for selected-node synthesis preview.
+
+        SimpleNamespace-safe:
+        older and focused tests often call CrankshaftUIShell methods with a
+        fake shell object, so call the class method directly instead of relying
+        on getattr(self, action_name).
+        """
+
+        try:
+            CrankshaftUIShell.build_parent_synthesis_packet_for_selected_objective_node(
+                self
+            )
+
+            status_var = getattr(self, "status_var", None)
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set("Parent synthesis packet preview built.")
+
+            append_line = getattr(self, "_append_drawer_line", None)
+
+            if callable(append_line):
+                append_line("Parent synthesis packet preview built.")
+
+            return True
+
+        except Exception as exc:
+            status_var = getattr(self, "status_var", None)
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set(f"Parent synthesis packet preview failed: {exc}")
+
+            append_line = getattr(self, "_append_drawer_line", None)
+
+            if callable(append_line):
+                append_line(f"Parent synthesis packet preview failed: {exc}")
+
+            return False
+
+    def _format_parent_synthesis_packet_preview_window_content(self) -> str:
+        packet = getattr(self, "latest_parent_synthesis_packet", None)
+        message = getattr(
+            self,
+            "latest_parent_synthesis_packet_message",
+            "No parent synthesis packet has been built yet.",
+        )
+
+        lines = [
+            "PROJECT CRANKSHAFT — PARENT SYNTHESIS PACKET PREVIEW",
+            "====================================================",
+            "",
+            "WINDOW PURPOSE",
+            "--------------",
+            "V5.7.3 Synthesis Packet Preview UI.",
+            "This window previews selected-parent upward synthesis packets before synthesis execution.",
+            "",
+            "BOUNDARY",
+            "--------",
+            "- Preview only.",
+            "- Does not run synthesis.",
+            "- Does not call AI.",
+            "- Does not create RuntimeTasks.",
+            "- Does not mutate RuntimeTopology.",
+            "- Does not attach artifacts.",
+            "- Does not mutate ObjectiveTree.",
+            "",
+            "MESSAGE",
+            "-------",
+            message,
+            "",
+        ]
+
+        if packet is None:
+            lines.extend(
+                [
+                    "NO SYNTHESIS PACKET BUILT YET",
+                    "-----------------------------",
+                    "Use Workflow → Build Synthesis Packet after selecting a parent/workstream node.",
+                ]
+            )
+            return "\n".join(lines)
+
+        validation = validate_parent_synthesis_packet(packet)
+
+        lines.extend(
+            [
+                "VALIDATION",
+                "----------",
+                f"Valid: {validation.is_valid}",
+                f"Warnings: {validation.warning_flags or 'none'}",
+                f"Blocking: {validation.blocking_flags or 'none'}",
+                "",
+                format_parent_synthesis_packet_preview(packet),
+            ]
+        )
+
+        return "\n".join(lines)
+
+
+    def open_parent_synthesis_packet_preview_window(self) -> None:
+        """
+        V5.7.3 parent synthesis packet preview window.
+
+        Opens a review surface for the latest selected-parent synthesis packet.
+        This is a preview/review window only.
+        """
+
+        window = getattr(self, "parent_synthesis_packet_preview_window", None)
+
+        if window is not None and window.winfo_exists():
+            window.lift()
+            CrankshaftUIShell.refresh_parent_synthesis_packet_preview_window(self)
+            return
+
+        window = tk.Toplevel(self.root)
+        window.title("Parent Synthesis Packet Preview")
+        window.geometry("980x720")
+        window.configure(bg=self.colors["bg_panel"])
+
+        self.parent_synthesis_packet_preview_window = window
+
+        frame = ttk.Frame(window, style="Dark.TFrame", padding=10)
+        frame.pack(fill="both", expand=True)
+        frame.columnconfigure(0, weight=1)
+        frame.rowconfigure(1, weight=1)
+
+        button_frame = ttk.Frame(frame, style="Dark.TFrame")
+        button_frame.grid(row=0, column=0, sticky="ew", pady=(0, 8))
+        button_frame.columnconfigure(3, weight=1)
+
+        ttk.Button(
+            button_frame,
+            text="Build / Refresh Packet",
+            command=self._main_workflow_build_parent_synthesis_packet,
+            style="Dark.TButton",
+        ).grid(row=0, column=0, padx=(0, 6), sticky="w")
+
+        ttk.Button(
+            button_frame,
+            text="Refresh Preview",
+            command=self.refresh_parent_synthesis_packet_preview_window,
+            style="Dark.TButton",
+        ).grid(row=0, column=1, padx=(0, 6), sticky="w")
+
+        ttk.Label(
+            button_frame,
+            text=(
+                "Preview only. Later V5.7 slices will synthesize, approve, and attach artifacts."
+            ),
+            style="Dark.TLabel",
+            wraplength=580,
+        ).grid(row=0, column=3, sticky="e")
+
+        text = self._make_text_widget(frame, height=28)
+        text.grid(row=1, column=0, sticky="nsew")
+
+        self.parent_synthesis_packet_preview_text = text
+
+        CrankshaftUIShell.refresh_parent_synthesis_packet_preview_window(self)
+
+
+    def refresh_parent_synthesis_packet_preview_window(self) -> None:
+        text = getattr(self, "parent_synthesis_packet_preview_text", None)
+
+        if text is None:
+            return
+
+        text.configure(state="normal")
+        text.delete("1.0", "end")
+        text.insert(
+            "1.0",
+            CrankshaftUIShell._format_parent_synthesis_packet_preview_window_content(
+                self
+            ),
+        )
+        text.configure(state="disabled")
+
 
     # ============================================================
     # V4.13.6 SELECTED-NODE SUB-DECOMPOSITION UI
