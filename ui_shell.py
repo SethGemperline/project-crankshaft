@@ -224,17 +224,22 @@ from decomposition_parent_bridge import (
 
 from upward_synthesis import (
     PARENT_SYNTHESIS_ARTIFACT_METADATA_KEY,
+    PARENT_SYNTHESIS_REVIEW_CAPTURE_METADATA_KEY,
     ParentSynthesisArtifact,
     ParentSynthesisArtifactAttachmentResult,
     ParentSynthesisPacket,
+    ParentSynthesisReviewCaptureResult,
     UPWARD_COMPLETENESS_PARTIAL,
     attach_parent_synthesis_artifact_to_objective_node,
     build_parent_synthesis_artifact_from_packet,
     build_parent_synthesis_packet_for_selected_node,
+    build_parent_synthesis_review_items_from_artifact,
     build_upward_output_packet_from_child_summary,
+    capture_parent_synthesis_review_items_on_attached_artifact,
     format_parent_synthesis_artifact_attachment_result,
     format_parent_synthesis_artifact_preview,
     format_parent_synthesis_packet_preview,
+    format_parent_synthesis_review_capture_result,
     validate_parent_synthesis_artifact,
     validate_parent_synthesis_packet,
 )
@@ -506,6 +511,21 @@ class CrankshaftUIShell:
         ] = None
         self.latest_parent_synthesis_artifact_attachment_message = (
             "No parent synthesis artifact has been attached yet."
+        )
+
+        # V5.7.6 human question / revision request capture state.
+        #
+        # Capture only:
+        # - captures unresolved questions and revision requests from attached artifact
+        # - does not answer questions
+        # - does not start revision loops
+        # - does not create RuntimeTasks
+        # - does not mutate RuntimeTopology
+        self.latest_parent_synthesis_review_capture_result: Optional[
+            ParentSynthesisReviewCaptureResult
+        ] = None
+        self.latest_parent_synthesis_review_capture_message = (
+            "No parent synthesis review items have been captured yet."
         )
 
         self.runtime_topology_window: Optional[tk.Toplevel] = None
@@ -2651,6 +2671,13 @@ class CrankshaftUIShell:
             command=self._main_workflow_attach_parent_synthesis_artifact,
             style="Dark.TButton",
         ).grid(row=3, column=1, padx=(0, 6), pady=(4, 0), sticky="ew")
+
+        ttk.Button(
+            workflow_actions_frame,
+            text="Capture Review Items",
+            command=self._main_workflow_capture_parent_synthesis_review_items,
+            style="Dark.TButton",
+        ).grid(row=4, column=0, padx=(0, 6), pady=(4, 0), sticky="ew")
 
         workflow_state_frame = ttk.LabelFrame(
             workflow_tab,
@@ -6539,10 +6566,11 @@ class CrankshaftUIShell:
 
     def _format_selected_node_synthesis_artifact_status(self) -> str:
         """
-        V5.7.5 selected-node synthesis artifact status.
+        V5.7.5 / V5.7.6 selected-node synthesis artifact status.
 
         Display only. Reads ObjectiveTreeNode.metadata to show whether the
-        selected node has attached parent synthesis artifacts.
+        selected node has attached parent synthesis artifacts and captured
+        review items.
         """
 
         tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
@@ -6570,6 +6598,7 @@ class CrankshaftUIShell:
             )
 
         latest = attachments[-1] if isinstance(attachments[-1], dict) else {}
+        review_capture = latest.get("review_capture", {})
 
         lines = [
             "SYNTHESIS ARTIFACT STATUS",
@@ -6580,6 +6609,28 @@ class CrankshaftUIShell:
             f"Operator approval: {latest.get('operator_approval_ref', 'unknown')}",
             f"Attached at: {latest.get('attached_at', 'unknown')}",
         ]
+
+        if isinstance(review_capture, dict) and review_capture:
+            lines.extend(
+                [
+                    "",
+                    "SYNTHESIS REVIEW CAPTURE",
+                    "------------------------",
+                    f"Review items: {review_capture.get('review_item_count', 0)}",
+                    f"Open review items: {review_capture.get('open_item_count', 0)}",
+                    f"Operator capture: {review_capture.get('operator_capture_ref', 'unknown')}",
+                    f"Captured at: {review_capture.get('captured_at', 'unknown')}",
+                ]
+            )
+        else:
+            lines.extend(
+                [
+                    "",
+                    "SYNTHESIS REVIEW CAPTURE",
+                    "------------------------",
+                    "No human question / revision request capture has been recorded yet.",
+                ]
+            )
 
         return "\n".join(lines)
 
@@ -8333,6 +8384,154 @@ class CrankshaftUIShell:
 
             return False
 
+
+    def capture_review_items_for_latest_parent_synthesis_artifact(self) -> None:
+        """
+        V5.7.6 capture unresolved questions / revision requests.
+
+        Requires latest synthesis artifact to already be attached. This prevents
+        capture from silently becoming an auto-attach or revision-loop action.
+
+        Capture only:
+        - does not answer questions
+        - does not create RuntimeTasks
+        - does not mutate RuntimeTopology
+        - does not start revision loops
+        """
+
+        tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
+
+        if tree is None or not getattr(tree, "nodes_by_id", None):
+            self.latest_parent_synthesis_review_capture_result = None
+            self.latest_parent_synthesis_review_capture_message = (
+                "Cannot capture synthesis review items: no ObjectiveTree is available."
+            )
+            return
+
+        artifact = getattr(self, "latest_parent_synthesis_artifact", None)
+
+        if artifact is None:
+            self.latest_parent_synthesis_review_capture_result = None
+            self.latest_parent_synthesis_review_capture_message = (
+                "Cannot capture synthesis review items: no synthesis artifact draft is available."
+            )
+            return
+
+        selected_id = getattr(self, "selected_objective_node_id", "") or ""
+
+        if not selected_id:
+            selected_id = artifact.owner_objective_node_id
+
+        if selected_id != artifact.owner_objective_node_id:
+            self.latest_parent_synthesis_review_capture_result = None
+            self.latest_parent_synthesis_review_capture_message = (
+                "Cannot capture synthesis review items: selected node does not match artifact owner."
+            )
+            return
+
+        attachment_result = getattr(
+            self,
+            "latest_parent_synthesis_artifact_attachment_result",
+            None,
+        )
+
+        if attachment_result is None or not getattr(attachment_result, "attached", False):
+            self.latest_parent_synthesis_review_capture_result = None
+            self.latest_parent_synthesis_review_capture_message = (
+                "Cannot capture synthesis review items: attach the synthesis artifact first."
+            )
+            return
+
+        review_items = build_parent_synthesis_review_items_from_artifact(artifact)
+
+        capture_ref = f"operator_capture_review_{artifact.artifact_id}"
+
+        result = capture_parent_synthesis_review_items_on_attached_artifact(
+            tree=tree,
+            objective_node_id=selected_id,
+            artifact=artifact,
+            review_items=review_items,
+            operator_capture_ref=capture_ref,
+        )
+
+        self.latest_parent_synthesis_review_capture_result = result
+        self.latest_parent_synthesis_review_capture_message = result.message
+
+        append_line = getattr(self, "_append_drawer_line", None)
+
+        if callable(append_line):
+            append_line(result.message)
+
+        CrankshaftUIShell._safe_refresh_selected_objective_detail_panel(self)
+        CrankshaftUIShell._safe_refresh_objective_tree_workflow_state_panel(self)
+        CrankshaftUIShell._safe_refresh_objective_tree_visual_skeleton_surface(self)
+
+        refresh_preview = getattr(
+            self,
+            "refresh_parent_synthesis_packet_preview_window",
+            None,
+        )
+
+        if callable(refresh_preview):
+            refresh_preview()
+
+
+    def _main_workflow_capture_parent_synthesis_review_items(self) -> bool:
+        """
+        V5.7.6 Workflow entry point for human question / revision capture.
+
+        SimpleNamespace-safe for focused tests.
+        """
+
+        try:
+            CrankshaftUIShell.capture_review_items_for_latest_parent_synthesis_artifact(
+                self
+            )
+
+            result = getattr(
+                self,
+                "latest_parent_synthesis_review_capture_result",
+                None,
+            )
+
+            if result is None or not getattr(result, "captured", False):
+                message = getattr(
+                    self,
+                    "latest_parent_synthesis_review_capture_message",
+                    "Parent synthesis review capture failed.",
+                )
+                status_var = getattr(self, "status_var", None)
+
+                if status_var is not None and hasattr(status_var, "set"):
+                    status_var.set(message)
+
+                return False
+
+            status_var = getattr(self, "status_var", None)
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set("Parent synthesis review items captured.")
+
+            append_line = getattr(self, "_append_drawer_line", None)
+
+            if callable(append_line):
+                append_line("Parent synthesis review items captured.")
+
+            return True
+
+        except Exception as exc:
+            status_var = getattr(self, "status_var", None)
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set(f"Parent synthesis review capture failed: {exc}")
+
+            append_line = getattr(self, "_append_drawer_line", None)
+
+            if callable(append_line):
+                append_line(f"Parent synthesis review capture failed: {exc}")
+
+            return False
+
     def _format_parent_synthesis_packet_preview_window_content(self) -> str:
         packet = getattr(self, "latest_parent_synthesis_packet", None)
         packet_message = getattr(
@@ -8356,6 +8555,16 @@ class CrankshaftUIShell:
             "latest_parent_synthesis_artifact_attachment_message",
             "No parent synthesis artifact has been attached yet.",
         )
+        review_capture_result = getattr(
+            self,
+            "latest_parent_synthesis_review_capture_result",
+            None,
+        )
+        review_capture_message = getattr(
+            self,
+            "latest_parent_synthesis_review_capture_message",
+            "No parent synthesis review items have been captured yet.",
+        )
 
         lines = [
             "PROJECT CRANKSHAFT — PARENT SYNTHESIS PACKET PREVIEW",
@@ -8363,8 +8572,8 @@ class CrankshaftUIShell:
             "",
             "WINDOW PURPOSE",
             "--------------",
-            "V5.7.3 / V5.7.4 / V5.7.5 Synthesis Packet, Draft Artifact, and Attachment Preview UI.",
-            "This window previews selected-parent upward synthesis packets, draft artifacts, and attachment status.",
+            "V5.7.3 / V5.7.4 / V5.7.5 / V5.7.6 upward synthesis preview UI.",
+            "This window previews selected-parent packets, draft artifacts, attachment status, and review captures.",
             "",
             "BOUNDARY",
             "--------",
@@ -8373,6 +8582,7 @@ class CrankshaftUIShell:
             "- Does not mutate RuntimeTopology.",
             "- Does not create ObjectiveTree nodes.",
             "- V5.7.5 attachment mutates only selected ObjectiveTreeNode metadata.",
+            "- V5.7.6 review capture does not answer questions or start revision loops.",
             "",
             "PACKET MESSAGE",
             "--------------",
@@ -8385,6 +8595,10 @@ class CrankshaftUIShell:
             "ATTACHMENT MESSAGE",
             "------------------",
             attachment_message,
+            "",
+            "REVIEW CAPTURE MESSAGE",
+            "----------------------",
+            review_capture_message,
             "",
         ]
 
@@ -8448,7 +8662,24 @@ class CrankshaftUIShell:
             )
             return "\n".join(lines)
 
-        lines.append(format_parent_synthesis_artifact_attachment_result(attachment_result))
+        lines.extend(
+            [
+                format_parent_synthesis_artifact_attachment_result(attachment_result),
+                "",
+            ]
+        )
+
+        if review_capture_result is None:
+            lines.extend(
+                [
+                    "NO SYNTHESIS REVIEW ITEMS CAPTURED YET",
+                    "--------------------------------------",
+                    "Use Workflow → Capture Review Items after attaching the synthesis artifact.",
+                ]
+            )
+            return "\n".join(lines)
+
+        lines.append(format_parent_synthesis_review_capture_result(review_capture_result))
 
         return "\n".join(lines)
 
@@ -8482,7 +8713,7 @@ class CrankshaftUIShell:
 
         button_frame = ttk.Frame(frame, style="Dark.TFrame")
         button_frame.grid(row=0, column=0, sticky="ew", pady=(0, 8))
-        button_frame.columnconfigure(3, weight=1)
+        button_frame.columnconfigure(5, weight=1)
 
         ttk.Button(
             button_frame,
@@ -8512,14 +8743,23 @@ class CrankshaftUIShell:
             style="Dark.TButton",
         ).grid(row=0, column=3, padx=(0, 6), sticky="w")
 
+        ttk.Button(
+            button_frame,
+            text="Capture Review Items",
+            command=self._main_workflow_capture_parent_synthesis_review_items,
+            style="Dark.TButton",
+        ).grid(row=0, column=4, padx=(0, 6), sticky="w")
+
         ttk.Label(
             button_frame,
             text=(
-                "Preview only. Later V5.7 slices will synthesize, approve, and attach artifacts."
+                "Operator-controlled upward synthesis: build packet, generate draft, "
+                "approve/attach, then capture human review items. Capture does not "
+                "answer questions or start revision loops."
             ),
             style="Dark.TLabel",
-            wraplength=580,
-        ).grid(row=0, column=3, sticky="e")
+            wraplength=620,
+        ).grid(row=0, column=5, sticky="e")
 
         text = self._make_text_widget(frame, height=28)
         text.grid(row=1, column=0, sticky="nsew")

@@ -46,6 +46,33 @@ PARENT_SYNTHESIS_ARTIFACT_METADATA_KEY = "v5_7_parent_synthesis_artifacts"
 PARENT_SYNTHESIS_LATEST_ARTIFACT_METADATA_KEY = (
     "v5_7_latest_parent_synthesis_artifact"
 )
+PARENT_SYNTHESIS_REVIEW_CAPTURE_VERSION = (
+    "v5_7_6_human_question_revision_request_capture"
+)
+
+PARENT_SYNTHESIS_REVIEW_CAPTURE_METADATA_KEY = (
+    "v5_7_latest_parent_synthesis_review_capture"
+)
+
+PARENT_SYNTHESIS_REVIEW_ITEM_TYPE_OPEN_QUESTION = "open_question"
+PARENT_SYNTHESIS_REVIEW_ITEM_TYPE_REVISION_REQUEST = "revision_request"
+PARENT_SYNTHESIS_REVIEW_ITEM_TYPE_CONFLICT_OR_RISK = "conflict_or_risk"
+
+PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_OPEN = "open"
+PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_RESOLVED = "resolved"
+PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_DEFERRED = "deferred"
+
+VALID_PARENT_SYNTHESIS_REVIEW_ITEM_TYPES = {
+    PARENT_SYNTHESIS_REVIEW_ITEM_TYPE_OPEN_QUESTION,
+    PARENT_SYNTHESIS_REVIEW_ITEM_TYPE_REVISION_REQUEST,
+    PARENT_SYNTHESIS_REVIEW_ITEM_TYPE_CONFLICT_OR_RISK,
+}
+
+VALID_PARENT_SYNTHESIS_REVIEW_ITEM_STATUSES = {
+    PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_OPEN,
+    PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_RESOLVED,
+    PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_DEFERRED,
+}
 
 UPWARD_COMPLETENESS_PARENT_READY = "parent_ready"
 UPWARD_COMPLETENESS_PARTIAL = "partial"
@@ -189,6 +216,42 @@ class ParentSynthesisArtifactAttachmentResult:
     warning_flags: list[str] = field(default_factory=list)
     blocking_flags: list[str] = field(default_factory=list)
     attached_at: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+@dataclass(frozen=True)
+class ParentSynthesisReviewItem:
+    review_item_id: str
+    item_type: str
+    status: str
+    owner_objective_node_id: str
+    source_artifact_id: str
+    source_field: str
+    prompt: str
+    reason: str
+    priority: str = "normal"
+    created_at: str = ""
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class ParentSynthesisReviewCaptureResult:
+    captured: bool
+    message: str
+    objective_node_id: str
+    objective_node_label: str
+    artifact_id: str
+    operator_capture_ref: str
+    review_item_count: int
+    open_item_count: int
+    review_items: list[ParentSynthesisReviewItem] = field(default_factory=list)
+    warning_flags: list[str] = field(default_factory=list)
+    blocking_flags: list[str] = field(default_factory=list)
+    captured_at: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -1172,3 +1235,339 @@ def format_parent_synthesis_artifact_attachment_result(
     )
 
     return "\n".join(lines)
+
+
+def _make_parent_synthesis_review_item_id(
+    *,
+    artifact_id: str,
+    item_type: str,
+    index: int,
+) -> str:
+    safe_artifact = _clean_text(artifact_id) or "unknown_artifact"
+    safe_type = _clean_text(item_type) or "review_item"
+    return f"review_item_{safe_type}_{safe_artifact}_{index + 1}"
+
+
+def _build_parent_synthesis_review_item(
+    *,
+    artifact: ParentSynthesisArtifact,
+    item_type: str,
+    source_field: str,
+    prompt: str,
+    reason: str,
+    index: int,
+    priority: str = "normal",
+    status: str = PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_OPEN,
+    metadata: Optional[dict[str, Any]] = None,
+) -> ParentSynthesisReviewItem:
+    cleaned_type = _clean_text(item_type)
+
+    if cleaned_type not in VALID_PARENT_SYNTHESIS_REVIEW_ITEM_TYPES:
+        cleaned_type = PARENT_SYNTHESIS_REVIEW_ITEM_TYPE_REVISION_REQUEST
+
+    cleaned_status = _clean_text(status)
+
+    if cleaned_status not in VALID_PARENT_SYNTHESIS_REVIEW_ITEM_STATUSES:
+        cleaned_status = PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_OPEN
+
+    return ParentSynthesisReviewItem(
+        review_item_id=_make_parent_synthesis_review_item_id(
+            artifact_id=artifact.artifact_id,
+            item_type=cleaned_type,
+            index=index,
+        ),
+        item_type=cleaned_type,
+        status=cleaned_status,
+        owner_objective_node_id=artifact.owner_objective_node_id,
+        source_artifact_id=artifact.artifact_id,
+        source_field=_clean_text(source_field),
+        prompt=_clean_text(prompt),
+        reason=_clean_text(reason),
+        priority=_clean_text(priority) or "normal",
+        created_at=_utc_now_iso(),
+        metadata=dict(metadata or {}),
+    )
+
+
+def build_parent_synthesis_review_items_from_artifact(
+    artifact: ParentSynthesisArtifact,
+) -> list[ParentSynthesisReviewItem]:
+    """
+    V5.7.6 extract human review items from a parent synthesis artifact.
+
+    Captures:
+    - unresolved questions
+    - revision requests
+    - conflict/risk revision requests
+
+    This does not automate answers or start revision loops.
+    """
+
+    review_items: list[ParentSynthesisReviewItem] = []
+    index = 0
+
+    for question in artifact.unresolved_questions:
+        review_items.append(
+            _build_parent_synthesis_review_item(
+                artifact=artifact,
+                item_type=PARENT_SYNTHESIS_REVIEW_ITEM_TYPE_OPEN_QUESTION,
+                source_field="unresolved_questions",
+                prompt=question,
+                reason="Unresolved synthesis question requires operator review.",
+                index=index,
+                priority="high",
+                metadata={
+                    "requires_human_answer": True,
+                    "automation_allowed": False,
+                },
+            )
+        )
+        index += 1
+
+    for request in artifact.revision_requests:
+        request_type = PARENT_SYNTHESIS_REVIEW_ITEM_TYPE_REVISION_REQUEST
+        priority = "normal"
+        reason = "Revision request requires operator review before final approval."
+
+        lowered = request.lower()
+
+        if "conflict" in lowered or "risk" in lowered:
+            request_type = PARENT_SYNTHESIS_REVIEW_ITEM_TYPE_CONFLICT_OR_RISK
+            priority = "high"
+            reason = "Detected conflict/risk requires operator judgment."
+
+        review_items.append(
+            _build_parent_synthesis_review_item(
+                artifact=artifact,
+                item_type=request_type,
+                source_field="revision_requests",
+                prompt=request,
+                reason=reason,
+                index=index,
+                priority=priority,
+                metadata={
+                    "requires_human_review": True,
+                    "automation_allowed": False,
+                },
+            )
+        )
+        index += 1
+
+    return review_items
+
+
+def capture_parent_synthesis_review_items_on_attached_artifact(
+    *,
+    tree,
+    objective_node_id: str,
+    artifact: ParentSynthesisArtifact,
+    review_items: list[ParentSynthesisReviewItem],
+    operator_capture_ref: str,
+    captured_at: Optional[str] = None,
+) -> ParentSynthesisReviewCaptureResult:
+    """
+    V5.7.6 capture review items on an already-attached synthesis artifact.
+
+    Boundary:
+    - mutates only selected ObjectiveTreeNode.metadata
+    - requires artifact to already be attached to the selected node
+    - does not answer questions
+    - does not start revision loops
+    - does not create RuntimeTasks
+    - does not mutate RuntimeTopology
+    """
+
+    cleaned_node_id = _clean_text(objective_node_id)
+    cleaned_capture_ref = _clean_text(operator_capture_ref)
+    captured_time = _clean_text(captured_at) or _utc_now_iso()
+
+    warning_flags: list[str] = []
+    blocking_flags: list[str] = []
+
+    if tree is None or not getattr(tree, "nodes_by_id", None):
+        blocking_flags.append("missing_objective_tree")
+
+    if not cleaned_node_id:
+        blocking_flags.append("missing_objective_node_id")
+
+    if artifact is None:
+        blocking_flags.append("missing_parent_synthesis_artifact")
+
+    if not cleaned_capture_ref:
+        blocking_flags.append("missing_operator_capture_ref")
+
+    if not review_items:
+        warning_flags.append("no_review_items_to_capture")
+
+    if blocking_flags:
+        return ParentSynthesisReviewCaptureResult(
+            captured=False,
+            message="Cannot capture parent synthesis review items.",
+            objective_node_id=cleaned_node_id,
+            objective_node_label="",
+            artifact_id=getattr(artifact, "artifact_id", "") if artifact is not None else "",
+            operator_capture_ref=cleaned_capture_ref,
+            review_item_count=0,
+            open_item_count=0,
+            warning_flags=warning_flags,
+            blocking_flags=blocking_flags,
+            captured_at=captured_time,
+        )
+
+    if cleaned_node_id not in getattr(tree, "nodes_by_id", {}):
+        blocking_flags.append("selected_objective_node_missing")
+
+    if artifact.owner_objective_node_id != cleaned_node_id:
+        blocking_flags.append("artifact_owner_objective_node_mismatch")
+
+    if blocking_flags:
+        return ParentSynthesisReviewCaptureResult(
+            captured=False,
+            message="Cannot capture parent synthesis review items.",
+            objective_node_id=cleaned_node_id,
+            objective_node_label="",
+            artifact_id=artifact.artifact_id,
+            operator_capture_ref=cleaned_capture_ref,
+            review_item_count=0,
+            open_item_count=0,
+            warning_flags=warning_flags,
+            blocking_flags=blocking_flags,
+            captured_at=captured_time,
+        )
+
+    node = tree.get_node(cleaned_node_id)
+    node_label = getattr(node, "label", "") or cleaned_node_id
+
+    if not isinstance(getattr(node, "metadata", None), dict):
+        node.metadata = {}
+
+    attachments = node.metadata.get(PARENT_SYNTHESIS_ARTIFACT_METADATA_KEY, [])
+
+    if not isinstance(attachments, list):
+        attachments = []
+        blocking_flags.append("missing_or_malformed_artifact_attachments")
+
+    matching_attachment = None
+
+    for attachment in attachments:
+        if (
+            isinstance(attachment, dict)
+            and attachment.get("artifact_id") == artifact.artifact_id
+        ):
+            matching_attachment = attachment
+            break
+
+    if matching_attachment is None:
+        blocking_flags.append("attached_artifact_not_found")
+
+    if blocking_flags:
+        return ParentSynthesisReviewCaptureResult(
+            captured=False,
+            message="Cannot capture parent synthesis review items.",
+            objective_node_id=cleaned_node_id,
+            objective_node_label=node_label,
+            artifact_id=artifact.artifact_id,
+            operator_capture_ref=cleaned_capture_ref,
+            review_item_count=0,
+            open_item_count=0,
+            warning_flags=warning_flags,
+            blocking_flags=blocking_flags,
+            captured_at=captured_time,
+        )
+
+    open_items = [
+        item
+        for item in review_items
+        if item.status == PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_OPEN
+    ]
+
+    capture_payload = {
+        "capture_version": PARENT_SYNTHESIS_REVIEW_CAPTURE_VERSION,
+        "artifact_id": artifact.artifact_id,
+        "objective_node_id": cleaned_node_id,
+        "objective_node_label": node_label,
+        "operator_capture_ref": cleaned_capture_ref,
+        "captured_at": captured_time,
+        "review_item_count": len(review_items),
+        "open_item_count": len(open_items),
+        "review_items": [item.to_dict() for item in review_items],
+        "automation_allowed": False,
+        "revision_loop_started": False,
+    }
+
+    matching_attachment["review_capture"] = capture_payload
+
+    attached_artifact = matching_attachment.get("artifact")
+
+    if isinstance(attached_artifact, dict):
+        artifact_metadata = dict(attached_artifact.get("metadata", {}) or {})
+        artifact_metadata["review_capture"] = capture_payload
+        attached_artifact["metadata"] = artifact_metadata
+        matching_attachment["artifact"] = attached_artifact
+
+    node.metadata[PARENT_SYNTHESIS_REVIEW_CAPTURE_METADATA_KEY] = capture_payload
+
+    return ParentSynthesisReviewCaptureResult(
+        captured=True,
+        message=(
+            f"Captured {len(review_items)} synthesis review item(s) for "
+            f"artifact {artifact.artifact_id} on ObjectiveTree node {node_label}."
+        ),
+        objective_node_id=cleaned_node_id,
+        objective_node_label=node_label,
+        artifact_id=artifact.artifact_id,
+        operator_capture_ref=cleaned_capture_ref,
+        review_item_count=len(review_items),
+        open_item_count=len(open_items),
+        review_items=list(review_items),
+        warning_flags=warning_flags,
+        blocking_flags=[],
+        captured_at=captured_time,
+    )
+
+
+def format_parent_synthesis_review_capture_result(
+    result: ParentSynthesisReviewCaptureResult,
+) -> str:
+    lines = [
+        "PARENT SYNTHESIS REVIEW CAPTURE",
+        "===============================",
+        f"Version: {PARENT_SYNTHESIS_REVIEW_CAPTURE_VERSION}",
+        f"Captured: {result.captured}",
+        f"Message: {result.message}",
+        f"Objective Node: {result.objective_node_label}",
+        f"Objective Node ID: {result.objective_node_id}",
+        f"Artifact ID: {result.artifact_id}",
+        f"Operator Capture Ref: {result.operator_capture_ref}",
+        f"Review Items: {result.review_item_count}",
+        f"Open Items: {result.open_item_count}",
+        f"Captured At: {result.captured_at}",
+        "",
+        "Review Items:",
+    ]
+
+    if result.review_items:
+        for item in result.review_items:
+            lines.append(
+                f"- [{item.status}] {item.item_type}: {item.prompt}"
+            )
+            lines.append(f"  Reason: {item.reason}")
+            lines.append(f"  Priority: {item.priority}")
+    else:
+        lines.append("- none")
+
+    lines.extend(
+        [
+            "",
+            f"Warnings: {result.warning_flags or 'none'}",
+            f"Blocking: {result.blocking_flags or 'none'}",
+        ]
+    )
+
+    return "\n".join(lines)
+
+
+def parent_synthesis_review_capture_has_open_items(
+    result: ParentSynthesisReviewCaptureResult,
+) -> bool:
+    return result.captured and result.open_item_count > 0
