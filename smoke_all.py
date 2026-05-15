@@ -117,6 +117,7 @@ SMOKE_TESTS = [
     ("V5.6.4 selection emphasis click behavior", "v5_6_4_selection_emphasis_click_behavior_tests.py"),
     ("V5.6.5 detail on demand sync", "v5_6_5_detail_on_demand_sync_tests.py"),
     ("V5.6.6 demo tree visual validation", "v5_6_6_demo_tree_visual_validation_tests.py"),
+    ("V5.6.7 actual Tk card surface", "v5_6_7_actual_tk_card_surface_tests.py"),
 ]
 
 

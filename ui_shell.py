@@ -334,6 +334,12 @@ class CrankshaftUIShell:
         self.objective_tree_visual_skeleton_text: Optional[ScrolledText] = None
         self.objective_tree_visual_debug_text: Optional[ScrolledText] = None
         self.objective_tree_visual_skeleton_node_tag_map: dict[str, str] = {}
+
+        # V5.6.7 actual Tk card surface prototype.
+        self.objective_tree_card_map_canvas: Optional[tk.Canvas] = None
+        self.objective_tree_card_map_frame: Optional[tk.Frame] = None
+        self.objective_tree_card_map_window: Optional[int] = None
+        self.objective_tree_card_map_node_widgets: dict[str, tk.Widget] = {}
         self.objective_tree_main_view_node_tag_map: dict[str, str] = {}
         self.objective_tree_selected_detail_text: Optional[ScrolledText] = None
         self.objective_tree_workflow_state_text: Optional[ScrolledText] = None
@@ -1473,15 +1479,59 @@ class CrankshaftUIShell:
             wraplength=520,
         ).grid(row=0, column=5, sticky="e")
 
-        self.objective_tree_visual_skeleton_text = self._make_text_widget(
+        # V5.6.7 Actual Tk Card Surface Prototype.
+        #
+        # The primary Selected-Path Map is now a real Tk card surface.
+        # objective_tree_visual_skeleton_text remains available as a fallback for
+        # headless/fake-widget tests, but normal UI rendering should use the card map.
+        self.objective_tree_visual_skeleton_text = None
+
+        card_scroll_frame = ttk.Frame(
             visual_skeleton_tab,
-            height=30,
+            style="Dark.TFrame",
         )
-        self.objective_tree_visual_skeleton_text.grid(
-            row=1,
-            column=0,
-            sticky="nsew",
+        card_scroll_frame.grid(row=1, column=0, sticky="nsew")
+        card_scroll_frame.columnconfigure(0, weight=1)
+        card_scroll_frame.rowconfigure(0, weight=1)
+
+        self.objective_tree_card_map_canvas = tk.Canvas(
+            card_scroll_frame,
+            bg=self.colors.get("panel", self.colors.get("canvas_bg", "#111820")),
+            highlightthickness=0,
+            bd=0,
         )
+        self.objective_tree_card_map_canvas.grid(row=0, column=0, sticky="nsew")
+
+        card_scrollbar = ttk.Scrollbar(
+            card_scroll_frame,
+            orient="vertical",
+            command=self.objective_tree_card_map_canvas.yview,
+        )
+        card_scrollbar.grid(row=0, column=1, sticky="ns")
+
+        self.objective_tree_card_map_canvas.configure(
+            yscrollcommand=card_scrollbar.set,
+        )
+
+        self.objective_tree_card_map_frame = tk.Frame(
+            self.objective_tree_card_map_canvas,
+            bg=self.colors.get("panel", self.colors.get("canvas_bg", "#111820")),
+        )
+
+        self.objective_tree_card_map_window = self.objective_tree_card_map_canvas.create_window(
+            (0, 0),
+            window=self.objective_tree_card_map_frame,
+            anchor="nw",
+        )
+
+        def _resize_card_map_frame(event):
+            canvas = getattr(self, "objective_tree_card_map_canvas", None)
+            window_id = getattr(self, "objective_tree_card_map_window", None)
+
+            if canvas is not None and window_id is not None:
+                canvas.itemconfigure(window_id, width=event.width)
+
+        self.objective_tree_card_map_canvas.bind("<Configure>", _resize_card_map_frame)
 
         debug_map_tab = ttk.Frame(
             self.objective_tree_center_notebook,
@@ -5012,6 +5062,330 @@ class CrankshaftUIShell:
 
         return "\n".join(lines)
 
+    # ============================================================
+    # V5.6.7 ACTUAL TK CARD SURFACE PROTOTYPE
+    # ============================================================
+
+    def _clear_objective_tree_card_map_surface(self) -> None:
+        frame = getattr(self, "objective_tree_card_map_frame", None)
+
+        if frame is None:
+            return
+
+        for child in frame.winfo_children():
+            child.destroy()
+
+        self.objective_tree_card_map_node_widgets = {}
+
+
+    def _card_map_colors(self) -> dict[str, str]:
+        return {
+            "bg": self.colors.get("panel", "#111820"),
+            "card": self.colors.get("surface", "#18212b"),
+            "card_alt": self.colors.get("canvas_bg", "#0b121a"),
+            "border": self.colors.get("muted", "#7f8b99"),
+            "text": self.colors.get("text", "#dce6f2"),
+            "muted": self.colors.get("muted", "#9aa7b5"),
+        }
+
+
+    def _card_map_border_width_for_visual_node(self, visual_node) -> int:
+        if getattr(visual_node, "is_selected", False):
+            return 4
+
+        if getattr(visual_node, "is_in_selected_path", False):
+            return 3
+
+        return 1
+
+
+    def _card_map_relief_for_visual_node(self, visual_node) -> str:
+        if getattr(visual_node, "is_selected", False):
+            return "solid"
+
+        if getattr(visual_node, "is_in_selected_path", False):
+            return "ridge"
+
+        return "groove"
+
+
+    def _card_map_marker_for_visual_node(self, visual_node) -> str:
+        if getattr(visual_node, "is_selected", False):
+            return "SELECTED"
+
+        if getattr(visual_node, "is_in_selected_path", False):
+            return "PATH"
+
+        return "OPTION"
+
+
+    def _render_objective_tree_card_map_surface(self) -> bool:
+        """
+        V5.6.7 actual Tk card surface prototype.
+
+        Renders the existing selected-path visual model as real Tk widgets:
+        - one visible band section per model band
+        - one clickable card per visible node
+        - non-color emphasis through border width / relief / text marker
+
+        Boundary:
+        - does not mutate ObjectiveTree
+        - does not create ParentOrchestrationUnit
+        - does not create ChildWorkAssignment
+        - does not create RuntimeTask
+        - does not mutate RuntimeTopology
+        - does not execute work
+        - does not route via Judgment
+        - does not add leaf execution semantics
+        - does not implement drag/drop or reparenting
+        """
+
+        frame = getattr(self, "objective_tree_card_map_frame", None)
+        canvas = getattr(self, "objective_tree_card_map_canvas", None)
+
+        if frame is None or canvas is None:
+            return False
+
+        self._clear_objective_tree_card_map_surface()
+
+        colors = self._card_map_colors()
+
+        tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
+        selected_id = getattr(self, "selected_objective_node_id", None)
+
+        model = build_selected_path_visual_map(
+            tree=tree,
+            selected_objective_node_id=selected_id,
+        )
+
+        header = tk.Frame(
+            frame,
+            bg=colors["bg"],
+            padx=10,
+            pady=8,
+        )
+        header.grid(row=0, column=0, sticky="ew")
+        header.columnconfigure(0, weight=1)
+
+        tk.Label(
+            header,
+            text="Project Crankshaft — Selected-Path Card Map",
+            bg=colors["bg"],
+            fg=colors["text"],
+            font=("Segoe UI", 13, "bold"),
+            anchor="w",
+        ).grid(row=0, column=0, sticky="ew")
+
+        tk.Label(
+            header,
+            text=f"Selected: {model.selected_label}",
+            bg=colors["bg"],
+            fg=colors["text"],
+            font=("Segoe UI", 10, "bold"),
+            anchor="w",
+        ).grid(row=1, column=0, sticky="ew", pady=(4, 0))
+
+        tk.Label(
+            header,
+            text=f"Path: {model.selected_path_summary}",
+            bg=colors["bg"],
+            fg=colors["muted"],
+            font=("Segoe UI", 9),
+            anchor="w",
+        ).grid(row=2, column=0, sticky="ew", pady=(2, 0))
+
+        current_row = 1
+
+        for band_index, band in enumerate(model.bands, start=1):
+            band_frame = tk.Frame(
+                frame,
+                bg=colors["bg"],
+                padx=10,
+                pady=8,
+                highlightthickness=1,
+                highlightbackground=colors["border"],
+            )
+            band_frame.grid(
+                row=current_row,
+                column=0,
+                sticky="ew",
+                padx=8,
+                pady=(6, 10),
+            )
+            band_frame.columnconfigure(0, weight=1)
+
+            tk.Label(
+                band_frame,
+                text=f"Band {band_index}/{len(model.bands)} — {band.label}",
+                bg=colors["bg"],
+                fg=colors["text"],
+                font=("Segoe UI", 10, "bold"),
+                anchor="w",
+            ).grid(row=0, column=0, sticky="ew")
+
+            purpose = getattr(self, "_objective_tree_card_band_purpose", None)
+
+            if callable(purpose):
+                purpose_text = purpose(band.label)
+            else:
+                purpose_text = "Selected-path objective band."
+
+            tk.Label(
+                band_frame,
+                text=purpose_text,
+                bg=colors["bg"],
+                fg=colors["muted"],
+                font=("Segoe UI", 8),
+                anchor="w",
+            ).grid(row=1, column=0, sticky="ew", pady=(2, 8))
+
+            cards_frame = tk.Frame(
+                band_frame,
+                bg=colors["bg"],
+            )
+            cards_frame.grid(row=2, column=0, sticky="ew")
+            cards_frame.columnconfigure(0, weight=1)
+
+            if not band.nodes:
+                tk.Label(
+                    cards_frame,
+                    text=band.empty_message or "No visible cards in this band.",
+                    bg=colors["bg"],
+                    fg=colors["muted"],
+                    font=("Segoe UI", 9, "italic"),
+                    anchor="w",
+                    padx=8,
+                    pady=6,
+                ).grid(row=0, column=0, sticky="ew")
+            else:
+                for card_index, visual_node in enumerate(band.nodes):
+                    card = self._build_objective_tree_visual_card(
+                        parent=cards_frame,
+                        visual_node=visual_node,
+                        colors=colors,
+                    )
+                    card.grid(
+                        row=0,
+                        column=card_index,
+                        sticky="nsew",
+                        padx=(0, 8),
+                        pady=4,
+                    )
+                    cards_frame.columnconfigure(card_index, weight=1)
+
+            current_row += 1
+
+        frame.update_idletasks()
+        canvas.configure(scrollregion=canvas.bbox("all"))
+
+        return True
+
+
+    def _objective_tree_card_band_purpose(self, label: str) -> str:
+        purposes = {
+            "Root / Grandparent": "Project-level frame and selected-path anchor.",
+            "Parent / Workstream": "Major branch choices around the selected path.",
+            "Child Objective": "Coherent sub-objective options below the active branch.",
+            "Leaf / One-Shot Candidate": "Bounded candidates; display-only for now.",
+        }
+
+        return purposes.get(label, "Selected-path objective band.")
+
+
+    def _build_objective_tree_visual_card(
+        self,
+        *,
+        parent,
+        visual_node,
+        colors: dict[str, str],
+    ) -> tk.Frame:
+        title = str(getattr(visual_node, "label", "") or "Untitled Objective")
+        marker = self._card_map_marker_for_visual_node(visual_node)
+
+        structural_level = str(
+            getattr(visual_node, "structural_level", "") or "Objective"
+        )
+        status = str(getattr(visual_node, "status", "") or "unknown")
+        child_count = int(getattr(visual_node, "child_count", 0) or 0)
+        child_text = "1 child" if child_count == 1 else f"{child_count} children"
+
+        detail_hint = (
+            "shown in Selected Detail"
+            if getattr(visual_node, "is_selected", False)
+            else "click for detail"
+        )
+
+        card = tk.Frame(
+            parent,
+            bg=colors["card"],
+            padx=8,
+            pady=7,
+            highlightthickness=self._card_map_border_width_for_visual_node(visual_node),
+            highlightbackground=colors["border"],
+            highlightcolor=colors["border"],
+            relief=self._card_map_relief_for_visual_node(visual_node),
+            bd=1,
+            cursor="hand2",
+        )
+
+        tk.Label(
+            card,
+            text=f"{getattr(visual_node, 'visual_token', '○')} {title}",
+            bg=colors["card"],
+            fg=colors["text"],
+            font=("Segoe UI", 9, "bold"),
+            anchor="center",
+            wraplength=150,
+            justify="center",
+        ).grid(row=0, column=0, sticky="ew")
+
+        tk.Label(
+            card,
+            text=f"[{marker}]",
+            bg=colors["card"],
+            fg=colors["text"],
+            font=("Segoe UI", 8, "bold"),
+            anchor="center",
+        ).grid(row=1, column=0, sticky="ew", pady=(3, 0))
+
+        tk.Label(
+            card,
+            text=f"{structural_level}\n{status} · {child_text}",
+            bg=colors["card"],
+            fg=colors["muted"],
+            font=("Segoe UI", 8),
+            anchor="center",
+            justify="center",
+            wraplength=150,
+        ).grid(row=2, column=0, sticky="ew", pady=(4, 0))
+
+        tk.Label(
+            card,
+            text=detail_hint,
+            bg=colors["card"],
+            fg=colors["muted"],
+            font=("Segoe UI", 7, "italic"),
+            anchor="center",
+        ).grid(row=3, column=0, sticky="ew", pady=(4, 0))
+
+        node_id = getattr(visual_node, "objective_node_id", "")
+
+        def _click_card(event=None, objective_node_id=node_id):
+            CrankshaftUIShell._handle_objective_tree_visual_skeleton_node_click(
+                self,
+                objective_node_id,
+            )
+
+        card.bind("<Button-1>", _click_card)
+
+        for child in card.winfo_children():
+            child.bind("<Button-1>", _click_card)
+
+        if node_id:
+            self.objective_tree_card_map_node_widgets[node_id] = card
+
+        return card
+
     def _format_objective_tree_operator_map_surface(self) -> str:
         """
         V5.5.1 clean operator-facing selected-path map.
@@ -5209,14 +5583,21 @@ class CrankshaftUIShell:
 
     def _refresh_objective_tree_visual_skeleton_surface(self) -> None:
         """
-        V5.5.1 refresh the clean operator-facing Selected-Path Map.
+        V5.6.7 refresh the actual Tk card surface when available.
 
-        V5.4.4:
-        After rendering the selected-path map, bind visible visual-map nodes
-        for click-to-select behavior.
+        Fallback:
+        Older headless/fake-widget tests still use objective_tree_visual_skeleton_text.
+        If the card surface does not exist, preserve the V5.6 text-card fallback.
 
         Display/selection refresh only.
         """
+
+        rendered_cards = CrankshaftUIShell._render_objective_tree_card_map_surface(
+            self
+        )
+
+        if rendered_cards:
+            return
 
         text_widget = getattr(self, "objective_tree_visual_skeleton_text", None)
 
