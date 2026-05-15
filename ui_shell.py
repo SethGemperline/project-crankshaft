@@ -229,7 +229,9 @@ from upward_synthesis import (
     ParentSynthesisArtifactAttachmentResult,
     ParentSynthesisPacket,
     ParentSynthesisReviewCaptureResult,
+    UPWARD_COMPLETENESS_PARENT_READY,
     UPWARD_COMPLETENESS_PARTIAL,
+    UPWARD_OUTPUT_SOURCE_METADATA_KEY,
     attach_parent_synthesis_artifact_to_objective_node,
     build_parent_synthesis_artifact_from_packet,
     build_parent_synthesis_packet_for_selected_node,
@@ -7913,6 +7915,34 @@ class CrankshaftUIShell:
 
         return labels
 
+    def _get_v5_7_upward_output_source_metadata(self, child_node) -> dict:
+        """
+        V5.7.7 meaningful child-output source reader.
+
+        If a child ObjectiveTree node carries operator-provided or accepted
+        child-output metadata, prefer that over metadata-only preview scaffolding.
+
+        Expected metadata key:
+        - v5_7_upward_output_source
+
+        Boundary:
+        - read-only helper
+        - does not mutate ObjectiveTree
+        - does not execute synthesis
+        - does not create RuntimeTasks
+        """
+
+        metadata = getattr(child_node, "metadata", {}) or {}
+
+        if not isinstance(metadata, dict):
+            return {}
+
+        source = metadata.get(UPWARD_OUTPUT_SOURCE_METADATA_KEY, {})
+
+        if not isinstance(source, dict):
+            return {}
+
+        return source
 
     def _build_preview_upward_packets_for_selected_parent(
         self,
@@ -7921,11 +7951,17 @@ class CrankshaftUIShell:
         parent_node,
     ) -> list:
         """
-        V5.7.3 preview child upward packets for a selected parent.
+        V5.7.3 / V5.7.7 child upward packets for a selected parent.
 
-        This is intentionally honest preview scaffolding. It uses immediate
-        child ObjectiveTree metadata/description as source material when real
-        accepted child outputs are not yet captured.
+        V5.7.3:
+        - used immediate child ObjectiveTree metadata/description as preview
+          source material when real accepted child outputs were not available.
+
+        V5.7.7:
+        - prefers meaningful operator-provided / accepted child output metadata
+          when present on child ObjectiveTree nodes.
+        - falls back to preview scaffolding only when no meaningful child output
+          source is available.
 
         Boundary:
         - does not run AI
@@ -7940,24 +7976,91 @@ class CrankshaftUIShell:
         for child in child_nodes:
             child_description = getattr(child, "description", "") or ""
             child_notes = getattr(child, "notes", "") or ""
-
-            objective_answered = (
-                child_description
-                or child_notes
-                or f"Prepare child output for {child.label}."
+            output_source = (
+                CrankshaftUIShell._get_v5_7_upward_output_source_metadata(
+                    self,
+                    child,
+                )
             )
 
-            parent_ready_summary = (
-                f"{child.label}: preview source packet built from current "
-                "ObjectiveTree child metadata. Replace with accepted child "
-                "output when real child artifacts are available."
-            )
+            if output_source:
+                objective_answered = (
+                    output_source.get("objective_answered")
+                    or child_description
+                    or child_notes
+                    or f"Prepare child output for {child.label}."
+                )
+                artifact_text = output_source.get("artifact_text") or "\n".join(
+                    [
+                        f"Child Objective: {child.label}",
+                        f"Description: {child_description or 'none'}",
+                        f"Notes: {child_notes or 'none'}",
+                    ]
+                )
+                parent_ready_summary = (
+                    output_source.get("parent_ready_summary")
+                    or f"{child.label}: meaningful child output provided for parent synthesis."
+                )
+                key_decisions = output_source.get("key_decisions", [])
+                assumptions = output_source.get("assumptions", [])
+                open_questions = output_source.get("open_questions", [])
+                conflicts_or_risks = output_source.get("conflicts_or_risks", [])
+                reusable_context = output_source.get("reusable_context", [])
+                completeness_status = (
+                    output_source.get("completeness_status")
+                    or UPWARD_COMPLETENESS_PARENT_READY
+                )
+                suggested_parent_use = (
+                    output_source.get("suggested_parent_use")
+                    or f"Use {child.label} as meaningful source material for {parent_node.label}."
+                )
+                source_run_ref = (
+                    output_source.get("source_run_ref")
+                    or "v5_7_7_meaningful_child_output_metadata"
+                )
+                source_kind = "meaningful_child_output_metadata"
+            else:
+                objective_answered = (
+                    child_description
+                    or child_notes
+                    or f"Prepare child output for {child.label}."
+                )
 
-            artifact_text_parts = [
-                f"Child Objective: {child.label}",
-                f"Description: {child_description or 'none'}",
-                f"Notes: {child_notes or 'none'}",
-            ]
+                parent_ready_summary = (
+                    f"{child.label}: preview source packet built from current "
+                    "ObjectiveTree child metadata. Replace with accepted child "
+                    "output when real child artifacts are available."
+                )
+
+                artifact_text = "\n".join(
+                    [
+                        f"Child Objective: {child.label}",
+                        f"Description: {child_description or 'none'}",
+                        f"Notes: {child_notes or 'none'}",
+                    ]
+                )
+
+                key_decisions = [
+                    f"Use {child.label} as direct child material for selected parent synthesis preview."
+                ]
+                assumptions = [
+                    "This V5.7.3 preview packet is metadata-derived, not a final accepted child artifact."
+                ]
+                open_questions = [
+                    "Replace this preview packet with real accepted child output before final synthesis."
+                ]
+                conflicts_or_risks = [
+                    "Preview packet may be incomplete because accepted child output capture is not wired yet."
+                ]
+                reusable_context = [
+                    f"{child.label} belongs directly under {parent_node.label}."
+                ]
+                completeness_status = UPWARD_COMPLETENESS_PARTIAL
+                suggested_parent_use = (
+                    f"Use as source material for the selected parent packet: {parent_node.label}."
+                )
+                source_run_ref = "v5_7_3_preview_ui_metadata_scaffold"
+                source_kind = "objective_tree_child_metadata_preview"
 
             packet = build_upward_output_packet_from_child_summary(
                 packet_id=f"upward_packet_preview_{child.objective_node_id}",
@@ -7970,32 +8073,21 @@ class CrankshaftUIShell:
                     else "workstream_child"
                 ),
                 objective_answered=objective_answered,
-                artifact_text="\n".join(artifact_text_parts),
+                artifact_text=artifact_text,
                 parent_ready_summary=parent_ready_summary,
-                key_decisions=[
-                    f"Use {child.label} as direct child material for selected parent synthesis preview."
-                ],
-                assumptions=[
-                    "This V5.7.3 preview packet is metadata-derived, not a final accepted child artifact."
-                ],
-                open_questions=[
-                    "Replace this preview packet with real accepted child output before final synthesis."
-                ],
-                conflicts_or_risks=[
-                    "Preview packet may be incomplete because accepted child output capture is not wired yet."
-                ],
-                reusable_context=[
-                    f"{child.label} belongs directly under {parent_node.label}."
-                ],
-                completeness_status=UPWARD_COMPLETENESS_PARTIAL,
-                suggested_parent_use=(
-                    f"Use as source material for the selected parent packet: {parent_node.label}."
-                ),
-                source_run_ref="v5_7_3_preview_ui_metadata_scaffold",
+                key_decisions=key_decisions,
+                assumptions=assumptions,
+                open_questions=open_questions,
+                conflicts_or_risks=conflicts_or_risks,
+                reusable_context=reusable_context,
+                completeness_status=completeness_status,
+                suggested_parent_use=suggested_parent_use,
+                source_run_ref=source_run_ref,
                 metadata={
-                    "v5_7_3_preview_source": "objective_tree_child_metadata",
+                    "v5_7_packet_source": source_kind,
                     "selected_parent_node_id": parent_node.objective_node_id,
                     "selected_parent_label": parent_node.label,
+                    "used_meaningful_child_output": bool(output_source),
                 },
             )
 
