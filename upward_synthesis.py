@@ -7,14 +7,17 @@ from uuid import uuid4
 
 
 # ============================================================
-# PROJECT CRANKSHAFT V5.7.1
-# UPWARD OUTPUT PACKET CONTRACT
+# PROJECT CRANKSHAFT V5.7.1 / V5.7.2
+# UPWARD SYNTHESIS CONTRACTS
 # ============================================================
 #
-# Purpose:
+# V5.7.1:
 # - Begin the upward half of Project Crankshaft.
 # - Turn child/leaf/workstream output material into parent-readable packets.
-# - Provide the first clean foundation for later selected-parent synthesis.
+#
+# V5.7.2:
+# - Gather immediate child upward packets for a selected parent/workstream node.
+# - Build a previewable ParentSynthesisPacket.
 #
 # Boundary:
 # - No UI.
@@ -32,6 +35,7 @@ from uuid import uuid4
 
 
 UPWARD_SYNTHESIS_VERSION = "v5_7_1_upward_output_packet_contract"
+PARENT_SYNTHESIS_PACKET_VERSION = "v5_7_2_selected_parent_synthesis_packet_builder"
 
 UPWARD_COMPLETENESS_PARENT_READY = "parent_ready"
 UPWARD_COMPLETENESS_PARTIAL = "partial"
@@ -43,6 +47,22 @@ VALID_UPWARD_COMPLETENESS_STATUSES = {
     UPWARD_COMPLETENESS_PARTIAL,
     UPWARD_COMPLETENESS_BLOCKED,
     UPWARD_COMPLETENESS_UNKNOWN,
+}
+
+PARENT_SYNTHESIS_STATUS_DRAFT = "draft"
+PARENT_SYNTHESIS_STATUS_REVIEWED = "reviewed"
+PARENT_SYNTHESIS_STATUS_READY_TO_RUN = "ready_to_run"
+PARENT_SYNTHESIS_STATUS_SYNTHESIZED = "synthesized"
+PARENT_SYNTHESIS_STATUS_APPROVED = "approved"
+PARENT_SYNTHESIS_STATUS_ATTACHED = "attached"
+
+VALID_PARENT_SYNTHESIS_STATUSES = {
+    PARENT_SYNTHESIS_STATUS_DRAFT,
+    PARENT_SYNTHESIS_STATUS_REVIEWED,
+    PARENT_SYNTHESIS_STATUS_READY_TO_RUN,
+    PARENT_SYNTHESIS_STATUS_SYNTHESIZED,
+    PARENT_SYNTHESIS_STATUS_APPROVED,
+    PARENT_SYNTHESIS_STATUS_ATTACHED,
 }
 
 
@@ -83,6 +103,39 @@ class UpwardOutputPacketValidationResult:
         return asdict(self)
 
 
+@dataclass(frozen=True)
+class ParentSynthesisPacket:
+    synthesis_packet_id: str
+    selected_parent_node_id: str
+    selected_parent_label: str
+    selected_parent_objective: str
+    parent_lineage: list[str]
+    child_packet_refs: list[str]
+    child_packet_summaries: list[str]
+    detected_conflicts: list[str]
+    detected_gaps: list[str]
+    detected_open_questions: list[str]
+    operator_notes: list[str]
+    synthesis_instructions: str
+    recommended_synthesis_artifact_type: str
+    status: str = PARENT_SYNTHESIS_STATUS_DRAFT
+    created_at: str = ""
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class ParentSynthesisPacketValidationResult:
+    is_valid: bool
+    warning_flags: list[str] = field(default_factory=list)
+    blocking_flags: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
 def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -106,9 +159,35 @@ def _clean_string_list(values: Optional[list[Any]]) -> list[str]:
     return cleaned
 
 
+def _dedupe_strings(values: list[str]) -> list[str]:
+    seen: set[str] = set()
+    deduped: list[str] = []
+
+    for value in values:
+        text = _clean_text(value)
+
+        if not text:
+            continue
+
+        key = text.lower()
+
+        if key in seen:
+            continue
+
+        seen.add(key)
+        deduped.append(text)
+
+    return deduped
+
+
 def _make_upward_packet_id(source_objective_node_id: str) -> str:
     safe_source = _clean_text(source_objective_node_id) or "unknown_source"
     return f"upward_packet_{safe_source}_{uuid4().hex[:12]}"
+
+
+def _make_parent_synthesis_packet_id(selected_parent_node_id: str) -> str:
+    safe_parent = _clean_text(selected_parent_node_id) or "unknown_parent"
+    return f"parent_synthesis_packet_{safe_parent}_{uuid4().hex[:12]}"
 
 
 def build_upward_output_packet_from_child_summary(
@@ -289,3 +368,262 @@ def packet_is_parent_ready(packet: UpwardOutputPacket) -> bool:
         and packet.completeness_status == UPWARD_COMPLETENESS_PARENT_READY
         and not validation.blocking_flags
     )
+
+
+def _packet_summary_for_parent(packet: UpwardOutputPacket) -> str:
+    status = packet.completeness_status
+    summary = packet.parent_ready_summary or "(missing parent-ready summary)"
+
+    return f"{packet.source_label} [{status}]: {summary}"
+
+
+def _detect_parent_synthesis_gaps(
+    child_packets: list[UpwardOutputPacket],
+) -> list[str]:
+    gaps: list[str] = []
+
+    if not child_packets:
+        gaps.append("No child upward packets were provided.")
+
+    for packet in child_packets:
+        validation = validate_upward_output_packet(packet)
+
+        if validation.blocking_flags:
+            gaps.append(
+                f"{packet.source_label or packet.source_objective_node_id}: "
+                f"blocking packet issues={validation.blocking_flags}"
+            )
+
+        if packet.completeness_status == UPWARD_COMPLETENESS_UNKNOWN:
+            gaps.append(
+                f"{packet.source_label or packet.source_objective_node_id}: "
+                "completeness status is unknown."
+            )
+
+        if packet.completeness_status == UPWARD_COMPLETENESS_BLOCKED:
+            gaps.append(
+                f"{packet.source_label or packet.source_objective_node_id}: "
+                "child output is blocked."
+            )
+
+        if not packet.artifact_text and not packet.artifact_ref:
+            gaps.append(
+                f"{packet.source_label or packet.source_objective_node_id}: "
+                "missing source artifact text/ref."
+            )
+
+    return _dedupe_strings(gaps)
+
+
+def _detect_parent_synthesis_open_questions(
+    child_packets: list[UpwardOutputPacket],
+) -> list[str]:
+    questions: list[str] = []
+
+    for packet in child_packets:
+        for question in packet.open_questions:
+            questions.append(f"{packet.source_label}: {question}")
+
+    return _dedupe_strings(questions)
+
+
+def _detect_parent_synthesis_conflicts(
+    child_packets: list[UpwardOutputPacket],
+) -> list[str]:
+    conflicts: list[str] = []
+
+    for packet in child_packets:
+        for conflict in packet.conflicts_or_risks:
+            conflicts.append(f"{packet.source_label}: {conflict}")
+
+    return _dedupe_strings(conflicts)
+
+
+def build_parent_synthesis_packet_for_selected_node(
+    *,
+    selected_parent_node_id: str,
+    selected_parent_label: str,
+    selected_parent_objective: str,
+    parent_lineage: Optional[list[Any]] = None,
+    child_packets: Optional[list[UpwardOutputPacket]] = None,
+    operator_notes: Optional[list[Any]] = None,
+    synthesis_instructions: str = "",
+    recommended_synthesis_artifact_type: str = "Parent Synthesis Artifact",
+    status: str = PARENT_SYNTHESIS_STATUS_DRAFT,
+    synthesis_packet_id: Optional[str] = None,
+    created_at: Optional[str] = None,
+    metadata: Optional[dict[str, Any]] = None,
+) -> ParentSynthesisPacket:
+    """
+    Build a previewable selected-parent synthesis packet.
+
+    The packet gathers immediate child upward packets under the selected parent.
+    It does not synthesize, approve, attach artifacts, mutate ObjectiveTree, or
+    create RuntimeTasks.
+    """
+
+    cleaned_parent_id = _clean_text(selected_parent_node_id)
+    cleaned_status = _clean_text(status) or PARENT_SYNTHESIS_STATUS_DRAFT
+
+    if cleaned_status not in VALID_PARENT_SYNTHESIS_STATUSES:
+        cleaned_status = PARENT_SYNTHESIS_STATUS_DRAFT
+
+    packets = list(child_packets or [])
+
+    child_packet_refs = [
+        packet.packet_id
+        for packet in packets
+        if _clean_text(packet.packet_id)
+    ]
+
+    child_packet_summaries = [
+        _packet_summary_for_parent(packet)
+        for packet in packets
+    ]
+
+    return ParentSynthesisPacket(
+        synthesis_packet_id=(
+            _clean_text(synthesis_packet_id)
+            or _make_parent_synthesis_packet_id(cleaned_parent_id)
+        ),
+        selected_parent_node_id=cleaned_parent_id,
+        selected_parent_label=_clean_text(selected_parent_label),
+        selected_parent_objective=_clean_text(selected_parent_objective),
+        parent_lineage=_clean_string_list(parent_lineage),
+        child_packet_refs=child_packet_refs,
+        child_packet_summaries=child_packet_summaries,
+        detected_conflicts=_detect_parent_synthesis_conflicts(packets),
+        detected_gaps=_detect_parent_synthesis_gaps(packets),
+        detected_open_questions=_detect_parent_synthesis_open_questions(packets),
+        operator_notes=_clean_string_list(operator_notes),
+        synthesis_instructions=_clean_text(synthesis_instructions),
+        recommended_synthesis_artifact_type=_clean_text(
+            recommended_synthesis_artifact_type
+        ) or "Parent Synthesis Artifact",
+        status=cleaned_status,
+        created_at=_clean_text(created_at) or _utc_now_iso(),
+        metadata=dict(metadata or {}),
+    )
+
+
+def validate_parent_synthesis_packet(
+    packet: ParentSynthesisPacket,
+) -> ParentSynthesisPacketValidationResult:
+    warning_flags: list[str] = []
+    blocking_flags: list[str] = []
+
+    if not _clean_text(packet.synthesis_packet_id):
+        blocking_flags.append("missing_synthesis_packet_id")
+
+    if not _clean_text(packet.selected_parent_node_id):
+        blocking_flags.append("missing_selected_parent_node_id")
+
+    if not _clean_text(packet.selected_parent_label):
+        warning_flags.append("missing_selected_parent_label")
+
+    if not _clean_text(packet.selected_parent_objective):
+        warning_flags.append("missing_selected_parent_objective")
+
+    if packet.status not in VALID_PARENT_SYNTHESIS_STATUSES:
+        blocking_flags.append("invalid_parent_synthesis_status")
+
+    if not packet.child_packet_refs:
+        blocking_flags.append("missing_child_packet_refs")
+
+    if not packet.child_packet_summaries:
+        blocking_flags.append("missing_child_packet_summaries")
+
+    if not _clean_text(packet.synthesis_instructions):
+        warning_flags.append("missing_synthesis_instructions")
+
+    if packet.detected_gaps:
+        warning_flags.append("packet_has_detected_gaps")
+
+    if packet.detected_conflicts:
+        warning_flags.append("packet_has_detected_conflicts")
+
+    if packet.detected_open_questions:
+        warning_flags.append("packet_has_detected_open_questions")
+
+    return ParentSynthesisPacketValidationResult(
+        is_valid=not blocking_flags,
+        warning_flags=warning_flags,
+        blocking_flags=blocking_flags,
+    )
+
+
+def format_parent_synthesis_packet_preview(packet: ParentSynthesisPacket) -> str:
+    """
+    Human-readable preview for a selected-parent synthesis packet.
+
+    This is still pre-synthesis. It is for operator inspection/review before
+    later synthesis execution.
+    """
+
+    lines = [
+        "PARENT SYNTHESIS PACKET PREVIEW",
+        "===============================",
+        f"Version: {PARENT_SYNTHESIS_PACKET_VERSION}",
+        f"Synthesis Packet ID: {packet.synthesis_packet_id}",
+        f"Selected Parent: {packet.selected_parent_label}",
+        f"Selected Parent Node ID: {packet.selected_parent_node_id}",
+        f"Status: {packet.status}",
+        f"Recommended Artifact Type: {packet.recommended_synthesis_artifact_type}",
+        "",
+        "Selected Parent Objective:",
+        packet.selected_parent_objective or "(none)",
+        "",
+    ]
+
+    if packet.parent_lineage:
+        lines.append("Parent Lineage:")
+        for lineage_item in packet.parent_lineage:
+            lines.append(f"- {lineage_item}")
+        lines.append("")
+
+    lines.append("Child Packet Summaries:")
+    if packet.child_packet_summaries:
+        for summary in packet.child_packet_summaries:
+            lines.append(f"- {summary}")
+    else:
+        lines.append("- (none)")
+    lines.append("")
+
+    if packet.detected_conflicts:
+        lines.append("Detected Conflicts / Risks:")
+        for conflict in packet.detected_conflicts:
+            lines.append(f"- {conflict}")
+        lines.append("")
+
+    if packet.detected_gaps:
+        lines.append("Detected Gaps:")
+        for gap in packet.detected_gaps:
+            lines.append(f"- {gap}")
+        lines.append("")
+
+    if packet.detected_open_questions:
+        lines.append("Detected Open Questions:")
+        for question in packet.detected_open_questions:
+            lines.append(f"- {question}")
+        lines.append("")
+
+    if packet.operator_notes:
+        lines.append("Operator Notes:")
+        for note in packet.operator_notes:
+            lines.append(f"- {note}")
+        lines.append("")
+
+    lines.extend(
+        [
+            "Synthesis Instructions:",
+            packet.synthesis_instructions or "(none)",
+        ]
+    )
+
+    return "\n".join(lines).rstrip()
+
+
+def parent_synthesis_packet_is_review_ready(packet: ParentSynthesisPacket) -> bool:
+    validation = validate_parent_synthesis_packet(packet)
+
+    return validation.is_valid and not validation.blocking_flags
