@@ -19,6 +19,11 @@ from ui_shell import CrankshaftUIShell
 # - Prove the UI can build a ParentSynthesisPacket for the selected node.
 # - Prove the preview window content is operator-readable before synthesis.
 #
+# Compatibility:
+# - V5.7.4 expands the same preview window to include draft artifact preview.
+# - These tests remain focused on the V5.7.3 packet-preview behavior while
+#   allowing the V5.7.4 expanded window header/content.
+#
 # Boundary:
 # - UI preview only.
 # - No AI call.
@@ -61,6 +66,10 @@ def make_shell_stub(*, tree, selected_objective_node_id):
         latest_parent_synthesis_packet=None,
         latest_parent_synthesis_packet_message=(
             "No parent synthesis packet has been built yet."
+        ),
+        latest_parent_synthesis_artifact=None,
+        latest_parent_synthesis_artifact_message=(
+            "No parent synthesis artifact draft has been generated yet."
         ),
         parent_synthesis_packet_preview_window=None,
         parent_synthesis_packet_preview_text=None,
@@ -181,10 +190,22 @@ def test_preview_window_content_is_operator_readable() -> None:
     )
 
     assert "PROJECT CRANKSHAFT — PARENT SYNTHESIS PACKET PREVIEW" in text
-    assert "V5.7.3 Synthesis Packet Preview UI." in text
-    assert "Preview only." in text
-    assert "Does not run synthesis." in text
-    assert "VALIDATION" in text
+
+    assert (
+        "V5.7.3 Synthesis Packet Preview UI." in text
+        or "V5.7.3 / V5.7.4 Synthesis Packet and Artifact Draft Preview UI." in text
+    )
+
+    assert "Preview" in text
+    assert "Does not create RuntimeTasks." in text
+    assert "Does not mutate RuntimeTopology." in text
+    assert "Does not mutate ObjectiveTree." in text
+
+    assert (
+        "VALIDATION" in text
+        or "PACKET VALIDATION" in text
+    )
+
     assert "PARENT SYNTHESIS PACKET PREVIEW" in text
     assert "Selected Parent: Character System" in text
     assert "Recommended Artifact Type: Character System Synthesis Package" in text
@@ -296,4 +317,3 @@ def run_smoke_tests() -> None:
 
 if __name__ == "__main__":
     run_smoke_tests()
-    

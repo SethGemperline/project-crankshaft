@@ -7,7 +7,7 @@ from uuid import uuid4
 
 
 # ============================================================
-# PROJECT CRANKSHAFT V5.7.1 / V5.7.2
+# PROJECT CRANKSHAFT V5.7.1 / V5.7.2 / V5.7.4
 # UPWARD SYNTHESIS CONTRACTS
 # ============================================================
 #
@@ -36,6 +36,7 @@ from uuid import uuid4
 
 UPWARD_SYNTHESIS_VERSION = "v5_7_1_upward_output_packet_contract"
 PARENT_SYNTHESIS_PACKET_VERSION = "v5_7_2_selected_parent_synthesis_packet_builder"
+PARENT_SYNTHESIS_ARTIFACT_VERSION = "v5_7_4_parent_synthesis_artifact_generation"
 
 UPWARD_COMPLETENESS_PARENT_READY = "parent_ready"
 UPWARD_COMPLETENESS_PARTIAL = "partial"
@@ -135,6 +136,36 @@ class ParentSynthesisPacketValidationResult:
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
+@dataclass(frozen=True)
+class ParentSynthesisArtifact:
+    artifact_id: str
+    owner_objective_node_id: str
+    artifact_type: str
+    title: str
+    integrated_summary: str
+    accepted_facts: list[str]
+    resolved_conflicts: list[str]
+    unresolved_questions: list[str]
+    revision_requests: list[str]
+    recommended_next_actions: list[str]
+    source_child_packet_refs: list[str]
+    operator_approval_ref: Optional[str] = None
+    created_at: str = ""
+    provider_run_ref: Optional[str] = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class ParentSynthesisArtifactValidationResult:
+    is_valid: bool
+    warning_flags: list[str] = field(default_factory=list)
+    blocking_flags: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
 
 def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -625,5 +656,242 @@ def format_parent_synthesis_packet_preview(packet: ParentSynthesisPacket) -> str
 
 def parent_synthesis_packet_is_review_ready(packet: ParentSynthesisPacket) -> bool:
     validation = validate_parent_synthesis_packet(packet)
+
+    return validation.is_valid and not validation.blocking_flags
+
+
+def _make_parent_synthesis_artifact_id(owner_objective_node_id: str) -> str:
+    safe_owner = _clean_text(owner_objective_node_id) or "unknown_owner"
+    return f"parent_synthesis_artifact_{safe_owner}_{uuid4().hex[:12]}"
+
+
+def _build_integrated_summary_from_packet(packet: ParentSynthesisPacket) -> str:
+    summary_lines = [
+        f"This draft synthesis artifact integrates child upward packets for {packet.selected_parent_label}.",
+        "",
+        "Selected parent objective:",
+        packet.selected_parent_objective or "(none)",
+        "",
+        "Synthesis instructions:",
+        packet.synthesis_instructions or "(none)",
+        "",
+        "Child material integrated:",
+    ]
+
+    if packet.child_packet_summaries:
+        for summary in packet.child_packet_summaries:
+            summary_lines.append(f"- {summary}")
+    else:
+        summary_lines.append("- No child packet summaries were available.")
+
+    if packet.operator_notes:
+        summary_lines.append("")
+        summary_lines.append("Operator notes considered:")
+        for note in packet.operator_notes:
+            summary_lines.append(f"- {note}")
+
+    return "\n".join(summary_lines).strip()
+
+
+def _accepted_facts_from_packet(packet: ParentSynthesisPacket) -> list[str]:
+    facts: list[str] = []
+
+    for summary in packet.child_packet_summaries:
+        facts.append(summary)
+
+    return _dedupe_strings(facts)
+
+
+def _revision_requests_from_packet(packet: ParentSynthesisPacket) -> list[str]:
+    requests: list[str] = []
+
+    for conflict in packet.detected_conflicts:
+        requests.append(f"Resolve conflict/risk before final approval: {conflict}")
+
+    for gap in packet.detected_gaps:
+        requests.append(f"Fill detected gap before final approval: {gap}")
+
+    for question in packet.detected_open_questions:
+        requests.append(f"Answer open question before final approval: {question}")
+
+    if not requests:
+        requests.append("Review draft synthesis artifact before approval and attachment.")
+
+    return _dedupe_strings(requests)
+
+
+def build_parent_synthesis_artifact_from_packet(
+    *,
+    packet: ParentSynthesisPacket,
+    artifact_id: Optional[str] = None,
+    operator_approval_ref: Optional[str] = None,
+    provider_run_ref: Optional[str] = None,
+    created_at: Optional[str] = None,
+    metadata: Optional[dict[str, Any]] = None,
+) -> ParentSynthesisArtifact:
+    """
+    Build a draft parent synthesis artifact from a ParentSynthesisPacket.
+
+    V5.7.4 intentionally creates a draft artifact only:
+    - does not attach it to ObjectiveTree
+    - does not approve it
+    - does not create RuntimeTasks
+    - does not call AI
+    - does not mutate RuntimeTopology
+
+    Later V5.7 slices can replace or augment this deterministic draft builder
+    with provider-backed synthesis while preserving the same artifact contract.
+    """
+
+    artifact_metadata = dict(metadata or {})
+    artifact_metadata.update(
+        {
+            "upward_synthesis_version": PARENT_SYNTHESIS_ARTIFACT_VERSION,
+            "source_synthesis_packet_id": packet.synthesis_packet_id,
+            "source_packet_status": packet.status,
+            "draft_only": True,
+            "attached_to_objective_tree": False,
+            "requires_operator_approval": True,
+        }
+    )
+
+    revision_requests = _revision_requests_from_packet(packet)
+
+    recommended_next_actions = [
+        "Review the draft parent synthesis artifact.",
+        "Resolve revision requests and open questions.",
+        "Approve the artifact before attachment in a later V5.7 slice.",
+        "Attach only to the selected parent ObjectiveTree node after approval.",
+    ]
+
+    return ParentSynthesisArtifact(
+        artifact_id=(
+            _clean_text(artifact_id)
+            or _make_parent_synthesis_artifact_id(packet.selected_parent_node_id)
+        ),
+        owner_objective_node_id=packet.selected_parent_node_id,
+        artifact_type=packet.recommended_synthesis_artifact_type,
+        title=f"{packet.selected_parent_label} — {packet.recommended_synthesis_artifact_type}",
+        integrated_summary=_build_integrated_summary_from_packet(packet),
+        accepted_facts=_accepted_facts_from_packet(packet),
+        resolved_conflicts=[],
+        unresolved_questions=list(packet.detected_open_questions),
+        revision_requests=revision_requests,
+        recommended_next_actions=recommended_next_actions,
+        source_child_packet_refs=list(packet.child_packet_refs),
+        operator_approval_ref=_clean_text(operator_approval_ref) or None,
+        created_at=_clean_text(created_at) or _utc_now_iso(),
+        provider_run_ref=_clean_text(provider_run_ref) or None,
+        metadata=artifact_metadata,
+    )
+
+
+def validate_parent_synthesis_artifact(
+    artifact: ParentSynthesisArtifact,
+) -> ParentSynthesisArtifactValidationResult:
+    warning_flags: list[str] = []
+    blocking_flags: list[str] = []
+
+    if not _clean_text(artifact.artifact_id):
+        blocking_flags.append("missing_artifact_id")
+
+    if not _clean_text(artifact.owner_objective_node_id):
+        blocking_flags.append("missing_owner_objective_node_id")
+
+    if not _clean_text(artifact.artifact_type):
+        blocking_flags.append("missing_artifact_type")
+
+    if not _clean_text(artifact.title):
+        warning_flags.append("missing_title")
+
+    if not _clean_text(artifact.integrated_summary):
+        blocking_flags.append("missing_integrated_summary")
+
+    if not artifact.source_child_packet_refs:
+        blocking_flags.append("missing_source_child_packet_refs")
+
+    if not artifact.accepted_facts:
+        warning_flags.append("missing_accepted_facts")
+
+    if artifact.unresolved_questions:
+        warning_flags.append("artifact_has_unresolved_questions")
+
+    if artifact.revision_requests:
+        warning_flags.append("artifact_has_revision_requests")
+
+    if not _clean_text(artifact.operator_approval_ref):
+        warning_flags.append("missing_operator_approval_ref")
+
+    if not _clean_text(artifact.provider_run_ref):
+        warning_flags.append("missing_provider_run_ref")
+
+    return ParentSynthesisArtifactValidationResult(
+        is_valid=not blocking_flags,
+        warning_flags=warning_flags,
+        blocking_flags=blocking_flags,
+    )
+
+
+def format_parent_synthesis_artifact_preview(
+    artifact: ParentSynthesisArtifact,
+) -> str:
+    lines = [
+        "PARENT SYNTHESIS ARTIFACT DRAFT",
+        "===============================",
+        f"Version: {PARENT_SYNTHESIS_ARTIFACT_VERSION}",
+        f"Artifact ID: {artifact.artifact_id}",
+        f"Owner Objective Node ID: {artifact.owner_objective_node_id}",
+        f"Artifact Type: {artifact.artifact_type}",
+        f"Title: {artifact.title}",
+        "",
+        "Integrated Summary:",
+        artifact.integrated_summary or "(none)",
+        "",
+    ]
+
+    if artifact.accepted_facts:
+        lines.append("Accepted Facts:")
+        for fact in artifact.accepted_facts:
+            lines.append(f"- {fact}")
+        lines.append("")
+
+    if artifact.resolved_conflicts:
+        lines.append("Resolved Conflicts:")
+        for conflict in artifact.resolved_conflicts:
+            lines.append(f"- {conflict}")
+        lines.append("")
+
+    if artifact.unresolved_questions:
+        lines.append("Unresolved Questions:")
+        for question in artifact.unresolved_questions:
+            lines.append(f"- {question}")
+        lines.append("")
+
+    if artifact.revision_requests:
+        lines.append("Revision Requests:")
+        for request in artifact.revision_requests:
+            lines.append(f"- {request}")
+        lines.append("")
+
+    if artifact.recommended_next_actions:
+        lines.append("Recommended Next Actions:")
+        for action in artifact.recommended_next_actions:
+            lines.append(f"- {action}")
+        lines.append("")
+
+    lines.append("Source Child Packet Refs:")
+    if artifact.source_child_packet_refs:
+        for ref in artifact.source_child_packet_refs:
+            lines.append(f"- {ref}")
+    else:
+        lines.append("- (none)")
+
+    return "\n".join(lines).rstrip()
+
+
+def parent_synthesis_artifact_is_reviewable(
+    artifact: ParentSynthesisArtifact,
+) -> bool:
+    validation = validate_parent_synthesis_artifact(artifact)
 
     return validation.is_valid and not validation.blocking_flags

@@ -223,11 +223,15 @@ from decomposition_parent_bridge import (
 )
 
 from upward_synthesis import (
+    ParentSynthesisArtifact,
     ParentSynthesisPacket,
     UPWARD_COMPLETENESS_PARTIAL,
+    build_parent_synthesis_artifact_from_packet,
     build_parent_synthesis_packet_for_selected_node,
     build_upward_output_packet_from_child_summary,
+    format_parent_synthesis_artifact_preview,
     format_parent_synthesis_packet_preview,
+    validate_parent_synthesis_artifact,
     validate_parent_synthesis_packet,
 )
 
@@ -472,6 +476,18 @@ class CrankshaftUIShell:
         )
         self.parent_synthesis_packet_preview_window: Optional[tk.Toplevel] = None
         self.parent_synthesis_packet_preview_text: Optional[ScrolledText] = None
+
+        # V5.7.4 parent synthesis artifact draft state.
+        #
+        # Draft generation only:
+        # - does not attach artifact to ObjectiveTree
+        # - does not approve artifact
+        # - does not create RuntimeTasks
+        # - does not mutate RuntimeTopology
+        self.latest_parent_synthesis_artifact: Optional[ParentSynthesisArtifact] = None
+        self.latest_parent_synthesis_artifact_message = (
+            "No parent synthesis artifact draft has been generated yet."
+        )
 
         self.runtime_topology_window: Optional[tk.Toplevel] = None
         self.runtime_topology_text: Optional[ScrolledText] = None
@@ -2593,6 +2609,13 @@ class CrankshaftUIShell:
             command=self.open_parent_synthesis_packet_preview_window,
             style="Dark.TButton",
         ).grid(row=2, column=1, padx=(0, 6), pady=(4, 0), sticky="ew")
+
+        ttk.Button(
+            workflow_actions_frame,
+            text="Generate Synthesis Draft",
+            command=self._main_workflow_generate_parent_synthesis_artifact,
+            style="Dark.TButton",
+        ).grid(row=3, column=0, padx=(0, 6), pady=(4, 0), sticky="ew")
 
         workflow_state_frame = ttk.LabelFrame(
             workflow_tab,
@@ -7984,12 +8007,117 @@ class CrankshaftUIShell:
 
             return False
 
+
+    def generate_parent_synthesis_artifact_from_latest_packet(self) -> None:
+        """
+        V5.7.4 generate a draft ParentSynthesisArtifact from the latest packet.
+
+        Draft only:
+        - does not attach artifact to ObjectiveTree
+        - does not approve artifact
+        - does not create RuntimeTasks
+        - does not mutate RuntimeTopology
+        - does not call AI
+        """
+
+        packet = getattr(self, "latest_parent_synthesis_packet", None)
+
+        if packet is None:
+            CrankshaftUIShell.build_parent_synthesis_packet_for_selected_objective_node(
+                self
+            )
+            packet = getattr(self, "latest_parent_synthesis_packet", None)
+
+        if packet is None:
+            self.latest_parent_synthesis_artifact = None
+            self.latest_parent_synthesis_artifact_message = (
+                "Cannot generate parent synthesis artifact: no synthesis packet is available."
+            )
+            return
+
+        artifact = build_parent_synthesis_artifact_from_packet(
+            packet=packet,
+            metadata={
+                "v5_7_4_ui_generation": True,
+                "source": "latest_parent_synthesis_packet",
+            },
+        )
+
+        validation = validate_parent_synthesis_artifact(artifact)
+
+        self.latest_parent_synthesis_artifact = artifact
+        self.latest_parent_synthesis_artifact_message = (
+            f"Generated V5.7.4 parent synthesis artifact draft for "
+            f"{packet.selected_parent_label}. "
+            f"valid={validation.is_valid}; "
+            f"warnings={validation.warning_flags or 'none'}; "
+            f"blocking={validation.blocking_flags or 'none'}."
+        )
+
+        append_line = getattr(self, "_append_drawer_line", None)
+
+        if callable(append_line):
+            append_line(self.latest_parent_synthesis_artifact_message)
+
+        refresh_preview = getattr(
+            self,
+            "refresh_parent_synthesis_packet_preview_window",
+            None,
+        )
+
+        if callable(refresh_preview):
+            refresh_preview()
+
+
+    def _main_workflow_generate_parent_synthesis_artifact(self) -> bool:
+        """
+        V5.7.4 Workflow entry point for draft parent synthesis artifact generation.
+
+        SimpleNamespace-safe for focused tests.
+        """
+
+        try:
+            CrankshaftUIShell.generate_parent_synthesis_artifact_from_latest_packet(
+                self
+            )
+
+            status_var = getattr(self, "status_var", None)
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set("Parent synthesis artifact draft generated.")
+
+            append_line = getattr(self, "_append_drawer_line", None)
+
+            if callable(append_line):
+                append_line("Parent synthesis artifact draft generated.")
+
+            return True
+
+        except Exception as exc:
+            status_var = getattr(self, "status_var", None)
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set(f"Parent synthesis artifact draft failed: {exc}")
+
+            append_line = getattr(self, "_append_drawer_line", None)
+
+            if callable(append_line):
+                append_line(f"Parent synthesis artifact draft failed: {exc}")
+
+            return False
+
     def _format_parent_synthesis_packet_preview_window_content(self) -> str:
         packet = getattr(self, "latest_parent_synthesis_packet", None)
-        message = getattr(
+        packet_message = getattr(
             self,
             "latest_parent_synthesis_packet_message",
             "No parent synthesis packet has been built yet.",
+        )
+        artifact = getattr(self, "latest_parent_synthesis_artifact", None)
+        artifact_message = getattr(
+            self,
+            "latest_parent_synthesis_artifact_message",
+            "No parent synthesis artifact draft has been generated yet.",
         )
 
         lines = [
@@ -7998,22 +8126,25 @@ class CrankshaftUIShell:
             "",
             "WINDOW PURPOSE",
             "--------------",
-            "V5.7.3 Synthesis Packet Preview UI.",
-            "This window previews selected-parent upward synthesis packets before synthesis execution.",
+            "V5.7.3 / V5.7.4 Synthesis Packet and Artifact Draft Preview UI.",
+            "This window previews selected-parent upward synthesis packets and draft parent artifacts.",
             "",
             "BOUNDARY",
             "--------",
-            "- Preview only.",
-            "- Does not run synthesis.",
-            "- Does not call AI.",
+            "- Preview/draft only.",
+            "- Does not attach artifacts.",
+            "- Does not approve artifacts.",
             "- Does not create RuntimeTasks.",
             "- Does not mutate RuntimeTopology.",
-            "- Does not attach artifacts.",
             "- Does not mutate ObjectiveTree.",
             "",
-            "MESSAGE",
-            "-------",
-            message,
+            "PACKET MESSAGE",
+            "--------------",
+            packet_message,
+            "",
+            "ARTIFACT MESSAGE",
+            "----------------",
+            artifact_message,
             "",
         ]
 
@@ -8027,17 +8158,42 @@ class CrankshaftUIShell:
             )
             return "\n".join(lines)
 
-        validation = validate_parent_synthesis_packet(packet)
+        packet_validation = validate_parent_synthesis_packet(packet)
 
         lines.extend(
             [
-                "VALIDATION",
-                "----------",
-                f"Valid: {validation.is_valid}",
-                f"Warnings: {validation.warning_flags or 'none'}",
-                f"Blocking: {validation.blocking_flags or 'none'}",
+                "PACKET VALIDATION",
+                "-----------------",
+                f"Valid: {packet_validation.is_valid}",
+                f"Warnings: {packet_validation.warning_flags or 'none'}",
+                f"Blocking: {packet_validation.blocking_flags or 'none'}",
                 "",
                 format_parent_synthesis_packet_preview(packet),
+                "",
+            ]
+        )
+
+        if artifact is None:
+            lines.extend(
+                [
+                    "NO SYNTHESIS ARTIFACT DRAFT GENERATED YET",
+                    "-----------------------------------------",
+                    "Use Workflow → Generate Synthesis Draft after reviewing the synthesis packet.",
+                ]
+            )
+            return "\n".join(lines)
+
+        artifact_validation = validate_parent_synthesis_artifact(artifact)
+
+        lines.extend(
+            [
+                "ARTIFACT VALIDATION",
+                "-------------------",
+                f"Valid: {artifact_validation.is_valid}",
+                f"Warnings: {artifact_validation.warning_flags or 'none'}",
+                f"Blocking: {artifact_validation.blocking_flags or 'none'}",
+                "",
+                format_parent_synthesis_artifact_preview(artifact),
             ]
         )
 
@@ -8088,6 +8244,13 @@ class CrankshaftUIShell:
             command=self.refresh_parent_synthesis_packet_preview_window,
             style="Dark.TButton",
         ).grid(row=0, column=1, padx=(0, 6), sticky="w")
+
+        ttk.Button(
+            button_frame,
+            text="Generate Draft Artifact",
+            command=self._main_workflow_generate_parent_synthesis_artifact,
+            style="Dark.TButton",
+        ).grid(row=0, column=2, padx=(0, 6), sticky="w")
 
         ttk.Label(
             button_frame,
