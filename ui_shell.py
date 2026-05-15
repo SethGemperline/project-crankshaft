@@ -1472,8 +1472,8 @@ class CrankshaftUIShell:
         ttk.Label(
             visual_skeleton_button_frame,
             text=(
-                "V5.5.1 Operator Map: clean selected path, nearby options, "
-                "minimal labels/status/child counts."
+                "V5.6 Card Surface: click cards to select; "
+                "details stay in Selected Detail / Workflow / Debug Map."
             ),
             style="Dark.TLabel",
             wraplength=520,
@@ -5121,12 +5121,15 @@ class CrankshaftUIShell:
 
     def _render_objective_tree_card_map_surface(self) -> bool:
         """
-        V5.6.7 actual Tk card surface prototype.
+        V5.6.8 card surface polish.
 
         Renders the existing selected-path visual model as real Tk widgets:
         - one visible band section per model band
         - one clickable card per visible node
         - non-color emphasis through border width / relief / text marker
+
+        V5.6.8 removes the redundant internal title/selected/path header so
+        the operator surface starts directly with the four-band map.
 
         Boundary:
         - does not mutate ObjectiveTree
@@ -5146,9 +5149,9 @@ class CrankshaftUIShell:
         if frame is None or canvas is None:
             return False
 
-        self._clear_objective_tree_card_map_surface()
+        CrankshaftUIShell._clear_objective_tree_card_map_surface(self)
 
-        colors = self._card_map_colors()
+        colors = CrankshaftUIShell._card_map_colors(self)
 
         tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
         selected_id = getattr(self, "selected_objective_node_id", None)
@@ -5158,43 +5161,7 @@ class CrankshaftUIShell:
             selected_objective_node_id=selected_id,
         )
 
-        header = tk.Frame(
-            frame,
-            bg=colors["bg"],
-            padx=10,
-            pady=8,
-        )
-        header.grid(row=0, column=0, sticky="ew")
-        header.columnconfigure(0, weight=1)
-
-        tk.Label(
-            header,
-            text="Project Crankshaft — Selected-Path Card Map",
-            bg=colors["bg"],
-            fg=colors["text"],
-            font=("Segoe UI", 13, "bold"),
-            anchor="w",
-        ).grid(row=0, column=0, sticky="ew")
-
-        tk.Label(
-            header,
-            text=f"Selected: {model.selected_label}",
-            bg=colors["bg"],
-            fg=colors["text"],
-            font=("Segoe UI", 10, "bold"),
-            anchor="w",
-        ).grid(row=1, column=0, sticky="ew", pady=(4, 0))
-
-        tk.Label(
-            header,
-            text=f"Path: {model.selected_path_summary}",
-            bg=colors["bg"],
-            fg=colors["muted"],
-            font=("Segoe UI", 9),
-            anchor="w",
-        ).grid(row=2, column=0, sticky="ew", pady=(2, 0))
-
-        current_row = 1
+        current_row = 0
 
         for band_index, band in enumerate(model.bands, start=1):
             band_frame = tk.Frame(
@@ -5223,12 +5190,10 @@ class CrankshaftUIShell:
                 anchor="w",
             ).grid(row=0, column=0, sticky="ew")
 
-            purpose = getattr(self, "_objective_tree_card_band_purpose", None)
-
-            if callable(purpose):
-                purpose_text = purpose(band.label)
-            else:
-                purpose_text = "Selected-path objective band."
+            purpose_text = CrankshaftUIShell._objective_tree_card_band_purpose(
+                self,
+                band.label,
+            )
 
             tk.Label(
                 band_frame,
@@ -5259,7 +5224,8 @@ class CrankshaftUIShell:
                 ).grid(row=0, column=0, sticky="ew")
             else:
                 for card_index, visual_node in enumerate(band.nodes):
-                    card = self._build_objective_tree_visual_card(
+                    card = CrankshaftUIShell._build_objective_tree_visual_card(
+                        self,
                         parent=cards_frame,
                         visual_node=visual_node,
                         colors=colors,
