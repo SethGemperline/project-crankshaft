@@ -120,6 +120,7 @@ SMOKE_TESTS = [
     ("V5.6.7 actual Tk card surface", "v5_6_7_actual_tk_card_surface_tests.py"),
     ("V5.6.8 card surface polish", "v5_6_8_card_surface_polish_tests.py"),
     ("V5.6.9 card surface mousewheel final polish", "v5_6_9_card_surface_mousewheel_final_polish_tests.py"),
+    ("V5.7.1 upward output packet contract", "v5_7_1_upward_output_packet_contract_tests.py"),
 ]
 
 
