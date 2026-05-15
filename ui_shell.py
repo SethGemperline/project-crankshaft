@@ -1533,6 +1533,15 @@ class CrankshaftUIShell:
 
         self.objective_tree_card_map_canvas.bind("<Configure>", _resize_card_map_frame)
 
+        CrankshaftUIShell._bind_objective_tree_card_map_mousewheel(
+            self,
+            self.objective_tree_card_map_canvas,
+        )
+        CrankshaftUIShell._bind_objective_tree_card_map_mousewheel(
+            self,
+            self.objective_tree_card_map_frame,
+        )
+
         debug_map_tab = ttk.Frame(
             self.objective_tree_center_notebook,
             style="Dark.TFrame",
@@ -5066,6 +5075,79 @@ class CrankshaftUIShell:
     # V5.6.7 ACTUAL TK CARD SURFACE PROTOTYPE
     # ============================================================
 
+    def _on_objective_tree_card_map_mousewheel(self, event) -> str:
+        """
+        V5.6.9 card-surface mousewheel support.
+
+        Allows the actual Tk card map canvas to scroll naturally when the
+        pointer is over the canvas, bands, cards, or card labels.
+
+        Boundary:
+        - display/usability only
+        - does not mutate ObjectiveTree
+        - does not create RuntimeTasks
+        - does not mutate RuntimeTopology
+        - does not execute work
+        """
+
+        canvas = getattr(self, "objective_tree_card_map_canvas", None)
+
+        if canvas is None:
+            return "break"
+
+        event_num = getattr(event, "num", None)
+        event_delta = int(getattr(event, "delta", 0) or 0)
+
+        if event_num == 4:
+            scroll_units = -1
+        elif event_num == 5:
+            scroll_units = 1
+        elif event_delta > 0:
+            scroll_units = -1
+        elif event_delta < 0:
+            scroll_units = 1
+        else:
+            return "break"
+
+        canvas.yview_scroll(scroll_units, "units")
+
+        return "break"
+
+
+    def _bind_objective_tree_card_map_mousewheel(self, widget) -> None:
+        """
+        V5.6.9 bind mousewheel events to a card-map widget.
+
+        Tkinter mousewheel events differ across platforms:
+        - Windows/macOS usually use <MouseWheel>
+        - some Linux/X11 environments use <Button-4>/<Button-5>
+        """
+
+        if widget is None:
+            return
+
+        widget.bind(
+            "<MouseWheel>",
+            lambda event: CrankshaftUIShell._on_objective_tree_card_map_mousewheel(
+                self,
+                event,
+            ),
+        )
+        widget.bind(
+            "<Button-4>",
+            lambda event: CrankshaftUIShell._on_objective_tree_card_map_mousewheel(
+                self,
+                event,
+            ),
+        )
+        widget.bind(
+            "<Button-5>",
+            lambda event: CrankshaftUIShell._on_objective_tree_card_map_mousewheel(
+                self,
+                event,
+            ),
+        )
+
     def _clear_objective_tree_card_map_surface(self) -> None:
         frame = getattr(self, "objective_tree_card_map_frame", None)
 
@@ -5181,6 +5263,11 @@ class CrankshaftUIShell:
             )
             band_frame.columnconfigure(0, weight=1)
 
+            CrankshaftUIShell._bind_objective_tree_card_map_mousewheel(
+                self,
+                band_frame,
+            )
+
             tk.Label(
                 band_frame,
                 text=f"Band {band_index}/{len(model.bands)} — {band.label}",
@@ -5210,6 +5297,11 @@ class CrankshaftUIShell:
             )
             cards_frame.grid(row=2, column=0, sticky="ew")
             cards_frame.columnconfigure(0, weight=1)
+
+            CrankshaftUIShell._bind_objective_tree_card_map_mousewheel(
+                self,
+                cards_frame,
+            )
 
             if not band.nodes:
                 tk.Label(
@@ -5335,6 +5427,27 @@ class CrankshaftUIShell:
         ).grid(row=3, column=0, sticky="ew", pady=(4, 0))
 
         node_id = getattr(visual_node, "objective_node_id", "")
+
+        def _click_card(event=None, objective_node_id=node_id):
+            CrankshaftUIShell._handle_objective_tree_visual_skeleton_node_click(
+                self,
+                objective_node_id,
+            )
+
+        card.bind("<Button-1>", _click_card)
+        CrankshaftUIShell._bind_objective_tree_card_map_mousewheel(self, card)
+
+        for child in card.winfo_children():
+            child.bind("<Button-1>", _click_card)
+            CrankshaftUIShell._bind_objective_tree_card_map_mousewheel(
+                self,
+                child,
+            )
+
+        if node_id:
+            self.objective_tree_card_map_node_widgets[node_id] = card
+
+        return card
 
         def _click_card(event=None, objective_node_id=node_id):
             CrankshaftUIShell._handle_objective_tree_visual_skeleton_node_click(
