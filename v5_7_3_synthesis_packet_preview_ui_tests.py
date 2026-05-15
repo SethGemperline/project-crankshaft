@@ -191,15 +191,18 @@ def test_preview_window_content_is_operator_readable() -> None:
 
     assert "PROJECT CRANKSHAFT — PARENT SYNTHESIS PACKET PREVIEW" in text
 
-    assert (
-        "V5.7.3 Synthesis Packet Preview UI." in text
-        or "V5.7.3 / V5.7.4 Synthesis Packet and Artifact Draft Preview UI." in text
-    )
-
+    # This window was introduced in V5.7.3 and expanded in V5.7.4/V5.7.5.
+    # Do not lock this test to one exact version sentence.
+    assert "Synthesis Packet" in text
     assert "Preview" in text
+    assert "Attachment" in text or "Artifact" in text
+
     assert "Does not create RuntimeTasks." in text
     assert "Does not mutate RuntimeTopology." in text
-    assert "Does not mutate ObjectiveTree." in text
+    assert (
+        "Does not mutate ObjectiveTree." in text
+        or "V5.7.5 attachment mutates only selected ObjectiveTreeNode metadata." in text
+    )
 
     assert (
         "VALIDATION" in text
@@ -218,7 +221,6 @@ def test_preview_window_content_is_operator_readable() -> None:
 
     print("PASS: preview_window_content_is_operator_readable")
     print()
-
 
 def test_main_workflow_wrapper_builds_packet_without_backend_execution() -> None:
     tree = build_default_novel_objective_tree()

@@ -4,6 +4,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Optional
 from uuid import uuid4
+from objective_tree_metadata import OBJECTIVE_TREE_METADATA_KEY
 
 
 # ============================================================
@@ -37,6 +38,14 @@ from uuid import uuid4
 UPWARD_SYNTHESIS_VERSION = "v5_7_1_upward_output_packet_contract"
 PARENT_SYNTHESIS_PACKET_VERSION = "v5_7_2_selected_parent_synthesis_packet_builder"
 PARENT_SYNTHESIS_ARTIFACT_VERSION = "v5_7_4_parent_synthesis_artifact_generation"
+PARENT_SYNTHESIS_ARTIFACT_ATTACHMENT_VERSION = (
+    "v5_7_5_attach_synthesis_artifact_to_objective_node"
+)
+
+PARENT_SYNTHESIS_ARTIFACT_METADATA_KEY = "v5_7_parent_synthesis_artifacts"
+PARENT_SYNTHESIS_LATEST_ARTIFACT_METADATA_KEY = (
+    "v5_7_latest_parent_synthesis_artifact"
+)
 
 UPWARD_COMPLETENESS_PARENT_READY = "parent_ready"
 UPWARD_COMPLETENESS_PARTIAL = "partial"
@@ -163,6 +172,23 @@ class ParentSynthesisArtifactValidationResult:
     is_valid: bool
     warning_flags: list[str] = field(default_factory=list)
     blocking_flags: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+@dataclass(frozen=True)
+class ParentSynthesisArtifactAttachmentResult:
+    attached: bool
+    message: str
+    objective_node_id: str
+    objective_node_label: str
+    artifact_id: str
+    metadata_key: str
+    operator_approval_ref: str
+    attached_artifact_refs: list[str] = field(default_factory=list)
+    warning_flags: list[str] = field(default_factory=list)
+    blocking_flags: list[str] = field(default_factory=list)
+    attached_at: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -895,3 +921,254 @@ def parent_synthesis_artifact_is_reviewable(
     validation = validate_parent_synthesis_artifact(artifact)
 
     return validation.is_valid and not validation.blocking_flags
+
+
+def _unique_preserve_order(values: list[str]) -> list[str]:
+    seen: set[str] = set()
+    result: list[str] = []
+
+    for value in values:
+        text = _clean_text(value)
+
+        if not text:
+            continue
+
+        if text in seen:
+            continue
+
+        seen.add(text)
+        result.append(text)
+
+    return result
+
+
+def _artifact_attachment_payload(
+    *,
+    artifact: ParentSynthesisArtifact,
+    objective_node_id: str,
+    objective_node_label: str,
+    operator_approval_ref: str,
+    attached_at: str,
+    notes: str = "",
+) -> dict[str, Any]:
+    return {
+        "attachment_version": PARENT_SYNTHESIS_ARTIFACT_ATTACHMENT_VERSION,
+        "artifact_id": artifact.artifact_id,
+        "artifact_type": artifact.artifact_type,
+        "title": artifact.title,
+        "owner_objective_node_id": artifact.owner_objective_node_id,
+        "attached_objective_node_id": objective_node_id,
+        "attached_objective_node_label": objective_node_label,
+        "operator_approval_ref": operator_approval_ref,
+        "attached_at": attached_at,
+        "source_child_packet_refs": list(artifact.source_child_packet_refs),
+        "source_synthesis_packet_id": artifact.metadata.get(
+            "source_synthesis_packet_id",
+            "",
+        ),
+        "artifact": artifact.to_dict(),
+        "notes": _clean_text(notes),
+    }
+
+
+def attach_parent_synthesis_artifact_to_objective_node(
+    *,
+    tree,
+    objective_node_id: str,
+    artifact: ParentSynthesisArtifact,
+    operator_approval_ref: str,
+    notes: str = "",
+    attached_at: Optional[str] = None,
+) -> ParentSynthesisArtifactAttachmentResult:
+    """
+    V5.7.5 attach an approved parent synthesis artifact to one ObjectiveTree node.
+
+    This is the first upward-synthesis write-back path.
+
+    Boundary:
+    - mutates only the selected ObjectiveTreeNode.metadata payload
+    - does not create ObjectiveTree nodes
+    - does not mutate ObjectiveTree shape
+    - does not create RuntimeTasks
+    - does not mutate RuntimeTopology
+    - does not run AI
+    - does not synthesize
+    - does not attach to unrelated branches
+    """
+
+    cleaned_node_id = _clean_text(objective_node_id)
+    cleaned_approval_ref = _clean_text(operator_approval_ref)
+    attached_time = _clean_text(attached_at) or _utc_now_iso()
+
+    warning_flags: list[str] = []
+    blocking_flags: list[str] = []
+
+    if tree is None or not getattr(tree, "nodes_by_id", None):
+        blocking_flags.append("missing_objective_tree")
+
+    if not cleaned_node_id:
+        blocking_flags.append("missing_objective_node_id")
+
+    if not cleaned_approval_ref:
+        blocking_flags.append("missing_operator_approval_ref")
+
+    if artifact is None:
+        blocking_flags.append("missing_parent_synthesis_artifact")
+
+    if blocking_flags:
+        return ParentSynthesisArtifactAttachmentResult(
+            attached=False,
+            message="Cannot attach parent synthesis artifact.",
+            objective_node_id=cleaned_node_id,
+            objective_node_label="",
+            artifact_id=getattr(artifact, "artifact_id", "") if artifact is not None else "",
+            metadata_key=PARENT_SYNTHESIS_ARTIFACT_METADATA_KEY,
+            operator_approval_ref=cleaned_approval_ref,
+            warning_flags=warning_flags,
+            blocking_flags=blocking_flags,
+            attached_at=attached_time,
+        )
+
+    if cleaned_node_id not in getattr(tree, "nodes_by_id", {}):
+        blocking_flags.append("selected_objective_node_missing")
+
+    if artifact.owner_objective_node_id != cleaned_node_id:
+        blocking_flags.append("artifact_owner_objective_node_mismatch")
+
+    artifact_validation = validate_parent_synthesis_artifact(artifact)
+
+    for blocking in artifact_validation.blocking_flags:
+        blocking_flags.append(f"artifact_validation:{blocking}")
+
+    for warning in artifact_validation.warning_flags:
+        if warning in {
+            "missing_operator_approval_ref",
+            "missing_provider_run_ref",
+        }:
+            continue
+
+        warning_flags.append(f"artifact_validation:{warning}")
+
+    if blocking_flags:
+        return ParentSynthesisArtifactAttachmentResult(
+            attached=False,
+            message="Cannot attach parent synthesis artifact.",
+            objective_node_id=cleaned_node_id,
+            objective_node_label="",
+            artifact_id=artifact.artifact_id,
+            metadata_key=PARENT_SYNTHESIS_ARTIFACT_METADATA_KEY,
+            operator_approval_ref=cleaned_approval_ref,
+            warning_flags=warning_flags,
+            blocking_flags=blocking_flags,
+            attached_at=attached_time,
+        )
+
+    node = tree.get_node(cleaned_node_id)
+    node_label = getattr(node, "label", "") or cleaned_node_id
+
+    if not isinstance(getattr(node, "metadata", None), dict):
+        node.metadata = {}
+
+    existing_attachments = node.metadata.get(
+        PARENT_SYNTHESIS_ARTIFACT_METADATA_KEY,
+        [],
+    )
+
+    if not isinstance(existing_attachments, list):
+        existing_attachments = []
+        warning_flags.append("replaced_malformed_existing_artifact_metadata")
+
+    previous_count = len(existing_attachments)
+    existing_attachments = [
+        attachment
+        for attachment in existing_attachments
+        if not (
+            isinstance(attachment, dict)
+            and attachment.get("artifact_id") == artifact.artifact_id
+        )
+    ]
+
+    if len(existing_attachments) != previous_count:
+        warning_flags.append("replaced_existing_artifact_attachment")
+
+    payload = _artifact_attachment_payload(
+        artifact=artifact,
+        objective_node_id=cleaned_node_id,
+        objective_node_label=node_label,
+        operator_approval_ref=cleaned_approval_ref,
+        attached_at=attached_time,
+        notes=notes,
+    )
+
+    updated_attachments = existing_attachments + [payload]
+
+    node.metadata[PARENT_SYNTHESIS_ARTIFACT_METADATA_KEY] = updated_attachments
+    node.metadata[PARENT_SYNTHESIS_LATEST_ARTIFACT_METADATA_KEY] = payload
+
+    objective_metadata = node.metadata.get(OBJECTIVE_TREE_METADATA_KEY)
+
+    if isinstance(objective_metadata, dict):
+        existing_refs = list(objective_metadata.get("linked_artifact_refs", []) or [])
+        objective_metadata["linked_artifact_refs"] = _unique_preserve_order(
+            existing_refs + [artifact.artifact_id]
+        )
+        node.metadata[OBJECTIVE_TREE_METADATA_KEY] = objective_metadata
+
+    attached_refs = [
+        attachment.get("artifact_id", "")
+        for attachment in updated_attachments
+        if isinstance(attachment, dict)
+    ]
+
+    return ParentSynthesisArtifactAttachmentResult(
+        attached=True,
+        message=(
+            f"Attached parent synthesis artifact {artifact.artifact_id} "
+            f"to ObjectiveTree node {node_label}."
+        ),
+        objective_node_id=cleaned_node_id,
+        objective_node_label=node_label,
+        artifact_id=artifact.artifact_id,
+        metadata_key=PARENT_SYNTHESIS_ARTIFACT_METADATA_KEY,
+        operator_approval_ref=cleaned_approval_ref,
+        attached_artifact_refs=_unique_preserve_order(attached_refs),
+        warning_flags=warning_flags,
+        blocking_flags=[],
+        attached_at=attached_time,
+    )
+
+
+def format_parent_synthesis_artifact_attachment_result(
+    result: ParentSynthesisArtifactAttachmentResult,
+) -> str:
+    lines = [
+        "PARENT SYNTHESIS ARTIFACT ATTACHMENT",
+        "====================================",
+        f"Version: {PARENT_SYNTHESIS_ARTIFACT_ATTACHMENT_VERSION}",
+        f"Attached: {result.attached}",
+        f"Message: {result.message}",
+        f"Objective Node: {result.objective_node_label}",
+        f"Objective Node ID: {result.objective_node_id}",
+        f"Artifact ID: {result.artifact_id}",
+        f"Metadata Key: {result.metadata_key}",
+        f"Operator Approval Ref: {result.operator_approval_ref}",
+        f"Attached At: {result.attached_at}",
+        "",
+        "Attached Artifact Refs:",
+    ]
+
+    if result.attached_artifact_refs:
+        for ref in result.attached_artifact_refs:
+            lines.append(f"- {ref}")
+    else:
+        lines.append("- none")
+
+    lines.extend(
+        [
+            "",
+            f"Warnings: {result.warning_flags or 'none'}",
+            f"Blocking: {result.blocking_flags or 'none'}",
+        ]
+    )
+
+    return "\n".join(lines)

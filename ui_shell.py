@@ -223,12 +223,16 @@ from decomposition_parent_bridge import (
 )
 
 from upward_synthesis import (
+    PARENT_SYNTHESIS_ARTIFACT_METADATA_KEY,
     ParentSynthesisArtifact,
+    ParentSynthesisArtifactAttachmentResult,
     ParentSynthesisPacket,
     UPWARD_COMPLETENESS_PARTIAL,
+    attach_parent_synthesis_artifact_to_objective_node,
     build_parent_synthesis_artifact_from_packet,
     build_parent_synthesis_packet_for_selected_node,
     build_upward_output_packet_from_child_summary,
+    format_parent_synthesis_artifact_attachment_result,
     format_parent_synthesis_artifact_preview,
     format_parent_synthesis_packet_preview,
     validate_parent_synthesis_artifact,
@@ -487,6 +491,21 @@ class CrankshaftUIShell:
         self.latest_parent_synthesis_artifact: Optional[ParentSynthesisArtifact] = None
         self.latest_parent_synthesis_artifact_message = (
             "No parent synthesis artifact draft has been generated yet."
+        )
+
+        # V5.7.5 parent synthesis artifact attachment state.
+        #
+        # Operator-approved attachment only:
+        # - attaches latest parent synthesis artifact to selected ObjectiveTree node metadata
+        # - does not create RuntimeTasks
+        # - does not mutate RuntimeTopology
+        # - does not create ObjectiveTree nodes
+        # - does not attach to unrelated branches
+        self.latest_parent_synthesis_artifact_attachment_result: Optional[
+            ParentSynthesisArtifactAttachmentResult
+        ] = None
+        self.latest_parent_synthesis_artifact_attachment_message = (
+            "No parent synthesis artifact has been attached yet."
         )
 
         self.runtime_topology_window: Optional[tk.Toplevel] = None
@@ -2477,6 +2496,15 @@ class CrankshaftUIShell:
             "- Does not execute work.",
         ]
 
+        lines.extend(
+            [
+                "",
+                CrankshaftUIShell._format_selected_node_synthesis_artifact_status(
+                    self
+                ),
+            ]
+        )
+
         return "\n".join(lines)
 
     def _refresh_objective_tree_workflow_state_panel(self) -> None:
@@ -2616,6 +2644,13 @@ class CrankshaftUIShell:
             command=self._main_workflow_generate_parent_synthesis_artifact,
             style="Dark.TButton",
         ).grid(row=3, column=0, padx=(0, 6), pady=(4, 0), sticky="ew")
+
+        ttk.Button(
+            workflow_actions_frame,
+            text="Approve + Attach Synthesis",
+            command=self._main_workflow_attach_parent_synthesis_artifact,
+            style="Dark.TButton",
+        ).grid(row=3, column=1, padx=(0, 6), pady=(4, 0), sticky="ew")
 
         workflow_state_frame = ttk.LabelFrame(
             workflow_tab,
@@ -6502,6 +6537,51 @@ class CrankshaftUIShell:
             except Exception:
                 continue
 
+    def _format_selected_node_synthesis_artifact_status(self) -> str:
+        """
+        V5.7.5 selected-node synthesis artifact status.
+
+        Display only. Reads ObjectiveTreeNode.metadata to show whether the
+        selected node has attached parent synthesis artifacts.
+        """
+
+        tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
+
+        if tree is None or not getattr(tree, "nodes_by_id", None):
+            return "SYNTHESIS ARTIFACT STATUS\n-------------------------\nNo ObjectiveTree state."
+
+        target_id = CrankshaftUIShell._get_objective_tree_inspector_target_node_id(
+            self,
+            tree,
+        )
+
+        if not target_id or target_id not in getattr(tree, "nodes_by_id", {}):
+            return "SYNTHESIS ARTIFACT STATUS\n-------------------------\nNo selected ObjectiveTree node."
+
+        node = tree.get_node(target_id)
+        metadata = getattr(node, "metadata", {}) or {}
+        attachments = metadata.get(PARENT_SYNTHESIS_ARTIFACT_METADATA_KEY, [])
+
+        if not isinstance(attachments, list) or not attachments:
+            return (
+                "SYNTHESIS ARTIFACT STATUS\n"
+                "-------------------------\n"
+                "No parent synthesis artifact is attached to this node yet."
+            )
+
+        latest = attachments[-1] if isinstance(attachments[-1], dict) else {}
+
+        lines = [
+            "SYNTHESIS ARTIFACT STATUS",
+            "-------------------------",
+            f"Attached artifacts: {len(attachments)}",
+            f"Latest artifact: {latest.get('title', latest.get('artifact_id', 'unknown'))}",
+            f"Artifact ID: {latest.get('artifact_id', 'unknown')}",
+            f"Operator approval: {latest.get('operator_approval_ref', 'unknown')}",
+            f"Attached at: {latest.get('attached_at', 'unknown')}",
+        ]
+
+        return "\n".join(lines)
 
     # ============================================================
     # V5.1.5 SELECTED OBJECTIVE DETAIL PANEL
@@ -6749,7 +6829,14 @@ class CrankshaftUIShell:
                 "Read-only main-screen detail. Use Open Full Inspector for raw diagnostic output.",
             ]
         )
-
+        lines.extend(
+            [
+                "",
+                CrankshaftUIShell._format_selected_node_synthesis_artifact_status(
+                    self
+                ),
+            ]
+        )
         return "\n".join(lines)
 
     # ============================================================
@@ -8106,6 +8193,146 @@ class CrankshaftUIShell:
 
             return False
 
+
+    def approve_and_attach_latest_parent_synthesis_artifact_to_selected_node(
+        self,
+    ) -> None:
+        """
+        V5.7.5 attach latest parent synthesis artifact draft to selected node.
+
+        Operator-controlled attachment:
+        - builds packet/artifact first if needed
+        - requires selected ObjectiveTree node to match artifact owner
+        - mutates only selected ObjectiveTreeNode.metadata
+        - does not create RuntimeTasks
+        - does not mutate RuntimeTopology
+        - does not create ObjectiveTree nodes
+        """
+
+        tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
+
+        if tree is None or not getattr(tree, "nodes_by_id", None):
+            self.latest_parent_synthesis_artifact_attachment_result = None
+            self.latest_parent_synthesis_artifact_attachment_message = (
+                "Cannot attach synthesis artifact: no ObjectiveTree is available."
+            )
+            return
+
+        artifact = getattr(self, "latest_parent_synthesis_artifact", None)
+
+        if artifact is None:
+            CrankshaftUIShell.generate_parent_synthesis_artifact_from_latest_packet(
+                self
+            )
+            artifact = getattr(self, "latest_parent_synthesis_artifact", None)
+
+        if artifact is None:
+            self.latest_parent_synthesis_artifact_attachment_result = None
+            self.latest_parent_synthesis_artifact_attachment_message = (
+                "Cannot attach synthesis artifact: no artifact draft is available."
+            )
+            return
+
+        selected_id = getattr(self, "selected_objective_node_id", "") or ""
+
+        if not selected_id:
+            selected_id = artifact.owner_objective_node_id
+
+        if selected_id != artifact.owner_objective_node_id:
+            self.latest_parent_synthesis_artifact_attachment_result = None
+            self.latest_parent_synthesis_artifact_attachment_message = (
+                "Cannot attach synthesis artifact: selected node does not match artifact owner."
+            )
+            return
+
+        approval_ref = f"operator_approval_attach_{artifact.artifact_id}"
+
+        result = attach_parent_synthesis_artifact_to_objective_node(
+            tree=tree,
+            objective_node_id=selected_id,
+            artifact=artifact,
+            operator_approval_ref=approval_ref,
+            notes="V5.7.5 operator-approved synthesis artifact attachment.",
+        )
+
+        self.latest_parent_synthesis_artifact_attachment_result = result
+        self.latest_parent_synthesis_artifact_attachment_message = result.message
+
+        append_line = getattr(self, "_append_drawer_line", None)
+
+        if callable(append_line):
+            append_line(result.message)
+
+        CrankshaftUIShell._safe_refresh_selected_objective_detail_panel(self)
+        CrankshaftUIShell._safe_refresh_objective_tree_workflow_state_panel(self)
+        CrankshaftUIShell._safe_refresh_objective_tree_visual_skeleton_surface(self)
+
+        refresh_preview = getattr(
+            self,
+            "refresh_parent_synthesis_packet_preview_window",
+            None,
+        )
+
+        if callable(refresh_preview):
+            refresh_preview()
+
+
+    def _main_workflow_attach_parent_synthesis_artifact(self) -> bool:
+        """
+        V5.7.5 Workflow entry point for operator-approved artifact attachment.
+
+        SimpleNamespace-safe for focused tests.
+        """
+
+        try:
+            CrankshaftUIShell.approve_and_attach_latest_parent_synthesis_artifact_to_selected_node(
+                self
+            )
+
+            result = getattr(
+                self,
+                "latest_parent_synthesis_artifact_attachment_result",
+                None,
+            )
+
+            if result is None or not getattr(result, "attached", False):
+                message = getattr(
+                    self,
+                    "latest_parent_synthesis_artifact_attachment_message",
+                    "Parent synthesis artifact attachment failed.",
+                )
+                status_var = getattr(self, "status_var", None)
+
+                if status_var is not None and hasattr(status_var, "set"):
+                    status_var.set(message)
+
+                return False
+
+            status_var = getattr(self, "status_var", None)
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set("Parent synthesis artifact attached.")
+
+            append_line = getattr(self, "_append_drawer_line", None)
+
+            if callable(append_line):
+                append_line("Parent synthesis artifact attached.")
+
+            return True
+
+        except Exception as exc:
+            status_var = getattr(self, "status_var", None)
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set(f"Parent synthesis artifact attachment failed: {exc}")
+
+            append_line = getattr(self, "_append_drawer_line", None)
+
+            if callable(append_line):
+                append_line(f"Parent synthesis artifact attachment failed: {exc}")
+
+            return False
+
     def _format_parent_synthesis_packet_preview_window_content(self) -> str:
         packet = getattr(self, "latest_parent_synthesis_packet", None)
         packet_message = getattr(
@@ -8119,6 +8346,16 @@ class CrankshaftUIShell:
             "latest_parent_synthesis_artifact_message",
             "No parent synthesis artifact draft has been generated yet.",
         )
+        attachment_result = getattr(
+            self,
+            "latest_parent_synthesis_artifact_attachment_result",
+            None,
+        )
+        attachment_message = getattr(
+            self,
+            "latest_parent_synthesis_artifact_attachment_message",
+            "No parent synthesis artifact has been attached yet.",
+        )
 
         lines = [
             "PROJECT CRANKSHAFT — PARENT SYNTHESIS PACKET PREVIEW",
@@ -8126,17 +8363,16 @@ class CrankshaftUIShell:
             "",
             "WINDOW PURPOSE",
             "--------------",
-            "V5.7.3 / V5.7.4 Synthesis Packet and Artifact Draft Preview UI.",
-            "This window previews selected-parent upward synthesis packets and draft parent artifacts.",
+            "V5.7.3 / V5.7.4 / V5.7.5 Synthesis Packet, Draft Artifact, and Attachment Preview UI.",
+            "This window previews selected-parent upward synthesis packets, draft artifacts, and attachment status.",
             "",
             "BOUNDARY",
             "--------",
-            "- Preview/draft only.",
-            "- Does not attach artifacts.",
-            "- Does not approve artifacts.",
+            "- Operator-controlled upward synthesis.",
             "- Does not create RuntimeTasks.",
             "- Does not mutate RuntimeTopology.",
-            "- Does not mutate ObjectiveTree.",
+            "- Does not create ObjectiveTree nodes.",
+            "- V5.7.5 attachment mutates only selected ObjectiveTreeNode metadata.",
             "",
             "PACKET MESSAGE",
             "--------------",
@@ -8145,6 +8381,10 @@ class CrankshaftUIShell:
             "ARTIFACT MESSAGE",
             "----------------",
             artifact_message,
+            "",
+            "ATTACHMENT MESSAGE",
+            "------------------",
+            attachment_message,
             "",
         ]
 
@@ -8194,8 +8434,21 @@ class CrankshaftUIShell:
                 f"Blocking: {artifact_validation.blocking_flags or 'none'}",
                 "",
                 format_parent_synthesis_artifact_preview(artifact),
+                "",
             ]
         )
+
+        if attachment_result is None:
+            lines.extend(
+                [
+                    "NO SYNTHESIS ARTIFACT ATTACHED YET",
+                    "----------------------------------",
+                    "Use Workflow → Approve + Attach Synthesis after reviewing the draft artifact.",
+                ]
+            )
+            return "\n".join(lines)
+
+        lines.append(format_parent_synthesis_artifact_attachment_result(attachment_result))
 
         return "\n".join(lines)
 
@@ -8251,6 +8504,13 @@ class CrankshaftUIShell:
             command=self._main_workflow_generate_parent_synthesis_artifact,
             style="Dark.TButton",
         ).grid(row=0, column=2, padx=(0, 6), sticky="w")
+
+        ttk.Button(
+            button_frame,
+            text="Approve + Attach",
+            command=self._main_workflow_attach_parent_synthesis_artifact,
+            style="Dark.TButton",
+        ).grid(row=0, column=3, padx=(0, 6), sticky="w")
 
         ttk.Label(
             button_frame,

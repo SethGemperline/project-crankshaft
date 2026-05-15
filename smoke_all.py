@@ -124,6 +124,7 @@ SMOKE_TESTS = [
     ("V5.7.2 selected parent synthesis packet builder", "v5_7_2_selected_parent_synthesis_packet_builder_tests.py"),
     ("V5.7.3 synthesis packet preview UI", "v5_7_3_synthesis_packet_preview_ui_tests.py"),
     ("V5.7.4 parent synthesis artifact generation", "v5_7_4_parent_synthesis_artifact_generation_tests.py"),
+    ("V5.7.5 attach synthesis artifact to objective node", "v5_7_5_attach_synthesis_artifact_to_objective_node_tests.py"),
 ]
 
 
