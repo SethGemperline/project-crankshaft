@@ -127,6 +127,7 @@ SMOKE_TESTS = [
     ("V5.7.5 attach synthesis artifact to objective node", "v5_7_5_attach_synthesis_artifact_to_objective_node_tests.py"),
     ("V5.7.6 human question revision request capture", "v5_7_6_human_question_revision_request_capture_tests.py"),
     ("V5.7.7 end-to-end workstream synthesis demo", "v5_7_7_end_to_end_workstream_synthesis_demo_tests.py"),
+    ("V5.8.1 accepted child output source contract", "v5_8_1_accepted_child_output_source_contract_tests.py"),
 ]
 
 

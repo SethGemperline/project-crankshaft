@@ -55,6 +55,21 @@ PARENT_SYNTHESIS_REVIEW_CAPTURE_METADATA_KEY = (
 )
 
 UPWARD_OUTPUT_SOURCE_METADATA_KEY = "v5_7_upward_output_source"
+CHILD_OUTPUT_SOURCE_CONTRACT_VERSION = (
+    "v5_8_1_accepted_child_output_source_contract"
+)
+
+CHILD_OUTPUT_SOURCE_METADATA_KEY = "v5_8_child_output_source"
+
+CHILD_OUTPUT_ACCEPTANCE_STATUS_GENERATED = "generated"
+CHILD_OUTPUT_ACCEPTANCE_STATUS_ACCEPTED = "accepted"
+CHILD_OUTPUT_ACCEPTANCE_STATUS_REJECTED = "rejected"
+
+VALID_CHILD_OUTPUT_ACCEPTANCE_STATUSES = {
+    CHILD_OUTPUT_ACCEPTANCE_STATUS_GENERATED,
+    CHILD_OUTPUT_ACCEPTANCE_STATUS_ACCEPTED,
+    CHILD_OUTPUT_ACCEPTANCE_STATUS_REJECTED,
+}
 
 PARENT_SYNTHESIS_REVIEW_ITEM_TYPE_OPEN_QUESTION = "open_question"
 PARENT_SYNTHESIS_REVIEW_ITEM_TYPE_REVISION_REQUEST = "revision_request"
@@ -254,6 +269,45 @@ class ParentSynthesisReviewCaptureResult:
     warning_flags: list[str] = field(default_factory=list)
     blocking_flags: list[str] = field(default_factory=list)
     captured_at: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+@dataclass(frozen=True)
+class ChildOutputSource:
+    source_id: str
+    child_objective_node_id: str
+    parent_objective_node_id: str
+    child_label: str
+    child_structural_role: str
+    objective_answered: str
+    generated_content: str
+    parent_ready_summary: str
+
+    artifact_ref: Optional[str] = None
+    key_decisions: list[str] = field(default_factory=list)
+    assumptions: list[str] = field(default_factory=list)
+    open_questions: list[str] = field(default_factory=list)
+    conflicts_or_risks: list[str] = field(default_factory=list)
+    reusable_context: list[str] = field(default_factory=list)
+    provider_name: str = ""
+    provider_run_ref: Optional[str] = None
+    generation_prompt_ref: Optional[str] = None
+    acceptance_status: str = CHILD_OUTPUT_ACCEPTANCE_STATUS_GENERATED
+    operator_acceptance_ref: Optional[str] = None
+    accepted_at: str = ""
+    created_at: str = ""
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class ChildOutputSourceValidationResult:
+    is_valid: bool
+    warning_flags: list[str] = field(default_factory=list)
+    blocking_flags: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -1573,3 +1627,262 @@ def parent_synthesis_review_capture_has_open_items(
     result: ParentSynthesisReviewCaptureResult,
 ) -> bool:
     return result.captured and result.open_item_count > 0
+
+
+def _make_child_output_source_id(child_objective_node_id: str) -> str:
+    safe_child = _clean_text(child_objective_node_id) or "unknown_child"
+    return f"child_output_source_{safe_child}_{uuid4().hex[:12]}"
+
+
+def build_child_output_source_from_generated_content(
+    *,
+    child_objective_node_id: str,
+    parent_objective_node_id: str,
+    child_label: str,
+    child_structural_role: str,
+    objective_answered: str,
+    generated_content: str,
+    parent_ready_summary: str,
+    artifact_ref: Optional[str] = None,
+    key_decisions: Optional[list[Any]] = None,
+    assumptions: Optional[list[Any]] = None,
+    open_questions: Optional[list[Any]] = None,
+    conflicts_or_risks: Optional[list[Any]] = None,
+    reusable_context: Optional[list[Any]] = None,
+    provider_name: str = "",
+    provider_run_ref: Optional[str] = None,
+    generation_prompt_ref: Optional[str] = None,
+    acceptance_status: str = CHILD_OUTPUT_ACCEPTANCE_STATUS_GENERATED,
+    operator_acceptance_ref: Optional[str] = None,
+    accepted_at: Optional[str] = None,
+    source_id: Optional[str] = None,
+    created_at: Optional[str] = None,
+    metadata: Optional[dict[str, Any]] = None,
+) -> ChildOutputSource:
+    """
+    V5.8.1 build a child output source from generated child content.
+
+    This contract represents real/generated child output before and after
+    operator acceptance.
+
+    Boundary:
+    - does not call AI
+    - does not mutate ObjectiveTree
+    - does not create RuntimeTasks
+    - does not mutate RuntimeTopology
+    - does not attach artifacts
+    - does not synthesize parent output
+    """
+
+    cleaned_child_id = _clean_text(child_objective_node_id)
+    cleaned_status = (
+        _clean_text(acceptance_status)
+        or CHILD_OUTPUT_ACCEPTANCE_STATUS_GENERATED
+    )
+
+    if cleaned_status not in VALID_CHILD_OUTPUT_ACCEPTANCE_STATUSES:
+        cleaned_status = CHILD_OUTPUT_ACCEPTANCE_STATUS_GENERATED
+
+    cleaned_acceptance_ref = _clean_text(operator_acceptance_ref) or None
+
+    if (
+        cleaned_status == CHILD_OUTPUT_ACCEPTANCE_STATUS_ACCEPTED
+        and _clean_text(accepted_at)
+    ):
+        resolved_accepted_at = _clean_text(accepted_at)
+    elif cleaned_status == CHILD_OUTPUT_ACCEPTANCE_STATUS_ACCEPTED:
+        resolved_accepted_at = _utc_now_iso()
+    else:
+        resolved_accepted_at = ""
+
+    return ChildOutputSource(
+        source_id=(
+            _clean_text(source_id)
+            or _make_child_output_source_id(cleaned_child_id)
+        ),
+        child_objective_node_id=cleaned_child_id,
+        parent_objective_node_id=_clean_text(parent_objective_node_id),
+        child_label=_clean_text(child_label),
+        child_structural_role=_clean_text(child_structural_role),
+        objective_answered=_clean_text(objective_answered),
+        generated_content=_clean_text(generated_content),
+        parent_ready_summary=_clean_text(parent_ready_summary),
+        artifact_ref=_clean_text(artifact_ref) or None,
+        key_decisions=_clean_string_list(key_decisions),
+        assumptions=_clean_string_list(assumptions),
+        open_questions=_clean_string_list(open_questions),
+        conflicts_or_risks=_clean_string_list(conflicts_or_risks),
+        reusable_context=_clean_string_list(reusable_context),
+        provider_name=_clean_text(provider_name),
+        provider_run_ref=_clean_text(provider_run_ref) or None,
+        generation_prompt_ref=_clean_text(generation_prompt_ref) or None,
+        acceptance_status=cleaned_status,
+        operator_acceptance_ref=cleaned_acceptance_ref,
+        accepted_at=resolved_accepted_at,
+        created_at=_clean_text(created_at) or _utc_now_iso(),
+        metadata=dict(metadata or {}),
+    )
+
+
+def validate_child_output_source(
+    source: ChildOutputSource,
+) -> ChildOutputSourceValidationResult:
+    warning_flags: list[str] = []
+    blocking_flags: list[str] = []
+
+    if not _clean_text(source.source_id):
+        blocking_flags.append("missing_source_id")
+
+    if not _clean_text(source.child_objective_node_id):
+        blocking_flags.append("missing_child_objective_node_id")
+
+    if not _clean_text(source.parent_objective_node_id):
+        blocking_flags.append("missing_parent_objective_node_id")
+
+    if not _clean_text(source.child_label):
+        warning_flags.append("missing_child_label")
+
+    if not _clean_text(source.child_structural_role):
+        warning_flags.append("missing_child_structural_role")
+
+    if not _clean_text(source.objective_answered):
+        warning_flags.append("missing_objective_answered")
+
+    if not _clean_text(source.generated_content):
+        blocking_flags.append("missing_generated_content")
+
+    if not _clean_text(source.parent_ready_summary):
+        blocking_flags.append("missing_parent_ready_summary")
+
+    if source.acceptance_status not in VALID_CHILD_OUTPUT_ACCEPTANCE_STATUSES:
+        blocking_flags.append("invalid_acceptance_status")
+
+    if source.acceptance_status == CHILD_OUTPUT_ACCEPTANCE_STATUS_GENERATED:
+        warning_flags.append("child_output_not_yet_accepted")
+
+    if source.acceptance_status == CHILD_OUTPUT_ACCEPTANCE_STATUS_REJECTED:
+        warning_flags.append("child_output_rejected")
+
+    if source.acceptance_status == CHILD_OUTPUT_ACCEPTANCE_STATUS_ACCEPTED:
+        if not _clean_text(source.operator_acceptance_ref):
+            blocking_flags.append("accepted_child_output_missing_operator_acceptance_ref")
+
+        if not _clean_text(source.accepted_at):
+            blocking_flags.append("accepted_child_output_missing_accepted_at")
+
+    if not _clean_text(source.provider_name):
+        warning_flags.append("missing_provider_name")
+
+    if not _clean_text(source.provider_run_ref):
+        warning_flags.append("missing_provider_run_ref")
+
+    return ChildOutputSourceValidationResult(
+        is_valid=not blocking_flags,
+        warning_flags=warning_flags,
+        blocking_flags=blocking_flags,
+    )
+
+
+def child_output_source_is_synthesis_ready(source: ChildOutputSource) -> bool:
+    validation = validate_child_output_source(source)
+
+    return (
+        validation.is_valid
+        and source.acceptance_status == CHILD_OUTPUT_ACCEPTANCE_STATUS_ACCEPTED
+        and not validation.blocking_flags
+    )
+
+
+def child_output_source_to_v5_7_upward_source_metadata(
+    source: ChildOutputSource,
+) -> dict[str, Any]:
+    """
+    Convert a V5.8 child-output source into V5.7-compatible upward source metadata.
+
+    This is the bridge shape currently read by:
+    - ui_shell._get_v5_7_upward_output_source_metadata
+    - ui_shell._build_preview_upward_packets_for_selected_parent
+
+    Not synthesis-ready sources are still representable, but they remain partial.
+    Later V5.8 gates will decide whether parent synthesis can proceed.
+    """
+
+    synthesis_ready = child_output_source_is_synthesis_ready(source)
+
+    return {
+        "source_version": CHILD_OUTPUT_SOURCE_CONTRACT_VERSION,
+        "source_kind": "accepted_child_output_source"
+        if synthesis_ready
+        else "unaccepted_child_output_source",
+        "child_output_source_id": source.source_id,
+        "child_objective_node_id": source.child_objective_node_id,
+        "parent_objective_node_id": source.parent_objective_node_id,
+        "child_label": source.child_label,
+        "objective_answered": source.objective_answered,
+        "artifact_text": source.generated_content,
+        "artifact_ref": source.artifact_ref,
+        "parent_ready_summary": source.parent_ready_summary,
+        "key_decisions": list(source.key_decisions),
+        "assumptions": list(source.assumptions),
+        "open_questions": list(source.open_questions),
+        "conflicts_or_risks": list(source.conflicts_or_risks),
+        "reusable_context": list(source.reusable_context),
+        "completeness_status": (
+            UPWARD_COMPLETENESS_PARENT_READY
+            if synthesis_ready
+            else UPWARD_COMPLETENESS_PARTIAL
+        ),
+        "suggested_parent_use": (
+            f"Use accepted child output from {source.child_label} as parent synthesis material."
+            if synthesis_ready
+            else f"Do not use {source.child_label} for final parent synthesis until accepted."
+        ),
+        "source_run_ref": source.provider_run_ref
+        or source.generation_prompt_ref
+        or source.source_id,
+        "provider_name": source.provider_name,
+        "provider_run_ref": source.provider_run_ref,
+        "generation_prompt_ref": source.generation_prompt_ref,
+        "acceptance_status": source.acceptance_status,
+        "operator_acceptance_ref": source.operator_acceptance_ref,
+        "accepted_at": source.accepted_at,
+        "synthesis_ready": synthesis_ready,
+        "metadata": dict(source.metadata),
+    }
+
+
+def format_child_output_source_summary(source: ChildOutputSource) -> str:
+    validation = validate_child_output_source(source)
+    synthesis_ready = child_output_source_is_synthesis_ready(source)
+
+    lines = [
+        "CHILD OUTPUT SOURCE",
+        "===================",
+        f"Version: {CHILD_OUTPUT_SOURCE_CONTRACT_VERSION}",
+        f"Source ID: {source.source_id}",
+        f"Child: {source.child_label}",
+        f"Child Node ID: {source.child_objective_node_id}",
+        f"Parent Node ID: {source.parent_objective_node_id}",
+        f"Role: {source.child_structural_role}",
+        f"Acceptance Status: {source.acceptance_status}",
+        f"Synthesis Ready: {synthesis_ready}",
+        f"Provider: {source.provider_name or '(none)'}",
+        f"Provider Run Ref: {source.provider_run_ref or '(none)'}",
+        f"Operator Acceptance Ref: {source.operator_acceptance_ref or '(none)'}",
+        f"Accepted At: {source.accepted_at or '(not accepted)'}",
+        "",
+        "Objective Answered:",
+        source.objective_answered or "(none)",
+        "",
+        "Parent-Ready Summary:",
+        source.parent_ready_summary or "(none)",
+        "",
+        "Generated Content:",
+        source.generated_content or "(none)",
+        "",
+        f"Validation Valid: {validation.is_valid}",
+        f"Warnings: {validation.warning_flags or 'none'}",
+        f"Blocking: {validation.blocking_flags or 'none'}",
+    ]
+
+    return "\n".join(lines).rstrip()
