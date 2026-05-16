@@ -2732,133 +2732,204 @@ class CrankshaftUIShell:
 
         workflow_actions_frame = ttk.LabelFrame(
             workflow_tab,
-            text="Main Workflow Actions",
-            padding=8,
+            text="Main Workflow Actions — Grouped",
+            padding=6,
             style="Dark.TLabelframe",
         )
-        workflow_actions_frame.grid(row=0, column=0, sticky="ew", pady=(0, 8))
+        workflow_actions_frame.grid(row=0, column=0, sticky="ew", pady=(0, 6))
         workflow_actions_frame.columnconfigure(0, weight=1)
-        workflow_actions_frame.columnconfigure(1, weight=1)
-        workflow_actions_frame.columnconfigure(2, weight=1)
+
+        workflow_actions_notebook = ttk.Notebook(workflow_actions_frame)
+        workflow_actions_notebook.grid(row=0, column=0, sticky="ew")
+
+        # V5.8.9 grouped workflow actions.
+        #
+        # Purpose:
+        # - reduce vertical button pile
+        # - restore Workflow State readability
+        # - keep all existing workflow commands available
+        # - layout only; no backend behavior changes
+        #
+        # Groups:
+        # - Tree
+        # - Child Output
+        # - Parent Synthesis
+        # - Review / Attach
+
+        tree_actions_tab = ttk.Frame(
+            workflow_actions_notebook,
+            style="Dark.TFrame",
+            padding=6,
+        )
+        tree_actions_tab.columnconfigure(0, weight=1)
+        tree_actions_tab.columnconfigure(1, weight=1)
+        tree_actions_tab.columnconfigure(2, weight=1)
+
+        workflow_actions_notebook.add(
+            tree_actions_tab,
+            text="Tree",
+        )
 
         ttk.Button(
-            workflow_actions_frame,
+            tree_actions_tab,
             text="Propose Subchildren",
             command=self._main_workflow_propose_subchildren_for_selected_node,
             style="Dark.TButton",
         ).grid(row=0, column=0, padx=(0, 6), pady=(0, 4), sticky="ew")
 
         ttk.Button(
-            workflow_actions_frame,
+            tree_actions_tab,
             text="Open Proposal Review",
             command=self._main_workflow_open_proposal_review,
             style="Dark.TButton",
         ).grid(row=0, column=1, padx=(0, 6), pady=(0, 4), sticky="ew")
 
         ttk.Button(
-            workflow_actions_frame,
+            tree_actions_tab,
             text="Preview Tree Nodes",
             command=self._main_workflow_preview_objective_tree_nodes,
             style="Dark.TButton",
         ).grid(row=0, column=2, pady=(0, 4), sticky="ew")
 
         ttk.Button(
-            workflow_actions_frame,
+            tree_actions_tab,
             text="Apply Preview",
             command=self._main_workflow_apply_preview_to_objective_tree,
             style="Dark.TButton",
         ).grid(row=1, column=0, padx=(0, 6), sticky="ew")
 
         ttk.Button(
-            workflow_actions_frame,
+            tree_actions_tab,
             text="Form Parent Assignments",
             command=self._main_workflow_form_parent_assignments,
             style="Dark.TButton",
         ).grid(row=1, column=1, padx=(0, 6), sticky="ew")
 
         ttk.Button(
-            workflow_actions_frame,
+            tree_actions_tab,
             text="Link Tree + Assignments",
             command=self._main_workflow_link_objective_tree_to_parent_assignments,
             style="Dark.TButton",
         ).grid(row=1, column=2, sticky="ew")
 
-        ttk.Button(
-            workflow_actions_frame,
-            text="Build Synthesis Packet",
-            command=self._main_workflow_build_parent_synthesis_packet,
-            style="Dark.TButton",
-        ).grid(row=2, column=0, padx=(0, 6), pady=(4, 0), sticky="ew")
+        child_output_actions_tab = ttk.Frame(
+            workflow_actions_notebook,
+            style="Dark.TFrame",
+            padding=6,
+        )
+        child_output_actions_tab.columnconfigure(0, weight=1)
+        child_output_actions_tab.columnconfigure(1, weight=1)
+        child_output_actions_tab.columnconfigure(2, weight=1)
+
+        workflow_actions_notebook.add(
+            child_output_actions_tab,
+            text="Child Output",
+        )
 
         ttk.Button(
-            workflow_actions_frame,
-            text="Open Synthesis Preview",
-            command=self.open_parent_synthesis_packet_preview_window,
-            style="Dark.TButton",
-        ).grid(row=2, column=1, padx=(0, 6), pady=(4, 0), sticky="ew")
-
-        ttk.Button(
-            workflow_actions_frame,
-            text="Generate Synthesis Draft",
-            command=self._main_workflow_generate_parent_synthesis_artifact,
-            style="Dark.TButton",
-        ).grid(row=3, column=0, padx=(0, 6), pady=(4, 0), sticky="ew")
-
-        ttk.Button(
-            workflow_actions_frame,
-            text="Approve + Attach Synthesis",
-            command=self._main_workflow_attach_parent_synthesis_artifact,
-            style="Dark.TButton",
-        ).grid(row=3, column=1, padx=(0, 6), pady=(4, 0), sticky="ew")
-
-        ttk.Button(
-            workflow_actions_frame,
-            text="Capture Review Items",
-            command=self._main_workflow_capture_parent_synthesis_review_items,
-            style="Dark.TButton",
-        ).grid(row=4, column=0, padx=(0, 6), pady=(4, 0), sticky="ew")
-
-        ttk.Button(
-            workflow_actions_frame,
+            child_output_actions_tab,
             text="Generate Child Output",
             command=self._main_workflow_generate_child_output_for_selected_node,
             style="Dark.TButton",
-        ).grid(row=4, column=1, padx=(0, 6), pady=(4, 0), sticky="ew")
+        ).grid(row=0, column=0, padx=(0, 6), pady=(0, 4), sticky="ew")
 
         ttk.Button(
-            workflow_actions_frame,
+            child_output_actions_tab,
             text="Open Child Output Review",
             command=self.open_child_output_review_window,
             style="Dark.TButton",
-        ).grid(row=5, column=0, padx=(0, 6), pady=(4, 0), sticky="ew")
+        ).grid(row=0, column=1, padx=(0, 6), pady=(0, 4), sticky="ew")
 
         ttk.Button(
-            workflow_actions_frame,
+            child_output_actions_tab,
             text="Accept Child Output",
             command=self._main_workflow_accept_child_output_for_upward_synthesis,
             style="Dark.TButton",
-        ).grid(row=5, column=1, padx=(0, 6), pady=(4, 0), sticky="ew")
+        ).grid(row=0, column=2, pady=(0, 4), sticky="ew")
 
         ttk.Button(
-            workflow_actions_frame,
+            child_output_actions_tab,
             text="Write Upward Source",
             command=self._main_workflow_write_accepted_child_output_upward_source,
             style="Dark.TButton",
-        ).grid(row=6, column=0, padx=(0, 6), pady=(4, 0), sticky="ew")
+        ).grid(row=1, column=0, padx=(0, 6), sticky="ew")
+
+        parent_synthesis_actions_tab = ttk.Frame(
+            workflow_actions_notebook,
+            style="Dark.TFrame",
+            padding=6,
+        )
+        parent_synthesis_actions_tab.columnconfigure(0, weight=1)
+        parent_synthesis_actions_tab.columnconfigure(1, weight=1)
+        parent_synthesis_actions_tab.columnconfigure(2, weight=1)
+
+        workflow_actions_notebook.add(
+            parent_synthesis_actions_tab,
+            text="Parent Synthesis",
+        )
 
         ttk.Button(
-            workflow_actions_frame,
+            parent_synthesis_actions_tab,
+            text="Build Synthesis Packet",
+            command=self._main_workflow_build_parent_synthesis_packet,
+            style="Dark.TButton",
+        ).grid(row=0, column=0, padx=(0, 6), pady=(0, 4), sticky="ew")
+
+        ttk.Button(
+            parent_synthesis_actions_tab,
+            text="Open Synthesis Preview",
+            command=self.open_parent_synthesis_packet_preview_window,
+            style="Dark.TButton",
+        ).grid(row=0, column=1, padx=(0, 6), pady=(0, 4), sticky="ew")
+
+        ttk.Button(
+            parent_synthesis_actions_tab,
             text="Check Synthesis Readiness",
             command=self._main_workflow_check_parent_synthesis_readiness,
             style="Dark.TButton",
-        ).grid(row=6, column=1, padx=(0, 6), pady=(4, 0), sticky="ew")
+        ).grid(row=0, column=2, pady=(0, 4), sticky="ew")
 
         ttk.Button(
-            workflow_actions_frame,
+            parent_synthesis_actions_tab,
+            text="Generate Synthesis Draft",
+            command=self._main_workflow_generate_parent_synthesis_artifact,
+            style="Dark.TButton",
+        ).grid(row=1, column=0, padx=(0, 6), sticky="ew")
+
+        ttk.Button(
+            parent_synthesis_actions_tab,
             text="Build Ready Parent Draft",
             command=self._main_workflow_build_ready_parent_synthesis_draft,
             style="Dark.TButton",
-        ).grid(row=7, column=0, padx=(0, 6), pady=(4, 0), sticky="ew")
+        ).grid(row=1, column=1, padx=(0, 6), sticky="ew")
+
+        review_attach_actions_tab = ttk.Frame(
+            workflow_actions_notebook,
+            style="Dark.TFrame",
+            padding=6,
+        )
+        review_attach_actions_tab.columnconfigure(0, weight=1)
+        review_attach_actions_tab.columnconfigure(1, weight=1)
+        review_attach_actions_tab.columnconfigure(2, weight=1)
+
+        workflow_actions_notebook.add(
+            review_attach_actions_tab,
+            text="Review / Attach",
+        )
+
+        ttk.Button(
+            review_attach_actions_tab,
+            text="Approve + Attach Synthesis",
+            command=self._main_workflow_attach_parent_synthesis_artifact,
+            style="Dark.TButton",
+        ).grid(row=0, column=0, padx=(0, 6), pady=(0, 4), sticky="ew")
+
+        ttk.Button(
+            review_attach_actions_tab,
+            text="Capture Review Items",
+            command=self._main_workflow_capture_parent_synthesis_review_items,
+            style="Dark.TButton",
+        ).grid(row=0, column=1, padx=(0, 6), pady=(0, 4), sticky="ew")
 
         workflow_state_frame = ttk.LabelFrame(
             workflow_tab,

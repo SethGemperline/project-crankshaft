@@ -134,6 +134,7 @@ SMOKE_TESTS = [
     ("V5.8.5 parent synthesis readiness gate", "v5_8_5_parent_synthesis_readiness_gate_tests.py"),
     ("V5.8.6 readiness-gated parent synthesis draft", "v5_8_6_readiness_gated_parent_synthesis_draft_tests.py"),
     ("V5.8.8 review capture cleanup", "v5_8_8_review_capture_cleanup_tests.py"),
+    ("V5.8.9 workflow button grouping UI", "v5_8_9_workflow_button_grouping_ui_tests.py"),
 ]
 
 
