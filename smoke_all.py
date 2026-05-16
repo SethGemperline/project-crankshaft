@@ -128,6 +128,7 @@ SMOKE_TESTS = [
     ("V5.7.6 human question revision request capture", "v5_7_6_human_question_revision_request_capture_tests.py"),
     ("V5.7.7 end-to-end workstream synthesis demo", "v5_7_7_end_to_end_workstream_synthesis_demo_tests.py"),
     ("V5.8.1 accepted child output source contract", "v5_8_1_accepted_child_output_source_contract_tests.py"),
+    ("V5.8.2 child output generation path", "v5_8_2_child_output_generation_path_tests.py"),
 ]
 
 

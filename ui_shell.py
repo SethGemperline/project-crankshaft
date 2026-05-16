@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import threading
 import time
 import tkinter as tk
@@ -223,25 +224,31 @@ from decomposition_parent_bridge import (
 )
 
 from upward_synthesis import (
+    CHILD_OUTPUT_ACCEPTANCE_STATUS_GENERATED,
+    CHILD_OUTPUT_SOURCE_CONTRACT_VERSION,
     PARENT_SYNTHESIS_ARTIFACT_METADATA_KEY,
     PARENT_SYNTHESIS_REVIEW_CAPTURE_METADATA_KEY,
     ParentSynthesisArtifact,
     ParentSynthesisArtifactAttachmentResult,
     ParentSynthesisPacket,
     ParentSynthesisReviewCaptureResult,
+    ChildOutputSource,
     UPWARD_COMPLETENESS_PARENT_READY,
     UPWARD_COMPLETENESS_PARTIAL,
     UPWARD_OUTPUT_SOURCE_METADATA_KEY,
     attach_parent_synthesis_artifact_to_objective_node,
+    build_child_output_source_from_generated_content,
     build_parent_synthesis_artifact_from_packet,
     build_parent_synthesis_packet_for_selected_node,
     build_parent_synthesis_review_items_from_artifact,
     build_upward_output_packet_from_child_summary,
     capture_parent_synthesis_review_items_on_attached_artifact,
+    format_child_output_source_summary,
     format_parent_synthesis_artifact_attachment_result,
     format_parent_synthesis_artifact_preview,
     format_parent_synthesis_packet_preview,
     format_parent_synthesis_review_capture_result,
+    validate_child_output_source,
     validate_parent_synthesis_artifact,
     validate_parent_synthesis_packet,
 )
@@ -529,6 +536,25 @@ class CrankshaftUIShell:
         self.latest_parent_synthesis_review_capture_message = (
             "No parent synthesis review items have been captured yet."
         )
+
+        # V5.8.2 selected child output generation state.
+        #
+        # Generation only:
+        # - asks a configured provider to generate child-specific content
+        # - stores generated output as latest_child_output_source
+        # - does not accept the output yet
+        # - does not write upward source metadata yet
+        # - does not mutate ObjectiveTree
+        # - does not create RuntimeTasks
+        # - does not mutate RuntimeTopology
+        self.child_output_generation_provider: Optional[
+            Callable[[str, dict], str]
+        ] = None
+        self.latest_child_output_source: Optional[ChildOutputSource] = None
+        self.latest_child_output_generation_message = (
+            "No child output has been generated yet."
+        )
+        self.latest_child_output_generation_raw_text = ""
 
         self.runtime_topology_window: Optional[tk.Toplevel] = None
         self.runtime_topology_text: Optional[ScrolledText] = None
@@ -2527,6 +2553,14 @@ class CrankshaftUIShell:
             ]
         )
 
+        lines.extend(
+            [
+                "",
+                CrankshaftUIShell._format_latest_child_output_generation_status(
+                    self
+                ),
+            ]
+        )
         return "\n".join(lines)
 
     def _refresh_objective_tree_workflow_state_panel(self) -> None:
@@ -2680,6 +2714,13 @@ class CrankshaftUIShell:
             command=self._main_workflow_capture_parent_synthesis_review_items,
             style="Dark.TButton",
         ).grid(row=4, column=0, padx=(0, 6), pady=(4, 0), sticky="ew")
+
+        ttk.Button(
+            workflow_actions_frame,
+            text="Generate Child Output",
+            command=self._main_workflow_generate_child_output_for_selected_node,
+            style="Dark.TButton",
+        ).grid(row=4, column=1, padx=(0, 6), pady=(4, 0), sticky="ew")
 
         workflow_state_frame = ttk.LabelFrame(
             workflow_tab,
@@ -6890,6 +6931,14 @@ class CrankshaftUIShell:
                 ),
             ]
         )
+        lines.extend(
+            [
+                "",
+                CrankshaftUIShell._format_latest_child_output_generation_status(
+                    self
+                ),
+            ]
+        )
         return "\n".join(lines)
 
     # ============================================================
@@ -7878,6 +7927,445 @@ class CrankshaftUIShell:
         )
 
         return "\n".join(lines)
+
+    # ============================================================
+    # V5.8.2 SELECTED CHILD OUTPUT GENERATION PATH
+    # ============================================================
+
+    def _get_child_output_generation_provider(self):
+        """
+        V5.8.2 provider resolver.
+
+        Prefer a dedicated child-output provider when configured. Fall back to
+        the existing AI decomposition response provider because it already uses
+        the same provider(prompt, schema) callable shape in current UI wiring.
+
+        Boundary:
+        - resolver only
+        - does not call provider by itself
+        - does not mutate ObjectiveTree
+        """
+
+        provider = getattr(self, "child_output_generation_provider", None)
+
+        if callable(provider):
+            return provider, "child_output_generation_provider"
+
+        fallback_provider = getattr(self, "ai_decomposition_response_provider", None)
+
+        if callable(fallback_provider):
+            return fallback_provider, "ai_decomposition_response_provider"
+
+        return None, "none"
+
+
+    def _extract_json_payload_from_provider_text(self, raw_text: str) -> dict:
+        """
+        V5.8.2 small JSON extractor for provider output.
+
+        Accepts direct JSON or fenced JSON. Raises ValueError if no object can
+        be parsed.
+        """
+
+        text = str(raw_text or "").strip()
+
+        if not text:
+            raise ValueError("Provider returned empty child output text.")
+
+        if text.startswith("```"):
+            lines = text.splitlines()
+
+            if lines and lines[0].strip().startswith("```"):
+                lines = lines[1:]
+
+            if lines and lines[-1].strip().startswith("```"):
+                lines = lines[:-1]
+
+            text = "\n".join(lines).strip()
+
+        try:
+            parsed = json.loads(text)
+
+            if isinstance(parsed, dict):
+                return parsed
+
+        except json.JSONDecodeError:
+            pass
+
+        start = text.find("{")
+        end = text.rfind("}")
+
+        if start >= 0 and end > start:
+            parsed = json.loads(text[start : end + 1])
+
+            if isinstance(parsed, dict):
+                return parsed
+
+        raise ValueError("Provider output did not contain a valid JSON object.")
+
+
+    def _child_output_generation_schema(self) -> dict:
+        """
+        V5.8.2 expected provider response shape.
+
+        Provider should return JSON matching this shape.
+        """
+
+        return {
+            "type": "object",
+            "properties": {
+                "objective_answered": {"type": "string"},
+                "generated_content": {"type": "string"},
+                "parent_ready_summary": {"type": "string"},
+                "key_decisions": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                },
+                "assumptions": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                },
+                "open_questions": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                },
+                "conflicts_or_risks": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                },
+                "reusable_context": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                },
+            },
+            "required": [
+                "objective_answered",
+                "generated_content",
+                "parent_ready_summary",
+                "key_decisions",
+                "assumptions",
+                "open_questions",
+                "conflicts_or_risks",
+                "reusable_context",
+            ],
+        }
+
+
+    def _build_child_output_generation_prompt(
+        self,
+        *,
+        tree,
+        child_node,
+        parent_node,
+    ) -> str:
+        """
+        V5.8.2 child-output generation prompt.
+
+        Asks for child-specific content. This should not produce a parent
+        synthesis artifact yet.
+        """
+
+        lineage_labels = CrankshaftUIShell._lineage_labels_for_objective_tree_node(
+            self,
+            tree,
+            child_node,
+        )
+
+        child_description = getattr(child_node, "description", "") or ""
+        child_notes = getattr(child_node, "notes", "") or ""
+        parent_description = getattr(parent_node, "description", "") or ""
+        parent_notes = getattr(parent_node, "notes", "") or ""
+
+        return "\n".join(
+            [
+                "PROJECT CRANKSHAFT V5.8.2 — CHILD OUTPUT GENERATION",
+                "",
+                "You are generating real child-level content for one selected ObjectiveTree node.",
+                "Do not generate scaffold text.",
+                "Do not generate a parent synthesis artifact.",
+                "Do not summarize the whole tree.",
+                "Produce useful content for this child objective only.",
+                "",
+                "Selected child objective:",
+                f"Label: {child_node.label}",
+                f"Node ID: {child_node.objective_node_id}",
+                f"Description: {child_description or '(none)'}",
+                f"Notes: {child_notes or '(none)'}",
+                "",
+                "Immediate parent/workstream:",
+                f"Label: {parent_node.label}",
+                f"Node ID: {parent_node.objective_node_id}",
+                f"Description: {parent_description or '(none)'}",
+                f"Notes: {parent_notes or '(none)'}",
+                "",
+                "Lineage:",
+                " > ".join(lineage_labels) if lineage_labels else "(none)",
+                "",
+                "Return JSON only with these fields:",
+                "- objective_answered: string",
+                "- generated_content: string",
+                "- parent_ready_summary: string",
+                "- key_decisions: list of strings",
+                "- assumptions: list of strings",
+                "- open_questions: list of strings",
+                "- conflicts_or_risks: list of strings",
+                "- reusable_context: list of strings",
+                "",
+                "Quality target:",
+                "The generated_content should be specific enough that the parent/workstream can later synthesize it.",
+            ]
+        )
+
+
+    def _build_child_output_source_from_provider_payload(
+        self,
+        *,
+        payload: dict,
+        child_node,
+        parent_node,
+        provider_name: str,
+    ) -> ChildOutputSource:
+        """
+        V5.8.2 convert provider JSON payload into ChildOutputSource.
+
+        The result is generated/unaccepted. V5.8.3 will add review/acceptance.
+        """
+
+        return build_child_output_source_from_generated_content(
+            child_objective_node_id=child_node.objective_node_id,
+            parent_objective_node_id=parent_node.objective_node_id,
+            child_label=child_node.label,
+            child_structural_role=(
+                "child_objective"
+                if getattr(child_node, "depth", 0) >= 2
+                else "workstream_child"
+            ),
+            objective_answered=payload.get("objective_answered", ""),
+            generated_content=payload.get("generated_content", ""),
+            parent_ready_summary=payload.get("parent_ready_summary", ""),
+            key_decisions=payload.get("key_decisions", []),
+            assumptions=payload.get("assumptions", []),
+            open_questions=payload.get("open_questions", []),
+            conflicts_or_risks=payload.get("conflicts_or_risks", []),
+            reusable_context=payload.get("reusable_context", []),
+            provider_name=provider_name,
+            provider_run_ref=payload.get(
+                "provider_run_ref",
+                f"v5_8_2_provider_run_{child_node.objective_node_id}",
+            ),
+            generation_prompt_ref=payload.get(
+                "generation_prompt_ref",
+                f"v5_8_2_prompt_{child_node.objective_node_id}",
+            ),
+            acceptance_status=CHILD_OUTPUT_ACCEPTANCE_STATUS_GENERATED,
+            metadata={
+                "v5_8_2_generation_path": True,
+                "source": "selected_child_provider_generation",
+                "provider_payload_keys": sorted(payload.keys()),
+                "child_output_source_contract_version": (
+                    CHILD_OUTPUT_SOURCE_CONTRACT_VERSION
+                ),
+            },
+        )
+
+
+    def generate_child_output_for_selected_objective_node(self) -> None:
+        """
+        V5.8.2 generate real child output for the selected ObjectiveTree node.
+
+        Generation only:
+        - requires a configured provider
+        - selected node must have an immediate parent
+        - stores latest ChildOutputSource in UI state
+        - does not accept output
+        - does not write upward source metadata
+        - does not mutate ObjectiveTree
+        - does not create RuntimeTasks
+        """
+
+        tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
+
+        if tree is None or not getattr(tree, "nodes_by_id", None):
+            self.latest_child_output_source = None
+            self.latest_child_output_generation_message = (
+                "Cannot generate child output: no ObjectiveTree is available."
+            )
+            return
+
+        selected_id = getattr(self, "selected_objective_node_id", "") or ""
+
+        if not selected_id:
+            self.latest_child_output_source = None
+            self.latest_child_output_generation_message = (
+                "Cannot generate child output: no selected ObjectiveTree node."
+            )
+            return
+
+        if selected_id not in getattr(tree, "nodes_by_id", {}):
+            self.latest_child_output_source = None
+            self.latest_child_output_generation_message = (
+                "Cannot generate child output: selected ObjectiveTree node is missing."
+            )
+            return
+
+        child_node = tree.get_node(selected_id)
+        parent_id = getattr(child_node, "parent_objective_node_id", None)
+
+        if not parent_id:
+            self.latest_child_output_source = None
+            self.latest_child_output_generation_message = (
+                "Cannot generate child output: selected node is the root and has no parent/workstream."
+            )
+            return
+
+        if parent_id not in getattr(tree, "nodes_by_id", {}):
+            self.latest_child_output_source = None
+            self.latest_child_output_generation_message = (
+                "Cannot generate child output: selected node parent is missing."
+            )
+            return
+
+        provider, provider_name = CrankshaftUIShell._get_child_output_generation_provider(
+            self
+        )
+
+        if provider is None:
+            self.latest_child_output_source = None
+            self.latest_child_output_generation_raw_text = ""
+            self.latest_child_output_generation_message = (
+                "Cannot generate child output: no child-output provider is configured."
+            )
+            return
+
+        parent_node = tree.get_node(parent_id)
+        prompt = CrankshaftUIShell._build_child_output_generation_prompt(
+            self,
+            tree=tree,
+            child_node=child_node,
+            parent_node=parent_node,
+        )
+        schema = CrankshaftUIShell._child_output_generation_schema(self)
+
+        try:
+            raw_text = provider(prompt, schema)
+            self.latest_child_output_generation_raw_text = str(raw_text or "")
+
+            payload = CrankshaftUIShell._extract_json_payload_from_provider_text(
+                self,
+                self.latest_child_output_generation_raw_text,
+            )
+
+            source = CrankshaftUIShell._build_child_output_source_from_provider_payload(
+                self,
+                payload=payload,
+                child_node=child_node,
+                parent_node=parent_node,
+                provider_name=provider_name,
+            )
+
+            validation = validate_child_output_source(source)
+
+            self.latest_child_output_source = source
+            self.latest_child_output_generation_message = (
+                f"Generated V5.8.2 child output for {child_node.label}. "
+                f"valid={validation.is_valid}; "
+                f"warnings={validation.warning_flags or 'none'}; "
+                f"blocking={validation.blocking_flags or 'none'}."
+            )
+
+        except Exception as exc:
+            self.latest_child_output_source = None
+            self.latest_child_output_generation_message = (
+                f"Child output generation failed for {child_node.label}: {exc}"
+            )
+
+        append_line = getattr(self, "_append_drawer_line", None)
+
+        if callable(append_line):
+            append_line(self.latest_child_output_generation_message)
+
+
+    def _main_workflow_generate_child_output_for_selected_node(self) -> bool:
+        """
+        V5.8.2 Workflow entry point for selected-node child output generation.
+
+        SimpleNamespace-safe for focused tests.
+        """
+
+        try:
+            CrankshaftUIShell.generate_child_output_for_selected_objective_node(self)
+
+            source = getattr(self, "latest_child_output_source", None)
+            message = getattr(
+                self,
+                "latest_child_output_generation_message",
+                "Child output generation failed.",
+            )
+
+            status_var = getattr(self, "status_var", None)
+
+            if source is None:
+                if status_var is not None and hasattr(status_var, "set"):
+                    status_var.set(message)
+
+                return False
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set("Child output generated.")
+
+            append_line = getattr(self, "_append_drawer_line", None)
+
+            if callable(append_line):
+                append_line("Child output generated.")
+
+            return True
+
+        except Exception as exc:
+            status_var = getattr(self, "status_var", None)
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set(f"Child output generation failed: {exc}")
+
+            append_line = getattr(self, "_append_drawer_line", None)
+
+            if callable(append_line):
+                append_line(f"Child output generation failed: {exc}")
+
+            return False
+
+
+    def _format_latest_child_output_generation_status(self) -> str:
+        """
+        V5.8.2 compact generated child-output status.
+
+        Display-only. V5.8.3 will add review/acceptance UI.
+        """
+
+        source = getattr(self, "latest_child_output_source", None)
+        message = getattr(
+            self,
+            "latest_child_output_generation_message",
+            "No child output has been generated yet.",
+        )
+
+        if source is None:
+            return "\n".join(
+                [
+                    "CHILD OUTPUT GENERATION STATUS",
+                    "------------------------------",
+                    message,
+                ]
+            )
+
+        return "\n".join(
+            [
+                "CHILD OUTPUT GENERATION STATUS",
+                "------------------------------",
+                message,
+                "",
+                format_child_output_source_summary(source),
+            ]
+        )
 
     # ============================================================
     # V5.7.3 PARENT SYNTHESIS PACKET PREVIEW UI
