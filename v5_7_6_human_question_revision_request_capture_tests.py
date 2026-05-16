@@ -150,8 +150,15 @@ def test_build_review_items_from_synthesis_artifact() -> None:
     item_types = {item.item_type for item in review_items}
 
     assert PARENT_SYNTHESIS_REVIEW_ITEM_TYPE_OPEN_QUESTION in item_types
-    assert PARENT_SYNTHESIS_REVIEW_ITEM_TYPE_REVISION_REQUEST in item_types
     assert PARENT_SYNTHESIS_REVIEW_ITEM_TYPE_CONFLICT_OR_RISK in item_types
+
+    # V5.8.8 cleanup: duplicate "Answer open question..." wrappers should not
+    # become second review items when the same question is already captured as
+    # an open_question item.v5_8_8_review_capture_cleanup_tests.py
+    assert not any(
+        item.prompt.startswith("Answer open question before final approval:")
+        for item in review_items
+    )
 
     assert any("Replace this preview packet" in item.prompt for item in review_items)
     assert any("Resolve conflict/risk" in item.prompt for item in review_items)
@@ -163,7 +170,6 @@ def test_build_review_items_from_synthesis_artifact() -> None:
 
     print("PASS: build_review_items_from_synthesis_artifact")
     print()
-
 
 def test_capture_review_items_on_attached_artifact_metadata() -> None:
     shell, tree, character_system = build_shell_with_attached_character_system_artifact()

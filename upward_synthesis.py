@@ -50,6 +50,14 @@ PARENT_SYNTHESIS_REVIEW_CAPTURE_VERSION = (
     "v5_7_6_human_question_revision_request_capture"
 )
 
+PARENT_SYNTHESIS_REVIEW_CAPTURE_CLEANUP_VERSION = (
+    "v5_8_8_review_capture_cleanup"
+)
+
+PARENT_SYNTHESIS_REVIEW_SUMMARY_METADATA_KEY = (
+    "v5_8_review_capture_summary"
+)
+
 PARENT_SYNTHESIS_REVIEW_CAPTURE_METADATA_KEY = (
     "v5_7_latest_parent_synthesis_review_capture"
 )
@@ -1426,17 +1434,137 @@ def _build_parent_synthesis_review_item(
         metadata=dict(metadata or {}),
     )
 
+def _normalize_review_text(value: Any) -> str:
+    return " ".join(_clean_text(value).lower().split())
+
+
+def _strip_known_review_prefix(value: str, prefix: str) -> str:
+    text = _clean_text(value)
+
+    if text.lower().startswith(prefix.lower()):
+        return _clean_text(text[len(prefix):])
+
+    return text
+
+
+def _open_question_text_from_revision_request(value: str) -> str:
+    return _strip_known_review_prefix(
+        value,
+        "Answer open question before final approval:",
+    )
+
+
+def _conflict_text_from_revision_request(value: str) -> str:
+    return _strip_known_review_prefix(
+        value,
+        "Resolve conflict/risk before final approval:",
+    )
+
+
+def _review_item_child_label(prompt: str) -> str:
+    text = _clean_text(prompt)
+
+    text = _strip_known_review_prefix(
+        text,
+        "Resolve conflict/risk before final approval:",
+    )
+    text = _strip_known_review_prefix(
+        text,
+        "Answer open question before final approval:",
+    )
+
+    if ":" not in text:
+        return "General"
+
+    return _clean_text(text.split(":", 1)[0]) or "General"
+
+
+def _review_item_kind_label(item_type: str) -> str:
+    if item_type == PARENT_SYNTHESIS_REVIEW_ITEM_TYPE_OPEN_QUESTION:
+        return "Open Questions"
+
+    if item_type == PARENT_SYNTHESIS_REVIEW_ITEM_TYPE_CONFLICT_OR_RISK:
+        return "Conflicts / Risks"
+
+    if item_type == PARENT_SYNTHESIS_REVIEW_ITEM_TYPE_REVISION_REQUEST:
+        return "Revision Requests"
+
+    return "Other Review Items"
+
+
+def summarize_parent_synthesis_review_items(
+    review_items: list[ParentSynthesisReviewItem],
+) -> dict[str, Any]:
+    summary = {
+        "summary_version": PARENT_SYNTHESIS_REVIEW_CAPTURE_CLEANUP_VERSION,
+        "total_review_items": len(review_items),
+        "open_item_count": len(
+            [
+                item
+                for item in review_items
+                if item.status == PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_OPEN
+            ]
+        ),
+        "open_question_count": 0,
+        "conflict_or_risk_count": 0,
+        "revision_request_count": 0,
+        "child_source_count": 0,
+        "child_sources": [],
+        "items_by_child": {},
+    }
+
+    child_order: list[str] = []
+
+    for item in review_items:
+        child_label = _review_item_child_label(item.prompt)
+
+        if child_label not in child_order:
+            child_order.append(child_label)
+
+        child_summary = summary["items_by_child"].setdefault(
+            child_label,
+            {
+                "open_question_count": 0,
+                "conflict_or_risk_count": 0,
+                "revision_request_count": 0,
+                "total_review_items": 0,
+            },
+        )
+
+        child_summary["total_review_items"] += 1
+
+        if item.item_type == PARENT_SYNTHESIS_REVIEW_ITEM_TYPE_OPEN_QUESTION:
+            summary["open_question_count"] += 1
+            child_summary["open_question_count"] += 1
+        elif item.item_type == PARENT_SYNTHESIS_REVIEW_ITEM_TYPE_CONFLICT_OR_RISK:
+            summary["conflict_or_risk_count"] += 1
+            child_summary["conflict_or_risk_count"] += 1
+        elif item.item_type == PARENT_SYNTHESIS_REVIEW_ITEM_TYPE_REVISION_REQUEST:
+            summary["revision_request_count"] += 1
+            child_summary["revision_request_count"] += 1
+
+    summary["child_sources"] = child_order
+    summary["child_source_count"] = len(child_order)
+
+    return summary
 
 def build_parent_synthesis_review_items_from_artifact(
     artifact: ParentSynthesisArtifact,
 ) -> list[ParentSynthesisReviewItem]:
     """
-    V5.7.6 extract human review items from a parent synthesis artifact.
+    V5.7.6 / V5.8.8 extract human review items from a parent synthesis artifact.
 
-    Captures:
-    - unresolved questions
-    - revision requests
-    - conflict/risk revision requests
+    V5.7.6:
+    - captured unresolved questions
+    - captured revision requests
+    - captured conflict/risk revision requests
+
+    V5.8.8 cleanup:
+    - keeps unresolved questions as open_question items
+    - keeps conflict/risk requests as conflict_or_risk items
+    - skips duplicate "Answer open question..." revision requests when they
+      merely wrap an already captured open question
+    - preserves true revision requests when they are not duplicate question wrappers
 
     This does not automate answers or start revision loops.
     """
@@ -1444,49 +1572,82 @@ def build_parent_synthesis_review_items_from_artifact(
     review_items: list[ParentSynthesisReviewItem] = []
     index = 0
 
+    normalized_open_questions: set[str] = set()
+
     for question in artifact.unresolved_questions:
+        cleaned_question = _clean_text(question)
+
+        if not cleaned_question:
+            continue
+
+        normalized_open_questions.add(_normalize_review_text(cleaned_question))
+
         review_items.append(
             _build_parent_synthesis_review_item(
                 artifact=artifact,
                 item_type=PARENT_SYNTHESIS_REVIEW_ITEM_TYPE_OPEN_QUESTION,
                 source_field="unresolved_questions",
-                prompt=question,
+                prompt=cleaned_question,
                 reason="Unresolved synthesis question requires operator review.",
                 index=index,
                 priority="high",
                 metadata={
                     "requires_human_answer": True,
                     "automation_allowed": False,
+                    "review_cleanup_version": (
+                        PARENT_SYNTHESIS_REVIEW_CAPTURE_CLEANUP_VERSION
+                    ),
                 },
             )
         )
         index += 1
 
     for request in artifact.revision_requests:
+        cleaned_request = _clean_text(request)
+
+        if not cleaned_request:
+            continue
+
+        lowered = cleaned_request.lower()
+
+        open_question_text = _open_question_text_from_revision_request(
+            cleaned_request
+        )
+        normalized_wrapped_question = _normalize_review_text(open_question_text)
+
+        if (
+            lowered.startswith("answer open question before final approval:")
+            and normalized_wrapped_question in normalized_open_questions
+        ):
+            continue
+
         request_type = PARENT_SYNTHESIS_REVIEW_ITEM_TYPE_REVISION_REQUEST
         priority = "normal"
         reason = "Revision request requires operator review before final approval."
-
-        lowered = request.lower()
+        prompt = cleaned_request
+        metadata = {
+            "requires_human_review": True,
+            "automation_allowed": False,
+            "review_cleanup_version": PARENT_SYNTHESIS_REVIEW_CAPTURE_CLEANUP_VERSION,
+        }
 
         if "conflict" in lowered or "risk" in lowered:
             request_type = PARENT_SYNTHESIS_REVIEW_ITEM_TYPE_CONFLICT_OR_RISK
             priority = "high"
             reason = "Detected conflict/risk requires operator judgment."
+            prompt = cleaned_request
+            metadata["requires_operator_judgment"] = True
 
         review_items.append(
             _build_parent_synthesis_review_item(
                 artifact=artifact,
                 item_type=request_type,
                 source_field="revision_requests",
-                prompt=request,
+                prompt=prompt,
                 reason=reason,
                 index=index,
                 priority=priority,
-                metadata={
-                    "requires_human_review": True,
-                    "automation_allowed": False,
-                },
+                metadata=metadata,
             )
         )
         index += 1
@@ -1619,8 +1780,11 @@ def capture_parent_synthesis_review_items_on_attached_artifact(
         if item.status == PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_OPEN
     ]
 
+    review_summary = summarize_parent_synthesis_review_items(review_items)
+
     capture_payload = {
         "capture_version": PARENT_SYNTHESIS_REVIEW_CAPTURE_VERSION,
+        "cleanup_version": PARENT_SYNTHESIS_REVIEW_CAPTURE_CLEANUP_VERSION,
         "artifact_id": artifact.artifact_id,
         "objective_node_id": cleaned_node_id,
         "objective_node_label": node_label,
@@ -1629,6 +1793,7 @@ def capture_parent_synthesis_review_items_on_attached_artifact(
         "review_item_count": len(review_items),
         "open_item_count": len(open_items),
         "review_items": [item.to_dict() for item in review_items],
+        "review_summary": review_summary,
         "automation_allowed": False,
         "revision_loop_started": False,
     }
@@ -1667,10 +1832,13 @@ def capture_parent_synthesis_review_items_on_attached_artifact(
 def format_parent_synthesis_review_capture_result(
     result: ParentSynthesisReviewCaptureResult,
 ) -> str:
+    summary = summarize_parent_synthesis_review_items(result.review_items)
+
     lines = [
         "PARENT SYNTHESIS REVIEW CAPTURE",
         "===============================",
         f"Version: {PARENT_SYNTHESIS_REVIEW_CAPTURE_VERSION}",
+        f"Cleanup: {PARENT_SYNTHESIS_REVIEW_CAPTURE_CLEANUP_VERSION}",
         f"Captured: {result.captured}",
         f"Message: {result.message}",
         f"Objective Node: {result.objective_node_label}",
@@ -1681,14 +1849,39 @@ def format_parent_synthesis_review_capture_result(
         f"Open Items: {result.open_item_count}",
         f"Captured At: {result.captured_at}",
         "",
+        "Review Summary:",
+        f"- Child Sources Reviewed: {summary['child_source_count']}",
+        f"- Open Questions: {summary['open_question_count']}",
+        f"- Conflicts / Risks: {summary['conflict_or_risk_count']}",
+        f"- Revision Requests: {summary['revision_request_count']}",
+        "",
         "Review Items:",
     ]
 
     if result.review_items:
+        current_child = None
+        current_kind = None
+
         for item in result.review_items:
-            lines.append(
-                f"- [{item.status}] {item.item_type}: {item.prompt}"
-            )
+            child_label = _review_item_child_label(item.prompt)
+            kind_label = _review_item_kind_label(item.item_type)
+
+            if child_label != current_child:
+                current_child = child_label
+                current_kind = None
+                lines.extend(
+                    [
+                        "",
+                        f"{child_label}",
+                        "-" * len(child_label),
+                    ]
+                )
+
+            if kind_label != current_kind:
+                current_kind = kind_label
+                lines.append(f"{kind_label}:")
+
+            lines.append(f"- [{item.status}] {item.prompt}")
             lines.append(f"  Reason: {item.reason}")
             lines.append(f"  Priority: {item.priority}")
     else:
