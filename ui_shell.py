@@ -232,6 +232,8 @@ from upward_synthesis import (
     CHILD_OUTPUT_SOURCE_METADATA_KEY,
     CHILD_OUTPUT_UPWARD_SOURCE_BRIDGE_METADATA_KEY,
     CHILD_OUTPUT_UPWARD_SOURCE_BRIDGE_VERSION,
+    ACCEPTED_OUTPUT_PARENT_SYNTHESIS_METADATA_KEY,
+    ACCEPTED_OUTPUT_PARENT_SYNTHESIS_VERSION,
     PARENT_SYNTHESIS_ARTIFACT_METADATA_KEY,
     PARENT_SYNTHESIS_READINESS_GATE_METADATA_KEY,
     PARENT_SYNTHESIS_READINESS_GATE_VERSION,
@@ -617,6 +619,20 @@ class CrankshaftUIShell:
         ] = None
         self.latest_parent_synthesis_readiness_message = (
             "Parent synthesis readiness has not been evaluated yet."
+        )
+
+        # V5.8.6 readiness-gated accepted-output parent synthesis draft state.
+        #
+        # Draft only:
+        # - requires parent synthesis readiness gate to pass
+        # - builds parent packet from accepted child upward sources
+        # - generates draft parent synthesis artifact
+        # - does not attach parent artifact
+        # - does not capture review items
+        # - does not create RuntimeTasks
+        # - does not mutate RuntimeTopology
+        self.latest_accepted_output_parent_synthesis_message = (
+            "No readiness-gated accepted-output parent synthesis draft has been built yet."
         )
 
         self.runtime_topology_window: Optional[tk.Toplevel] = None
@@ -2640,6 +2656,14 @@ class CrankshaftUIShell:
                 ),
             ]
         )
+        lines.extend(
+            [
+                "",
+                CrankshaftUIShell._format_accepted_output_parent_synthesis_status(
+                    self
+                ),
+            ]
+        )
         return "\n".join(lines)
 
     def _refresh_objective_tree_workflow_state_panel(self) -> None:
@@ -2828,6 +2852,13 @@ class CrankshaftUIShell:
             command=self._main_workflow_check_parent_synthesis_readiness,
             style="Dark.TButton",
         ).grid(row=6, column=1, padx=(0, 6), pady=(4, 0), sticky="ew")
+
+        ttk.Button(
+            workflow_actions_frame,
+            text="Build Ready Parent Draft",
+            command=self._main_workflow_build_ready_parent_synthesis_draft,
+            style="Dark.TButton",
+        ).grid(row=7, column=0, padx=(0, 6), pady=(4, 0), sticky="ew")
 
         workflow_state_frame = ttk.LabelFrame(
             workflow_tab,
@@ -7062,6 +7093,14 @@ class CrankshaftUIShell:
                 ),
             ]
         )
+        lines.extend(
+            [
+                "",
+                CrankshaftUIShell._format_accepted_output_parent_synthesis_status(
+                    self
+                ),
+            ]
+        )
         return "\n".join(lines)
 
     # ============================================================
@@ -9260,6 +9299,228 @@ class CrankshaftUIShell:
             ]
         )
 
+    def build_ready_parent_synthesis_draft_from_accepted_outputs(self) -> None:
+        """
+        V5.8.6 build a parent synthesis draft only after readiness passes.
+
+        This is the first parent-draft path intended to use real accepted child
+        output sources instead of scaffold ObjectiveTree metadata.
+
+        Draft only:
+        - evaluates readiness for selected parent/workstream
+        - requires all immediate children to have accepted upward-source metadata
+        - builds parent synthesis packet
+        - generates draft parent synthesis artifact
+        - does not attach artifact
+        - does not capture review items
+        - does not create RuntimeTasks
+        - does not mutate RuntimeTopology
+        """
+
+        tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
+
+        if tree is None or not getattr(tree, "nodes_by_id", None):
+            self.latest_accepted_output_parent_synthesis_message = (
+                "Cannot build ready parent synthesis draft: no ObjectiveTree is available."
+            )
+            return
+
+        selected_id = getattr(self, "selected_objective_node_id", "") or ""
+
+        if not selected_id:
+            selected_id = getattr(tree, "root_objective_node_id", "") or ""
+
+        if not selected_id:
+            self.latest_accepted_output_parent_synthesis_message = (
+                "Cannot build ready parent synthesis draft: no selected ObjectiveTree node."
+            )
+            return
+
+        readiness_result = evaluate_parent_synthesis_readiness_gate(
+            tree=tree,
+            parent_objective_node_id=selected_id,
+        )
+
+        self.latest_parent_synthesis_readiness_result = readiness_result
+        self.latest_parent_synthesis_readiness_message = readiness_result.message
+
+        if not readiness_result.ready:
+            self.latest_accepted_output_parent_synthesis_message = (
+                "Cannot build ready parent synthesis draft: readiness gate is not ready. "
+                f"{readiness_result.message}"
+            )
+
+            append_line = getattr(self, "_append_drawer_line", None)
+
+            if callable(append_line):
+                append_line(self.latest_accepted_output_parent_synthesis_message)
+
+            return
+
+        CrankshaftUIShell.build_parent_synthesis_packet_for_selected_objective_node(
+            self
+        )
+
+        packet = getattr(self, "latest_parent_synthesis_packet", None)
+
+        if packet is None:
+            self.latest_accepted_output_parent_synthesis_message = (
+                "Cannot build ready parent synthesis draft: parent synthesis packet was not built."
+            )
+            return
+
+        if isinstance(getattr(packet, "metadata", None), dict):
+            packet.metadata[ACCEPTED_OUTPUT_PARENT_SYNTHESIS_METADATA_KEY] = {
+                "version": ACCEPTED_OUTPUT_PARENT_SYNTHESIS_VERSION,
+                "readiness_ready": True,
+                "readiness_gate": readiness_result.to_dict(),
+                "selected_parent_node_id": readiness_result.parent_objective_node_id,
+                "selected_parent_label": readiness_result.parent_label,
+                "accepted_child_labels": list(readiness_result.accepted_child_labels),
+                "missing_child_labels": list(readiness_result.missing_child_labels),
+                "draft_only": True,
+                "artifact_attached": False,
+                "review_capture_started": False,
+            }
+
+        CrankshaftUIShell.generate_parent_synthesis_artifact_from_latest_packet(self)
+
+        artifact = getattr(self, "latest_parent_synthesis_artifact", None)
+
+        if artifact is None:
+            self.latest_accepted_output_parent_synthesis_message = (
+                "Cannot build ready parent synthesis draft: artifact draft was not generated."
+            )
+            return
+
+        if isinstance(getattr(artifact, "metadata", None), dict):
+            artifact.metadata[ACCEPTED_OUTPUT_PARENT_SYNTHESIS_METADATA_KEY] = {
+                "version": ACCEPTED_OUTPUT_PARENT_SYNTHESIS_VERSION,
+                "readiness_ready": True,
+                "source_synthesis_packet_id": packet.synthesis_packet_id,
+                "selected_parent_node_id": readiness_result.parent_objective_node_id,
+                "selected_parent_label": readiness_result.parent_label,
+                "accepted_child_labels": list(readiness_result.accepted_child_labels),
+                "missing_child_labels": list(readiness_result.missing_child_labels),
+                "draft_only": True,
+                "artifact_attached": False,
+                "review_capture_started": False,
+            }
+
+        self.latest_accepted_output_parent_synthesis_message = (
+            f"Built V5.8.6 readiness-gated parent synthesis draft for "
+            f"{readiness_result.parent_label} from "
+            f"{readiness_result.accepted_child_count}/"
+            f"{readiness_result.total_child_count} accepted child output(s)."
+        )
+
+        append_line = getattr(self, "_append_drawer_line", None)
+
+        if callable(append_line):
+            append_line(self.latest_accepted_output_parent_synthesis_message)
+
+        CrankshaftUIShell._safe_refresh_selected_objective_detail_panel(self)
+        CrankshaftUIShell._safe_refresh_objective_tree_workflow_state_panel(self)
+
+        refresh_preview = getattr(
+            self,
+            "refresh_parent_synthesis_packet_preview_window",
+            None,
+        )
+
+        if callable(refresh_preview):
+            refresh_preview()
+
+
+    def _main_workflow_build_ready_parent_synthesis_draft(self) -> bool:
+        """
+        V5.8.6 Workflow entry point for readiness-gated parent draft generation.
+
+        SimpleNamespace-safe for focused tests.
+        """
+
+        try:
+            CrankshaftUIShell.build_ready_parent_synthesis_draft_from_accepted_outputs(
+                self
+            )
+
+            artifact = getattr(self, "latest_parent_synthesis_artifact", None)
+            readiness = getattr(
+                self,
+                "latest_parent_synthesis_readiness_result",
+                None,
+            )
+            message = getattr(
+                self,
+                "latest_accepted_output_parent_synthesis_message",
+                "Ready parent synthesis draft build failed.",
+            )
+
+            status_var = getattr(self, "status_var", None)
+
+            if artifact is None or readiness is None or not getattr(readiness, "ready", False):
+                if status_var is not None and hasattr(status_var, "set"):
+                    status_var.set(message)
+
+                return False
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set("Ready parent synthesis draft built.")
+
+            append_line = getattr(self, "_append_drawer_line", None)
+
+            if callable(append_line):
+                append_line("Ready parent synthesis draft built.")
+
+            return True
+
+        except Exception as exc:
+            status_var = getattr(self, "status_var", None)
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set(f"Ready parent synthesis draft build failed: {exc}")
+
+            append_line = getattr(self, "_append_drawer_line", None)
+
+            if callable(append_line):
+                append_line(f"Ready parent synthesis draft build failed: {exc}")
+
+            return False
+
+
+    def _format_accepted_output_parent_synthesis_status(self) -> str:
+        """
+        V5.8.6 compact readiness-gated parent synthesis draft status.
+
+        Display only.
+        """
+
+        message = getattr(
+            self,
+            "latest_accepted_output_parent_synthesis_message",
+            "No readiness-gated accepted-output parent synthesis draft has been built yet.",
+        )
+        artifact = getattr(self, "latest_parent_synthesis_artifact", None)
+
+        lines = [
+            "ACCEPTED-OUTPUT PARENT SYNTHESIS STATUS",
+            "---------------------------------------",
+            message,
+        ]
+
+        if artifact is not None:
+            lines.extend(
+                [
+                    "",
+                    f"Latest artifact: {artifact.title}",
+                    f"Artifact ID: {artifact.artifact_id}",
+                    f"Artifact Type: {artifact.artifact_type}",
+                    f"Owner Objective Node ID: {artifact.owner_objective_node_id}",
+                ]
+            )
+
+        return "\n".join(lines)
+
     # ============================================================
     # V5.7.3 PARENT SYNTHESIS PACKET PREVIEW UI
     # ============================================================
@@ -10034,6 +10295,11 @@ class CrankshaftUIShell:
             "latest_parent_synthesis_readiness_message",
             "Parent synthesis readiness has not been evaluated yet.",
         )
+        accepted_output_parent_synthesis_message = getattr(
+            self,
+            "latest_accepted_output_parent_synthesis_message",
+            "No readiness-gated accepted-output parent synthesis draft has been built yet.",
+        )
         artifact = getattr(self, "latest_parent_synthesis_artifact", None)
         artifact_message = getattr(
             self,
@@ -10094,6 +10360,10 @@ class CrankshaftUIShell:
             "READINESS MESSAGE",
             "-----------------",
             readiness_message,
+            "",
+            "ACCEPTED-OUTPUT PARENT SYNTHESIS MESSAGE",
+            "----------------------------------------",
+            accepted_output_parent_synthesis_message,
             "",
             "REVIEW CAPTURE MESSAGE",
             "----------------------",

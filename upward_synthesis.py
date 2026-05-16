@@ -79,6 +79,14 @@ PARENT_SYNTHESIS_READINESS_GATE_METADATA_KEY = (
     "v5_8_parent_synthesis_readiness_gate"
 )
 
+ACCEPTED_OUTPUT_PARENT_SYNTHESIS_VERSION = (
+    "v5_8_6_readiness_gated_parent_synthesis_from_accepted_outputs"
+)
+
+ACCEPTED_OUTPUT_PARENT_SYNTHESIS_METADATA_KEY = (
+    "v5_8_accepted_output_parent_synthesis"
+)
+
 CHILD_OUTPUT_SOURCE_METADATA_KEY = "v5_8_child_output_source"
 
 CHILD_OUTPUT_ACCEPTANCE_STATUS_GENERATED = "generated"
