@@ -229,6 +229,9 @@ from upward_synthesis import (
     CHILD_OUTPUT_ACCEPTANCE_STATUS_REJECTED,
     CHILD_OUTPUT_REVIEW_ACCEPTANCE_VERSION,
     CHILD_OUTPUT_SOURCE_CONTRACT_VERSION,
+    CHILD_OUTPUT_SOURCE_METADATA_KEY,
+    CHILD_OUTPUT_UPWARD_SOURCE_BRIDGE_METADATA_KEY,
+    CHILD_OUTPUT_UPWARD_SOURCE_BRIDGE_VERSION,
     PARENT_SYNTHESIS_ARTIFACT_METADATA_KEY,
     PARENT_SYNTHESIS_REVIEW_CAPTURE_METADATA_KEY,
     ParentSynthesisArtifact,
@@ -236,6 +239,7 @@ from upward_synthesis import (
     ParentSynthesisPacket,
     ParentSynthesisReviewCaptureResult,
     ChildOutputSource,
+    ChildOutputUpwardSourceBridgeResult,
     UPWARD_COMPLETENESS_PARENT_READY,
     UPWARD_COMPLETENESS_PARTIAL,
     UPWARD_OUTPUT_SOURCE_METADATA_KEY,
@@ -248,6 +252,7 @@ from upward_synthesis import (
     build_upward_output_packet_from_child_summary,
     capture_parent_synthesis_review_items_on_attached_artifact,
     format_child_output_source_summary,
+    format_child_output_upward_source_bridge_result,
     format_parent_synthesis_artifact_attachment_result,
     format_parent_synthesis_artifact_preview,
     format_parent_synthesis_packet_preview,
@@ -256,6 +261,7 @@ from upward_synthesis import (
     validate_child_output_source,
     validate_parent_synthesis_artifact,
     validate_parent_synthesis_packet,
+    write_child_output_source_to_upward_source_metadata,
 )
 
 # ============================================================
@@ -575,6 +581,22 @@ class CrankshaftUIShell:
         )
         self.child_output_review_window: Optional[tk.Toplevel] = None
         self.child_output_review_text: Optional[ScrolledText] = None
+
+        # V5.8.4 accepted output -> upward source bridge state.
+        #
+        # Bridge only:
+        # - writes accepted child output into selected child ObjectiveTree node metadata
+        # - writes V5.7-compatible upward source metadata
+        # - does not synthesize parent output
+        # - does not create RuntimeTasks
+        # - does not mutate RuntimeTopology
+        # - does not create ObjectiveTree nodes
+        self.latest_child_output_upward_source_bridge_result: Optional[
+            ChildOutputUpwardSourceBridgeResult
+        ] = None
+        self.latest_child_output_upward_source_bridge_message = (
+            "No accepted child output has been bridged into upward-source metadata yet."
+        )
 
         self.runtime_topology_window: Optional[tk.Toplevel] = None
         self.runtime_topology_text: Optional[ScrolledText] = None
@@ -2581,6 +2603,14 @@ class CrankshaftUIShell:
                 ),
             ]
         )
+        lines.extend(
+            [
+                "",
+                CrankshaftUIShell._format_child_output_upward_source_bridge_status(
+                    self
+                ),
+            ]
+        )
         return "\n".join(lines)
 
     def _refresh_objective_tree_workflow_state_panel(self) -> None:
@@ -2755,6 +2785,13 @@ class CrankshaftUIShell:
             command=self._main_workflow_accept_child_output_for_upward_synthesis,
             style="Dark.TButton",
         ).grid(row=5, column=1, padx=(0, 6), pady=(4, 0), sticky="ew")
+
+        ttk.Button(
+            workflow_actions_frame,
+            text="Write Upward Source",
+            command=self._main_workflow_write_accepted_child_output_upward_source,
+            style="Dark.TButton",
+        ).grid(row=6, column=0, padx=(0, 6), pady=(4, 0), sticky="ew")
 
         workflow_state_frame = ttk.LabelFrame(
             workflow_tab,
@@ -6973,6 +7010,14 @@ class CrankshaftUIShell:
                 ),
             ]
         )
+        lines.extend(
+            [
+                "",
+                CrankshaftUIShell._format_child_output_upward_source_bridge_status(
+                    self
+                ),
+            ]
+        )
         return "\n".join(lines)
 
     # ============================================================
@@ -8691,6 +8736,17 @@ class CrankshaftUIShell:
 
         validation = validate_child_output_source(source)
 
+        bridge_result = getattr(
+            self,
+            "latest_child_output_upward_source_bridge_result",
+            None,
+        )
+        bridge_message = getattr(
+            self,
+            "latest_child_output_upward_source_bridge_message",
+            "No accepted child output has been bridged into upward-source metadata yet.",
+        )
+
         lines.extend(
             [
                 "REVIEW STATUS",
@@ -8702,8 +8758,20 @@ class CrankshaftUIShell:
                 f"Blocking: {validation.blocking_flags or 'none'}",
                 "",
                 format_child_output_source_summary(source),
+                "",
+                "UPWARD SOURCE BRIDGE",
+                "--------------------",
+                bridge_message,
             ]
         )
+
+        if bridge_result is not None:
+            lines.extend(
+                [
+                    "",
+                    format_child_output_upward_source_bridge_result(bridge_result),
+                ]
+            )
 
         return "\n".join(lines)
 
@@ -8736,7 +8804,7 @@ class CrankshaftUIShell:
 
         button_frame = ttk.Frame(frame, style="Dark.TFrame")
         button_frame.grid(row=0, column=0, sticky="ew", pady=(0, 8))
-        button_frame.columnconfigure(4, weight=1)
+        button_frame.columnconfigure(5, weight=1)
 
         ttk.Button(
             button_frame,
@@ -8764,10 +8832,17 @@ class CrankshaftUIShell:
 
         ttk.Button(
             button_frame,
+            text="Write Upward Source",
+            command=self._main_workflow_write_accepted_child_output_upward_source,
+            style="Dark.TButton",
+        ).grid(row=0, column=3, padx=(0, 6), sticky="w")
+
+        ttk.Button(
+            button_frame,
             text="Refresh Review",
             command=self.refresh_child_output_review_window,
             style="Dark.TButton",
-        ).grid(row=0, column=3, padx=(0, 6), sticky="w")
+        ).grid(row=0, column=4, padx=(0, 6), sticky="w")
 
         ttk.Label(
             button_frame,
@@ -8777,7 +8852,7 @@ class CrankshaftUIShell:
             ),
             style="Dark.TLabel",
             wraplength=560,
-        ).grid(row=0, column=4, sticky="e")
+        ).grid(row=0, column=5, sticky="e")
 
         text = self._make_text_widget(frame, height=28)
         text.grid(row=1, column=0, sticky="nsew")
@@ -8800,6 +8875,182 @@ class CrankshaftUIShell:
             CrankshaftUIShell._format_child_output_review_window_content(self),
         )
         text.configure(state="disabled")
+
+
+    def write_latest_accepted_child_output_to_upward_source_metadata(self) -> None:
+        """
+        V5.8.4 bridge latest accepted child output into upward-source metadata.
+
+        Bridge only:
+        - requires latest_child_output_source to be accepted
+        - requires selected node to match the child output source
+        - writes to selected child ObjectiveTreeNode.metadata
+        - writes UPWARD_OUTPUT_SOURCE_METADATA_KEY for V5.7 synthesis reader
+        - does not synthesize parent output
+        - does not create RuntimeTasks
+        - does not mutate RuntimeTopology
+        - does not create ObjectiveTree nodes
+        """
+
+        tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
+
+        if tree is None or not getattr(tree, "nodes_by_id", None):
+            self.latest_child_output_upward_source_bridge_result = None
+            self.latest_child_output_upward_source_bridge_message = (
+                "Cannot write upward source: no ObjectiveTree is available."
+            )
+            return
+
+        source = getattr(self, "latest_child_output_source", None)
+
+        if source is None:
+            self.latest_child_output_upward_source_bridge_result = None
+            self.latest_child_output_upward_source_bridge_message = (
+                "Cannot write upward source: no child output source is available."
+            )
+            return
+
+        if (
+            getattr(source, "acceptance_status", "")
+            != CHILD_OUTPUT_ACCEPTANCE_STATUS_ACCEPTED
+        ):
+            self.latest_child_output_upward_source_bridge_result = None
+            self.latest_child_output_upward_source_bridge_message = (
+                "Cannot write upward source: child output has not been accepted."
+            )
+            return
+
+        selected_id = getattr(self, "selected_objective_node_id", "") or ""
+
+        if not selected_id:
+            selected_id = source.child_objective_node_id
+
+        if selected_id != source.child_objective_node_id:
+            self.latest_child_output_upward_source_bridge_result = None
+            self.latest_child_output_upward_source_bridge_message = (
+                "Cannot write upward source: selected node does not match latest child output."
+            )
+            return
+
+        result = write_child_output_source_to_upward_source_metadata(
+            tree=tree,
+            child_objective_node_id=selected_id,
+            source=source,
+            operator_bridge_ref=f"operator_bridge_{source.source_id}",
+            notes="V5.8.4 accepted child output bridged for upward synthesis.",
+        )
+
+        self.latest_child_output_upward_source_bridge_result = result
+        self.latest_child_output_upward_source_bridge_message = result.message
+
+        append_line = getattr(self, "_append_drawer_line", None)
+
+        if callable(append_line):
+            append_line(result.message)
+
+        CrankshaftUIShell._refresh_child_output_review_surfaces(self)
+
+        refresh_preview = getattr(
+            self,
+            "refresh_parent_synthesis_packet_preview_window",
+            None,
+        )
+
+        if callable(refresh_preview):
+            refresh_preview()
+
+
+    def _main_workflow_write_accepted_child_output_upward_source(self) -> bool:
+        """
+        V5.8.4 Workflow entry point for accepted-output upward source bridge.
+
+        SimpleNamespace-safe for focused tests.
+        """
+
+        try:
+            CrankshaftUIShell.write_latest_accepted_child_output_to_upward_source_metadata(
+                self
+            )
+
+            result = getattr(
+                self,
+                "latest_child_output_upward_source_bridge_result",
+                None,
+            )
+            message = getattr(
+                self,
+                "latest_child_output_upward_source_bridge_message",
+                "Accepted child output upward-source bridge failed.",
+            )
+
+            status_var = getattr(self, "status_var", None)
+
+            if result is None or not getattr(result, "bridged", False):
+                if status_var is not None and hasattr(status_var, "set"):
+                    status_var.set(message)
+
+                return False
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set("Accepted child output written as upward source.")
+
+            append_line = getattr(self, "_append_drawer_line", None)
+
+            if callable(append_line):
+                append_line("Accepted child output written as upward source.")
+
+            return True
+
+        except Exception as exc:
+            status_var = getattr(self, "status_var", None)
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set(f"Accepted child output upward-source bridge failed: {exc}")
+
+            append_line = getattr(self, "_append_drawer_line", None)
+
+            if callable(append_line):
+                append_line(f"Accepted child output upward-source bridge failed: {exc}")
+
+            return False
+
+
+    def _format_child_output_upward_source_bridge_status(self) -> str:
+        """
+        V5.8.4 compact upward-source bridge status.
+
+        Display only.
+        """
+
+        result = getattr(
+            self,
+            "latest_child_output_upward_source_bridge_result",
+            None,
+        )
+        message = getattr(
+            self,
+            "latest_child_output_upward_source_bridge_message",
+            "No accepted child output has been bridged into upward-source metadata yet.",
+        )
+
+        if result is None:
+            return "\n".join(
+                [
+                    "CHILD OUTPUT UPWARD SOURCE BRIDGE STATUS",
+                    "----------------------------------------",
+                    message,
+                ]
+            )
+
+        return "\n".join(
+            [
+                "CHILD OUTPUT UPWARD SOURCE BRIDGE STATUS",
+                "----------------------------------------",
+                message,
+                "",
+                format_child_output_upward_source_bridge_result(result),
+            ]
+        )
 
     # ============================================================
     # V5.7.3 PARENT SYNTHESIS PACKET PREVIEW UI

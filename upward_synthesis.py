@@ -63,6 +63,14 @@ CHILD_OUTPUT_REVIEW_ACCEPTANCE_VERSION = (
     "v5_8_3_child_output_review_acceptance_ui"
 )
 
+CHILD_OUTPUT_UPWARD_SOURCE_BRIDGE_VERSION = (
+    "v5_8_4_accepted_output_upward_source_bridge"
+)
+
+CHILD_OUTPUT_UPWARD_SOURCE_BRIDGE_METADATA_KEY = (
+    "v5_8_child_output_upward_source_bridge"
+)
+
 CHILD_OUTPUT_SOURCE_METADATA_KEY = "v5_8_child_output_source"
 
 CHILD_OUTPUT_ACCEPTANCE_STATUS_GENERATED = "generated"
@@ -312,6 +320,25 @@ class ChildOutputSourceValidationResult:
     is_valid: bool
     warning_flags: list[str] = field(default_factory=list)
     blocking_flags: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+@dataclass(frozen=True)
+class ChildOutputUpwardSourceBridgeResult:
+    bridged: bool
+    message: str
+    child_objective_node_id: str
+    child_label: str
+    parent_objective_node_id: str
+    source_id: str
+    upward_metadata_key: str
+    child_output_metadata_key: str
+    operator_bridge_ref: str
+    synthesis_ready: bool
+    warning_flags: list[str] = field(default_factory=list)
+    blocking_flags: list[str] = field(default_factory=list)
+    bridged_at: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -1990,3 +2017,220 @@ def reject_child_output_source_for_upward_synthesis(
         accepted_at="",
         metadata=review_metadata,
     )
+
+
+def write_child_output_source_to_upward_source_metadata(
+    *,
+    tree,
+    child_objective_node_id: str,
+    source: ChildOutputSource,
+    operator_bridge_ref: str,
+    bridged_at: Optional[str] = None,
+    notes: str = "",
+) -> ChildOutputUpwardSourceBridgeResult:
+    """
+    V5.8.4 write accepted child output into the upward-source path.
+
+    This is the bridge from:
+    - V5.8 ChildOutputSource
+
+    into:
+    - V5.7 UPWARD_OUTPUT_SOURCE_METADATA_KEY metadata consumed by
+      selected-parent synthesis packet building.
+
+    Boundary:
+    - mutates only the selected child ObjectiveTreeNode.metadata
+    - writes only accepted/synthesis-ready child output
+    - does not create ObjectiveTree nodes
+    - does not create RuntimeTasks
+    - does not mutate RuntimeTopology
+    - does not synthesize parent output
+    - does not attach parent synthesis artifacts
+    """
+
+    cleaned_child_id = _clean_text(child_objective_node_id)
+    cleaned_bridge_ref = _clean_text(operator_bridge_ref)
+    bridge_time = _clean_text(bridged_at) or _utc_now_iso()
+
+    warning_flags: list[str] = []
+    blocking_flags: list[str] = []
+
+    if tree is None or not getattr(tree, "nodes_by_id", None):
+        blocking_flags.append("missing_objective_tree")
+
+    if not cleaned_child_id:
+        blocking_flags.append("missing_child_objective_node_id")
+
+    if source is None:
+        blocking_flags.append("missing_child_output_source")
+
+    if not cleaned_bridge_ref:
+        blocking_flags.append("missing_operator_bridge_ref")
+
+    if blocking_flags:
+        return ChildOutputUpwardSourceBridgeResult(
+            bridged=False,
+            message="Cannot bridge child output source into upward metadata.",
+            child_objective_node_id=cleaned_child_id,
+            child_label=getattr(source, "child_label", "") if source is not None else "",
+            parent_objective_node_id=(
+                getattr(source, "parent_objective_node_id", "")
+                if source is not None
+                else ""
+            ),
+            source_id=getattr(source, "source_id", "") if source is not None else "",
+            upward_metadata_key=UPWARD_OUTPUT_SOURCE_METADATA_KEY,
+            child_output_metadata_key=CHILD_OUTPUT_SOURCE_METADATA_KEY,
+            operator_bridge_ref=cleaned_bridge_ref,
+            synthesis_ready=False,
+            warning_flags=warning_flags,
+            blocking_flags=blocking_flags,
+            bridged_at=bridge_time,
+        )
+
+    if cleaned_child_id not in getattr(tree, "nodes_by_id", {}):
+        blocking_flags.append("selected_child_objective_node_missing")
+
+    if source.child_objective_node_id != cleaned_child_id:
+        blocking_flags.append("source_child_objective_node_mismatch")
+
+    source_validation = validate_child_output_source(source)
+    synthesis_ready = child_output_source_is_synthesis_ready(source)
+
+    for blocking in source_validation.blocking_flags:
+        blocking_flags.append(f"source_validation:{blocking}")
+
+    for warning in source_validation.warning_flags:
+        warning_flags.append(f"source_validation:{warning}")
+
+    if not synthesis_ready:
+        blocking_flags.append("child_output_source_not_synthesis_ready")
+
+    if blocking_flags:
+        return ChildOutputUpwardSourceBridgeResult(
+            bridged=False,
+            message="Cannot bridge child output source into upward metadata.",
+            child_objective_node_id=cleaned_child_id,
+            child_label=source.child_label,
+            parent_objective_node_id=source.parent_objective_node_id,
+            source_id=source.source_id,
+            upward_metadata_key=UPWARD_OUTPUT_SOURCE_METADATA_KEY,
+            child_output_metadata_key=CHILD_OUTPUT_SOURCE_METADATA_KEY,
+            operator_bridge_ref=cleaned_bridge_ref,
+            synthesis_ready=synthesis_ready,
+            warning_flags=warning_flags,
+            blocking_flags=blocking_flags,
+            bridged_at=bridge_time,
+        )
+
+    node = tree.get_node(cleaned_child_id)
+    node_label = getattr(node, "label", "") or cleaned_child_id
+
+    if node.parent_objective_node_id != source.parent_objective_node_id:
+        blocking_flags.append("source_parent_objective_node_mismatch")
+
+    if blocking_flags:
+        return ChildOutputUpwardSourceBridgeResult(
+            bridged=False,
+            message="Cannot bridge child output source into upward metadata.",
+            child_objective_node_id=cleaned_child_id,
+            child_label=node_label,
+            parent_objective_node_id=source.parent_objective_node_id,
+            source_id=source.source_id,
+            upward_metadata_key=UPWARD_OUTPUT_SOURCE_METADATA_KEY,
+            child_output_metadata_key=CHILD_OUTPUT_SOURCE_METADATA_KEY,
+            operator_bridge_ref=cleaned_bridge_ref,
+            synthesis_ready=synthesis_ready,
+            warning_flags=warning_flags,
+            blocking_flags=blocking_flags,
+            bridged_at=bridge_time,
+        )
+
+    if not isinstance(getattr(node, "metadata", None), dict):
+        node.metadata = {}
+
+    source_payload = source.to_dict()
+    source_metadata = dict(source_payload.get("metadata", {}) or {})
+    source_metadata.update(
+        {
+            "child_output_upward_source_bridge_version": (
+                CHILD_OUTPUT_UPWARD_SOURCE_BRIDGE_VERSION
+            ),
+            "upward_source_metadata_written": True,
+            "operator_bridge_ref": cleaned_bridge_ref,
+            "bridged_at": bridge_time,
+        }
+    )
+    source_payload["metadata"] = source_metadata
+
+    upward_payload = child_output_source_to_v5_7_upward_source_metadata(source)
+    upward_payload.update(
+        {
+            "bridge_version": CHILD_OUTPUT_UPWARD_SOURCE_BRIDGE_VERSION,
+            "operator_bridge_ref": cleaned_bridge_ref,
+            "bridged_at": bridge_time,
+            "notes": _clean_text(notes),
+        }
+    )
+
+    bridge_payload = {
+        "bridge_version": CHILD_OUTPUT_UPWARD_SOURCE_BRIDGE_VERSION,
+        "child_objective_node_id": cleaned_child_id,
+        "child_label": node_label,
+        "parent_objective_node_id": source.parent_objective_node_id,
+        "source_id": source.source_id,
+        "upward_metadata_key": UPWARD_OUTPUT_SOURCE_METADATA_KEY,
+        "child_output_metadata_key": CHILD_OUTPUT_SOURCE_METADATA_KEY,
+        "operator_bridge_ref": cleaned_bridge_ref,
+        "bridged_at": bridge_time,
+        "synthesis_ready": synthesis_ready,
+        "notes": _clean_text(notes),
+    }
+
+    node.metadata[CHILD_OUTPUT_SOURCE_METADATA_KEY] = source_payload
+    node.metadata[UPWARD_OUTPUT_SOURCE_METADATA_KEY] = upward_payload
+    node.metadata[CHILD_OUTPUT_UPWARD_SOURCE_BRIDGE_METADATA_KEY] = bridge_payload
+
+    return ChildOutputUpwardSourceBridgeResult(
+        bridged=True,
+        message=(
+            f"Bridged accepted child output for {node_label} into upward-source metadata."
+        ),
+        child_objective_node_id=cleaned_child_id,
+        child_label=node_label,
+        parent_objective_node_id=source.parent_objective_node_id,
+        source_id=source.source_id,
+        upward_metadata_key=UPWARD_OUTPUT_SOURCE_METADATA_KEY,
+        child_output_metadata_key=CHILD_OUTPUT_SOURCE_METADATA_KEY,
+        operator_bridge_ref=cleaned_bridge_ref,
+        synthesis_ready=synthesis_ready,
+        warning_flags=warning_flags,
+        blocking_flags=[],
+        bridged_at=bridge_time,
+    )
+
+
+def format_child_output_upward_source_bridge_result(
+    result: ChildOutputUpwardSourceBridgeResult,
+) -> str:
+    lines = [
+        "CHILD OUTPUT UPWARD SOURCE BRIDGE",
+        "=================================",
+        f"Version: {CHILD_OUTPUT_UPWARD_SOURCE_BRIDGE_VERSION}",
+        f"Bridged: {result.bridged}",
+        f"Message: {result.message}",
+        f"Child: {result.child_label}",
+        f"Child Node ID: {result.child_objective_node_id}",
+        f"Parent Node ID: {result.parent_objective_node_id}",
+        f"Source ID: {result.source_id}",
+        f"Upward Metadata Key: {result.upward_metadata_key}",
+        f"Child Output Metadata Key: {result.child_output_metadata_key}",
+        f"Operator Bridge Ref: {result.operator_bridge_ref}",
+        f"Synthesis Ready: {result.synthesis_ready}",
+        f"Bridged At: {result.bridged_at}",
+        "",
+        f"Warnings: {result.warning_flags or 'none'}",
+        f"Blocking: {result.blocking_flags or 'none'}",
+    ]
+
+    return "\n".join(lines)
