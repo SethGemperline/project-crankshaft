@@ -71,6 +71,14 @@ CHILD_OUTPUT_UPWARD_SOURCE_BRIDGE_METADATA_KEY = (
     "v5_8_child_output_upward_source_bridge"
 )
 
+PARENT_SYNTHESIS_READINESS_GATE_VERSION = (
+    "v5_8_5_parent_synthesis_readiness_gate"
+)
+
+PARENT_SYNTHESIS_READINESS_GATE_METADATA_KEY = (
+    "v5_8_parent_synthesis_readiness_gate"
+)
+
 CHILD_OUTPUT_SOURCE_METADATA_KEY = "v5_8_child_output_source"
 
 CHILD_OUTPUT_ACCEPTANCE_STATUS_GENERATED = "generated"
@@ -339,6 +347,41 @@ class ChildOutputUpwardSourceBridgeResult:
     warning_flags: list[str] = field(default_factory=list)
     blocking_flags: list[str] = field(default_factory=list)
     bridged_at: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+@dataclass(frozen=True)
+class ParentSynthesisReadinessChildStatus:
+    child_objective_node_id: str
+    child_label: str
+    has_upward_source: bool
+    source_kind: str
+    source_id: str
+    acceptance_status: str
+    synthesis_ready: bool
+    ready_for_parent_synthesis: bool
+    blocking_reason: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class ParentSynthesisReadinessGateResult:
+    ready: bool
+    message: str
+    parent_objective_node_id: str
+    parent_label: str
+    total_child_count: int
+    accepted_child_count: int
+    missing_child_count: int
+    child_statuses: list[ParentSynthesisReadinessChildStatus] = field(default_factory=list)
+    accepted_child_labels: list[str] = field(default_factory=list)
+    missing_child_labels: list[str] = field(default_factory=list)
+    warning_flags: list[str] = field(default_factory=list)
+    blocking_flags: list[str] = field(default_factory=list)
+    evaluated_at: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -2232,5 +2275,253 @@ def format_child_output_upward_source_bridge_result(
         f"Warnings: {result.warning_flags or 'none'}",
         f"Blocking: {result.blocking_flags or 'none'}",
     ]
+
+    return "\n".join(lines)
+
+
+def _readiness_child_status_from_upward_metadata(
+    *,
+    child_node,
+) -> ParentSynthesisReadinessChildStatus:
+    child_id = _clean_text(getattr(child_node, "objective_node_id", ""))
+    child_label = _clean_text(getattr(child_node, "label", "")) or child_id
+    metadata = getattr(child_node, "metadata", {}) or {}
+
+    if not isinstance(metadata, dict):
+        metadata = {}
+
+    upward_source = metadata.get(UPWARD_OUTPUT_SOURCE_METADATA_KEY)
+
+    if not isinstance(upward_source, dict) or not upward_source:
+        return ParentSynthesisReadinessChildStatus(
+            child_objective_node_id=child_id,
+            child_label=child_label,
+            has_upward_source=False,
+            source_kind="missing",
+            source_id="",
+            acceptance_status="missing",
+            synthesis_ready=False,
+            ready_for_parent_synthesis=False,
+            blocking_reason="missing_accepted_child_output",
+        )
+
+    source_kind = _clean_text(upward_source.get("source_kind", ""))
+    source_id = _clean_text(
+        upward_source.get("child_output_source_id", "")
+        or upward_source.get("source_id", "")
+    )
+    acceptance_status = _clean_text(upward_source.get("acceptance_status", ""))
+    synthesis_ready = bool(upward_source.get("synthesis_ready", False))
+
+    ready = (
+        source_kind == "accepted_child_output_source"
+        and acceptance_status == CHILD_OUTPUT_ACCEPTANCE_STATUS_ACCEPTED
+        and synthesis_ready
+    )
+
+    if ready:
+        blocking_reason = ""
+    elif source_kind == "unaccepted_child_output_source":
+        blocking_reason = "child_output_not_accepted"
+    elif source_kind:
+        blocking_reason = f"unsupported_upward_source_kind:{source_kind}"
+    elif not synthesis_ready:
+        blocking_reason = "upward_source_not_synthesis_ready"
+    else:
+        blocking_reason = "missing_accepted_child_output"
+
+    return ParentSynthesisReadinessChildStatus(
+        child_objective_node_id=child_id,
+        child_label=child_label,
+        has_upward_source=True,
+        source_kind=source_kind,
+        source_id=source_id,
+        acceptance_status=acceptance_status or "unknown",
+        synthesis_ready=synthesis_ready,
+        ready_for_parent_synthesis=ready,
+        blocking_reason=blocking_reason,
+    )
+
+
+def evaluate_parent_synthesis_readiness_gate(
+    *,
+    tree,
+    parent_objective_node_id: str,
+) -> ParentSynthesisReadinessGateResult:
+    """
+    V5.8.5 readiness gate for selected parent/workstream synthesis.
+
+    For the first serious V5.8 proof, selected-parent synthesis is ready only
+    when every immediate child has accepted child output bridged into the
+    V5.7 upward source metadata path.
+
+    Boundary:
+    - read-only evaluation
+    - does not mutate ObjectiveTree
+    - does not create RuntimeTasks
+    - does not mutate RuntimeTopology
+    - does not synthesize parent output
+    - does not attach artifacts
+    """
+
+    cleaned_parent_id = _clean_text(parent_objective_node_id)
+    evaluated_at = _utc_now_iso()
+
+    warning_flags: list[str] = []
+    blocking_flags: list[str] = []
+
+    if tree is None or not getattr(tree, "nodes_by_id", None):
+        blocking_flags.append("missing_objective_tree")
+
+    if not cleaned_parent_id:
+        blocking_flags.append("missing_parent_objective_node_id")
+
+    if blocking_flags:
+        return ParentSynthesisReadinessGateResult(
+            ready=False,
+            message="Parent synthesis is not ready.",
+            parent_objective_node_id=cleaned_parent_id,
+            parent_label="",
+            total_child_count=0,
+            accepted_child_count=0,
+            missing_child_count=0,
+            warning_flags=warning_flags,
+            blocking_flags=blocking_flags,
+            evaluated_at=evaluated_at,
+        )
+
+    if cleaned_parent_id not in getattr(tree, "nodes_by_id", {}):
+        blocking_flags.append("parent_objective_node_missing")
+
+        return ParentSynthesisReadinessGateResult(
+            ready=False,
+            message="Parent synthesis is not ready.",
+            parent_objective_node_id=cleaned_parent_id,
+            parent_label="",
+            total_child_count=0,
+            accepted_child_count=0,
+            missing_child_count=0,
+            warning_flags=warning_flags,
+            blocking_flags=blocking_flags,
+            evaluated_at=evaluated_at,
+        )
+
+    parent_node = tree.get_node(cleaned_parent_id)
+    parent_label = _clean_text(getattr(parent_node, "label", "")) or cleaned_parent_id
+    child_nodes = list(tree.get_children(cleaned_parent_id))
+
+    if not child_nodes:
+        blocking_flags.append("selected_parent_has_no_immediate_children")
+
+        return ParentSynthesisReadinessGateResult(
+            ready=False,
+            message=(
+                f"Parent synthesis is not ready for {parent_label}: "
+                "selected node has no immediate children."
+            ),
+            parent_objective_node_id=cleaned_parent_id,
+            parent_label=parent_label,
+            total_child_count=0,
+            accepted_child_count=0,
+            missing_child_count=0,
+            warning_flags=warning_flags,
+            blocking_flags=blocking_flags,
+            evaluated_at=evaluated_at,
+        )
+
+    child_statuses = [
+        _readiness_child_status_from_upward_metadata(child_node=child)
+        for child in child_nodes
+    ]
+
+    accepted_statuses = [
+        status
+        for status in child_statuses
+        if status.ready_for_parent_synthesis
+    ]
+    missing_statuses = [
+        status
+        for status in child_statuses
+        if not status.ready_for_parent_synthesis
+    ]
+
+    for status in missing_statuses:
+        blocking_flags.append(
+            f"{status.blocking_reason}:{status.child_label}"
+        )
+
+    ready = not missing_statuses and not blocking_flags
+
+    if ready:
+        message = (
+            f"Parent synthesis is READY for {parent_label}: "
+            f"{len(accepted_statuses)}/{len(child_statuses)} immediate child outputs accepted."
+        )
+    else:
+        message = (
+            f"Parent synthesis is NOT READY for {parent_label}: "
+            f"{len(accepted_statuses)}/{len(child_statuses)} immediate child outputs accepted; "
+            f"missing={', '.join(status.child_label for status in missing_statuses)}."
+        )
+
+    return ParentSynthesisReadinessGateResult(
+        ready=ready,
+        message=message,
+        parent_objective_node_id=cleaned_parent_id,
+        parent_label=parent_label,
+        total_child_count=len(child_statuses),
+        accepted_child_count=len(accepted_statuses),
+        missing_child_count=len(missing_statuses),
+        child_statuses=child_statuses,
+        accepted_child_labels=[status.child_label for status in accepted_statuses],
+        missing_child_labels=[status.child_label for status in missing_statuses],
+        warning_flags=warning_flags,
+        blocking_flags=blocking_flags,
+        evaluated_at=evaluated_at,
+    )
+
+
+def format_parent_synthesis_readiness_gate_result(
+    result: ParentSynthesisReadinessGateResult,
+) -> str:
+    lines = [
+        "PARENT SYNTHESIS READINESS GATE",
+        "================================",
+        f"Version: {PARENT_SYNTHESIS_READINESS_GATE_VERSION}",
+        f"Ready: {result.ready}",
+        f"Message: {result.message}",
+        f"Parent: {result.parent_label}",
+        f"Parent Node ID: {result.parent_objective_node_id}",
+        f"Accepted Child Outputs: {result.accepted_child_count}/{result.total_child_count}",
+        f"Missing Child Outputs: {result.missing_child_count}",
+        f"Evaluated At: {result.evaluated_at}",
+        "",
+        "Child Output Status:",
+    ]
+
+    if result.child_statuses:
+        for status in result.child_statuses:
+            marker = "READY" if status.ready_for_parent_synthesis else "MISSING"
+            lines.append(
+                f"- [{marker}] {status.child_label}: "
+                f"source_kind={status.source_kind}; "
+                f"acceptance={status.acceptance_status}; "
+                f"synthesis_ready={status.synthesis_ready}"
+            )
+
+            if status.blocking_reason:
+                lines.append(f"  Blocking: {status.blocking_reason}")
+    else:
+        lines.append("- none")
+
+    lines.extend(
+        [
+            "",
+            f"Accepted Children: {result.accepted_child_labels or 'none'}",
+            f"Missing Children: {result.missing_child_labels or 'none'}",
+            f"Warnings: {result.warning_flags or 'none'}",
+            f"Blocking: {result.blocking_flags or 'none'}",
+        ]
+    )
 
     return "\n".join(lines)

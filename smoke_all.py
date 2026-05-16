@@ -131,6 +131,7 @@ SMOKE_TESTS = [
     ("V5.8.2 child output generation path", "v5_8_2_child_output_generation_path_tests.py"),
     ("V5.8.3 child output review acceptance UI", "v5_8_3_child_output_review_acceptance_ui_tests.py"),
     ("V5.8.4 accepted output upward source bridge", "v5_8_4_accepted_output_upward_source_bridge_tests.py"),
+    ("V5.8.5 parent synthesis readiness gate", "v5_8_5_parent_synthesis_readiness_gate_tests.py"),
 ]
 
 
