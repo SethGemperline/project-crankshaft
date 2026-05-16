@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from typing import Any, Optional
 from uuid import uuid4
@@ -57,6 +57,10 @@ PARENT_SYNTHESIS_REVIEW_CAPTURE_METADATA_KEY = (
 UPWARD_OUTPUT_SOURCE_METADATA_KEY = "v5_7_upward_output_source"
 CHILD_OUTPUT_SOURCE_CONTRACT_VERSION = (
     "v5_8_1_accepted_child_output_source_contract"
+)
+
+CHILD_OUTPUT_REVIEW_ACCEPTANCE_VERSION = (
+    "v5_8_3_child_output_review_acceptance_ui"
 )
 
 CHILD_OUTPUT_SOURCE_METADATA_KEY = "v5_8_child_output_source"
@@ -1886,3 +1890,103 @@ def format_child_output_source_summary(source: ChildOutputSource) -> str:
     ]
 
     return "\n".join(lines).rstrip()
+
+def accept_child_output_source_for_upward_synthesis(
+    source: ChildOutputSource,
+    *,
+    operator_acceptance_ref: str,
+    accepted_at: Optional[str] = None,
+    metadata: Optional[dict[str, Any]] = None,
+) -> ChildOutputSource:
+    """
+    V5.8.3 mark generated child output as operator-accepted.
+
+    Acceptance makes the ChildOutputSource synthesis-ready according to the
+    V5.8.1 contract, but this helper does not write ObjectiveTree metadata.
+    V5.8.4 will bridge accepted output into upward-source metadata.
+
+    Boundary:
+    - does not call AI
+    - does not mutate ObjectiveTree
+    - does not write UPWARD_OUTPUT_SOURCE_METADATA_KEY
+    - does not create RuntimeTasks
+    - does not mutate RuntimeTopology
+    - does not synthesize parent output
+    """
+
+    if source is None:
+        raise ValueError("Cannot accept missing child output source.")
+
+    cleaned_ref = _clean_text(operator_acceptance_ref)
+
+    if not cleaned_ref:
+        raise ValueError("Cannot accept child output without operator_acceptance_ref.")
+
+    review_metadata = dict(source.metadata or {})
+    review_metadata.update(
+        {
+            "child_output_review_acceptance_version": CHILD_OUTPUT_REVIEW_ACCEPTANCE_VERSION,
+            "v5_8_3_review_status": CHILD_OUTPUT_ACCEPTANCE_STATUS_ACCEPTED,
+            "operator_acceptance_ref": cleaned_ref,
+            "accepted_for_upward_synthesis": True,
+            "upward_source_metadata_written": False,
+        }
+    )
+
+    review_metadata.update(dict(metadata or {}))
+
+    return replace(
+        source,
+        acceptance_status=CHILD_OUTPUT_ACCEPTANCE_STATUS_ACCEPTED,
+        operator_acceptance_ref=cleaned_ref,
+        accepted_at=_clean_text(accepted_at) or _utc_now_iso(),
+        metadata=review_metadata,
+    )
+
+
+def reject_child_output_source_for_upward_synthesis(
+    source: ChildOutputSource,
+    *,
+    operator_rejection_ref: str,
+    rejection_reason: str = "",
+    rejected_at: Optional[str] = None,
+    metadata: Optional[dict[str, Any]] = None,
+) -> ChildOutputSource:
+    """
+    V5.8.3 mark generated child output as rejected.
+
+    Rejected output is not synthesis-ready and should not feed upward synthesis.
+
+    Boundary:
+    - does not call AI
+    - does not mutate ObjectiveTree
+    - does not write upward-source metadata
+    - does not create RuntimeTasks
+    - does not mutate RuntimeTopology
+    """
+
+    if source is None:
+        raise ValueError("Cannot reject missing child output source.")
+
+    review_metadata = dict(source.metadata or {})
+    review_metadata.update(
+        {
+            "child_output_review_acceptance_version": CHILD_OUTPUT_REVIEW_ACCEPTANCE_VERSION,
+            "v5_8_3_review_status": CHILD_OUTPUT_ACCEPTANCE_STATUS_REJECTED,
+            "operator_rejection_ref": _clean_text(operator_rejection_ref),
+            "rejection_reason": _clean_text(rejection_reason),
+            "rejected_at": _clean_text(rejected_at) or _utc_now_iso(),
+            "accepted_for_upward_synthesis": False,
+            "upward_source_metadata_written": False,
+        }
+    )
+
+    review_metadata.update(dict(metadata or {}))
+
+    return replace(
+        source,
+        acceptance_status=CHILD_OUTPUT_ACCEPTANCE_STATUS_REJECTED,
+        operator_acceptance_ref=None,
+        accepted_at="",
+        metadata=review_metadata,
+    )

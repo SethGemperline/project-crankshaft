@@ -224,7 +224,10 @@ from decomposition_parent_bridge import (
 )
 
 from upward_synthesis import (
+    CHILD_OUTPUT_ACCEPTANCE_STATUS_ACCEPTED,
     CHILD_OUTPUT_ACCEPTANCE_STATUS_GENERATED,
+    CHILD_OUTPUT_ACCEPTANCE_STATUS_REJECTED,
+    CHILD_OUTPUT_REVIEW_ACCEPTANCE_VERSION,
     CHILD_OUTPUT_SOURCE_CONTRACT_VERSION,
     PARENT_SYNTHESIS_ARTIFACT_METADATA_KEY,
     PARENT_SYNTHESIS_REVIEW_CAPTURE_METADATA_KEY,
@@ -236,6 +239,7 @@ from upward_synthesis import (
     UPWARD_COMPLETENESS_PARENT_READY,
     UPWARD_COMPLETENESS_PARTIAL,
     UPWARD_OUTPUT_SOURCE_METADATA_KEY,
+    accept_child_output_source_for_upward_synthesis,
     attach_parent_synthesis_artifact_to_objective_node,
     build_child_output_source_from_generated_content,
     build_parent_synthesis_artifact_from_packet,
@@ -248,6 +252,7 @@ from upward_synthesis import (
     format_parent_synthesis_artifact_preview,
     format_parent_synthesis_packet_preview,
     format_parent_synthesis_review_capture_result,
+    reject_child_output_source_for_upward_synthesis,
     validate_child_output_source,
     validate_parent_synthesis_artifact,
     validate_parent_synthesis_packet,
@@ -555,6 +560,21 @@ class CrankshaftUIShell:
             "No child output has been generated yet."
         )
         self.latest_child_output_generation_raw_text = ""
+
+        # V5.8.3 child output review / acceptance UI state.
+        #
+        # Review only:
+        # - lets operator inspect generated child output
+        # - can mark latest generated child output accepted or rejected
+        # - does not write upward source metadata yet
+        # - does not mutate ObjectiveTree
+        # - does not create RuntimeTasks
+        # - does not mutate RuntimeTopology
+        self.latest_child_output_review_message = (
+            "No child output has been reviewed yet."
+        )
+        self.child_output_review_window: Optional[tk.Toplevel] = None
+        self.child_output_review_text: Optional[ScrolledText] = None
 
         self.runtime_topology_window: Optional[tk.Toplevel] = None
         self.runtime_topology_text: Optional[ScrolledText] = None
@@ -2721,6 +2741,20 @@ class CrankshaftUIShell:
             command=self._main_workflow_generate_child_output_for_selected_node,
             style="Dark.TButton",
         ).grid(row=4, column=1, padx=(0, 6), pady=(4, 0), sticky="ew")
+
+        ttk.Button(
+            workflow_actions_frame,
+            text="Open Child Output Review",
+            command=self.open_child_output_review_window,
+            style="Dark.TButton",
+        ).grid(row=5, column=0, padx=(0, 6), pady=(4, 0), sticky="ew")
+
+        ttk.Button(
+            workflow_actions_frame,
+            text="Accept Child Output",
+            command=self._main_workflow_accept_child_output_for_upward_synthesis,
+            style="Dark.TButton",
+        ).grid(row=5, column=1, padx=(0, 6), pady=(4, 0), sticky="ew")
 
         workflow_state_frame = ttk.LabelFrame(
             workflow_tab,
@@ -8366,6 +8400,406 @@ class CrankshaftUIShell:
                 format_child_output_source_summary(source),
             ]
         )
+
+    def _refresh_child_output_review_surfaces(self) -> None:
+        """
+        V5.8.3 refresh review-related display surfaces when available.
+
+        SimpleNamespace-safe for focused tests.
+        """
+
+        refresh_review = getattr(self, "refresh_child_output_review_window", None)
+
+        if callable(refresh_review):
+            refresh_review()
+
+        if getattr(self, "objective_tree_selected_detail_text", None) is not None:
+            CrankshaftUIShell._safe_refresh_selected_objective_detail_panel(self)
+
+        if getattr(self, "objective_tree_workflow_state_text", None) is not None:
+            CrankshaftUIShell._safe_refresh_objective_tree_workflow_state_panel(self)
+
+
+    def accept_latest_child_output_for_upward_synthesis(self) -> None:
+        """
+        V5.8.3 accept latest generated child output.
+
+        Acceptance only:
+        - updates latest_child_output_source in UI state
+        - does not write ObjectiveTree metadata
+        - does not write UPWARD_OUTPUT_SOURCE_METADATA_KEY
+        - does not create RuntimeTasks
+        - does not mutate RuntimeTopology
+        """
+
+        source = getattr(self, "latest_child_output_source", None)
+
+        if source is None:
+            self.latest_child_output_review_message = (
+                "Cannot accept child output: no generated child output is available."
+            )
+            return
+
+        try:
+            accepted_source = accept_child_output_source_for_upward_synthesis(
+                source,
+                operator_acceptance_ref=f"operator_acceptance_{source.source_id}",
+                metadata={
+                    "v5_8_3_ui_acceptance": True,
+                    "selected_child_label": source.child_label,
+                },
+            )
+        except Exception as exc:
+            self.latest_child_output_review_message = (
+                f"Cannot accept child output: {exc}"
+            )
+            return
+
+        validation = validate_child_output_source(accepted_source)
+
+        self.latest_child_output_source = accepted_source
+        self.latest_child_output_review_message = (
+            f"Accepted V5.8.3 child output for {accepted_source.child_label}. "
+            f"synthesis_ready={validation.is_valid and not validation.blocking_flags}; "
+            f"warnings={validation.warning_flags or 'none'}; "
+            f"blocking={validation.blocking_flags or 'none'}."
+        )
+
+        append_line = getattr(self, "_append_drawer_line", None)
+
+        if callable(append_line):
+            append_line(self.latest_child_output_review_message)
+
+        CrankshaftUIShell._refresh_child_output_review_surfaces(self)
+
+
+    def reject_latest_child_output_for_upward_synthesis(self) -> None:
+        """
+        V5.8.3 reject latest generated child output.
+
+        Rejection only:
+        - updates latest_child_output_source in UI state
+        - does not write ObjectiveTree metadata
+        - does not create RuntimeTasks
+        - does not mutate RuntimeTopology
+        """
+
+        source = getattr(self, "latest_child_output_source", None)
+
+        if source is None:
+            self.latest_child_output_review_message = (
+                "Cannot reject child output: no generated child output is available."
+            )
+            return
+
+        try:
+            rejected_source = reject_child_output_source_for_upward_synthesis(
+                source,
+                operator_rejection_ref=f"operator_rejection_{source.source_id}",
+                rejection_reason="Operator rejected generated child output in V5.8.3 review UI.",
+                metadata={
+                    "v5_8_3_ui_rejection": True,
+                    "selected_child_label": source.child_label,
+                },
+            )
+        except Exception as exc:
+            self.latest_child_output_review_message = (
+                f"Cannot reject child output: {exc}"
+            )
+            return
+
+        validation = validate_child_output_source(rejected_source)
+
+        self.latest_child_output_source = rejected_source
+        self.latest_child_output_review_message = (
+            f"Rejected V5.8.3 child output for {rejected_source.child_label}. "
+            f"synthesis_ready=False; "
+            f"warnings={validation.warning_flags or 'none'}; "
+            f"blocking={validation.blocking_flags or 'none'}."
+        )
+
+        append_line = getattr(self, "_append_drawer_line", None)
+
+        if callable(append_line):
+            append_line(self.latest_child_output_review_message)
+
+        CrankshaftUIShell._refresh_child_output_review_surfaces(self)
+
+
+    def _main_workflow_accept_child_output_for_upward_synthesis(self) -> bool:
+        """
+        V5.8.3 Workflow entry point for accepting latest child output.
+
+        SimpleNamespace-safe for focused tests.
+        """
+
+        try:
+            CrankshaftUIShell.accept_latest_child_output_for_upward_synthesis(self)
+
+            source = getattr(self, "latest_child_output_source", None)
+            message = getattr(
+                self,
+                "latest_child_output_review_message",
+                "Child output acceptance failed.",
+            )
+
+            status_var = getattr(self, "status_var", None)
+
+            if (
+                source is None
+                or getattr(source, "acceptance_status", "")
+                != CHILD_OUTPUT_ACCEPTANCE_STATUS_ACCEPTED
+            ):
+                if status_var is not None and hasattr(status_var, "set"):
+                    status_var.set(message)
+
+                return False
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set("Child output accepted.")
+
+            append_line = getattr(self, "_append_drawer_line", None)
+
+            if callable(append_line):
+                append_line("Child output accepted.")
+
+            return True
+
+        except Exception as exc:
+            status_var = getattr(self, "status_var", None)
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set(f"Child output acceptance failed: {exc}")
+
+            append_line = getattr(self, "_append_drawer_line", None)
+
+            if callable(append_line):
+                append_line(f"Child output acceptance failed: {exc}")
+
+            return False
+
+
+    def _main_workflow_reject_child_output_for_upward_synthesis(self) -> bool:
+        """
+        V5.8.3 Workflow entry point for rejecting latest child output.
+
+        SimpleNamespace-safe for focused tests.
+        """
+
+        try:
+            CrankshaftUIShell.reject_latest_child_output_for_upward_synthesis(self)
+
+            source = getattr(self, "latest_child_output_source", None)
+            message = getattr(
+                self,
+                "latest_child_output_review_message",
+                "Child output rejection failed.",
+            )
+
+            status_var = getattr(self, "status_var", None)
+
+            if (
+                source is None
+                or getattr(source, "acceptance_status", "")
+                != CHILD_OUTPUT_ACCEPTANCE_STATUS_REJECTED
+            ):
+                if status_var is not None and hasattr(status_var, "set"):
+                    status_var.set(message)
+
+                return False
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set("Child output rejected.")
+
+            append_line = getattr(self, "_append_drawer_line", None)
+
+            if callable(append_line):
+                append_line("Child output rejected.")
+
+            return True
+
+        except Exception as exc:
+            status_var = getattr(self, "status_var", None)
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set(f"Child output rejection failed: {exc}")
+
+            append_line = getattr(self, "_append_drawer_line", None)
+
+            if callable(append_line):
+                append_line(f"Child output rejection failed: {exc}")
+
+            return False
+
+
+    def _format_child_output_review_window_content(self) -> str:
+        source = getattr(self, "latest_child_output_source", None)
+        generation_message = getattr(
+            self,
+            "latest_child_output_generation_message",
+            "No child output has been generated yet.",
+        )
+        review_message = getattr(
+            self,
+            "latest_child_output_review_message",
+            "No child output has been reviewed yet.",
+        )
+
+        lines = [
+            "PROJECT CRANKSHAFT — CHILD OUTPUT REVIEW",
+            "========================================",
+            "",
+            "WINDOW PURPOSE",
+            "--------------",
+            "V5.8.3 Child Output Review / Acceptance UI.",
+            "Review generated child output before it becomes eligible as an upward synthesis source.",
+            "",
+            "BOUNDARY",
+            "--------",
+            "- Review only.",
+            "- Does not write upward source metadata yet.",
+            "- Does not mutate ObjectiveTree.",
+            "- Does not create RuntimeTasks.",
+            "- Does not mutate RuntimeTopology.",
+            "",
+            "GENERATION MESSAGE",
+            "------------------",
+            generation_message,
+            "",
+            "REVIEW MESSAGE",
+            "--------------",
+            review_message,
+            "",
+        ]
+
+        if source is None:
+            lines.extend(
+                [
+                    "NO CHILD OUTPUT GENERATED YET",
+                    "-----------------------------",
+                    "Select a child objective and use Generate Child Output first.",
+                ]
+            )
+            return "\n".join(lines)
+
+        if source.acceptance_status == CHILD_OUTPUT_ACCEPTANCE_STATUS_ACCEPTED:
+            status_label = "ACCEPTED FOR UPWARD SYNTHESIS"
+        elif source.acceptance_status == CHILD_OUTPUT_ACCEPTANCE_STATUS_REJECTED:
+            status_label = "REJECTED — NOT SYNTHESIS READY"
+        else:
+            status_label = "GENERATED — AWAITING OPERATOR ACCEPTANCE"
+
+        validation = validate_child_output_source(source)
+
+        lines.extend(
+            [
+                "REVIEW STATUS",
+                "-------------",
+                status_label,
+                f"Acceptance Status: {source.acceptance_status}",
+                f"Synthesis Ready: {validation.is_valid and source.acceptance_status == CHILD_OUTPUT_ACCEPTANCE_STATUS_ACCEPTED}",
+                f"Warnings: {validation.warning_flags or 'none'}",
+                f"Blocking: {validation.blocking_flags or 'none'}",
+                "",
+                format_child_output_source_summary(source),
+            ]
+        )
+
+        return "\n".join(lines)
+
+
+    def open_child_output_review_window(self) -> None:
+        """
+        V5.8.3 child output review window.
+
+        Opens an operator review surface for the latest generated child output.
+        """
+
+        window = getattr(self, "child_output_review_window", None)
+
+        if window is not None and window.winfo_exists():
+            window.lift()
+            CrankshaftUIShell.refresh_child_output_review_window(self)
+            return
+
+        window = tk.Toplevel(self.root)
+        window.title("Child Output Review")
+        window.geometry("980x720")
+        window.configure(bg=self.colors["bg_panel"])
+
+        self.child_output_review_window = window
+
+        frame = ttk.Frame(window, style="Dark.TFrame", padding=10)
+        frame.pack(fill="both", expand=True)
+        frame.columnconfigure(0, weight=1)
+        frame.rowconfigure(1, weight=1)
+
+        button_frame = ttk.Frame(frame, style="Dark.TFrame")
+        button_frame.grid(row=0, column=0, sticky="ew", pady=(0, 8))
+        button_frame.columnconfigure(4, weight=1)
+
+        ttk.Button(
+            button_frame,
+            text="Generate / Regenerate",
+            command=lambda: (
+                self._main_workflow_generate_child_output_for_selected_node(),
+                self.refresh_child_output_review_window(),
+            ),
+            style="Dark.TButton",
+        ).grid(row=0, column=0, padx=(0, 6), sticky="w")
+
+        ttk.Button(
+            button_frame,
+            text="Accept Output",
+            command=self._main_workflow_accept_child_output_for_upward_synthesis,
+            style="Dark.TButton",
+        ).grid(row=0, column=1, padx=(0, 6), sticky="w")
+
+        ttk.Button(
+            button_frame,
+            text="Reject Output",
+            command=self._main_workflow_reject_child_output_for_upward_synthesis,
+            style="Dark.TButton",
+        ).grid(row=0, column=2, padx=(0, 6), sticky="w")
+
+        ttk.Button(
+            button_frame,
+            text="Refresh Review",
+            command=self.refresh_child_output_review_window,
+            style="Dark.TButton",
+        ).grid(row=0, column=3, padx=(0, 6), sticky="w")
+
+        ttk.Label(
+            button_frame,
+            text=(
+                "Acceptance marks generated child output eligible for upward synthesis. "
+                "V5.8.4 will write accepted output into upward-source metadata."
+            ),
+            style="Dark.TLabel",
+            wraplength=560,
+        ).grid(row=0, column=4, sticky="e")
+
+        text = self._make_text_widget(frame, height=28)
+        text.grid(row=1, column=0, sticky="nsew")
+
+        self.child_output_review_text = text
+
+        CrankshaftUIShell.refresh_child_output_review_window(self)
+
+
+    def refresh_child_output_review_window(self) -> None:
+        text = getattr(self, "child_output_review_text", None)
+
+        if text is None:
+            return
+
+        text.configure(state="normal")
+        text.delete("1.0", "end")
+        text.insert(
+            "1.0",
+            CrankshaftUIShell._format_child_output_review_window_content(self),
+        )
+        text.configure(state="disabled")
 
     # ============================================================
     # V5.7.3 PARENT SYNTHESIS PACKET PREVIEW UI
