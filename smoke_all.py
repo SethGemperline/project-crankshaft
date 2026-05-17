@@ -139,6 +139,7 @@ SMOKE_TESTS = [
     ("V5.9.3 child output quality validation", "v5_9_3_child_output_quality_validation_tests.py"),
     ("V5.9.4 regeneration with operator notes", "v5_9_4_regeneration_with_operator_notes_tests.py"),
     ("V5.9.5 review item status model", "v5_9_5_review_item_status_model_tests.py"),
+    ("V5.9.6 review to regeneration bridge", "v5_9_6_review_to_regeneration_bridge_tests.py"),
 ]
 
 

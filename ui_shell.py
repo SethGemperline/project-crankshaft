@@ -224,6 +224,10 @@ from decomposition_parent_bridge import (
 )
 
 from upward_synthesis import (
+    ParentSynthesisReviewItemRegenerationFeedback,
+    build_regeneration_feedback_from_review_item,
+    first_revision_requested_review_item_for_child,
+    format_parent_synthesis_review_item_regeneration_feedback,
     CHILD_OUTPUT_ACCEPTANCE_STATUS_ACCEPTED,
     CHILD_OUTPUT_ACCEPTANCE_STATUS_GENERATED,
     CHILD_OUTPUT_ACCEPTANCE_STATUS_REJECTED,
@@ -238,6 +242,8 @@ from upward_synthesis import (
     PARENT_SYNTHESIS_READINESS_GATE_METADATA_KEY,
     PARENT_SYNTHESIS_READINESS_GATE_VERSION,
     PARENT_SYNTHESIS_REVIEW_CAPTURE_METADATA_KEY,
+    PARENT_SYNTHESIS_REVIEW_REGENERATION_FEEDBACK_METADATA_KEY,
+    PARENT_SYNTHESIS_REVIEW_TO_REGENERATION_BRIDGE_VERSION,
     ParentSynthesisArtifact,
     ParentSynthesisArtifactAttachmentResult,
     ParentSynthesisPacket,
@@ -590,6 +596,23 @@ class CrankshaftUIShell:
         # - does not mutate RuntimeTopology
         self.latest_parent_synthesis_review_status_message = (
             "No parent synthesis review item status update has been performed yet."
+        )
+
+        # V5.9.6 review-to-regeneration bridge state.
+        #
+        # Bridge only:
+        # - converts a revision-requested review item into operator regeneration notes
+        # - requires operator-selected child node
+        # - does not regenerate automatically
+        # - does not write upward-source metadata
+        # - does not mutate ObjectiveTree
+        # - does not create RuntimeTasks
+        # - does not mutate RuntimeTopology
+        self.latest_review_item_regeneration_feedback: Optional[
+            ParentSynthesisReviewItemRegenerationFeedback
+        ] = None
+        self.latest_review_item_regeneration_feedback_message = (
+            "No review item has been converted into child-output regeneration feedback yet."
         )
 
         # V5.8.2 selected child output generation state.
@@ -2946,6 +2969,13 @@ class CrankshaftUIShell:
             command=self._main_workflow_regenerate_child_output_with_operator_notes,
             style="Dark.TButton",
         ).grid(row=1, column=2, sticky="ew")
+
+        ttk.Button(
+            child_output_actions_tab,
+            text="Load Review Feedback",
+            command=self._main_workflow_load_review_feedback_for_selected_child_regeneration,
+            style="Dark.TButton",
+        ).grid(row=2, column=0, padx=(0, 6), pady=(4, 0), sticky="ew")
 
         parent_synthesis_actions_tab = ttk.Frame(
             workflow_actions_notebook,
@@ -9137,8 +9167,216 @@ class CrankshaftUIShell:
             "",
             format_child_output_regeneration_metadata(source),
         ]
-
+        lines.extend(
+            [
+                "",
+                CrankshaftUIShell._format_review_item_regeneration_feedback_status(
+                    self
+                ),
+            ]
+        )
         return "\n".join(lines)
+
+    def load_review_feedback_for_selected_child_regeneration(self) -> None:
+        """
+        V5.9.6 convert a matching revision-requested review item into regeneration notes.
+
+        Bridge only:
+        - requires a captured review result
+        - requires selected child node
+        - finds first revision_requested review item matching selected child label
+        - writes operator regeneration notes into V5.9.4 state
+        - does not regenerate automatically
+        - does not accept output
+        - does not write upward-source metadata
+        - does not mutate ObjectiveTree
+        - does not create RuntimeTasks
+        - does not mutate RuntimeTopology
+        """
+
+        result = getattr(
+            self,
+            "latest_parent_synthesis_review_capture_result",
+            None,
+        )
+
+        if result is None:
+            self.latest_review_item_regeneration_feedback = None
+            self.latest_review_item_regeneration_feedback_message = (
+                "Cannot load review feedback: no parent synthesis review capture result is available."
+            )
+            return
+
+        tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
+
+        if tree is None or not getattr(tree, "nodes_by_id", None):
+            self.latest_review_item_regeneration_feedback = None
+            self.latest_review_item_regeneration_feedback_message = (
+                "Cannot load review feedback: no ObjectiveTree is available."
+            )
+            return
+
+        selected_id = getattr(self, "selected_objective_node_id", "") or ""
+
+        if not selected_id or selected_id not in getattr(tree, "nodes_by_id", {}):
+            self.latest_review_item_regeneration_feedback = None
+            self.latest_review_item_regeneration_feedback_message = (
+                "Cannot load review feedback: no selected child ObjectiveTree node is available."
+            )
+            return
+
+        selected_node = tree.get_node(selected_id)
+
+        if not getattr(selected_node, "parent_objective_node_id", None):
+            self.latest_review_item_regeneration_feedback = None
+            self.latest_review_item_regeneration_feedback_message = (
+                "Cannot load review feedback: selected node is the root. Select the child node that should be regenerated."
+            )
+            return
+
+        selected_label = getattr(selected_node, "label", "") or selected_id
+
+        item = first_revision_requested_review_item_for_child(
+            result,
+            child_label=selected_label,
+        )
+
+        if item is None:
+            self.latest_review_item_regeneration_feedback = None
+            self.latest_review_item_regeneration_feedback_message = (
+                f"Cannot load review feedback: no revision-requested review item targets selected child {selected_label}."
+            )
+            return
+
+        feedback = build_regeneration_feedback_from_review_item(
+            item,
+            target_child_label=selected_label,
+            operator_bridge_ref=f"operator_review_to_regeneration_{item.review_item_id}",
+        )
+
+        self.latest_review_item_regeneration_feedback = feedback
+
+        if feedback.blocking_flags:
+            self.latest_review_item_regeneration_feedback_message = (
+                "Cannot load review feedback: "
+                f"{feedback.blocking_flags}."
+            )
+            return
+
+        self.latest_child_output_regeneration_operator_notes = (
+            feedback.regeneration_notes
+        )
+        self.latest_child_output_regeneration_message = (
+            f"Loaded review item {feedback.review_item_id} as regeneration notes "
+            f"for selected child {selected_label}. Regeneration has not run yet."
+        )
+        self.latest_review_item_regeneration_feedback_message = (
+            f"Loaded review item {feedback.review_item_id} as targeted regeneration feedback for {selected_label}."
+        )
+
+        append_line = getattr(self, "_append_drawer_line", None)
+
+        if callable(append_line):
+            append_line(self.latest_review_item_regeneration_feedback_message)
+
+        CrankshaftUIShell._refresh_child_output_review_surfaces(self)
+
+        refresh_preview = getattr(
+            self,
+            "refresh_parent_synthesis_packet_preview_window",
+            None,
+        )
+
+        if callable(refresh_preview):
+            refresh_preview()
+
+
+    def _main_workflow_load_review_feedback_for_selected_child_regeneration(
+        self,
+    ) -> bool:
+        """
+        V5.9.6 Workflow entry point for review-to-regeneration feedback.
+
+        SimpleNamespace-safe for focused tests.
+        """
+
+        try:
+            CrankshaftUIShell.load_review_feedback_for_selected_child_regeneration(
+                self
+            )
+
+            feedback = getattr(
+                self,
+                "latest_review_item_regeneration_feedback",
+                None,
+            )
+            message = getattr(
+                self,
+                "latest_review_item_regeneration_feedback_message",
+                "Review feedback load failed.",
+            )
+
+            status_var = getattr(self, "status_var", None)
+
+            if feedback is None or getattr(feedback, "blocking_flags", []):
+                if status_var is not None and hasattr(status_var, "set"):
+                    status_var.set(message)
+
+                return False
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set("Review feedback loaded for regeneration.")
+
+            append_line = getattr(self, "_append_drawer_line", None)
+
+            if callable(append_line):
+                append_line("Review feedback loaded for regeneration.")
+
+            return True
+
+        except Exception as exc:
+            status_var = getattr(self, "status_var", None)
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set(f"Review feedback load failed: {exc}")
+
+            append_line = getattr(self, "_append_drawer_line", None)
+
+            if callable(append_line):
+                append_line(f"Review feedback load failed: {exc}")
+
+            return False
+
+
+    def _format_review_item_regeneration_feedback_status(self) -> str:
+        """
+        V5.9.6 compact review-to-regeneration feedback status.
+
+        Display only.
+        """
+
+        message = getattr(
+            self,
+            "latest_review_item_regeneration_feedback_message",
+            "No review item has been converted into child-output regeneration feedback yet.",
+        )
+        feedback = getattr(
+            self,
+            "latest_review_item_regeneration_feedback",
+            None,
+        )
+
+        return "\n".join(
+            [
+                "REVIEW → REGENERATION FEEDBACK STATUS",
+                "-------------------------------------",
+                message,
+                "",
+                format_parent_synthesis_review_item_regeneration_feedback(
+                    feedback
+                ),
+            ]
+        )
 
     def _refresh_child_output_review_surfaces(self) -> None:
         """
@@ -11243,7 +11481,11 @@ class CrankshaftUIShell:
             "latest_parent_synthesis_review_status_message",
             "No parent synthesis review item status update has been performed yet.",
         )
-
+        review_regeneration_feedback_message = getattr(
+            self,
+            "latest_review_item_regeneration_feedback_message",
+            "No review item has been converted into child-output regeneration feedback yet.",
+        )
         lines = [
             "PROJECT CRANKSHAFT — PARENT SYNTHESIS PACKET PREVIEW",
             "====================================================",
@@ -11289,6 +11531,10 @@ class CrankshaftUIShell:
             "REVIEW STATUS MESSAGE",
             "---------------------",
             review_status_message,
+            "",
+            "REVIEW → REGENERATION FEEDBACK MESSAGE",
+            "--------------------------------------",
+            review_regeneration_feedback_message,
             "",
         ]
 

@@ -66,6 +66,14 @@ PARENT_SYNTHESIS_REVIEW_STATUS_HISTORY_METADATA_KEY = (
     "v5_9_review_item_status_history"
 )
 
+PARENT_SYNTHESIS_REVIEW_TO_REGENERATION_BRIDGE_VERSION = (
+    "v5_9_6_review_to_revision_regeneration_bridge"
+)
+
+PARENT_SYNTHESIS_REVIEW_REGENERATION_FEEDBACK_METADATA_KEY = (
+    "v5_9_review_item_regeneration_feedback"
+)
+
 PARENT_SYNTHESIS_REVIEW_CAPTURE_METADATA_KEY = (
     "v5_7_latest_parent_synthesis_review_capture"
 )
@@ -324,6 +332,26 @@ class ParentSynthesisReviewItem:
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
+@dataclass(frozen=True)
+class ParentSynthesisReviewItemRegenerationFeedback:
+    feedback_version: str
+    review_item_id: str
+    review_item_type: str
+    review_item_status: str
+    source_artifact_id: str
+    owner_objective_node_id: str
+    target_child_label: str
+    source_prompt: str
+    source_reason: str
+    source_priority: str
+    regeneration_notes: str
+    operator_bridge_ref: str
+    created_at: str = ""
+    warning_flags: list[str] = field(default_factory=list)
+    blocking_flags: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
 
 @dataclass(frozen=True)
 class ParentSynthesisReviewCaptureResult:
@@ -3882,5 +3910,209 @@ def format_child_output_regeneration_metadata(
             lines.append(f"- {note}")
     else:
         lines.append("- none")
+
+    return "\n".join(lines).rstrip()
+
+def parent_synthesis_review_item_targets_child_label(
+    item: ParentSynthesisReviewItem,
+    *,
+    child_label: str,
+) -> bool:
+    """
+    V5.9.6 check whether a review item appears to target a selected child.
+
+    This is intentionally conservative:
+    - it uses the existing review-item child-label parser
+    - it does not choose a branch automatically
+    - the caller still decides which selected child is active
+    """
+
+    if item is None:
+        return False
+
+    parsed_child_label = _normalize_review_text(
+        _review_item_child_label(getattr(item, "prompt", ""))
+    )
+    requested_child_label = _normalize_review_text(child_label)
+
+    if not parsed_child_label or not requested_child_label:
+        return False
+
+    return parsed_child_label == requested_child_label
+
+
+def build_regeneration_feedback_from_review_item(
+    item: ParentSynthesisReviewItem,
+    *,
+    target_child_label: str,
+    operator_bridge_ref: str,
+    created_at: Optional[str] = None,
+) -> ParentSynthesisReviewItemRegenerationFeedback:
+    """
+    V5.9.6 convert one revision-requested review item into operator regeneration notes.
+
+    Bridge only:
+    - does not regenerate child output
+    - does not answer the review item
+    - does not mutate ObjectiveTree
+    - does not write upward-source metadata
+    - does not create RuntimeTasks
+    - does not mutate RuntimeTopology
+    """
+
+    warning_flags: list[str] = []
+    blocking_flags: list[str] = []
+
+    if item is None:
+        blocking_flags.append("missing_review_item")
+
+    cleaned_child_label = _clean_text(target_child_label)
+    cleaned_bridge_ref = _clean_text(operator_bridge_ref)
+    bridge_time = _clean_text(created_at) or _utc_now_iso()
+
+    if not cleaned_child_label:
+        blocking_flags.append("missing_target_child_label")
+
+    if not cleaned_bridge_ref:
+        blocking_flags.append("missing_operator_bridge_ref")
+
+    if item is not None:
+        if item.status != PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_REVISION_REQUESTED:
+            blocking_flags.append("review_item_not_revision_requested")
+
+        if not parent_synthesis_review_item_targets_child_label(
+            item,
+            child_label=cleaned_child_label,
+        ):
+            blocking_flags.append("review_item_does_not_target_selected_child")
+
+    if blocking_flags:
+        return ParentSynthesisReviewItemRegenerationFeedback(
+            feedback_version=PARENT_SYNTHESIS_REVIEW_TO_REGENERATION_BRIDGE_VERSION,
+            review_item_id=getattr(item, "review_item_id", "") if item is not None else "",
+            review_item_type=getattr(item, "item_type", "") if item is not None else "",
+            review_item_status=getattr(item, "status", "") if item is not None else "",
+            source_artifact_id=getattr(item, "source_artifact_id", "") if item is not None else "",
+            owner_objective_node_id=getattr(item, "owner_objective_node_id", "") if item is not None else "",
+            target_child_label=cleaned_child_label,
+            source_prompt=getattr(item, "prompt", "") if item is not None else "",
+            source_reason=getattr(item, "reason", "") if item is not None else "",
+            source_priority=getattr(item, "priority", "") if item is not None else "",
+            regeneration_notes="",
+            operator_bridge_ref=cleaned_bridge_ref,
+            created_at=bridge_time,
+            warning_flags=warning_flags,
+            blocking_flags=blocking_flags,
+        )
+
+    prompt = _clean_text(item.prompt)
+    reason = _clean_text(item.reason)
+    priority = _clean_text(item.priority) or "normal"
+
+    regeneration_notes = "\n".join(
+        [
+            f"Review item targeted for regeneration: {item.review_item_id}",
+            f"Target child: {cleaned_child_label}",
+            f"Review type: {item.item_type}",
+            f"Priority: {priority}",
+            f"Review prompt: {prompt}",
+            f"Review reason: {reason}",
+            "",
+            "Regeneration instruction:",
+            (
+                "Regenerate the selected child output so it addresses this review item. "
+                "Preserve the selected child objective, immediate parent/workstream, "
+                "lineage, sibling context, and parent-synthesis usefulness."
+            ),
+        ]
+    ).strip()
+
+    return ParentSynthesisReviewItemRegenerationFeedback(
+        feedback_version=PARENT_SYNTHESIS_REVIEW_TO_REGENERATION_BRIDGE_VERSION,
+        review_item_id=item.review_item_id,
+        review_item_type=item.item_type,
+        review_item_status=item.status,
+        source_artifact_id=item.source_artifact_id,
+        owner_objective_node_id=item.owner_objective_node_id,
+        target_child_label=cleaned_child_label,
+        source_prompt=prompt,
+        source_reason=reason,
+        source_priority=priority,
+        regeneration_notes=regeneration_notes,
+        operator_bridge_ref=cleaned_bridge_ref,
+        created_at=bridge_time,
+        warning_flags=warning_flags,
+        blocking_flags=[],
+    )
+
+
+def first_revision_requested_review_item_for_child(
+    result: ParentSynthesisReviewCaptureResult,
+    *,
+    child_label: str,
+) -> Optional[ParentSynthesisReviewItem]:
+    """
+    V5.9.6 find the first revision-requested item matching the selected child.
+
+    This does not choose a branch. The caller must provide the selected child label.
+    """
+
+    if result is None:
+        return None
+
+    for item in result.review_items:
+        if item.status != PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_REVISION_REQUESTED:
+            continue
+
+        if parent_synthesis_review_item_targets_child_label(
+            item,
+            child_label=child_label,
+        ):
+            return item
+
+    return None
+
+
+def format_parent_synthesis_review_item_regeneration_feedback(
+    feedback: Optional[ParentSynthesisReviewItemRegenerationFeedback],
+) -> str:
+    lines = [
+        "REVIEW ITEM → REGENERATION FEEDBACK",
+        "===================================",
+        f"Version: {PARENT_SYNTHESIS_REVIEW_TO_REGENERATION_BRIDGE_VERSION}",
+    ]
+
+    if feedback is None:
+        lines.extend(
+            [
+                "Feedback Built: False",
+                "Message: No review item regeneration feedback has been built yet.",
+            ]
+        )
+        return "\n".join(lines)
+
+    lines.extend(
+        [
+            f"Feedback Built: {not feedback.blocking_flags}",
+            f"Review Item ID: {feedback.review_item_id}",
+            f"Review Item Type: {feedback.review_item_type}",
+            f"Review Item Status: {feedback.review_item_status}",
+            f"Target Child: {feedback.target_child_label}",
+            f"Source Artifact ID: {feedback.source_artifact_id}",
+            f"Owner Objective Node ID: {feedback.owner_objective_node_id}",
+            f"Operator Bridge Ref: {feedback.operator_bridge_ref}",
+            f"Created At: {feedback.created_at}",
+            "",
+            f"Warnings: {feedback.warning_flags or 'none'}",
+            f"Blocking: {feedback.blocking_flags or 'none'}",
+            "",
+            "Regeneration Notes:",
+        ]
+    )
+
+    if feedback.regeneration_notes:
+        lines.append(feedback.regeneration_notes)
+    else:
+        lines.append("(none)")
 
     return "\n".join(lines).rstrip()
