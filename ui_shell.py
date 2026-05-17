@@ -229,6 +229,11 @@ from upward_synthesis import (
     first_revision_requested_review_item_for_child,
     format_parent_synthesis_review_item_regeneration_feedback,
     CHILD_OUTPUT_ACCEPTANCE_STATUS_ACCEPTED,
+    PARENT_SYNTHESIS_REBUILD_FROM_REVISED_OUTPUTS_VERSION,
+    PARENT_SYNTHESIS_REBUILD_METADATA_KEY,
+    ParentSynthesisRebuildResult,
+    build_parent_synthesis_rebuild_result,
+    format_parent_synthesis_rebuild_result,
     CHILD_OUTPUT_ACCEPTANCE_STATUS_GENERATED,
     CHILD_OUTPUT_ACCEPTANCE_STATUS_REJECTED,
     CHILD_OUTPUT_REVIEW_ACCEPTANCE_VERSION,
@@ -736,6 +741,23 @@ class CrankshaftUIShell:
         self.latest_accepted_output_parent_synthesis_message = (
             "No readiness-gated accepted-output parent synthesis draft has been built yet."
         )
+
+        # V5.9.7 parent synthesis rebuild from revised accepted outputs state.
+        #
+        # Rebuild only:
+        # - rebuilds readiness and parent draft from current accepted upward sources
+        # - does not attach the rebuilt artifact automatically
+        # - does not capture review items automatically
+        # - does not create RuntimeTasks
+        # - does not mutate RuntimeTopology
+        # - does not create ObjectiveTree nodes
+        self.latest_parent_synthesis_rebuild_result: Optional[
+            ParentSynthesisRebuildResult
+        ] = None
+        self.latest_parent_synthesis_rebuild_message = (
+            "No parent synthesis rebuild from revised outputs has been performed yet."
+        )
+        self.latest_parent_synthesis_rebuild_count = 0
 
         self.runtime_topology_window: Optional[tk.Toplevel] = None
         self.runtime_topology_text: Optional[ScrolledText] = None
@@ -3025,6 +3047,13 @@ class CrankshaftUIShell:
             command=self._main_workflow_build_ready_parent_synthesis_draft,
             style="Dark.TButton",
         ).grid(row=1, column=1, padx=(0, 6), sticky="ew")
+
+        ttk.Button(
+            parent_synthesis_actions_tab,
+            text="Rebuild Parent Draft",
+            command=self._main_workflow_rebuild_parent_synthesis_draft_from_revised_outputs,
+            style="Dark.TButton",
+        ).grid(row=2, column=0, padx=(0, 6), pady=(4, 0), sticky="ew")
 
         review_attach_actions_tab = ttk.Frame(
             workflow_actions_notebook,
@@ -10397,6 +10426,206 @@ class CrankshaftUIShell:
 
             return False
 
+    def rebuild_parent_synthesis_draft_from_revised_outputs(self) -> None:
+        """
+        V5.9.7 rebuild selected parent synthesis draft from revised accepted outputs.
+
+        Rebuild only:
+        - re-evaluates readiness for the selected parent/workstream
+        - rebuilds parent synthesis packet from current accepted child upward sources
+        - rebuilds draft artifact from the rebuilt packet
+        - does not attach artifact automatically
+        - does not capture review items automatically
+        - does not create RuntimeTasks
+        - does not mutate RuntimeTopology
+        - does not create ObjectiveTree nodes
+        """
+
+        previous_packet = getattr(self, "latest_parent_synthesis_packet", None)
+        previous_artifact = getattr(self, "latest_parent_synthesis_artifact", None)
+
+        previous_rebuild_count = int(
+            getattr(self, "latest_parent_synthesis_rebuild_count", 0) or 0
+        )
+
+        CrankshaftUIShell.build_ready_parent_synthesis_draft_from_accepted_outputs(
+            self
+        )
+
+        rebuilt_packet = getattr(self, "latest_parent_synthesis_packet", None)
+        rebuilt_artifact = getattr(self, "latest_parent_synthesis_artifact", None)
+        readiness_result = getattr(
+            self,
+            "latest_parent_synthesis_readiness_result",
+            None,
+        )
+
+        result = build_parent_synthesis_rebuild_result(
+            previous_packet=previous_packet,
+            previous_artifact=previous_artifact,
+            rebuilt_packet=rebuilt_packet,
+            rebuilt_artifact=rebuilt_artifact,
+            readiness_result=readiness_result,
+            rebuild_index=previous_rebuild_count + 1,
+        )
+
+        self.latest_parent_synthesis_rebuild_result = result
+        self.latest_parent_synthesis_rebuild_message = result.message
+
+        if result.rebuilt:
+            self.latest_parent_synthesis_rebuild_count = result.rebuild_index
+
+            if isinstance(getattr(rebuilt_packet, "metadata", None), dict):
+                rebuilt_packet.metadata[PARENT_SYNTHESIS_REBUILD_METADATA_KEY] = (
+                    result.to_dict()
+                )
+
+            if isinstance(getattr(rebuilt_artifact, "metadata", None), dict):
+                rebuilt_artifact.metadata[PARENT_SYNTHESIS_REBUILD_METADATA_KEY] = (
+                    result.to_dict()
+                )
+                accepted_metadata = dict(
+                    rebuilt_artifact.metadata.get(
+                        ACCEPTED_OUTPUT_PARENT_SYNTHESIS_METADATA_KEY,
+                        {},
+                    )
+                    or {}
+                )
+                accepted_metadata.update(
+                    {
+                        "rebuilt_from_revised_outputs": True,
+                        "parent_synthesis_rebuild_ref": result.rebuilt_packet_id,
+                        "previous_artifact_id": result.previous_artifact_id,
+                        "rebuilt_artifact_id": result.rebuilt_artifact_id,
+                    }
+                )
+                rebuilt_artifact.metadata[
+                    ACCEPTED_OUTPUT_PARENT_SYNTHESIS_METADATA_KEY
+                ] = accepted_metadata
+
+            self.latest_parent_synthesis_artifact_attachment_result = None
+            self.latest_parent_synthesis_artifact_attachment_message = (
+                "No parent synthesis artifact has been attached for the rebuilt draft yet."
+            )
+            self.latest_parent_synthesis_review_capture_result = None
+            self.latest_parent_synthesis_review_capture_message = (
+                "No parent synthesis review items have been captured for the rebuilt draft yet."
+            )
+            self.latest_parent_synthesis_review_status_message = (
+                "No review item status updates exist for the rebuilt draft yet."
+            )
+
+        append_line = getattr(self, "_append_drawer_line", None)
+
+        if callable(append_line):
+            append_line(self.latest_parent_synthesis_rebuild_message)
+
+        CrankshaftUIShell._safe_refresh_selected_objective_detail_panel(self)
+        CrankshaftUIShell._safe_refresh_objective_tree_workflow_state_panel(self)
+
+        refresh_preview = getattr(
+            self,
+            "refresh_parent_synthesis_packet_preview_window",
+            None,
+        )
+
+        if callable(refresh_preview):
+            refresh_preview()
+
+
+    def _main_workflow_rebuild_parent_synthesis_draft_from_revised_outputs(
+        self,
+    ) -> bool:
+        """
+        V5.9.7 Workflow entry point for parent synthesis rebuild.
+
+        SimpleNamespace-safe for focused tests.
+        """
+
+        try:
+            CrankshaftUIShell.rebuild_parent_synthesis_draft_from_revised_outputs(
+                self
+            )
+
+            result = getattr(
+                self,
+                "latest_parent_synthesis_rebuild_result",
+                None,
+            )
+            message = getattr(
+                self,
+                "latest_parent_synthesis_rebuild_message",
+                "Parent synthesis rebuild failed.",
+            )
+
+            status_var = getattr(self, "status_var", None)
+
+            if result is None or not getattr(result, "rebuilt", False):
+                if status_var is not None and hasattr(status_var, "set"):
+                    status_var.set(message)
+
+                return False
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set("Parent synthesis draft rebuilt.")
+
+            append_line = getattr(self, "_append_drawer_line", None)
+
+            if callable(append_line):
+                append_line("Parent synthesis draft rebuilt.")
+
+            return True
+
+        except Exception as exc:
+            status_var = getattr(self, "status_var", None)
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set(f"Parent synthesis rebuild failed: {exc}")
+
+            append_line = getattr(self, "_append_drawer_line", None)
+
+            if callable(append_line):
+                append_line(f"Parent synthesis rebuild failed: {exc}")
+
+            return False
+
+
+    def _format_parent_synthesis_rebuild_status(self) -> str:
+        """
+        V5.9.7 compact parent synthesis rebuild status.
+
+        Display only.
+        """
+
+        result = getattr(
+            self,
+            "latest_parent_synthesis_rebuild_result",
+            None,
+        )
+        message = getattr(
+            self,
+            "latest_parent_synthesis_rebuild_message",
+            "No parent synthesis rebuild from revised outputs has been performed yet.",
+        )
+
+        if result is None:
+            return "\n".join(
+                [
+                    "PARENT SYNTHESIS REBUILD STATUS",
+                    "--------------------------------",
+                    message,
+                ]
+            )
+
+        return "\n".join(
+            [
+                "PARENT SYNTHESIS REBUILD STATUS",
+                "--------------------------------",
+                message,
+                "",
+                format_parent_synthesis_rebuild_result(result),
+            ]
+        )
 
     def _format_accepted_output_parent_synthesis_status(self) -> str:
         """
@@ -10428,7 +10657,12 @@ class CrankshaftUIShell:
                     f"Owner Objective Node ID: {artifact.owner_objective_node_id}",
                 ]
             )
-
+        lines.extend(
+            [
+                "",
+                CrankshaftUIShell._format_parent_synthesis_rebuild_status(self),
+            ]
+        )
         return "\n".join(lines)
 
     # ============================================================
@@ -11450,6 +11684,16 @@ class CrankshaftUIShell:
             "latest_accepted_output_parent_synthesis_message",
             "No readiness-gated accepted-output parent synthesis draft has been built yet.",
         )
+        parent_synthesis_rebuild_message = getattr(
+            self,
+            "latest_parent_synthesis_rebuild_message",
+            "No parent synthesis rebuild from revised outputs has been performed yet.",
+        )
+        parent_synthesis_rebuild_result = getattr(
+            self,
+            "latest_parent_synthesis_rebuild_result",
+            None,
+        )
         artifact = getattr(self, "latest_parent_synthesis_artifact", None)
         artifact_message = getattr(
             self,
@@ -11523,6 +11767,9 @@ class CrankshaftUIShell:
             "ACCEPTED-OUTPUT PARENT SYNTHESIS MESSAGE",
             "----------------------------------------",
             accepted_output_parent_synthesis_message,
+            "PARENT SYNTHESIS REBUILD MESSAGE",
+            "--------------------------------",
+            parent_synthesis_rebuild_message,
             "",
             "REVIEW CAPTURE MESSAGE",
             "----------------------",
@@ -11545,7 +11792,15 @@ class CrankshaftUIShell:
                     "",
                 ]
             )
-
+        if parent_synthesis_rebuild_result is not None:
+            lines.extend(
+                [
+                    format_parent_synthesis_rebuild_result(
+                        parent_synthesis_rebuild_result
+                    ),
+                    "",
+                ]
+            )
         if packet is None:
             lines.extend(
                 [

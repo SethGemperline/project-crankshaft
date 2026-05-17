@@ -111,6 +111,14 @@ ACCEPTED_OUTPUT_PARENT_SYNTHESIS_METADATA_KEY = (
     "v5_8_accepted_output_parent_synthesis"
 )
 
+PARENT_SYNTHESIS_REBUILD_FROM_REVISED_OUTPUTS_VERSION = (
+    "v5_9_7_parent_synthesis_rebuild_from_revised_outputs"
+)
+
+PARENT_SYNTHESIS_REBUILD_METADATA_KEY = (
+    "v5_9_parent_synthesis_rebuild"
+)
+
 CHILD_OUTPUT_PROMPT_CONTEXT_VERSION = (
     "v5_9_1_child_output_prompt_context_contract"
 )
@@ -507,6 +515,36 @@ class ParentSynthesisReadinessChildStatus:
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
+@dataclass(frozen=True)
+class ParentSynthesisRebuildResult:
+    rebuild_version: str
+    rebuilt: bool
+    message: str
+
+    parent_objective_node_id: str
+    parent_label: str
+
+    previous_packet_id: str = ""
+    rebuilt_packet_id: str = ""
+    previous_artifact_id: str = ""
+    rebuilt_artifact_id: str = ""
+
+    total_child_count: int = 0
+    accepted_child_count: int = 0
+
+    previous_child_source_ids: list[str] = field(default_factory=list)
+    rebuilt_child_source_ids: list[str] = field(default_factory=list)
+    changed_child_source_ids: list[str] = field(default_factory=list)
+    unchanged_child_source_ids: list[str] = field(default_factory=list)
+
+    rebuild_index: int = 1
+    warning_flags: list[str] = field(default_factory=list)
+    blocking_flags: list[str] = field(default_factory=list)
+    rebuilt_at: str = ""
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
 
 @dataclass(frozen=True)
 class ParentSynthesisReadinessGateResult:
@@ -4114,5 +4152,225 @@ def format_parent_synthesis_review_item_regeneration_feedback(
         lines.append(feedback.regeneration_notes)
     else:
         lines.append("(none)")
+
+    return "\n".join(lines).rstrip()
+
+def _child_source_ids_from_parent_synthesis_packet(
+    packet: Optional[ParentSynthesisPacket],
+) -> list[str]:
+    if packet is None:
+        return []
+
+    metadata = dict(getattr(packet, "metadata", {}) or {})
+    accepted_metadata = metadata.get(ACCEPTED_OUTPUT_PARENT_SYNTHESIS_METADATA_KEY)
+
+    source_ids: list[str] = []
+
+    if isinstance(accepted_metadata, dict):
+        readiness_gate = accepted_metadata.get("readiness_gate", {})
+
+        if isinstance(readiness_gate, dict):
+            child_statuses = readiness_gate.get("child_statuses", [])
+
+            if isinstance(child_statuses, list):
+                for status in child_statuses:
+                    if not isinstance(status, dict):
+                        continue
+
+                    source_id = _clean_text(status.get("source_id", ""))
+
+                    if source_id:
+                        source_ids.append(source_id)
+
+    if source_ids:
+        return _dedupe_strings(source_ids)
+
+    return _dedupe_strings(list(getattr(packet, "child_packet_refs", []) or []))
+
+
+def build_parent_synthesis_rebuild_result(
+    *,
+    previous_packet: Optional[ParentSynthesisPacket],
+    previous_artifact: Optional[ParentSynthesisArtifact],
+    rebuilt_packet: Optional[ParentSynthesisPacket],
+    rebuilt_artifact: Optional[ParentSynthesisArtifact],
+    readiness_result: Optional[ParentSynthesisReadinessGateResult],
+    rebuild_index: int = 1,
+    metadata: Optional[dict[str, Any]] = None,
+) -> ParentSynthesisRebuildResult:
+    """
+    V5.9.7 summarize an explicit parent synthesis rebuild from accepted outputs.
+
+    Rebuild result only:
+    - does not call AI
+    - does not mutate ObjectiveTree
+    - does not attach artifacts
+    - does not capture review items
+    - does not create RuntimeTasks
+    - does not mutate RuntimeTopology
+    """
+
+    warning_flags: list[str] = []
+    blocking_flags: list[str] = []
+
+    if previous_packet is None:
+        warning_flags.append("missing_previous_parent_synthesis_packet")
+
+    if previous_artifact is None:
+        warning_flags.append("missing_previous_parent_synthesis_artifact")
+
+    if rebuilt_packet is None:
+        blocking_flags.append("missing_rebuilt_parent_synthesis_packet")
+
+    if rebuilt_artifact is None:
+        blocking_flags.append("missing_rebuilt_parent_synthesis_artifact")
+
+    if readiness_result is None:
+        blocking_flags.append("missing_parent_synthesis_readiness_result")
+    elif not getattr(readiness_result, "ready", False):
+        blocking_flags.append("parent_synthesis_not_ready")
+
+    previous_packet_id = _clean_text(
+        getattr(previous_packet, "synthesis_packet_id", "")
+    )
+    rebuilt_packet_id = _clean_text(
+        getattr(rebuilt_packet, "synthesis_packet_id", "")
+    )
+    previous_artifact_id = _clean_text(
+        getattr(previous_artifact, "artifact_id", "")
+    )
+    rebuilt_artifact_id = _clean_text(
+        getattr(rebuilt_artifact, "artifact_id", "")
+    )
+
+    previous_child_source_ids = _child_source_ids_from_parent_synthesis_packet(
+        previous_packet
+    )
+    rebuilt_child_source_ids = _child_source_ids_from_parent_synthesis_packet(
+        rebuilt_packet
+    )
+
+    changed_child_source_ids = [
+        source_id
+        for source_id in rebuilt_child_source_ids
+        if source_id not in previous_child_source_ids
+    ]
+    unchanged_child_source_ids = [
+        source_id
+        for source_id in rebuilt_child_source_ids
+        if source_id in previous_child_source_ids
+    ]
+
+    if previous_child_source_ids and not changed_child_source_ids:
+        warning_flags.append("no_changed_child_source_ids_detected")
+
+    if not previous_child_source_ids:
+        warning_flags.append("missing_previous_child_source_ids")
+
+    if not rebuilt_child_source_ids:
+        warning_flags.append("missing_rebuilt_child_source_ids")
+
+    parent_id = _clean_text(
+        getattr(readiness_result, "parent_objective_node_id", "")
+        if readiness_result is not None
+        else getattr(rebuilt_packet, "selected_parent_node_id", "")
+    )
+    parent_label = _clean_text(
+        getattr(readiness_result, "parent_label", "")
+        if readiness_result is not None
+        else getattr(rebuilt_packet, "selected_parent_label", "")
+    )
+
+    accepted_count = int(
+        getattr(readiness_result, "accepted_child_count", 0)
+        if readiness_result is not None
+        else 0
+    )
+    total_count = int(
+        getattr(readiness_result, "total_child_count", 0)
+        if readiness_result is not None
+        else 0
+    )
+
+    rebuilt = not blocking_flags
+
+    if rebuilt:
+        message = (
+            f"Rebuilt V5.9.7 parent synthesis draft for {parent_label} from "
+            f"{accepted_count}/{total_count} accepted child output(s); "
+            f"changed child source refs={len(changed_child_source_ids)}."
+        )
+    else:
+        message = (
+            f"Cannot rebuild V5.9.7 parent synthesis draft for "
+            f"{parent_label or parent_id or 'selected parent'}: {blocking_flags}."
+        )
+
+    return ParentSynthesisRebuildResult(
+        rebuild_version=PARENT_SYNTHESIS_REBUILD_FROM_REVISED_OUTPUTS_VERSION,
+        rebuilt=rebuilt,
+        message=message,
+        parent_objective_node_id=parent_id,
+        parent_label=parent_label,
+        previous_packet_id=previous_packet_id,
+        rebuilt_packet_id=rebuilt_packet_id,
+        previous_artifact_id=previous_artifact_id,
+        rebuilt_artifact_id=rebuilt_artifact_id,
+        total_child_count=total_count,
+        accepted_child_count=accepted_count,
+        previous_child_source_ids=previous_child_source_ids,
+        rebuilt_child_source_ids=rebuilt_child_source_ids,
+        changed_child_source_ids=changed_child_source_ids,
+        unchanged_child_source_ids=unchanged_child_source_ids,
+        rebuild_index=max(1, int(rebuild_index or 1)),
+        warning_flags=warning_flags,
+        blocking_flags=blocking_flags,
+        rebuilt_at=_utc_now_iso(),
+        metadata=dict(metadata or {}),
+    )
+
+
+def format_parent_synthesis_rebuild_result(
+    result: Optional[ParentSynthesisRebuildResult],
+) -> str:
+    lines = [
+        "PARENT SYNTHESIS REBUILD",
+        "========================",
+        f"Version: {PARENT_SYNTHESIS_REBUILD_FROM_REVISED_OUTPUTS_VERSION}",
+    ]
+
+    if result is None:
+        lines.extend(
+            [
+                "Rebuilt: False",
+                "Message: No parent synthesis rebuild has been performed yet.",
+            ]
+        )
+        return "\n".join(lines)
+
+    lines.extend(
+        [
+            f"Rebuilt: {result.rebuilt}",
+            f"Message: {result.message}",
+            f"Parent: {result.parent_label}",
+            f"Parent Node ID: {result.parent_objective_node_id}",
+            f"Previous Packet ID: {result.previous_packet_id or '(none)'}",
+            f"Rebuilt Packet ID: {result.rebuilt_packet_id or '(none)'}",
+            f"Previous Artifact ID: {result.previous_artifact_id or '(none)'}",
+            f"Rebuilt Artifact ID: {result.rebuilt_artifact_id or '(none)'}",
+            f"Accepted Child Outputs: {result.accepted_child_count}/{result.total_child_count}",
+            f"Rebuild Index: {result.rebuild_index}",
+            f"Rebuilt At: {result.rebuilt_at}",
+            "",
+            f"Warnings: {result.warning_flags or 'none'}",
+            f"Blocking: {result.blocking_flags or 'none'}",
+            "",
+            "Child Source Refs:",
+            f"- Previous: {result.previous_child_source_ids or 'none'}",
+            f"- Rebuilt: {result.rebuilt_child_source_ids or 'none'}",
+            f"- Changed: {result.changed_child_source_ids or 'none'}",
+            f"- Unchanged: {result.unchanged_child_source_ids or 'none'}",
+        ]
+    )
 
     return "\n".join(lines).rstrip()
