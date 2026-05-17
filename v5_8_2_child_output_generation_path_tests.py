@@ -88,12 +88,17 @@ def make_shell_stub(*, tree, selected_objective_node_id, provider=None):
 
 
 def fake_child_output_provider(prompt: str, schema: dict) -> str:
-    assert "PROJECT CRANKSHAFT V5.8.2" in prompt
-    assert "Selected child objective:" in prompt
+    assert (
+        "PROJECT CRANKSHAFT V5.8.2" in prompt
+        or "PROJECT CRANKSHAFT V5.9.1 / V5.9.2" in prompt
+    )
+    assert (
+        "Selected child objective:" in prompt
+        or "SELECTED CHILD OBJECTIVE" in prompt
+    )
     assert "Protagonist" in prompt
     assert "Character System" in prompt
     assert "generated_content" in schema["properties"]
-
     return json.dumps(
         {
             "objective_answered": (

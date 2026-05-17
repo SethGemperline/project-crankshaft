@@ -95,6 +95,14 @@ ACCEPTED_OUTPUT_PARENT_SYNTHESIS_METADATA_KEY = (
     "v5_8_accepted_output_parent_synthesis"
 )
 
+CHILD_OUTPUT_PROMPT_CONTEXT_VERSION = (
+    "v5_9_1_child_output_prompt_context_contract"
+)
+
+CHILD_OUTPUT_ROLE_AWARE_PROMPT_VERSION = (
+    "v5_9_2_node_role_aware_child_output_prompting"
+)
+
 CHILD_OUTPUT_SOURCE_METADATA_KEY = "v5_8_child_output_source"
 
 CHILD_OUTPUT_ACCEPTANCE_STATUS_GENERATED = "generated"
@@ -338,6 +346,53 @@ class ChildOutputSource:
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
+@dataclass(frozen=True)
+class ChildOutputPromptSiblingContext:
+    objective_node_id: str
+    label: str
+    description: str = ""
+    structural_role: str = ""
+    status: str = ""
+    has_accepted_upward_source: bool = False
+    parent_ready_summary: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class ChildOutputPromptContext:
+    context_version: str
+    role_prompt_version: str
+
+    root_objective_node_id: str
+    root_label: str
+    root_description: str = ""
+    root_notes: str = ""
+
+    parent_objective_node_id: str = ""
+    parent_label: str = ""
+    parent_description: str = ""
+    parent_notes: str = ""
+    parent_structural_role: str = ""
+
+    child_objective_node_id: str = ""
+    child_label: str = ""
+    child_description: str = ""
+    child_notes: str = ""
+    child_structural_role: str = ""
+    child_depth: int = 0
+
+    lineage_labels: list[str] = field(default_factory=list)
+    sibling_contexts: list[ChildOutputPromptSiblingContext] = field(default_factory=list)
+    accepted_sibling_context: list[str] = field(default_factory=list)
+
+    family_scope_notes: list[str] = field(default_factory=list)
+    output_expectations: list[str] = field(default_factory=list)
+    role_guidance: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
 
 @dataclass(frozen=True)
 class ChildOutputSourceValidationResult:
@@ -2726,3 +2781,418 @@ def format_parent_synthesis_readiness_gate_result(
     )
 
     return "\n".join(lines)
+
+
+def _objective_node_text(value: Any) -> str:
+    return _clean_text(value)
+
+
+def _objective_node_structural_role(node) -> str:
+    depth = int(getattr(node, "depth", 0) or 0)
+
+    if depth <= 0:
+        return "Root Objective"
+
+    if depth == 1:
+        return "Workstream"
+
+    if depth == 2:
+        return "Child Objective"
+
+    return "Leaf / Candidate"
+
+
+def _objective_node_lineage_labels(*, tree, node) -> list[str]:
+    labels: list[str] = []
+    seen: set[str] = set()
+    current = node
+
+    while current is not None:
+        current_id = _objective_node_text(
+            getattr(current, "objective_node_id", "")
+        )
+
+        if not current_id or current_id in seen:
+            break
+
+        seen.add(current_id)
+        labels.append(
+            _objective_node_text(getattr(current, "label", ""))
+            or current_id
+        )
+
+        parent_id = getattr(current, "parent_objective_node_id", None)
+
+        if not parent_id or parent_id not in getattr(tree, "nodes_by_id", {}):
+            break
+
+        current = tree.get_node(parent_id)
+
+    labels.reverse()
+    return labels
+
+
+def _accepted_upward_summary_from_node(node) -> tuple[bool, str]:
+    metadata = getattr(node, "metadata", {}) or {}
+
+    if not isinstance(metadata, dict):
+        return False, ""
+
+    upward_source = metadata.get(UPWARD_OUTPUT_SOURCE_METADATA_KEY)
+
+    if not isinstance(upward_source, dict):
+        return False, ""
+
+    source_kind = _clean_text(upward_source.get("source_kind", ""))
+    acceptance_status = _clean_text(upward_source.get("acceptance_status", ""))
+    synthesis_ready = bool(upward_source.get("synthesis_ready", False))
+
+    has_accepted = (
+        source_kind == "accepted_child_output_source"
+        and acceptance_status == CHILD_OUTPUT_ACCEPTANCE_STATUS_ACCEPTED
+        and synthesis_ready
+    )
+
+    summary = _clean_text(upward_source.get("parent_ready_summary", ""))
+
+    return has_accepted, summary
+
+
+def _sibling_contexts_for_child_prompt(
+    *,
+    tree,
+    child_node,
+    parent_node,
+) -> list[ChildOutputPromptSiblingContext]:
+    siblings: list[ChildOutputPromptSiblingContext] = []
+
+    for sibling in tree.get_children(parent_node.objective_node_id):
+        sibling_id = _objective_node_text(
+            getattr(sibling, "objective_node_id", "")
+        )
+
+        if sibling_id == getattr(child_node, "objective_node_id", ""):
+            continue
+
+        has_accepted, parent_ready_summary = _accepted_upward_summary_from_node(
+            sibling
+        )
+
+        siblings.append(
+            ChildOutputPromptSiblingContext(
+                objective_node_id=sibling_id,
+                label=_objective_node_text(getattr(sibling, "label", ""))
+                or sibling_id,
+                description=_objective_node_text(
+                    getattr(sibling, "description", "")
+                ),
+                structural_role=_objective_node_structural_role(sibling),
+                status=_objective_node_text(getattr(sibling, "status", "")),
+                has_accepted_upward_source=has_accepted,
+                parent_ready_summary=parent_ready_summary,
+            )
+        )
+
+    return siblings
+
+
+def _role_guidance_for_child_output_context(
+    context: ChildOutputPromptContext,
+) -> list[str]:
+    role = context.child_structural_role
+
+    if role == "Workstream":
+        return [
+            "Generate workstream-level material that helps the root objective move forward.",
+            "Do not try to complete the whole root objective.",
+            "Define the workstream's usable contribution, constraints, decisions, risks, and parent-ready summary.",
+        ]
+
+    if role == "Child Objective":
+        return [
+            "Generate child-objective material that the immediate parent/workstream can synthesize.",
+            "Include concrete artifact text, key decisions, assumptions, conflicts/risks, and reusable context.",
+            "Do not produce generic standalone prose; every section should help the parent synthesize this branch.",
+        ]
+
+    if role == "Leaf / Candidate":
+        return [
+            "Generate bounded, concrete material for this leaf/candidate objective.",
+            "Do not create leaf execution semantics or RuntimeTasks.",
+            "Keep the output compact and directly reusable by the parent objective.",
+        ]
+
+    return [
+        "Generate output useful to the immediate parent objective.",
+        "Do not summarize the whole tree.",
+        "Keep the work family-scoped and parent-synthesis-ready.",
+    ]
+
+
+def build_child_output_prompt_context(
+    *,
+    tree,
+    child_node,
+    parent_node=None,
+) -> ChildOutputPromptContext:
+    """
+    V5.9.1 child-output prompt context contract.
+
+    Builds compact family-scoped context for selected child output generation.
+
+    Boundary:
+    - read-only
+    - does not call AI
+    - does not mutate ObjectiveTree
+    - does not create RuntimeTasks
+    - does not mutate RuntimeTopology
+    - does not synthesize parent output
+    """
+
+    if tree is None or not getattr(tree, "nodes_by_id", None):
+        raise ValueError("Cannot build child output prompt context without ObjectiveTree.")
+
+    if child_node is None:
+        raise ValueError("Cannot build child output prompt context without child node.")
+
+    child_parent_id = getattr(child_node, "parent_objective_node_id", None)
+
+    if parent_node is None and child_parent_id:
+        parent_node = tree.get_node(child_parent_id)
+
+    if parent_node is None:
+        raise ValueError("Cannot build child output prompt context for root/no-parent node.")
+
+    root_node = tree.get_root_node()
+
+    if root_node is None:
+        raise ValueError("Cannot build child output prompt context without root node.")
+
+    sibling_contexts = _sibling_contexts_for_child_prompt(
+        tree=tree,
+        child_node=child_node,
+        parent_node=parent_node,
+    )
+
+    accepted_sibling_context = [
+        f"{sibling.label}: {sibling.parent_ready_summary}"
+        for sibling in sibling_contexts
+        if sibling.has_accepted_upward_source and sibling.parent_ready_summary
+    ]
+
+    child_depth = int(getattr(child_node, "depth", 0) or 0)
+
+    context = ChildOutputPromptContext(
+        context_version=CHILD_OUTPUT_PROMPT_CONTEXT_VERSION,
+        role_prompt_version=CHILD_OUTPUT_ROLE_AWARE_PROMPT_VERSION,
+        root_objective_node_id=_objective_node_text(
+            getattr(root_node, "objective_node_id", "")
+        ),
+        root_label=_objective_node_text(getattr(root_node, "label", "")),
+        root_description=_objective_node_text(
+            getattr(root_node, "description", "")
+        ),
+        root_notes=_objective_node_text(getattr(root_node, "notes", "")),
+        parent_objective_node_id=_objective_node_text(
+            getattr(parent_node, "objective_node_id", "")
+        ),
+        parent_label=_objective_node_text(getattr(parent_node, "label", "")),
+        parent_description=_objective_node_text(
+            getattr(parent_node, "description", "")
+        ),
+        parent_notes=_objective_node_text(getattr(parent_node, "notes", "")),
+        parent_structural_role=_objective_node_structural_role(parent_node),
+        child_objective_node_id=_objective_node_text(
+            getattr(child_node, "objective_node_id", "")
+        ),
+        child_label=_objective_node_text(getattr(child_node, "label", "")),
+        child_description=_objective_node_text(
+            getattr(child_node, "description", "")
+        ),
+        child_notes=_objective_node_text(getattr(child_node, "notes", "")),
+        child_structural_role=_objective_node_structural_role(child_node),
+        child_depth=child_depth,
+        lineage_labels=_objective_node_lineage_labels(
+            tree=tree,
+            node=child_node,
+        ),
+        sibling_contexts=sibling_contexts,
+        accepted_sibling_context=accepted_sibling_context,
+        family_scope_notes=[
+            "Keep this prompt family-scoped: use only the selected node, immediate parent/workstream, root frame, lineage, siblings, and accepted sibling context.",
+            "Do not flood this prompt with unrelated branches or the whole ObjectiveTree.",
+            "Do not create RuntimeTasks, mutate RuntimeTopology, or synthesize the parent artifact here.",
+        ],
+        output_expectations=[
+            "objective_answered should state the selected child objective being answered.",
+            "generated_content should be specific, concrete, and usable by the immediate parent/workstream.",
+            "parent_ready_summary should explain how this child output helps the parent synthesize the branch.",
+            "key_decisions should capture concrete decisions made by this child output.",
+            "assumptions should state assumptions the parent should inherit or verify.",
+            "open_questions should list unresolved issues that matter to the parent.",
+            "conflicts_or_risks should list risks, contradictions, or weak spots.",
+            "reusable_context should list facts or context the parent can carry upward.",
+        ],
+        role_guidance=[],
+    )
+
+    return replace(
+        context,
+        role_guidance=_role_guidance_for_child_output_context(context),
+    )
+
+
+def format_child_output_prompt_context(
+    context: ChildOutputPromptContext,
+) -> str:
+    lines = [
+        "CHILD OUTPUT PROMPT CONTEXT",
+        "===========================",
+        f"Context Version: {context.context_version}",
+        f"Role Prompt Version: {context.role_prompt_version}",
+        "",
+        "ROOT OBJECTIVE / TOP FRAME",
+        "--------------------------",
+        f"Label: {context.root_label}",
+        f"Node ID: {context.root_objective_node_id}",
+        f"Description: {context.root_description or '(none)'}",
+        f"Notes: {context.root_notes or '(none)'}",
+        "",
+        "IMMEDIATE PARENT / WORKSTREAM",
+        "-----------------------------",
+        f"Label: {context.parent_label}",
+        f"Node ID: {context.parent_objective_node_id}",
+        f"Role: {context.parent_structural_role}",
+        f"Description: {context.parent_description or '(none)'}",
+        f"Notes: {context.parent_notes or '(none)'}",
+        "",
+        "SELECTED CHILD OBJECTIVE",
+        "------------------------",
+        f"Label: {context.child_label}",
+        f"Node ID: {context.child_objective_node_id}",
+        f"Role: {context.child_structural_role}",
+        f"Depth: {context.child_depth}",
+        f"Description: {context.child_description or '(none)'}",
+        f"Notes: {context.child_notes or '(none)'}",
+        "",
+        "LINEAGE",
+        "-------",
+        " > ".join(context.lineage_labels) if context.lineage_labels else "(none)",
+        "",
+        "SIBLING OBJECTIVES UNDER SAME PARENT",
+        "------------------------------------",
+    ]
+
+    if context.sibling_contexts:
+        for sibling in context.sibling_contexts:
+            lines.append(
+                f"- {sibling.label} [{sibling.structural_role}; status={sibling.status or 'unknown'}]"
+            )
+            if sibling.description:
+                lines.append(f"  Description: {sibling.description}")
+            if sibling.has_accepted_upward_source:
+                lines.append("  Accepted upward source: yes")
+                if sibling.parent_ready_summary:
+                    lines.append(
+                        f"  Parent-ready summary: {sibling.parent_ready_summary}"
+                    )
+            else:
+                lines.append("  Accepted upward source: no")
+    else:
+        lines.append("- none")
+
+    lines.extend(
+        [
+            "",
+            "ACCEPTED SIBLING CONTEXT",
+            "------------------------",
+        ]
+    )
+
+    if context.accepted_sibling_context:
+        for item in context.accepted_sibling_context:
+            lines.append(f"- {item}")
+    else:
+        lines.append("- none")
+
+    lines.extend(
+        [
+            "",
+            "ROLE-AWARE GENERATION GUIDANCE",
+            "------------------------------",
+        ]
+    )
+
+    for item in context.role_guidance:
+        lines.append(f"- {item}")
+
+    lines.extend(
+        [
+            "",
+            "OUTPUT EXPECTATIONS",
+            "-------------------",
+        ]
+    )
+
+    for item in context.output_expectations:
+        lines.append(f"- {item}")
+
+    lines.extend(
+        [
+            "",
+            "FAMILY-SCOPED CONTEXT RULES",
+            "---------------------------",
+        ]
+    )
+
+    for item in context.family_scope_notes:
+        lines.append(f"- {item}")
+
+    return "\n".join(lines).rstrip()
+
+
+def format_child_output_generation_prompt_from_context(
+    context: ChildOutputPromptContext,
+) -> str:
+    """
+    V5.9.2 role-aware child-output prompt.
+
+    This keeps the V5.8 provider response shape, but gives the provider better
+    root/parent/sibling/lineage grounding before generation.
+    """
+
+    return "\n".join(
+        [
+            "PROJECT CRANKSHAFT V5.9.1 / V5.9.2 — CONTEXT-GROUNDED CHILD OUTPUT GENERATION",
+            "Legacy compatibility: PROJECT CRANKSHAFT V5.8.2 child output generation path.",
+            "",
+            "You are generating real child-level content for one selected ObjectiveTree node.",
+            "Do not generate scaffold text.",
+            "Do not generate a parent synthesis artifact.",
+            "Do not summarize the whole tree.",
+            "Produce useful content for this child objective only.",
+            "The output must be useful to the immediate parent/workstream during upward synthesis.",
+            "",
+            format_child_output_prompt_context(context),
+            "",
+            "Return JSON only with these fields:",
+            "- objective_answered: string",
+            "- generated_content: string",
+            "- parent_ready_summary: string",
+            "- key_decisions: list of strings",
+            "- assumptions: list of strings",
+            "- open_questions: list of strings",
+            "- conflicts_or_risks: list of strings",
+            "- reusable_context: list of strings",
+            "",
+            "JSON field guidance:",
+            "- objective_answered: name the selected child objective and the parent/workstream it serves.",
+            "- generated_content: produce concrete child output, not a meta-commentary about the process.",
+            "- parent_ready_summary: make this directly usable as a child packet summary for the parent.",
+            "- key_decisions: include decisions the parent should preserve.",
+            "- assumptions: include assumptions the parent should inherit or verify.",
+            "- open_questions: include only questions that affect parent synthesis.",
+            "- conflicts_or_risks: include contradictions, weak spots, or risks the parent should know.",
+            "- reusable_context: include compact facts the parent can carry upward.",
+        ]
+    )

@@ -224,6 +224,7 @@ from decomposition_parent_bridge import (
 )
 
 from upward_synthesis import (
+
     CHILD_OUTPUT_ACCEPTANCE_STATUS_ACCEPTED,
     CHILD_OUTPUT_ACCEPTANCE_STATUS_GENERATED,
     CHILD_OUTPUT_ACCEPTANCE_STATUS_REJECTED,
@@ -257,6 +258,10 @@ from upward_synthesis import (
     build_upward_output_packet_from_child_summary,
     capture_parent_synthesis_review_items_on_attached_artifact,
     evaluate_parent_synthesis_readiness_gate,
+    ChildOutputPromptContext,
+    build_child_output_prompt_context,
+    format_child_output_generation_prompt_from_context,
+    format_child_output_prompt_context,
     format_child_output_source_summary,
     format_child_output_upward_source_bridge_result,
     format_parent_synthesis_artifact_attachment_result,
@@ -573,6 +578,17 @@ class CrankshaftUIShell:
             "No child output has been generated yet."
         )
         self.latest_child_output_generation_raw_text = ""
+
+        # V5.9.1 / V5.9.2 child output prompt context state.
+        #
+        # Context only:
+        # - records the latest prompt context used for child output generation
+        # - does not mutate ObjectiveTree
+        # - does not create RuntimeTasks
+        # - does not mutate RuntimeTopology
+        self.latest_child_output_prompt_context: Optional[
+            ChildOutputPromptContext
+        ] = None
 
         # V5.8.3 child output review / acceptance UI state.
         #
@@ -8292,62 +8308,33 @@ class CrankshaftUIShell:
         parent_node,
     ) -> str:
         """
-        V5.8.2 child-output generation prompt.
+        V5.9.1 / V5.9.2 context-grounded child-output generation prompt.
 
-        Asks for child-specific content. This should not produce a parent
-        synthesis artifact yet.
+        V5.9.1:
+        - builds a compact prompt context containing root, parent, selected
+          child, lineage, siblings, and accepted sibling context.
+
+        V5.9.2:
+        - formats role-aware generation guidance so child output is useful to
+          the parent/workstream instead of generic standalone prose.
+
+        Boundary:
+        - does not call provider
+        - does not mutate ObjectiveTree
+        - does not create RuntimeTasks
+        - does not mutate RuntimeTopology
+        - does not synthesize parent output
         """
 
-        lineage_labels = CrankshaftUIShell._lineage_labels_for_objective_tree_node(
-            self,
-            tree,
-            child_node,
+        context = build_child_output_prompt_context(
+            tree=tree,
+            child_node=child_node,
+            parent_node=parent_node,
         )
 
-        child_description = getattr(child_node, "description", "") or ""
-        child_notes = getattr(child_node, "notes", "") or ""
-        parent_description = getattr(parent_node, "description", "") or ""
-        parent_notes = getattr(parent_node, "notes", "") or ""
+        self.latest_child_output_prompt_context = context
 
-        return "\n".join(
-            [
-                "PROJECT CRANKSHAFT V5.8.2 — CHILD OUTPUT GENERATION",
-                "",
-                "You are generating real child-level content for one selected ObjectiveTree node.",
-                "Do not generate scaffold text.",
-                "Do not generate a parent synthesis artifact.",
-                "Do not summarize the whole tree.",
-                "Produce useful content for this child objective only.",
-                "",
-                "Selected child objective:",
-                f"Label: {child_node.label}",
-                f"Node ID: {child_node.objective_node_id}",
-                f"Description: {child_description or '(none)'}",
-                f"Notes: {child_notes or '(none)'}",
-                "",
-                "Immediate parent/workstream:",
-                f"Label: {parent_node.label}",
-                f"Node ID: {parent_node.objective_node_id}",
-                f"Description: {parent_description or '(none)'}",
-                f"Notes: {parent_notes or '(none)'}",
-                "",
-                "Lineage:",
-                " > ".join(lineage_labels) if lineage_labels else "(none)",
-                "",
-                "Return JSON only with these fields:",
-                "- objective_answered: string",
-                "- generated_content: string",
-                "- parent_ready_summary: string",
-                "- key_decisions: list of strings",
-                "- assumptions: list of strings",
-                "- open_questions: list of strings",
-                "- conflicts_or_risks: list of strings",
-                "- reusable_context: list of strings",
-                "",
-                "Quality target:",
-                "The generated_content should be specific enough that the parent/workstream can later synthesize it.",
-            ]
-        )
+        return format_child_output_generation_prompt_from_context(context)
 
 
     def _build_child_output_source_from_provider_payload(
