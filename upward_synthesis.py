@@ -109,6 +109,14 @@ CHILD_OUTPUT_QUALITY_VALIDATION_VERSION = (
 
 CHILD_OUTPUT_QUALITY_METADATA_KEY = "v5_9_child_output_quality_validation"
 
+CHILD_OUTPUT_REGENERATION_WITH_NOTES_VERSION = (
+    "v5_9_4_regeneration_with_operator_notes"
+)
+
+CHILD_OUTPUT_REGENERATION_METADATA_KEY = (
+    "v5_9_child_output_regeneration"
+)
+
 CHILD_OUTPUT_SOURCE_METADATA_KEY = "v5_8_child_output_source"
 
 CHILD_OUTPUT_ACCEPTANCE_STATUS_GENERATED = "generated"
@@ -2241,6 +2249,22 @@ def format_child_output_source_summary(source: ChildOutputSource) -> str:
         CHILD_OUTPUT_QUALITY_METADATA_KEY
     )
 
+    regeneration_payload = dict(source.metadata or {}).get(
+        CHILD_OUTPUT_REGENERATION_METADATA_KEY
+    )
+
+    if isinstance(regeneration_payload, dict):
+        lines.extend(
+            [
+                "",
+                "Regeneration:",
+                f"Version: {regeneration_payload.get('regeneration_version', '(unknown)')}",
+                f"Previous Source ID: {regeneration_payload.get('previous_source_id') or '(none)'}",
+                f"Regeneration Index: {regeneration_payload.get('regeneration_index', 1)}",
+                f"Requires Operator Acceptance: {regeneration_payload.get('requires_operator_acceptance', True)}",
+            ]
+        )
+
     if isinstance(quality_payload, dict):
         lines.extend(
             [
@@ -3439,6 +3463,193 @@ def format_child_output_quality_validation_result(
     if result.suggested_repairs:
         for repair in result.suggested_repairs:
             lines.append(f"- {repair}")
+    else:
+        lines.append("- none")
+
+    return "\n".join(lines).rstrip()
+
+def _clean_operator_note_lines(notes: Any) -> list[str]:
+    if notes is None:
+        return []
+
+    if isinstance(notes, str):
+        raw_lines = notes.splitlines()
+    elif isinstance(notes, (list, tuple)):
+        raw_lines = [str(item) for item in notes]
+    else:
+        raw_lines = [str(notes)]
+
+    cleaned: list[str] = []
+
+    for line in raw_lines:
+        value = _clean_text(line)
+
+        if value:
+            cleaned.append(value)
+
+    return cleaned
+
+
+def format_child_output_regeneration_prompt_from_context(
+    context: ChildOutputPromptContext,
+    *,
+    operator_notes: Any = None,
+    previous_source: Optional[ChildOutputSource] = None,
+) -> str:
+    """
+    V5.9.4 regeneration prompt with operator notes.
+
+    Keeps the V5.9.1/V5.9.2 context-grounded prompt, then adds explicit
+    operator correction notes and optional previous-output context.
+
+    Boundary:
+    - does not call AI
+    - does not mutate ObjectiveTree
+    - does not accept output
+    - does not write upward-source metadata
+    - does not create RuntimeTasks
+    - does not mutate RuntimeTopology
+    """
+
+    note_lines = _clean_operator_note_lines(operator_notes)
+    base_prompt = format_child_output_generation_prompt_from_context(context)
+
+    lines = [
+        base_prompt,
+        "",
+        "PROJECT CRANKSHAFT V5.9.4 — REGENERATION WITH OPERATOR NOTES",
+        "------------------------------------------------------------",
+        "This is a manual regeneration request for the same selected ObjectiveTree node.",
+        "Use the operator notes as correction guidance.",
+        "Do not treat this as automatic revision looping.",
+        "Do not accept the output automatically.",
+        "Do not write upward-source metadata.",
+        "",
+        "OPERATOR REGENERATION NOTES",
+        "---------------------------",
+    ]
+
+    if note_lines:
+        for note in note_lines:
+            lines.append(f"- {note}")
+    else:
+        lines.append("- none provided")
+
+    if previous_source is not None:
+        lines.extend(
+            [
+                "",
+                "PREVIOUS GENERATED OUTPUT CONTEXT",
+                "---------------------------------",
+                f"Previous Source ID: {previous_source.source_id}",
+                f"Previous Acceptance Status: {previous_source.acceptance_status}",
+                "",
+                "Previous Parent-Ready Summary:",
+                previous_source.parent_ready_summary or "(none)",
+                "",
+                "Previous Generated Content:",
+                previous_source.generated_content or "(none)",
+                "",
+                "Regeneration instruction:",
+                "Improve or replace the previous generated output according to the operator notes while preserving the selected child objective, parent/workstream objective, lineage, and sibling context.",
+            ]
+        )
+    else:
+        lines.extend(
+            [
+                "",
+                "PREVIOUS GENERATED OUTPUT CONTEXT",
+                "---------------------------------",
+                "No previous child output source is available. Generate fresh output using the operator notes and prompt context.",
+            ]
+        )
+
+    return "\n".join(lines).rstrip()
+
+
+def child_output_source_with_regeneration_metadata(
+    source: ChildOutputSource,
+    *,
+    operator_notes: Any = None,
+    previous_source_id: str = "",
+    regeneration_index: int = 1,
+) -> ChildOutputSource:
+    """
+    Attach V5.9.4 regeneration metadata to a generated ChildOutputSource.
+
+    This does not accept the output and does not write upward-source metadata.
+    """
+
+    metadata = dict(source.metadata or {})
+    note_lines = _clean_operator_note_lines(operator_notes)
+
+    metadata[CHILD_OUTPUT_REGENERATION_METADATA_KEY] = {
+        "regeneration_version": CHILD_OUTPUT_REGENERATION_WITH_NOTES_VERSION,
+        "regenerated_with_operator_notes": bool(note_lines),
+        "operator_notes": note_lines,
+        "previous_source_id": _clean_text(previous_source_id),
+        "regeneration_index": int(regeneration_index or 1),
+        "regenerated_at": _utc_now_iso(),
+        "automatic_revision_loop": False,
+        "operator_controlled": True,
+        "requires_operator_acceptance": True,
+        "upward_source_metadata_written": False,
+    }
+
+    return replace(
+        source,
+        metadata=metadata,
+    )
+
+
+def format_child_output_regeneration_metadata(
+    source: Optional[ChildOutputSource],
+) -> str:
+    lines = [
+        "CHILD OUTPUT REGENERATION",
+        "=========================",
+        f"Version: {CHILD_OUTPUT_REGENERATION_WITH_NOTES_VERSION}",
+    ]
+
+    if source is None:
+        lines.extend(
+            [
+                "Regenerated: False",
+                "Message: No child output source is available.",
+            ]
+        )
+        return "\n".join(lines)
+
+    metadata = dict(source.metadata or {})
+    payload = metadata.get(CHILD_OUTPUT_REGENERATION_METADATA_KEY)
+
+    if not isinstance(payload, dict):
+        lines.extend(
+            [
+                "Regenerated: False",
+                "Message: Latest child output was not produced by V5.9.4 regeneration.",
+            ]
+        )
+        return "\n".join(lines)
+
+    lines.extend(
+        [
+            "Regenerated: True",
+            f"Previous Source ID: {payload.get('previous_source_id') or '(none)'}",
+            f"Regeneration Index: {payload.get('regeneration_index', 1)}",
+            f"Regenerated At: {payload.get('regenerated_at') or '(unknown)'}",
+            f"Requires Operator Acceptance: {payload.get('requires_operator_acceptance', True)}",
+            f"Automatic Revision Loop: {payload.get('automatic_revision_loop', False)}",
+            "",
+            "Operator Notes:",
+        ]
+    )
+
+    notes = list(payload.get("operator_notes", []) or [])
+
+    if notes:
+        for note in notes:
+            lines.append(f"- {note}")
     else:
         lines.append("- none")
 

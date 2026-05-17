@@ -262,6 +262,11 @@ from upward_synthesis import (
     format_child_output_generation_prompt_from_context,
     CHILD_OUTPUT_QUALITY_METADATA_KEY,
     CHILD_OUTPUT_QUALITY_VALIDATION_VERSION,
+    CHILD_OUTPUT_REGENERATION_METADATA_KEY,
+    CHILD_OUTPUT_REGENERATION_WITH_NOTES_VERSION,
+    child_output_source_with_regeneration_metadata,
+    format_child_output_regeneration_metadata,
+    format_child_output_regeneration_prompt_from_context,
     ChildOutputQualityValidationResult,
     child_output_source_with_quality_validation_metadata,
     format_child_output_quality_validation_result,
@@ -610,6 +615,21 @@ class CrankshaftUIShell:
         self.latest_child_output_quality_validation_message = (
             "No child output quality validation has been performed yet."
         )
+
+        # V5.9.4 regeneration with operator notes state.
+        #
+        # Regeneration only:
+        # - stores operator notes for selected child output regeneration
+        # - regenerated output remains generated/unaccepted
+        # - does not write upward-source metadata
+        # - does not mutate ObjectiveTree
+        # - does not create RuntimeTasks
+        # - does not mutate RuntimeTopology
+        self.latest_child_output_regeneration_operator_notes = ""
+        self.latest_child_output_regeneration_message = (
+            "No child output regeneration has been requested yet."
+        )
+        self.latest_child_output_regeneration_count = 0
 
         # V5.8.3 child output review / acceptance UI state.
         #
@@ -2890,6 +2910,20 @@ class CrankshaftUIShell:
             command=self._main_workflow_write_accepted_child_output_upward_source,
             style="Dark.TButton",
         ).grid(row=1, column=0, padx=(0, 6), sticky="ew")
+
+        ttk.Button(
+            child_output_actions_tab,
+            text="Add Regen Note",
+            command=self._main_workflow_set_child_output_regeneration_notes,
+            style="Dark.TButton",
+        ).grid(row=1, column=1, padx=(0, 6), sticky="ew")
+
+        ttk.Button(
+            child_output_actions_tab,
+            text="Regenerate Output",
+            command=self._main_workflow_regenerate_child_output_with_operator_notes,
+            style="Dark.TButton",
+        ).grid(row=1, column=2, sticky="ew")
 
         parent_synthesis_actions_tab = ttk.Frame(
             workflow_actions_notebook,
@@ -8602,7 +8636,7 @@ class CrankshaftUIShell:
 
     def _format_latest_child_output_generation_status(self) -> str:
         """
-        V5.8.2 / V5.9.3 compact generated child-output status.
+        V5.8.2 / V5.9.3 / V5.9.4 compact generated child-output status.
 
         Display-only.
         """
@@ -8624,6 +8658,10 @@ class CrankshaftUIShell:
                     CrankshaftUIShell._format_latest_child_output_quality_validation_status(
                         self
                     ),
+                    "",
+                    CrankshaftUIShell._format_child_output_regeneration_status(
+                        self
+                    ),
                 ]
             )
 
@@ -8636,6 +8674,10 @@ class CrankshaftUIShell:
                 format_child_output_source_summary(source),
                 "",
                 CrankshaftUIShell._format_latest_child_output_quality_validation_status(
+                    self
+                ),
+                "",
+                CrankshaftUIShell._format_child_output_regeneration_status(
                     self
                 ),
             ]
@@ -8677,6 +8719,376 @@ class CrankshaftUIShell:
                 format_child_output_quality_validation_result(result),
             ]
         )
+    
+    def set_child_output_regeneration_operator_notes(self, notes: str) -> None:
+        """
+        V5.9.4 store operator notes for selected child output regeneration.
+
+        Notes only:
+        - does not regenerate by itself
+        - does not mutate ObjectiveTree
+        - does not create RuntimeTasks
+        - does not mutate RuntimeTopology
+        """
+
+        cleaned_notes = str(notes or "").strip()
+        self.latest_child_output_regeneration_operator_notes = cleaned_notes
+
+        if cleaned_notes:
+            self.latest_child_output_regeneration_message = (
+                "Operator regeneration notes set for selected child output."
+            )
+        else:
+            self.latest_child_output_regeneration_message = (
+                "Operator regeneration notes cleared."
+            )
+
+        append_line = getattr(self, "_append_drawer_line", None)
+
+        if callable(append_line):
+            append_line(self.latest_child_output_regeneration_message)
+
+        CrankshaftUIShell._refresh_child_output_review_surfaces(self)
+
+
+    def _main_workflow_set_child_output_regeneration_notes(self) -> bool:
+        """
+        V5.9.4 prompt operator for regeneration notes.
+
+        SimpleNamespace-safe in tests: tests should call
+        set_child_output_regeneration_operator_notes directly.
+        """
+
+        try:
+            current_notes = getattr(
+                self,
+                "latest_child_output_regeneration_operator_notes",
+                "",
+            )
+
+            notes = simpledialog.askstring(
+                "Child Output Regeneration Notes",
+                (
+                    "Enter operator notes for regenerating the selected child output.\n\n"
+                    "Example: Make the protagonist older, darker, and more connected to the antagonist."
+                ),
+                initialvalue=current_notes,
+                parent=getattr(self, "root", None),
+            )
+
+            if notes is None:
+                return False
+
+            CrankshaftUIShell.set_child_output_regeneration_operator_notes(
+                self,
+                notes,
+            )
+
+            status_var = getattr(self, "status_var", None)
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set("Child output regeneration notes updated.")
+
+            return True
+
+        except Exception as exc:
+            status_var = getattr(self, "status_var", None)
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set(f"Failed to set regeneration notes: {exc}")
+
+            append_line = getattr(self, "_append_drawer_line", None)
+
+            if callable(append_line):
+                append_line(f"Failed to set regeneration notes: {exc}")
+
+            return False
+
+
+    def regenerate_child_output_for_selected_objective_node_with_operator_notes(
+        self,
+    ) -> None:
+        """
+        V5.9.4 regenerate selected child output using operator notes.
+
+        Regeneration only:
+        - requires selected non-root ObjectiveTree node
+        - requires configured child-output provider
+        - preserves selected node, parent, lineage, and prompt context
+        - regenerated output remains generated/unaccepted
+        - does not write upward-source metadata
+        - does not mutate ObjectiveTree shape
+        - does not create RuntimeTasks
+        - does not mutate RuntimeTopology
+        """
+
+        operator_notes = str(
+            getattr(
+                self,
+                "latest_child_output_regeneration_operator_notes",
+                "",
+            )
+            or ""
+        ).strip()
+
+        if not operator_notes:
+            self.latest_child_output_regeneration_message = (
+                "Cannot regenerate child output: no operator regeneration notes are set."
+            )
+            return
+
+        tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
+
+        if tree is None or not getattr(tree, "nodes_by_id", None):
+            self.latest_child_output_regeneration_message = (
+                "Cannot regenerate child output: no ObjectiveTree is available."
+            )
+            return
+
+        selected_id = getattr(self, "selected_objective_node_id", "") or ""
+
+        if not selected_id:
+            self.latest_child_output_regeneration_message = (
+                "Cannot regenerate child output: no selected ObjectiveTree node."
+            )
+            return
+
+        if selected_id not in getattr(tree, "nodes_by_id", {}):
+            self.latest_child_output_regeneration_message = (
+                "Cannot regenerate child output: selected ObjectiveTree node is missing."
+            )
+            return
+
+        child_node = tree.get_node(selected_id)
+        parent_id = getattr(child_node, "parent_objective_node_id", None)
+
+        if not parent_id:
+            self.latest_child_output_regeneration_message = (
+                "Cannot regenerate child output: selected node is the root and has no parent/workstream."
+            )
+            return
+
+        if parent_id not in getattr(tree, "nodes_by_id", {}):
+            self.latest_child_output_regeneration_message = (
+                "Cannot regenerate child output: selected node parent is missing."
+            )
+            return
+
+        provider, provider_name = CrankshaftUIShell._get_child_output_generation_provider(
+            self
+        )
+
+        if provider is None:
+            self.latest_child_output_source = None
+            self.latest_child_output_generation_raw_text = ""
+            self.latest_child_output_regeneration_message = (
+                "Cannot regenerate child output: no child-output provider is configured."
+            )
+            return
+
+        parent_node = tree.get_node(parent_id)
+        previous_source = getattr(self, "latest_child_output_source", None)
+        previous_source_id = (
+            getattr(previous_source, "source_id", "")
+            if previous_source is not None
+            else ""
+        )
+
+        context = build_child_output_prompt_context(
+            tree=tree,
+            child_node=child_node,
+            parent_node=parent_node,
+        )
+        self.latest_child_output_prompt_context = context
+
+        prompt = format_child_output_regeneration_prompt_from_context(
+            context,
+            operator_notes=operator_notes,
+            previous_source=previous_source,
+        )
+        schema = CrankshaftUIShell._child_output_generation_schema(self)
+
+        try:
+            raw_text = provider(prompt, schema)
+            self.latest_child_output_generation_raw_text = str(raw_text or "")
+
+            payload = CrankshaftUIShell._extract_json_payload_from_provider_text(
+                self,
+                self.latest_child_output_generation_raw_text,
+            )
+
+            source = CrankshaftUIShell._build_child_output_source_from_provider_payload(
+                self,
+                payload=payload,
+                child_node=child_node,
+                parent_node=parent_node,
+                provider_name=provider_name,
+            )
+
+            quality_result = validate_child_output_quality(
+                source,
+                prompt_context=context,
+            )
+            source = child_output_source_with_quality_validation_metadata(
+                source,
+                quality_result,
+            )
+
+            regeneration_index = int(
+                getattr(self, "latest_child_output_regeneration_count", 0) or 0
+            ) + 1
+
+            source = child_output_source_with_regeneration_metadata(
+                source,
+                operator_notes=operator_notes,
+                previous_source_id=previous_source_id,
+                regeneration_index=regeneration_index,
+            )
+
+            validation = validate_child_output_source(source)
+
+            self.latest_child_output_source = source
+            self.latest_child_output_quality_validation_result = quality_result
+            self.latest_child_output_quality_validation_message = (
+                f"V5.9.3 child output quality validation for {child_node.label}: "
+                f"acceptable={quality_result.acceptable_for_operator_review}; "
+                f"warnings={quality_result.warning_flags or 'none'}; "
+                f"blocking={quality_result.blocking_flags or 'none'}."
+            )
+            self.latest_child_output_regeneration_count = regeneration_index
+            self.latest_child_output_regeneration_message = (
+                f"Regenerated V5.9.4 child output for {child_node.label}. "
+                f"previous_source={previous_source_id or 'none'}; "
+                f"valid={validation.is_valid}; "
+                f"quality_acceptable={quality_result.acceptable_for_operator_review}; "
+                "output remains unaccepted until operator acceptance."
+            )
+            self.latest_child_output_generation_message = (
+                f"Generated V5.8.2 child output for {child_node.label}. "
+                f"V5.9.4 regeneration with operator notes applied. "
+                f"valid={validation.is_valid}; "
+                f"warnings={validation.warning_flags or 'none'}; "
+                f"blocking={validation.blocking_flags or 'none'}; "
+                f"quality_acceptable={quality_result.acceptable_for_operator_review}."
+            )
+
+            # New regenerated output is unaccepted, so any latest bridge result
+            # belongs to older accepted output and should not be presented as
+            # applying to this new generated source.
+            self.latest_child_output_upward_source_bridge_result = None
+            self.latest_child_output_upward_source_bridge_message = (
+                "Regenerated child output is not written upward yet. Accept it first, then write upward source."
+            )
+            self.latest_child_output_review_message = (
+                "Regenerated child output is awaiting operator review and acceptance."
+            )
+
+        except Exception as exc:
+            self.latest_child_output_source = None
+            self.latest_child_output_quality_validation_result = None
+            self.latest_child_output_quality_validation_message = (
+                "No child output quality validation was performed because regeneration failed."
+            )
+            self.latest_child_output_regeneration_message = (
+                f"Child output regeneration failed for {child_node.label}: {exc}"
+            )
+            self.latest_child_output_generation_message = (
+                self.latest_child_output_regeneration_message
+            )
+
+        append_line = getattr(self, "_append_drawer_line", None)
+
+        if callable(append_line):
+            append_line(self.latest_child_output_regeneration_message)
+
+        CrankshaftUIShell._refresh_child_output_review_surfaces(self)
+
+
+    def _main_workflow_regenerate_child_output_with_operator_notes(self) -> bool:
+        """
+        V5.9.4 Workflow entry point for regeneration with operator notes.
+
+        SimpleNamespace-safe for focused tests.
+        """
+
+        try:
+            CrankshaftUIShell.regenerate_child_output_for_selected_objective_node_with_operator_notes(
+                self
+            )
+
+            source = getattr(self, "latest_child_output_source", None)
+            message = getattr(
+                self,
+                "latest_child_output_regeneration_message",
+                "Child output regeneration failed.",
+            )
+
+            status_var = getattr(self, "status_var", None)
+
+            if source is None or not message.startswith("Regenerated V5.9.4"):
+                if status_var is not None and hasattr(status_var, "set"):
+                    status_var.set(message)
+
+                return False
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set("Child output regenerated.")
+
+            append_line = getattr(self, "_append_drawer_line", None)
+
+            if callable(append_line):
+                append_line("Child output regenerated.")
+
+            return True
+
+        except Exception as exc:
+            status_var = getattr(self, "status_var", None)
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set(f"Child output regeneration failed: {exc}")
+
+            append_line = getattr(self, "_append_drawer_line", None)
+
+            if callable(append_line):
+                append_line(f"Child output regeneration failed: {exc}")
+
+            return False
+
+
+    def _format_child_output_regeneration_status(self) -> str:
+        """
+        V5.9.4 compact regeneration status.
+
+        Display only.
+        """
+
+        notes = str(
+            getattr(
+                self,
+                "latest_child_output_regeneration_operator_notes",
+                "",
+            )
+            or ""
+        ).strip()
+        message = getattr(
+            self,
+            "latest_child_output_regeneration_message",
+            "No child output regeneration has been requested yet.",
+        )
+        source = getattr(self, "latest_child_output_source", None)
+
+        lines = [
+            "CHILD OUTPUT REGENERATION STATUS",
+            "--------------------------------",
+            message,
+            "",
+            "Operator Notes:",
+            notes or "(none)",
+            "",
+            format_child_output_regeneration_metadata(source),
+        ]
+
+        return "\n".join(lines)
 
     def _refresh_child_output_review_surfaces(self) -> None:
         """
@@ -9034,6 +9446,10 @@ class CrankshaftUIShell:
                     self
                 ),
                 "",
+                CrankshaftUIShell._format_child_output_regeneration_status(
+                    self
+                ),
+                "",
                 "UPWARD SOURCE BRIDGE",
                 "--------------------",
                 bridge_message,
@@ -9118,6 +9534,20 @@ class CrankshaftUIShell:
             command=self.refresh_child_output_review_window,
             style="Dark.TButton",
         ).grid(row=0, column=4, padx=(0, 6), sticky="w")
+
+        ttk.Button(
+            button_frame,
+            text="Add Regen Note",
+            command=self._main_workflow_set_child_output_regeneration_notes,
+            style="Dark.TButton",
+        ).grid(row=1, column=0, padx=(0, 6), pady=(4, 0), sticky="w")
+
+        ttk.Button(
+            button_frame,
+            text="Regenerate Output",
+            command=self._main_workflow_regenerate_child_output_with_operator_notes,
+            style="Dark.TButton",
+        ).grid(row=1, column=1, padx=(0, 6), pady=(4, 0), sticky="w")
 
         ttk.Label(
             button_frame,
