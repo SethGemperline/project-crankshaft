@@ -58,6 +58,14 @@ PARENT_SYNTHESIS_REVIEW_SUMMARY_METADATA_KEY = (
     "v5_8_review_capture_summary"
 )
 
+PARENT_SYNTHESIS_REVIEW_STATUS_MODEL_VERSION = (
+    "v5_9_5_review_item_status_model"
+)
+
+PARENT_SYNTHESIS_REVIEW_STATUS_HISTORY_METADATA_KEY = (
+    "v5_9_review_item_status_history"
+)
+
 PARENT_SYNTHESIS_REVIEW_CAPTURE_METADATA_KEY = (
     "v5_7_latest_parent_synthesis_review_capture"
 )
@@ -136,6 +144,8 @@ PARENT_SYNTHESIS_REVIEW_ITEM_TYPE_CONFLICT_OR_RISK = "conflict_or_risk"
 PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_OPEN = "open"
 PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_RESOLVED = "resolved"
 PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_DEFERRED = "deferred"
+PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_IGNORED = "ignored"
+PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_REVISION_REQUESTED = "revision_requested"
 
 VALID_PARENT_SYNTHESIS_REVIEW_ITEM_TYPES = {
     PARENT_SYNTHESIS_REVIEW_ITEM_TYPE_OPEN_QUESTION,
@@ -147,6 +157,8 @@ VALID_PARENT_SYNTHESIS_REVIEW_ITEM_STATUSES = {
     PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_OPEN,
     PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_RESOLVED,
     PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_DEFERRED,
+    PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_IGNORED,
+    PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_REVISION_REQUESTED,
 }
 
 UPWARD_COMPLETENESS_PARENT_READY = "parent_ready"
@@ -1633,6 +1645,204 @@ def summarize_parent_synthesis_review_items(
 
     return summary
 
+def summarize_parent_synthesis_review_item_statuses(
+    review_items: list[ParentSynthesisReviewItem],
+) -> dict[str, Any]:
+    """
+    V5.9.5 summarize review item statuses.
+
+    Status model only:
+    - does not answer questions
+    - does not start revision loops
+    - does not mutate ObjectiveTree by itself
+    """
+
+    status_counts = {
+        PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_OPEN: 0,
+        PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_RESOLVED: 0,
+        PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_DEFERRED: 0,
+        PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_IGNORED: 0,
+        PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_REVISION_REQUESTED: 0,
+    }
+
+    for item in review_items:
+        status = _clean_text(getattr(item, "status", ""))
+
+        if status not in status_counts:
+            status = PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_OPEN
+
+        status_counts[status] += 1
+
+    return {
+        "status_model_version": PARENT_SYNTHESIS_REVIEW_STATUS_MODEL_VERSION,
+        "total_review_items": len(review_items),
+        "status_counts": status_counts,
+        "open_item_count": status_counts[PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_OPEN],
+        "resolved_item_count": status_counts[PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_RESOLVED],
+        "deferred_item_count": status_counts[PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_DEFERRED],
+        "ignored_item_count": status_counts[PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_IGNORED],
+        "revision_requested_item_count": status_counts[
+            PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_REVISION_REQUESTED
+        ],
+    }
+
+
+def update_parent_synthesis_review_item_status(
+    item: ParentSynthesisReviewItem,
+    *,
+    new_status: str,
+    operator_status_ref: str,
+    reason: str = "",
+    updated_at: Optional[str] = None,
+) -> ParentSynthesisReviewItem:
+    """
+    V5.9.5 update one review item status.
+
+    Explicit operator status action only:
+    - does not answer the item
+    - does not regenerate child output
+    - does not start revision loops
+    - does not mutate ObjectiveTree by itself
+    """
+
+    if item is None:
+        raise ValueError("Cannot update missing review item.")
+
+    cleaned_status = _clean_text(new_status)
+    cleaned_ref = _clean_text(operator_status_ref)
+    cleaned_reason = _clean_text(reason)
+    update_time = _clean_text(updated_at) or _utc_now_iso()
+
+    if cleaned_status not in VALID_PARENT_SYNTHESIS_REVIEW_ITEM_STATUSES:
+        raise ValueError(f"Unsupported review item status: {new_status}")
+
+    if not cleaned_ref:
+        raise ValueError("Cannot update review item status without operator_status_ref.")
+
+    metadata = dict(item.metadata or {})
+    history = list(
+        metadata.get(PARENT_SYNTHESIS_REVIEW_STATUS_HISTORY_METADATA_KEY, [])
+        or []
+    )
+
+    history.append(
+        {
+            "status_model_version": PARENT_SYNTHESIS_REVIEW_STATUS_MODEL_VERSION,
+            "review_item_id": item.review_item_id,
+            "previous_status": item.status,
+            "new_status": cleaned_status,
+            "operator_status_ref": cleaned_ref,
+            "reason": cleaned_reason,
+            "updated_at": update_time,
+            "operator_controlled": True,
+            "automatic_revision_loop": False,
+            "automation_allowed": False,
+        }
+    )
+
+    metadata[PARENT_SYNTHESIS_REVIEW_STATUS_HISTORY_METADATA_KEY] = history
+    metadata["latest_review_item_status_update"] = history[-1]
+
+    return replace(
+        item,
+        status=cleaned_status,
+        metadata=metadata,
+    )
+
+
+def update_parent_synthesis_review_capture_item_status(
+    result: ParentSynthesisReviewCaptureResult,
+    *,
+    review_item_id: str,
+    new_status: str,
+    operator_status_ref: str,
+    reason: str = "",
+    updated_at: Optional[str] = None,
+) -> ParentSynthesisReviewCaptureResult:
+    """
+    V5.9.5 update one item inside a captured review result.
+
+    Returns a new ParentSynthesisReviewCaptureResult with recalculated
+    open_item_count. Does not mutate ObjectiveTree by itself.
+    """
+
+    if result is None:
+        raise ValueError("Cannot update missing review capture result.")
+
+    cleaned_item_id = _clean_text(review_item_id)
+
+    if not cleaned_item_id:
+        raise ValueError("Cannot update review item status without review_item_id.")
+
+    updated_items: list[ParentSynthesisReviewItem] = []
+    matched = False
+
+    for item in result.review_items:
+        if item.review_item_id == cleaned_item_id:
+            updated_items.append(
+                update_parent_synthesis_review_item_status(
+                    item,
+                    new_status=new_status,
+                    operator_status_ref=operator_status_ref,
+                    reason=reason,
+                    updated_at=updated_at,
+                )
+            )
+            matched = True
+        else:
+            updated_items.append(item)
+
+    if not matched:
+        raise ValueError(f"No review item found: {cleaned_item_id}")
+
+    status_summary = summarize_parent_synthesis_review_item_statuses(updated_items)
+
+    return replace(
+        result,
+        message=(
+            f"Updated review item {cleaned_item_id} to "
+            f"{_clean_text(new_status)}."
+        ),
+        review_item_count=len(updated_items),
+        open_item_count=status_summary["open_item_count"],
+        review_items=updated_items,
+    )
+
+
+def first_parent_synthesis_review_item_id_with_status(
+    result: ParentSynthesisReviewCaptureResult,
+    *,
+    status: str = PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_OPEN,
+) -> str:
+    if result is None:
+        return ""
+
+    cleaned_status = _clean_text(status)
+
+    for item in result.review_items:
+        if item.status == cleaned_status:
+            return item.review_item_id
+
+    return ""
+
+
+def format_parent_synthesis_review_status_summary(
+    review_items: list[ParentSynthesisReviewItem],
+) -> str:
+    summary = summarize_parent_synthesis_review_item_statuses(review_items)
+    counts = summary["status_counts"]
+
+    return "\n".join(
+        [
+            "Review Item Status Summary:",
+            f"- Open: {counts[PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_OPEN]}",
+            f"- Resolved: {counts[PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_RESOLVED]}",
+            f"- Deferred: {counts[PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_DEFERRED]}",
+            f"- Ignored: {counts[PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_IGNORED]}",
+            f"- Revision Requested: {counts[PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_REVISION_REQUESTED]}",
+        ]
+    )
+
 def build_parent_synthesis_review_items_from_artifact(
     artifact: ParentSynthesisArtifact,
 ) -> list[ParentSynthesisReviewItem]:
@@ -1866,6 +2076,7 @@ def capture_parent_synthesis_review_items_on_attached_artifact(
     ]
 
     review_summary = summarize_parent_synthesis_review_items(review_items)
+    status_summary = summarize_parent_synthesis_review_item_statuses(review_items)
 
     capture_payload = {
         "capture_version": PARENT_SYNTHESIS_REVIEW_CAPTURE_VERSION,
@@ -1879,6 +2090,7 @@ def capture_parent_synthesis_review_items_on_attached_artifact(
         "open_item_count": len(open_items),
         "review_items": [item.to_dict() for item in review_items],
         "review_summary": review_summary,
+        "status_summary": status_summary,
         "automation_allowed": False,
         "revision_loop_started": False,
     }
@@ -1924,6 +2136,7 @@ def format_parent_synthesis_review_capture_result(
         "===============================",
         f"Version: {PARENT_SYNTHESIS_REVIEW_CAPTURE_VERSION}",
         f"Cleanup: {PARENT_SYNTHESIS_REVIEW_CAPTURE_CLEANUP_VERSION}",
+        f"Status Model: {PARENT_SYNTHESIS_REVIEW_STATUS_MODEL_VERSION}",
         f"Captured: {result.captured}",
         f"Message: {result.message}",
         f"Objective Node: {result.objective_node_label}",
@@ -1939,6 +2152,8 @@ def format_parent_synthesis_review_capture_result(
         f"- Open Questions: {summary['open_question_count']}",
         f"- Conflicts / Risks: {summary['conflict_or_risk_count']}",
         f"- Revision Requests: {summary['revision_request_count']}",
+        "",
+        format_parent_synthesis_review_status_summary(result.review_items),
         "",
         "Review Items:",
     ]
@@ -1967,8 +2182,23 @@ def format_parent_synthesis_review_capture_result(
                 lines.append(f"{kind_label}:")
 
             lines.append(f"- [{item.status}] {item.prompt}")
+            lines.append(f"  Review Item ID: {item.review_item_id}")
             lines.append(f"  Reason: {item.reason}")
             lines.append(f"  Priority: {item.priority}")
+
+            status_history = dict(item.metadata or {}).get(
+                PARENT_SYNTHESIS_REVIEW_STATUS_HISTORY_METADATA_KEY,
+                [],
+            )
+
+            if status_history:
+                latest_status = status_history[-1]
+                lines.append(
+                    "  Latest Status Update: "
+                    f"{latest_status.get('previous_status')} -> "
+                    f"{latest_status.get('new_status')} "
+                    f"({latest_status.get('reason') or 'no reason'})"
+                )
     else:
         lines.append("- none")
 

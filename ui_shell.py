@@ -257,6 +257,15 @@ from upward_synthesis import (
     build_upward_output_packet_from_child_summary,
     capture_parent_synthesis_review_items_on_attached_artifact,
     evaluate_parent_synthesis_readiness_gate,
+    PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_DEFERRED,
+    PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_IGNORED,
+    PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_OPEN,
+    PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_RESOLVED,
+    PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_REVISION_REQUESTED,
+    PARENT_SYNTHESIS_REVIEW_STATUS_MODEL_VERSION,
+    first_parent_synthesis_review_item_id_with_status,
+    format_parent_synthesis_review_status_summary,
+    update_parent_synthesis_review_capture_item_status,
     ChildOutputPromptContext,
     build_child_output_prompt_context,
     format_child_output_generation_prompt_from_context,
@@ -568,6 +577,19 @@ class CrankshaftUIShell:
         ] = None
         self.latest_parent_synthesis_review_capture_message = (
             "No parent synthesis review items have been captured yet."
+        )
+
+        # V5.9.5 review item status model state.
+        #
+        # Status only:
+        # - lets operator mark captured review items resolved/deferred/ignored/revision_requested
+        # - does not answer questions
+        # - does not regenerate output
+        # - does not start revision loops
+        # - does not create RuntimeTasks
+        # - does not mutate RuntimeTopology
+        self.latest_parent_synthesis_review_status_message = (
+            "No parent synthesis review item status update has been performed yet."
         )
 
         # V5.8.2 selected child output generation state.
@@ -3001,6 +3023,34 @@ class CrankshaftUIShell:
             command=self._main_workflow_capture_parent_synthesis_review_items,
             style="Dark.TButton",
         ).grid(row=0, column=1, padx=(0, 6), pady=(0, 4), sticky="ew")
+
+        ttk.Button(
+            review_attach_actions_tab,
+            text="Resolve First Open",
+            command=self._main_workflow_resolve_first_open_review_item,
+            style="Dark.TButton",
+        ).grid(row=1, column=0, padx=(0, 6), pady=(0, 4), sticky="ew")
+
+        ttk.Button(
+            review_attach_actions_tab,
+            text="Defer First Open",
+            command=self._main_workflow_defer_first_open_review_item,
+            style="Dark.TButton",
+        ).grid(row=1, column=1, padx=(0, 6), pady=(0, 4), sticky="ew")
+
+        ttk.Button(
+            review_attach_actions_tab,
+            text="Ignore First Open",
+            command=self._main_workflow_ignore_first_open_review_item,
+            style="Dark.TButton",
+        ).grid(row=1, column=2, pady=(0, 4), sticky="ew")
+
+        ttk.Button(
+            review_attach_actions_tab,
+            text="Request Revision",
+            command=self._main_workflow_request_revision_for_first_open_review_item,
+            style="Dark.TButton",
+        ).grid(row=2, column=0, padx=(0, 6), sticky="ew")
 
         workflow_state_frame = ttk.LabelFrame(
             workflow_tab,
@@ -10900,6 +10950,246 @@ class CrankshaftUIShell:
 
             return False
 
+    def _persist_latest_review_capture_status_to_selected_node(self) -> None:
+        """
+        V5.9.5 persist latest review capture status payload back to selected node metadata.
+
+        Metadata update only:
+        - does not answer review items
+        - does not start revision loops
+        - does not create RuntimeTasks
+        - does not mutate RuntimeTopology
+        """
+
+        result = getattr(
+            self,
+            "latest_parent_synthesis_review_capture_result",
+            None,
+        )
+
+        if result is None:
+            return
+
+        tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
+
+        if tree is None or not getattr(tree, "nodes_by_id", None):
+            return
+
+        node_id = getattr(result, "objective_node_id", "") or getattr(
+            self,
+            "selected_objective_node_id",
+            "",
+        )
+
+        if not node_id or node_id not in getattr(tree, "nodes_by_id", {}):
+            return
+
+        node = tree.get_node(node_id)
+
+        if not isinstance(getattr(node, "metadata", None), dict):
+            node.metadata = {}
+
+        review_summary = {
+            "status_model_version": PARENT_SYNTHESIS_REVIEW_STATUS_MODEL_VERSION,
+            "review_item_count": result.review_item_count,
+            "open_item_count": result.open_item_count,
+        }
+
+        capture_payload = {
+            "capture_version": "v5_7_6_human_question_revision_request_capture",
+            "status_model_version": PARENT_SYNTHESIS_REVIEW_STATUS_MODEL_VERSION,
+            "captured": result.captured,
+            "message": result.message,
+            "objective_node_id": result.objective_node_id,
+            "objective_node_label": result.objective_node_label,
+            "artifact_id": result.artifact_id,
+            "operator_capture_ref": result.operator_capture_ref,
+            "review_item_count": result.review_item_count,
+            "open_item_count": result.open_item_count,
+            "review_items": [item.to_dict() for item in result.review_items],
+            "status_summary": format_parent_synthesis_review_status_summary(
+                result.review_items
+            ),
+            "review_summary": review_summary,
+            "automation_allowed": False,
+            "revision_loop_started": False,
+        }
+
+        node.metadata[PARENT_SYNTHESIS_REVIEW_CAPTURE_METADATA_KEY] = capture_payload
+
+
+    def update_latest_parent_synthesis_review_item_status(
+        self,
+        *,
+        review_item_id: str,
+        new_status: str,
+        reason: str = "",
+    ) -> None:
+        """
+        V5.9.5 update one captured review item status.
+
+        Status only:
+        - does not answer questions
+        - does not regenerate output
+        - does not start revision loops
+        - does not create RuntimeTasks
+        - does not mutate RuntimeTopology
+        """
+
+        result = getattr(
+            self,
+            "latest_parent_synthesis_review_capture_result",
+            None,
+        )
+
+        if result is None:
+            self.latest_parent_synthesis_review_status_message = (
+                "Cannot update review item status: no review capture result is available."
+            )
+            return
+
+        try:
+            updated = update_parent_synthesis_review_capture_item_status(
+                result,
+                review_item_id=review_item_id,
+                new_status=new_status,
+                operator_status_ref=(
+                    f"operator_review_status_{review_item_id}_{new_status}"
+                ),
+                reason=reason,
+            )
+        except Exception as exc:
+            self.latest_parent_synthesis_review_status_message = (
+                f"Cannot update review item status: {exc}"
+            )
+            return
+
+        self.latest_parent_synthesis_review_capture_result = updated
+        self.latest_parent_synthesis_review_capture_message = updated.message
+        self.latest_parent_synthesis_review_status_message = updated.message
+
+        CrankshaftUIShell._persist_latest_review_capture_status_to_selected_node(
+            self
+        )
+
+        append_line = getattr(self, "_append_drawer_line", None)
+
+        if callable(append_line):
+            append_line(updated.message)
+
+        CrankshaftUIShell._safe_refresh_selected_objective_detail_panel(self)
+        CrankshaftUIShell._safe_refresh_objective_tree_workflow_state_panel(self)
+
+        refresh_preview = getattr(
+            self,
+            "refresh_parent_synthesis_packet_preview_window",
+            None,
+        )
+
+        if callable(refresh_preview):
+            refresh_preview()
+
+
+    def _main_workflow_set_first_open_review_item_status(
+        self,
+        *,
+        new_status: str,
+        reason: str,
+    ) -> bool:
+        """
+        V5.9.5 Workflow wrapper for first-open review item status updates.
+
+        Simple first-open action only. A full review item selector/editor can come later.
+        """
+
+        try:
+            result = getattr(
+                self,
+                "latest_parent_synthesis_review_capture_result",
+                None,
+            )
+
+            review_item_id = first_parent_synthesis_review_item_id_with_status(
+                result,
+                status=PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_OPEN,
+            )
+
+            if not review_item_id:
+                message = "No open parent synthesis review item is available."
+                self.latest_parent_synthesis_review_status_message = message
+
+                status_var = getattr(self, "status_var", None)
+
+                if status_var is not None and hasattr(status_var, "set"):
+                    status_var.set(message)
+
+                return False
+
+            CrankshaftUIShell.update_latest_parent_synthesis_review_item_status(
+                self,
+                review_item_id=review_item_id,
+                new_status=new_status,
+                reason=reason,
+            )
+
+            message = getattr(
+                self,
+                "latest_parent_synthesis_review_status_message",
+                "Review item status updated.",
+            )
+
+            status_var = getattr(self, "status_var", None)
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set(message)
+
+            return True
+
+        except Exception as exc:
+            status_var = getattr(self, "status_var", None)
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set(f"Review item status update failed: {exc}")
+
+            append_line = getattr(self, "_append_drawer_line", None)
+
+            if callable(append_line):
+                append_line(f"Review item status update failed: {exc}")
+
+            return False
+
+
+    def _main_workflow_resolve_first_open_review_item(self) -> bool:
+        return CrankshaftUIShell._main_workflow_set_first_open_review_item_status(
+            self,
+            new_status=PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_RESOLVED,
+            reason="Operator marked first open review item resolved.",
+        )
+
+
+    def _main_workflow_defer_first_open_review_item(self) -> bool:
+        return CrankshaftUIShell._main_workflow_set_first_open_review_item_status(
+            self,
+            new_status=PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_DEFERRED,
+            reason="Operator deferred first open review item.",
+        )
+
+
+    def _main_workflow_ignore_first_open_review_item(self) -> bool:
+        return CrankshaftUIShell._main_workflow_set_first_open_review_item_status(
+            self,
+            new_status=PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_IGNORED,
+            reason="Operator ignored first open review item.",
+        )
+
+
+    def _main_workflow_request_revision_for_first_open_review_item(self) -> bool:
+        return CrankshaftUIShell._main_workflow_set_first_open_review_item_status(
+            self,
+            new_status=PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_REVISION_REQUESTED,
+            reason="Operator requested revision from first open review item.",
+        )
+
     def _format_parent_synthesis_packet_preview_window_content(self) -> str:
         packet = getattr(self, "latest_parent_synthesis_packet", None)
         packet_message = getattr(
@@ -10948,6 +11238,11 @@ class CrankshaftUIShell:
             "latest_parent_synthesis_review_capture_message",
             "No parent synthesis review items have been captured yet.",
         )
+        review_status_message = getattr(
+            self,
+            "latest_parent_synthesis_review_status_message",
+            "No parent synthesis review item status update has been performed yet.",
+        )
 
         lines = [
             "PROJECT CRANKSHAFT — PARENT SYNTHESIS PACKET PREVIEW",
@@ -10990,6 +11285,10 @@ class CrankshaftUIShell:
             "REVIEW CAPTURE MESSAGE",
             "----------------------",
             review_capture_message,
+            "",
+            "REVIEW STATUS MESSAGE",
+            "---------------------",
+            review_status_message,
             "",
         ]
 

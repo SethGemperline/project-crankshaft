@@ -138,6 +138,7 @@ SMOKE_TESTS = [
     ("V5.9.1/V5.9.2 child output prompt context role prompting", "v5_9_1_2_child_output_prompt_context_role_prompting_tests.py"),
     ("V5.9.3 child output quality validation", "v5_9_3_child_output_quality_validation_tests.py"),
     ("V5.9.4 regeneration with operator notes", "v5_9_4_regeneration_with_operator_notes_tests.py"),
+    ("V5.9.5 review item status model", "v5_9_5_review_item_status_model_tests.py"),
 ]
 
 
