@@ -103,6 +103,12 @@ CHILD_OUTPUT_ROLE_AWARE_PROMPT_VERSION = (
     "v5_9_2_node_role_aware_child_output_prompting"
 )
 
+CHILD_OUTPUT_QUALITY_VALIDATION_VERSION = (
+    "v5_9_3_child_output_quality_validation_repair"
+)
+
+CHILD_OUTPUT_QUALITY_METADATA_KEY = "v5_9_child_output_quality_validation"
+
 CHILD_OUTPUT_SOURCE_METADATA_KEY = "v5_8_child_output_source"
 
 CHILD_OUTPUT_ACCEPTANCE_STATUS_GENERATED = "generated"
@@ -313,6 +319,22 @@ class ParentSynthesisReviewCaptureResult:
     warning_flags: list[str] = field(default_factory=list)
     blocking_flags: list[str] = field(default_factory=list)
     captured_at: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+@dataclass(frozen=True)
+class ChildOutputQualityValidationResult:
+    validation_version: str
+    source_id: str
+    child_label: str
+    parent_label: str
+    is_valid: bool
+    acceptable_for_operator_review: bool
+    warning_flags: list[str] = field(default_factory=list)
+    blocking_flags: list[str] = field(default_factory=list)
+    suggested_repairs: list[str] = field(default_factory=list)
+    evaluated_at: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -2215,6 +2237,22 @@ def format_child_output_source_summary(source: ChildOutputSource) -> str:
         f"Blocking: {validation.blocking_flags or 'none'}",
     ]
 
+    quality_payload = dict(source.metadata or {}).get(
+        CHILD_OUTPUT_QUALITY_METADATA_KEY
+    )
+
+    if isinstance(quality_payload, dict):
+        lines.extend(
+            [
+                "",
+                "Quality Validation:",
+                f"Version: {quality_payload.get('validation_version', '(unknown)')}",
+                f"Acceptable For Operator Review: {quality_payload.get('acceptable_for_operator_review', False)}",
+                f"Warnings: {quality_payload.get('warning_flags', []) or 'none'}",
+                f"Blocking: {quality_payload.get('blocking_flags', []) or 'none'}",
+            ]
+        )
+
     return "\n".join(lines).rstrip()
 
 def accept_child_output_source_for_upward_synthesis(
@@ -3196,3 +3234,212 @@ def format_child_output_generation_prompt_from_context(
             "- reusable_context: include compact facts the parent can carry upward.",
         ]
     )
+
+
+def _quality_text_contains_label_words(*, text: str, label: str) -> bool:
+    cleaned_text = _normalize_review_text(text)
+    cleaned_label = _normalize_review_text(label)
+
+    if not cleaned_text or not cleaned_label:
+        return False
+
+    label_words = [
+        word
+        for word in cleaned_label.replace("/", " ").split()
+        if len(word) >= 4
+    ]
+
+    if not label_words:
+        return cleaned_label in cleaned_text
+
+    return any(word in cleaned_text for word in label_words)
+
+
+def _quality_join_source_text(source: ChildOutputSource) -> str:
+    return "\n".join(
+        [
+            source.objective_answered,
+            source.generated_content,
+            source.parent_ready_summary,
+            "\n".join(source.key_decisions),
+            "\n".join(source.assumptions),
+            "\n".join(source.reusable_context),
+        ]
+    )
+
+
+def validate_child_output_quality(
+    source: ChildOutputSource,
+    *,
+    prompt_context: Optional[ChildOutputPromptContext] = None,
+) -> ChildOutputQualityValidationResult:
+    """
+    V5.9.3 validate generated child output quality before operator acceptance.
+
+    This is deliberately lightweight:
+    - detects missing / empty core fields
+    - warns about weak parent-use material
+    - warns about generic drift away from selected child / parent
+    - produces suggested repairs for the operator or later regeneration
+
+    Boundary:
+    - does not call AI
+    - does not mutate ObjectiveTree
+    - does not create RuntimeTasks
+    - does not mutate RuntimeTopology
+    - does not synthesize parent output
+    """
+
+    warning_flags: list[str] = []
+    blocking_flags: list[str] = []
+    suggested_repairs: list[str] = []
+
+    if source is None:
+        return ChildOutputQualityValidationResult(
+            validation_version=CHILD_OUTPUT_QUALITY_VALIDATION_VERSION,
+            source_id="",
+            child_label="",
+            parent_label="",
+            is_valid=False,
+            acceptable_for_operator_review=False,
+            blocking_flags=["missing_child_output_source"],
+            suggested_repairs=["Generate child output before attempting quality validation."],
+            evaluated_at=_utc_now_iso(),
+        )
+
+    child_label = _clean_text(
+        getattr(prompt_context, "child_label", "")
+        if prompt_context is not None
+        else source.child_label
+    ) or source.child_label
+
+    parent_label = _clean_text(
+        getattr(prompt_context, "parent_label", "")
+        if prompt_context is not None
+        else ""
+    )
+
+    if not parent_label:
+        parent_label = _clean_text(source.parent_objective_node_id) or "Parent"
+
+    if not _clean_text(source.generated_content):
+        blocking_flags.append("missing_generated_content")
+        suggested_repairs.append("Generate concrete child output content.")
+
+    if not _clean_text(source.parent_ready_summary):
+        blocking_flags.append("missing_parent_ready_summary")
+        suggested_repairs.append("Add a parent-ready summary explaining how this child output helps the parent/workstream.")
+
+    if not _clean_text(source.objective_answered):
+        warning_flags.append("missing_objective_answered")
+        suggested_repairs.append("State which selected child objective the output answers.")
+
+    if len(_clean_text(source.generated_content)) < 80:
+        warning_flags.append("generated_content_may_be_too_short")
+        suggested_repairs.append("Expand generated_content with concrete child-level material.")
+
+    if len(_clean_text(source.parent_ready_summary)) < 40:
+        warning_flags.append("parent_ready_summary_may_be_too_short")
+        suggested_repairs.append("Strengthen parent_ready_summary so it can become an upward packet summary.")
+
+    if not source.key_decisions:
+        warning_flags.append("missing_key_decisions")
+        suggested_repairs.append("Add at least one key decision the parent should preserve.")
+
+    if not source.assumptions:
+        warning_flags.append("missing_assumptions")
+        suggested_repairs.append("Add assumptions the parent should inherit or verify.")
+
+    if not source.reusable_context:
+        warning_flags.append("missing_reusable_context")
+        suggested_repairs.append("Add reusable context the parent can carry upward.")
+
+    combined_text = _quality_join_source_text(source)
+
+    if child_label and not _quality_text_contains_label_words(
+        text=combined_text,
+        label=child_label,
+    ):
+        warning_flags.append("output_may_not_reference_selected_child")
+        suggested_repairs.append(
+            f"Ground the output more clearly in the selected child objective: {child_label}."
+        )
+
+    if parent_label and not _quality_text_contains_label_words(
+        text=combined_text,
+        label=parent_label,
+    ):
+        warning_flags.append("output_may_not_reference_parent_workstream")
+        suggested_repairs.append(
+            f"Explain how the output supports the parent/workstream: {parent_label}."
+        )
+
+    generic_phrases = [
+        "this child objective",
+        "the selected node",
+        "generic output",
+        "standalone prose",
+        "scaffold",
+        "placeholder",
+    ]
+
+    normalized_content = _normalize_review_text(source.generated_content)
+
+    if any(phrase in normalized_content for phrase in generic_phrases):
+        warning_flags.append("output_may_contain_generic_or_scaffold_language")
+        suggested_repairs.append("Replace generic/scaffold language with concrete child-specific material.")
+
+    return ChildOutputQualityValidationResult(
+        validation_version=CHILD_OUTPUT_QUALITY_VALIDATION_VERSION,
+        source_id=source.source_id,
+        child_label=source.child_label,
+        parent_label=parent_label,
+        is_valid=not blocking_flags,
+        acceptable_for_operator_review=not blocking_flags,
+        warning_flags=warning_flags,
+        blocking_flags=blocking_flags,
+        suggested_repairs=suggested_repairs,
+        evaluated_at=_utc_now_iso(),
+    )
+
+
+def child_output_source_with_quality_validation_metadata(
+    source: ChildOutputSource,
+    quality_result: ChildOutputQualityValidationResult,
+) -> ChildOutputSource:
+    metadata = dict(source.metadata or {})
+    metadata[CHILD_OUTPUT_QUALITY_METADATA_KEY] = quality_result.to_dict()
+
+    return replace(
+        source,
+        metadata=metadata,
+    )
+
+
+def format_child_output_quality_validation_result(
+    result: ChildOutputQualityValidationResult,
+) -> str:
+    lines = [
+        "CHILD OUTPUT QUALITY VALIDATION",
+        "===============================",
+        f"Version: {result.validation_version}",
+        f"Source ID: {result.source_id}",
+        f"Child: {result.child_label}",
+        f"Parent: {result.parent_label}",
+        f"Valid: {result.is_valid}",
+        f"Acceptable For Operator Review: {result.acceptable_for_operator_review}",
+        f"Evaluated At: {result.evaluated_at}",
+        "",
+        f"Warnings: {result.warning_flags or 'none'}",
+        f"Blocking: {result.blocking_flags or 'none'}",
+        "",
+        "Suggested Repairs:",
+    ]
+
+    if result.suggested_repairs:
+        for repair in result.suggested_repairs:
+            lines.append(f"- {repair}")
+    else:
+        lines.append("- none")
+
+    return "\n".join(lines).rstrip()

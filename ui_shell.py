@@ -224,7 +224,6 @@ from decomposition_parent_bridge import (
 )
 
 from upward_synthesis import (
-
     CHILD_OUTPUT_ACCEPTANCE_STATUS_ACCEPTED,
     CHILD_OUTPUT_ACCEPTANCE_STATUS_GENERATED,
     CHILD_OUTPUT_ACCEPTANCE_STATUS_REJECTED,
@@ -261,6 +260,12 @@ from upward_synthesis import (
     ChildOutputPromptContext,
     build_child_output_prompt_context,
     format_child_output_generation_prompt_from_context,
+    CHILD_OUTPUT_QUALITY_METADATA_KEY,
+    CHILD_OUTPUT_QUALITY_VALIDATION_VERSION,
+    ChildOutputQualityValidationResult,
+    child_output_source_with_quality_validation_metadata,
+    format_child_output_quality_validation_result,
+    validate_child_output_quality,
     format_child_output_prompt_context,
     format_child_output_source_summary,
     format_child_output_upward_source_bridge_result,
@@ -589,6 +594,22 @@ class CrankshaftUIShell:
         self.latest_child_output_prompt_context: Optional[
             ChildOutputPromptContext
         ] = None
+
+        # V5.9.3 child output quality validation state.
+        #
+        # Validation only:
+        # - evaluates generated child output before operator acceptance
+        # - surfaces blocking/warning flags to the operator
+        # - does not regenerate output yet
+        # - does not mutate ObjectiveTree
+        # - does not create RuntimeTasks
+        # - does not mutate RuntimeTopology
+        self.latest_child_output_quality_validation_result: Optional[
+            ChildOutputQualityValidationResult
+        ] = None
+        self.latest_child_output_quality_validation_message = (
+            "No child output quality validation has been performed yet."
+        )
 
         # V5.8.3 child output review / acceptance UI state.
         #
@@ -8484,17 +8505,42 @@ class CrankshaftUIShell:
             )
 
             validation = validate_child_output_source(source)
+            quality_result = validate_child_output_quality(
+                source,
+                prompt_context=getattr(
+                    self,
+                    "latest_child_output_prompt_context",
+                    None,
+                ),
+            )
+            source = child_output_source_with_quality_validation_metadata(
+                source,
+                quality_result,
+            )
 
             self.latest_child_output_source = source
+            self.latest_child_output_quality_validation_result = quality_result
+            self.latest_child_output_quality_validation_message = (
+                f"V5.9.3 child output quality validation for {child_node.label}: "
+                f"acceptable={quality_result.acceptable_for_operator_review}; "
+                f"warnings={quality_result.warning_flags or 'none'}; "
+                f"blocking={quality_result.blocking_flags or 'none'}."
+            )
             self.latest_child_output_generation_message = (
                 f"Generated V5.8.2 child output for {child_node.label}. "
+                f"V5.9 quality validation applied. "
                 f"valid={validation.is_valid}; "
                 f"warnings={validation.warning_flags or 'none'}; "
-                f"blocking={validation.blocking_flags or 'none'}."
+                f"blocking={validation.blocking_flags or 'none'}; "
+                f"quality_acceptable={quality_result.acceptable_for_operator_review}."
             )
 
         except Exception as exc:
             self.latest_child_output_source = None
+            self.latest_child_output_quality_validation_result = None
+            self.latest_child_output_quality_validation_message = (
+                "No child output quality validation was performed because generation failed."
+            )
             self.latest_child_output_generation_message = (
                 f"Child output generation failed for {child_node.label}: {exc}"
             )
@@ -8556,9 +8602,9 @@ class CrankshaftUIShell:
 
     def _format_latest_child_output_generation_status(self) -> str:
         """
-        V5.8.2 compact generated child-output status.
+        V5.8.2 / V5.9.3 compact generated child-output status.
 
-        Display-only. V5.8.3 will add review/acceptance UI.
+        Display-only.
         """
 
         source = getattr(self, "latest_child_output_source", None)
@@ -8574,6 +8620,10 @@ class CrankshaftUIShell:
                     "CHILD OUTPUT GENERATION STATUS",
                     "------------------------------",
                     message,
+                    "",
+                    CrankshaftUIShell._format_latest_child_output_quality_validation_status(
+                        self
+                    ),
                 ]
             )
 
@@ -8584,6 +8634,47 @@ class CrankshaftUIShell:
                 message,
                 "",
                 format_child_output_source_summary(source),
+                "",
+                CrankshaftUIShell._format_latest_child_output_quality_validation_status(
+                    self
+                ),
+            ]
+        )
+    
+    def _format_latest_child_output_quality_validation_status(self) -> str:
+        """
+        V5.9.3 compact child-output quality validation status.
+
+        Display only.
+        """
+
+        result = getattr(
+            self,
+            "latest_child_output_quality_validation_result",
+            None,
+        )
+        message = getattr(
+            self,
+            "latest_child_output_quality_validation_message",
+            "No child output quality validation has been performed yet.",
+        )
+
+        if result is None:
+            return "\n".join(
+                [
+                    "CHILD OUTPUT QUALITY VALIDATION STATUS",
+                    "--------------------------------------",
+                    message,
+                ]
+            )
+
+        return "\n".join(
+            [
+                "CHILD OUTPUT QUALITY VALIDATION STATUS",
+                "--------------------------------------",
+                message,
+                "",
+                format_child_output_quality_validation_result(result),
             ]
         )
 
@@ -8624,6 +8715,45 @@ class CrankshaftUIShell:
             self.latest_child_output_review_message = (
                 "Cannot accept child output: no generated child output is available."
             )
+            return
+
+        quality_result = getattr(
+            self,
+            "latest_child_output_quality_validation_result",
+            None,
+        )
+
+        if (
+            quality_result is None
+            or getattr(quality_result, "source_id", "") != source.source_id
+        ):
+            quality_result = validate_child_output_quality(
+                source,
+                prompt_context=getattr(
+                    self,
+                    "latest_child_output_prompt_context",
+                    None,
+                ),
+            )
+            source = child_output_source_with_quality_validation_metadata(
+                source,
+                quality_result,
+            )
+            self.latest_child_output_source = source
+            self.latest_child_output_quality_validation_result = quality_result
+            self.latest_child_output_quality_validation_message = (
+                f"V5.9.3 child output quality validation for {source.child_label}: "
+                f"acceptable={quality_result.acceptable_for_operator_review}; "
+                f"warnings={quality_result.warning_flags or 'none'}; "
+                f"blocking={quality_result.blocking_flags or 'none'}."
+            )
+
+        if quality_result.blocking_flags:
+            self.latest_child_output_review_message = (
+                "Cannot accept child output: quality validation has blocking issues: "
+                f"{quality_result.blocking_flags}."
+            )
+            CrankshaftUIShell._refresh_child_output_review_surfaces(self)
             return
 
         try:
@@ -8899,6 +9029,10 @@ class CrankshaftUIShell:
                 f"Blocking: {validation.blocking_flags or 'none'}",
                 "",
                 format_child_output_source_summary(source),
+                "",
+                CrankshaftUIShell._format_latest_child_output_quality_validation_status(
+                    self
+                ),
                 "",
                 "UPWARD SOURCE BRIDGE",
                 "--------------------",

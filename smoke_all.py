@@ -136,6 +136,7 @@ SMOKE_TESTS = [
     ("V5.8.8 review capture cleanup", "v5_8_8_review_capture_cleanup_tests.py"),
     ("V5.8.9 workflow button grouping UI", "v5_8_9_workflow_button_grouping_ui_tests.py"),
     ("V5.9.1/V5.9.2 child output prompt context role prompting", "v5_9_1_2_child_output_prompt_context_role_prompting_tests.py"),
+    ("V5.9.3 child output quality validation", "v5_9_3_child_output_quality_validation_tests.py"),
 ]
 
 
