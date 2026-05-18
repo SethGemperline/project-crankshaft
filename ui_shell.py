@@ -2839,11 +2839,16 @@ class CrankshaftUIShell:
     def _build_right_panels(self, parent: ttk.Frame) -> None:
         """
         V5.2.9 Tabbed Layout Consolidation.
+        V5.10.2 Right Workflow Panel Demotion.
 
         Right panel now shows one support surface at a time:
-        - Workflow tab: action buttons + workflow state.
-        - Selected Detail tab: primary selected-node verification panel.
+        - Selected Detail tab: default right-side verification surface.
+        - Workflow tab: legacy/fallback action buttons + workflow state.
         - Diagnostics tab: raw/developer views access.
+
+        V5.10.2 rule:
+        - center card map owns the operator workflow
+        - right Workflow tab remains available but is no longer the default cockpit
 
         Boundary:
         - layout/display only
@@ -3197,7 +3202,10 @@ class CrankshaftUIShell:
 
         selected_detail_frame = ttk.LabelFrame(
             selected_detail_tab,
-            text="Selected Objective Detail — Primary Verification Panel",
+            text=(
+                "Selected Objective Detail — Primary Verification Panel "
+                "| V5.10.2 default right support; center map owns workflow"
+            ),
             padding=8,
             style="Dark.TLabelframe",
         )
@@ -3298,10 +3306,13 @@ class CrankshaftUIShell:
         )
         self.inspector_text.grid(row=0, column=0, sticky="nsew")
 
-        # Default to Workflow tab; Selected Detail is one click away and gets the
-        # whole right-side panel instead of being squeezed below other sections.
-        self.objective_tree_right_notebook.select(workflow_tab)
-
+        # V5.10.2:
+        # Default to Selected Detail so the right panel no longer behaves like
+        # the main workflow cockpit. The Workflow tab remains available as a
+        # legacy/fallback action surface while the center card map owns the
+        # operator workflow.
+        self.objective_tree_right_notebook.select(selected_detail_tab)
+        
     def _build_bottom_drawer(self) -> None:
         """
         V5.2.2 compact command/report drawer.
