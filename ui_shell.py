@@ -2493,6 +2493,28 @@ class CrankshaftUIShell:
     ) -> str:
         return f"{CrankshaftUIShell._workflow_state_badge(self, is_done)} {label}: {detail}"
 
+    # ============================================================
+    # PROJECT CRANKSHAFT V5.10.1
+    # GUIDED OPERATOR WORKFLOW STATE MODEL
+    # ============================================================
+    #
+    # Purpose:
+    # - Make the selected parent/workstream workflow readable.
+    # - Summarize child output readiness, parent synthesis readiness,
+    #   review capture, revision feedback, and rebuild state in one place.
+    #
+    # Boundary:
+    # - UI/read-only display state only.
+    # - Does not generate child output.
+    # - Does not accept child output.
+    # - Does not write upward-source metadata.
+    # - Does not build parent synthesis.
+    # - Does not capture or resolve review items.
+    # - Does not create RuntimeTasks.
+    # - Does not mutate RuntimeTopology.
+    # - Does not execute work.
+
+
 
     def _workflow_state_recommended_next_step(self) -> str:
         proposal_exists = CrankshaftUIShell._workflow_state_proposal_exists(self)
@@ -5757,18 +5779,494 @@ class CrankshaftUIShell:
 
         return "OPTION"
 
+    # ============================================================
+    # PROJECT CRANKSHAFT V5.10.1
+    # CENTER MAP WORKFLOW OWNERSHIP
+    # ============================================================
+    #
+    # Purpose:
+    # - Make the center card map the first operator workflow surface.
+    # - Show selected parent/workstream child-output state where the cards live.
+    # - Start demoting the right Workflow tab by making the center surface useful.
+    #
+    # Boundary:
+    # - Display/state only.
+    # - Does not generate child output.
+    # - Does not accept child output.
+    # - Does not write upward-source metadata.
+    # - Does not build parent synthesis.
+    # - Does not capture review items.
+    # - Does not regenerate child output.
+    # - Does not create RuntimeTasks.
+    # - Does not mutate RuntimeTopology.
+    # - Does not execute work.
+
+    def _v5_10_node_metadata_dict(self, node) -> dict:
+        metadata = getattr(node, "metadata", {}) or {}
+
+        if isinstance(metadata, dict):
+            return metadata
+
+        return {}
+
+
+    def _v5_10_selected_center_workflow_parent(self):
+        """
+        Return the selected workflow parent/workstream for center-map ownership.
+
+        If the selected node has children, the selected node owns the workflow.
+        If the selected node is a child/leaf, its parent owns the workflow.
+        """
+
+        tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
+        selected_id = getattr(self, "selected_objective_node_id", None)
+
+        if tree is None or not getattr(tree, "nodes_by_id", None):
+            return None, None
+
+        if selected_id not in tree.nodes_by_id:
+            root = tree.get_root_node()
+            return tree, root
+
+        selected_node = tree.get_node(selected_id)
+
+        if getattr(selected_node, "child_objective_node_ids", None):
+            return tree, selected_node
+
+        parent_id = getattr(selected_node, "parent_objective_node_id", None)
+
+        if parent_id and parent_id in tree.nodes_by_id:
+            return tree, tree.get_node(parent_id)
+
+        return tree, selected_node
+
+
+    def _v5_10_latest_child_output_source_matches(self, child_node):
+        latest_source = getattr(self, "latest_child_output_source", None)
+
+        if latest_source is None:
+            return None
+
+        child_id = getattr(child_node, "objective_node_id", "") or ""
+
+        if getattr(latest_source, "child_objective_node_id", "") == child_id:
+            return latest_source
+
+        return None
+
+
+    def _v5_10_child_output_status_for_center_card(self, child_node) -> dict:
+        child_id = getattr(child_node, "objective_node_id", "") or ""
+        child_label = getattr(child_node, "label", "") or child_id or "Child Objective"
+
+        metadata = CrankshaftUIShell._v5_10_node_metadata_dict(self, child_node)
+
+        source_payload = metadata.get(CHILD_OUTPUT_SOURCE_METADATA_KEY, {})
+        if not isinstance(source_payload, dict):
+            source_payload = {}
+
+        bridge_payload = metadata.get(
+            CHILD_OUTPUT_UPWARD_SOURCE_BRIDGE_METADATA_KEY,
+            {},
+        )
+        if not isinstance(bridge_payload, dict):
+            bridge_payload = {}
+
+        upward_payload = metadata.get(UPWARD_OUTPUT_SOURCE_METADATA_KEY, {})
+        if not isinstance(upward_payload, dict):
+            upward_payload = {}
+
+        latest_source = CrankshaftUIShell._v5_10_latest_child_output_source_matches(
+            self,
+            child_node,
+        )
+
+        generated = bool(source_payload) or latest_source is not None
+
+        acceptance_status = (
+            source_payload.get("acceptance_status")
+            or getattr(latest_source, "acceptance_status", "")
+            or "not_generated"
+        )
+
+        accepted = acceptance_status == CHILD_OUTPUT_ACCEPTANCE_STATUS_ACCEPTED
+        rejected = acceptance_status == CHILD_OUTPUT_ACCEPTANCE_STATUS_REJECTED
+
+        upward_written = bool(upward_payload) or bool(bridge_payload)
+
+        source_metadata = source_payload.get("metadata", {})
+        if not isinstance(source_metadata, dict):
+            source_metadata = {}
+
+        quality_payload = source_metadata.get(CHILD_OUTPUT_QUALITY_METADATA_KEY, {})
+        if not isinstance(quality_payload, dict):
+            quality_payload = {}
+
+        quality_status = "not checked"
+
+        if quality_payload:
+            blocking = quality_payload.get("blocking_flags", []) or []
+            warnings = quality_payload.get("warning_flags", []) or []
+
+            if blocking:
+                quality_status = "blocking"
+            elif warnings:
+                quality_status = "warnings"
+            else:
+                quality_status = "pass"
+
+        summary = (
+            source_payload.get("parent_ready_summary", "")
+            or upward_payload.get("parent_ready_summary", "")
+            or getattr(latest_source, "parent_ready_summary", "")
+            or ""
+        )
+
+        if not summary:
+            generated_content = (
+                source_payload.get("generated_content", "")
+                or getattr(latest_source, "generated_content", "")
+                or ""
+            )
+            summary = generated_content[:180].strip()
+
+        if not generated:
+            next_action = "Generate child output"
+        elif rejected:
+            next_action = "Regenerate child output"
+        elif not accepted:
+            next_action = "Review / accept child output"
+        elif not upward_written:
+            next_action = "Write upward source"
+        else:
+            next_action = "Ready for parent synthesis"
+
+        return {
+            "child_id": child_id,
+            "child_label": child_label,
+            "generated": generated,
+            "accepted": accepted,
+            "rejected": rejected,
+            "acceptance_status": acceptance_status,
+            "quality_status": quality_status,
+            "upward_written": upward_written,
+            "summary": summary,
+            "next_action": next_action,
+        }
+
+
+    def _v5_10_center_workflow_snapshot(self) -> dict:
+        tree, parent_node = CrankshaftUIShell._v5_10_selected_center_workflow_parent(
+            self
+        )
+
+        if tree is None or parent_node is None:
+            return {
+                "has_parent": False,
+                "parent_id": "",
+                "parent_label": "No selected workstream",
+                "child_statuses": [],
+                "child_count": 0,
+                "generated_count": 0,
+                "accepted_count": 0,
+                "upward_ready_count": 0,
+                "phase": "Select parent/workstream",
+                "next_action": "Load or select an ObjectiveTree parent/workstream.",
+            }
+
+        child_nodes = []
+
+        for child_id in list(
+            getattr(parent_node, "child_objective_node_ids", []) or []
+        ):
+            if child_id in getattr(tree, "nodes_by_id", {}):
+                child_nodes.append(tree.get_node(child_id))
+
+        child_statuses = [
+            CrankshaftUIShell._v5_10_child_output_status_for_center_card(
+                self,
+                child_node,
+            )
+            for child_node in child_nodes
+        ]
+
+        child_count = len(child_statuses)
+        generated_count = sum(1 for child in child_statuses if child["generated"])
+        accepted_count = sum(1 for child in child_statuses if child["accepted"])
+        upward_ready_count = sum(
+            1
+            for child in child_statuses
+            if child["accepted"] and child["upward_written"]
+        )
+
+        if child_count == 0:
+            phase = "No child workflow available"
+            next_action = "Select a parent/workstream with child objectives."
+        elif upward_ready_count == child_count:
+            phase = "Parent synthesis ready"
+            next_action = "Build parent draft from accepted child outputs."
+        elif accepted_count == child_count:
+            phase = "Accepted outputs need upward write"
+            next_action = "Write accepted child outputs upward."
+        elif generated_count == child_count:
+            phase = "Review child outputs"
+            next_action = "Review, accept, or regenerate generated child outputs."
+        else:
+            phase = "Generate child outputs"
+            next_action = "Generate missing child outputs."
+
+        return {
+            "has_parent": True,
+            "parent_id": getattr(parent_node, "objective_node_id", "") or "",
+            "parent_label": getattr(parent_node, "label", "") or "Selected Workstream",
+            "child_statuses": child_statuses,
+            "child_count": child_count,
+            "generated_count": generated_count,
+            "accepted_count": accepted_count,
+            "upward_ready_count": upward_ready_count,
+            "phase": phase,
+            "next_action": next_action,
+        }
+
+
+    def _format_v5_10_center_workflow_snapshot(self) -> str:
+        snapshot = CrankshaftUIShell._v5_10_center_workflow_snapshot(self)
+
+        lines = [
+            "V5.10.1 CENTER MAP WORKFLOW OWNERSHIP",
+            "======================================",
+            f"Selected workstream: {snapshot['parent_label']}",
+            f"Phase: {snapshot['phase']}",
+            (
+                f"Child outputs: {snapshot['generated_count']}/{snapshot['child_count']} generated; "
+                f"{snapshot['accepted_count']}/{snapshot['child_count']} accepted; "
+                f"{snapshot['upward_ready_count']}/{snapshot['child_count']} written upward"
+            ),
+            f"Next: {snapshot['next_action']}",
+            "",
+            "Immediate child workflow cards:",
+        ]
+
+        if not snapshot["child_statuses"]:
+            lines.append("- No immediate child objectives found.")
+
+        for child in snapshot["child_statuses"]:
+            upward_status = "written upward" if child["upward_written"] else "not written"
+            output_status = "generated" if child["generated"] else "not generated"
+
+            lines.extend(
+                [
+                    f"- {child['child_label']}",
+                    f"  Output: {output_status}",
+                    f"  Quality: {child['quality_status']}",
+                    f"  Acceptance: {child['acceptance_status']}",
+                    f"  Upward source: {upward_status}",
+                    f"  Next: {child['next_action']}",
+                ]
+            )
+
+            if child["summary"]:
+                lines.append(f"  Summary: {child['summary']}")
+
+        return "\n".join(lines)
+
+
+    def _render_v5_10_center_workflow_surface(
+        self,
+        *,
+        parent,
+        row: int,
+        colors: dict[str, str],
+    ) -> int:
+        snapshot = CrankshaftUIShell._v5_10_center_workflow_snapshot(self)
+
+        workflow_frame = tk.Frame(
+            parent,
+            bg=colors["bg"],
+            padx=10,
+            pady=10,
+            highlightthickness=2,
+            highlightbackground=colors["border"],
+        )
+        workflow_frame.grid(
+            row=row,
+            column=0,
+            sticky="ew",
+            padx=8,
+            pady=(10, 12),
+        )
+        workflow_frame.columnconfigure(0, weight=1)
+
+        CrankshaftUIShell._bind_objective_tree_card_map_mousewheel(
+            self,
+            workflow_frame,
+        )
+
+        tk.Label(
+            workflow_frame,
+            text="V5.10.1 — Center Map Workflow",
+            bg=colors["bg"],
+            fg=colors["text"],
+            font=("Segoe UI", 11, "bold"),
+            anchor="w",
+        ).grid(row=0, column=0, sticky="ew")
+
+        tk.Label(
+            workflow_frame,
+            text=(
+                f"Selected workstream: {snapshot['parent_label']}  •  "
+                f"Phase: {snapshot['phase']}"
+            ),
+            bg=colors["bg"],
+            fg=colors["text"],
+            font=("Segoe UI", 9, "bold"),
+            anchor="w",
+            wraplength=900,
+            justify="left",
+        ).grid(row=1, column=0, sticky="ew", pady=(4, 0))
+
+        tk.Label(
+            workflow_frame,
+            text=(
+                f"Child outputs: {snapshot['generated_count']}/{snapshot['child_count']} generated; "
+                f"{snapshot['accepted_count']}/{snapshot['child_count']} accepted; "
+                f"{snapshot['upward_ready_count']}/{snapshot['child_count']} written upward"
+            ),
+            bg=colors["bg"],
+            fg=colors["muted"],
+            font=("Segoe UI", 9),
+            anchor="w",
+        ).grid(row=2, column=0, sticky="ew", pady=(4, 0))
+
+        tk.Label(
+            workflow_frame,
+            text=f"Next: {snapshot['next_action']}",
+            bg=colors["bg"],
+            fg=colors["text"],
+            font=("Segoe UI", 9, "bold"),
+            anchor="w",
+            wraplength=900,
+            justify="left",
+        ).grid(row=3, column=0, sticky="ew", pady=(4, 8))
+
+        child_frame = tk.Frame(
+            workflow_frame,
+            bg=colors["bg"],
+        )
+        child_frame.grid(row=4, column=0, sticky="ew")
+        CrankshaftUIShell._bind_objective_tree_card_map_mousewheel(
+            self,
+            child_frame,
+        )
+
+        child_statuses = snapshot["child_statuses"]
+
+        if not child_statuses:
+            tk.Label(
+                child_frame,
+                text="No child-output workflow cards for this selected node.",
+                bg=colors["bg"],
+                fg=colors["muted"],
+                font=("Segoe UI", 9, "italic"),
+                anchor="w",
+                padx=8,
+                pady=6,
+            ).grid(row=0, column=0, sticky="ew")
+            return row + 1
+
+        for index, child in enumerate(child_statuses):
+            child_card = tk.Frame(
+                child_frame,
+                bg=colors["card"],
+                padx=8,
+                pady=7,
+                highlightthickness=1,
+                highlightbackground=colors["border"],
+                bd=1,
+                relief="ridge",
+            )
+            child_card.grid(
+                row=0,
+                column=index,
+                sticky="nsew",
+                padx=(0, 8),
+                pady=4,
+            )
+            child_frame.columnconfigure(index, weight=1)
+
+            CrankshaftUIShell._bind_objective_tree_card_map_mousewheel(
+                self,
+                child_card,
+            )
+
+            output_status = "generated" if child["generated"] else "not generated"
+            upward_status = "written" if child["upward_written"] else "not written"
+
+            tk.Label(
+                child_card,
+                text=child["child_label"],
+                bg=colors["card"],
+                fg=colors["text"],
+                font=("Segoe UI", 9, "bold"),
+                anchor="center",
+                wraplength=180,
+                justify="center",
+            ).grid(row=0, column=0, sticky="ew")
+
+            tk.Label(
+                child_card,
+                text=(
+                    f"Output: {output_status}\n"
+                    f"Quality: {child['quality_status']}\n"
+                    f"Accepted: {child['acceptance_status']}\n"
+                    f"Upward: {upward_status}"
+                ),
+                bg=colors["card"],
+                fg=colors["muted"],
+                font=("Segoe UI", 8),
+                anchor="center",
+                justify="center",
+                wraplength=180,
+            ).grid(row=1, column=0, sticky="ew", pady=(5, 0))
+
+            tk.Label(
+                child_card,
+                text=f"Next: {child['next_action']}",
+                bg=colors["card"],
+                fg=colors["text"],
+                font=("Segoe UI", 8, "bold"),
+                anchor="center",
+                justify="center",
+                wraplength=180,
+            ).grid(row=2, column=0, sticky="ew", pady=(5, 0))
+
+            if child["summary"]:
+                tk.Label(
+                    child_card,
+                    text=child["summary"],
+                    bg=colors["card"],
+                    fg=colors["muted"],
+                    font=("Segoe UI", 7),
+                    anchor="center",
+                    justify="center",
+                    wraplength=180,
+                ).grid(row=3, column=0, sticky="ew", pady=(5, 0))
+
+        return row + 1
 
     def _render_objective_tree_card_map_surface(self) -> bool:
         """
         V5.6.8 card surface polish.
+        V5.10.1 Center Map Workflow Ownership.
 
-        Renders the existing selected-path visual model as real Tk widgets:
-        - one visible band section per model band
-        - one clickable card per visible node
-        - non-color emphasis through border width / relief / text marker
+        Renders the existing selected-path visual model as real Tk widgets and
+        adds the first center-map workflow ownership surface below the map.
 
-        V5.6.8 removes the redundant internal title/selected/path header so
-        the operator surface starts directly with the four-band map.
+        This is the corrected V5.10 direction:
+        - center card map becomes the operator workflow surface
+        - right Workflow tab remains fallback/debug, not the main cockpit
+        - selected parent/workstream exposes child-output workflow state where
+          the ObjectiveTree objects live
 
         Boundary:
         - does not mutate ObjectiveTree
@@ -5780,6 +6278,7 @@ class CrankshaftUIShell:
         - does not route via Judgment
         - does not add leaf execution semantics
         - does not implement drag/drop or reparenting
+        - does not generate/accept/write upward/build synthesis
         """
 
         frame = getattr(self, "objective_tree_card_map_frame", None)
@@ -5889,6 +6388,13 @@ class CrankshaftUIShell:
                     cards_frame.columnconfigure(card_index, weight=1)
 
             current_row += 1
+
+        current_row = CrankshaftUIShell._render_v5_10_center_workflow_surface(
+            self,
+            parent=frame,
+            row=current_row,
+            colors=colors,
+        )
 
         frame.update_idletasks()
         canvas.configure(scrollregion=canvas.bbox("all"))
@@ -9308,7 +9814,15 @@ class CrankshaftUIShell:
         if callable(append_line):
             append_line(self.latest_review_item_regeneration_feedback_message)
 
-        CrankshaftUIShell._refresh_child_output_review_surfaces(self)
+        try:
+            CrankshaftUIShell._refresh_child_output_review_surfaces(self)
+        except Exception as exc:
+            append_line = getattr(self, "_append_drawer_line", None)
+
+            if callable(append_line):
+                append_line(
+                    f"[ui refresh skipped] child output review surface was stale: {exc}"
+                )
 
         refresh_preview = getattr(
             self,
@@ -9317,7 +9831,15 @@ class CrankshaftUIShell:
         )
 
         if callable(refresh_preview):
-            refresh_preview()
+            try:
+                refresh_preview()
+            except Exception as exc:
+                append_line = getattr(self, "_append_drawer_line", None)
+
+                if callable(append_line):
+                    append_line(
+                        f"[ui refresh skipped] parent synthesis preview surface was stale: {exc}"
+                    )
 
 
     def _main_workflow_load_review_feedback_for_selected_child_regeneration(

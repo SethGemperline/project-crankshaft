@@ -141,6 +141,7 @@ SMOKE_TESTS = [
     ("V5.9.5 review item status model", "v5_9_5_review_item_status_model_tests.py"),
     ("V5.9.6 review to regeneration bridge", "v5_9_6_review_to_regeneration_bridge_tests.py"),
     ("V5.9.7 parent synthesis rebuild from revised outputs", "v5_9_7_parent_synthesis_rebuild_from_revised_outputs_tests.py"),
+    ("V5.10.1 center map workflow ownership", "v5_10_1_center_map_workflow_ownership_tests.py"),
 ]
 
 
