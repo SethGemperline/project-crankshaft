@@ -6078,6 +6078,26 @@ class CrankshaftUIShell:
         row: int,
         colors: dict[str, str],
     ) -> int:
+        """
+        V5.10.1.1 Center Workflow Card Wrapping.
+
+        Keeps the V5.10.1 center-map workflow ownership surface, but prevents
+        child workflow cards from overflowing horizontally by wrapping them into
+        compact rows.
+
+        Boundary:
+        - display/layout only
+        - does not generate child output
+        - does not accept child output
+        - does not write upward-source metadata
+        - does not build parent synthesis
+        - does not capture review items
+        - does not regenerate child output
+        - does not create RuntimeTasks
+        - does not mutate RuntimeTopology
+        - does not execute work
+        """
+
         snapshot = CrankshaftUIShell._v5_10_center_workflow_snapshot(self)
 
         workflow_frame = tk.Frame(
@@ -6104,7 +6124,7 @@ class CrankshaftUIShell:
 
         tk.Label(
             workflow_frame,
-            text="V5.10.1 — Center Map Workflow",
+            text="V5.10.1.1 — Center Map Workflow",
             bg=colors["bg"],
             fg=colors["text"],
             font=("Segoe UI", 11, "bold"),
@@ -6121,7 +6141,7 @@ class CrankshaftUIShell:
             fg=colors["text"],
             font=("Segoe UI", 9, "bold"),
             anchor="w",
-            wraplength=900,
+            wraplength=860,
             justify="left",
         ).grid(row=1, column=0, sticky="ew", pady=(4, 0))
 
@@ -6145,7 +6165,7 @@ class CrankshaftUIShell:
             fg=colors["text"],
             font=("Segoe UI", 9, "bold"),
             anchor="w",
-            wraplength=900,
+            wraplength=860,
             justify="left",
         ).grid(row=3, column=0, sticky="ew", pady=(4, 8))
 
@@ -6154,6 +6174,10 @@ class CrankshaftUIShell:
             bg=colors["bg"],
         )
         child_frame.grid(row=4, column=0, sticky="ew")
+        child_frame.columnconfigure(0, weight=1)
+        child_frame.columnconfigure(1, weight=1)
+        child_frame.columnconfigure(2, weight=1)
+
         CrankshaftUIShell._bind_objective_tree_card_map_mousewheel(
             self,
             child_frame,
@@ -6174,7 +6198,12 @@ class CrankshaftUIShell:
             ).grid(row=0, column=0, sticky="ew")
             return row + 1
 
+        max_columns = 3
+
         for index, child in enumerate(child_statuses):
+            card_row = index // max_columns
+            card_column = index % max_columns
+
             child_card = tk.Frame(
                 child_frame,
                 bg=colors["card"],
@@ -6186,13 +6215,12 @@ class CrankshaftUIShell:
                 relief="ridge",
             )
             child_card.grid(
-                row=0,
-                column=index,
+                row=card_row,
+                column=card_column,
                 sticky="nsew",
                 padx=(0, 8),
-                pady=4,
+                pady=(4, 8),
             )
-            child_frame.columnconfigure(index, weight=1)
 
             CrankshaftUIShell._bind_objective_tree_card_map_mousewheel(
                 self,
@@ -6209,7 +6237,7 @@ class CrankshaftUIShell:
                 fg=colors["text"],
                 font=("Segoe UI", 9, "bold"),
                 anchor="center",
-                wraplength=180,
+                wraplength=190,
                 justify="center",
             ).grid(row=0, column=0, sticky="ew")
 
@@ -6226,7 +6254,7 @@ class CrankshaftUIShell:
                 font=("Segoe UI", 8),
                 anchor="center",
                 justify="center",
-                wraplength=180,
+                wraplength=190,
             ).grid(row=1, column=0, sticky="ew", pady=(5, 0))
 
             tk.Label(
@@ -6237,7 +6265,7 @@ class CrankshaftUIShell:
                 font=("Segoe UI", 8, "bold"),
                 anchor="center",
                 justify="center",
-                wraplength=180,
+                wraplength=190,
             ).grid(row=2, column=0, sticky="ew", pady=(5, 0))
 
             if child["summary"]:
@@ -6249,7 +6277,7 @@ class CrankshaftUIShell:
                     font=("Segoe UI", 7),
                     anchor="center",
                     justify="center",
-                    wraplength=180,
+                    wraplength=190,
                 ).grid(row=3, column=0, sticky="ew", pady=(5, 0))
 
         return row + 1
