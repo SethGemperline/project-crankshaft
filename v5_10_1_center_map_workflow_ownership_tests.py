@@ -149,7 +149,7 @@ def test_center_map_workflow_helpers_exist() -> None:
     assert "def _v5_10_center_workflow_snapshot" in source
     assert "def _render_v5_10_center_workflow_surface" in source
     assert "def _format_v5_10_center_workflow_snapshot" in source
-    assert "V5.10.1.1 Center Workflow Card Wrapping" in source
+    assert "V5.10.2.2 Compact Center Workflow Surface" in source
 
     print("PASS: center_map_workflow_helpers_exist")
     print()

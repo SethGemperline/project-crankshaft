@@ -144,6 +144,7 @@ SMOKE_TESTS = [
     ("V5.10.1 center map workflow ownership", "v5_10_1_center_map_workflow_ownership_tests.py"),
     ("V5.10.2 right workflow panel demotion", "v5_10_2_right_workflow_panel_demotion_tests.py"),
     ("V5.10.2.1 expand center map surface", "v5_10_2_1_expand_center_map_surface_tests.py"),
+    ("V5.10.2.2 compact center workflow surface", "v5_10_2_2_compact_center_workflow_surface_tests.py"),
 ]
 
 

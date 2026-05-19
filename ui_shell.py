@@ -6144,11 +6144,11 @@ class CrankshaftUIShell:
         colors: dict[str, str],
     ) -> int:
         """
-        V5.10.1.1 Center Workflow Card Wrapping.
+        V5.10.2.2 Compact Center Workflow Surface.
 
-        Keeps the V5.10.1 center-map workflow ownership surface, but prevents
-        child workflow cards from overflowing horizontally by wrapping them into
-        compact rows.
+        Keeps the V5.10 center-map workflow ownership surface, but removes the
+        bulky panel-style header and compresses the selected workstream/status
+        summary into a compact operator strip above the child cards.
 
         Boundary:
         - display/layout only
@@ -6168,9 +6168,9 @@ class CrankshaftUIShell:
         workflow_frame = tk.Frame(
             parent,
             bg=colors["bg"],
-            padx=10,
-            pady=10,
-            highlightthickness=2,
+            padx=8,
+            pady=8,
+            highlightthickness=1,
             highlightbackground=colors["border"],
         )
         workflow_frame.grid(
@@ -6178,7 +6178,7 @@ class CrankshaftUIShell:
             column=0,
             sticky="ew",
             padx=8,
-            pady=(10, 12),
+            pady=(8, 10),
         )
         workflow_frame.columnconfigure(0, weight=1)
 
@@ -6187,58 +6187,70 @@ class CrankshaftUIShell:
             workflow_frame,
         )
 
-        tk.Label(
+        summary_frame = tk.Frame(
             workflow_frame,
-            text="V5.10.1.1 — Center Map Workflow",
+            bg=colors["bg"],
+        )
+        summary_frame.grid(row=0, column=0, sticky="ew", pady=(0, 6))
+        summary_frame.columnconfigure(0, weight=1)
+        summary_frame.columnconfigure(1, weight=0)
+
+        CrankshaftUIShell._bind_objective_tree_card_map_mousewheel(
+            self,
+            summary_frame,
+        )
+
+        tk.Label(
+            summary_frame,
+            text=snapshot["parent_label"],
             bg=colors["bg"],
             fg=colors["text"],
-            font=("Segoe UI", 11, "bold"),
+            font=("Segoe UI", 10, "bold"),
             anchor="w",
+            wraplength=620,
+            justify="left",
         ).grid(row=0, column=0, sticky="ew")
 
         tk.Label(
-            workflow_frame,
-            text=(
-                f"Selected workstream: {snapshot['parent_label']}  •  "
-                f"Phase: {snapshot['phase']}"
-            ),
+            summary_frame,
+            text=snapshot["phase"],
             bg=colors["bg"],
-            fg=colors["text"],
-            font=("Segoe UI", 9, "bold"),
-            anchor="w",
-            wraplength=860,
-            justify="left",
-        ).grid(row=1, column=0, sticky="ew", pady=(4, 0))
+            fg=colors["muted"],
+            font=("Segoe UI", 8, "bold"),
+            anchor="e",
+            justify="right",
+            wraplength=240,
+        ).grid(row=0, column=1, sticky="e", padx=(8, 0))
 
         tk.Label(
-            workflow_frame,
+            summary_frame,
             text=(
-                f"Child outputs: {snapshot['generated_count']}/{snapshot['child_count']} generated; "
-                f"{snapshot['accepted_count']}/{snapshot['child_count']} accepted; "
+                f"{snapshot['generated_count']}/{snapshot['child_count']} generated  ·  "
+                f"{snapshot['accepted_count']}/{snapshot['child_count']} accepted  ·  "
                 f"{snapshot['upward_ready_count']}/{snapshot['child_count']} written upward"
             ),
             bg=colors["bg"],
             fg=colors["muted"],
-            font=("Segoe UI", 9),
+            font=("Segoe UI", 8),
             anchor="w",
-        ).grid(row=2, column=0, sticky="ew", pady=(4, 0))
+        ).grid(row=1, column=0, sticky="ew", pady=(2, 0))
 
         tk.Label(
-            workflow_frame,
+            summary_frame,
             text=f"Next: {snapshot['next_action']}",
             bg=colors["bg"],
             fg=colors["text"],
-            font=("Segoe UI", 9, "bold"),
+            font=("Segoe UI", 8, "bold"),
             anchor="w",
-            wraplength=860,
+            wraplength=760,
             justify="left",
-        ).grid(row=3, column=0, sticky="ew", pady=(4, 8))
+        ).grid(row=2, column=0, columnspan=2, sticky="ew", pady=(2, 0))
 
         child_frame = tk.Frame(
             workflow_frame,
             bg=colors["bg"],
         )
-        child_frame.grid(row=4, column=0, sticky="ew")
+        child_frame.grid(row=1, column=0, sticky="ew")
         child_frame.columnconfigure(0, weight=1)
         child_frame.columnconfigure(1, weight=1)
         child_frame.columnconfigure(2, weight=1)
@@ -6256,10 +6268,10 @@ class CrankshaftUIShell:
                 text="No child-output workflow cards for this selected node.",
                 bg=colors["bg"],
                 fg=colors["muted"],
-                font=("Segoe UI", 9, "italic"),
+                font=("Segoe UI", 8, "italic"),
                 anchor="w",
-                padx=8,
-                pady=6,
+                padx=6,
+                pady=4,
             ).grid(row=0, column=0, sticky="ew")
             return row + 1
 
@@ -6272,8 +6284,8 @@ class CrankshaftUIShell:
             child_card = tk.Frame(
                 child_frame,
                 bg=colors["card"],
-                padx=8,
-                pady=7,
+                padx=7,
+                pady=6,
                 highlightthickness=1,
                 highlightbackground=colors["border"],
                 bd=1,
@@ -6284,7 +6296,7 @@ class CrankshaftUIShell:
                 column=card_column,
                 sticky="nsew",
                 padx=(0, 8),
-                pady=(4, 8),
+                pady=(3, 7),
             )
 
             CrankshaftUIShell._bind_objective_tree_card_map_mousewheel(
@@ -6300,9 +6312,9 @@ class CrankshaftUIShell:
                 text=child["child_label"],
                 bg=colors["card"],
                 fg=colors["text"],
-                font=("Segoe UI", 9, "bold"),
+                font=("Segoe UI", 8, "bold"),
                 anchor="center",
-                wraplength=190,
+                wraplength=200,
                 justify="center",
             ).grid(row=0, column=0, sticky="ew")
 
@@ -6316,22 +6328,22 @@ class CrankshaftUIShell:
                 ),
                 bg=colors["card"],
                 fg=colors["muted"],
-                font=("Segoe UI", 8),
+                font=("Segoe UI", 7),
                 anchor="center",
                 justify="center",
-                wraplength=190,
-            ).grid(row=1, column=0, sticky="ew", pady=(5, 0))
+                wraplength=200,
+            ).grid(row=1, column=0, sticky="ew", pady=(4, 0))
 
             tk.Label(
                 child_card,
                 text=f"Next: {child['next_action']}",
                 bg=colors["card"],
                 fg=colors["text"],
-                font=("Segoe UI", 8, "bold"),
+                font=("Segoe UI", 7, "bold"),
                 anchor="center",
                 justify="center",
-                wraplength=190,
-            ).grid(row=2, column=0, sticky="ew", pady=(5, 0))
+                wraplength=200,
+            ).grid(row=2, column=0, sticky="ew", pady=(4, 0))
 
             if child["summary"]:
                 tk.Label(
@@ -6342,8 +6354,8 @@ class CrankshaftUIShell:
                     font=("Segoe UI", 7),
                     anchor="center",
                     justify="center",
-                    wraplength=190,
-                ).grid(row=3, column=0, sticky="ew", pady=(5, 0))
+                    wraplength=200,
+                ).grid(row=3, column=0, sticky="ew", pady=(4, 0))
 
         return row + 1
 
