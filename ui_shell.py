@@ -6387,12 +6387,73 @@ class CrankshaftUIShell:
         CrankshaftUIShell._safe_refresh_selected_objective_detail_panel(self)
         CrankshaftUIShell._safe_refresh_objective_tree_workflow_state_panel(self)
 
+    # ============================================================
+    # PROJECT CRANKSHAFT V5.10.7
+    # PRESERVE CENTER WORKFLOW FOCUS
+    # ============================================================
+    #
+    # Purpose:
+    # - Child-card actions may temporarily select a child node because the
+    #   existing V5.8/V5.9 workflow methods are selected-node based.
+    # - After the action succeeds or fails, restore the selected parent/workstream
+    #   so the center workflow card updates in place instead of visually diving
+    #   into the child.
+    #
+    # Boundary:
+    # - UI selection/focus restoration only
+    # - does not change generation/review/upward/backend semantics
+    # - does not create RuntimeTasks
+    # - does not mutate RuntimeTopology
+    # - does not route through Judgment
+    # - does not add autonomous approval
+
+    def _v5_10_preserved_parent_focus_for_child_action(self, child: dict) -> str:
+        snapshot = CrankshaftUIShell._v5_10_center_workflow_snapshot(self)
+        parent_id = snapshot.get("parent_id", "") or ""
+        child_id = child.get("child_id", "") or ""
+
+        if not parent_id or not child_id:
+            return ""
+
+        for child_status in snapshot.get("child_statuses", []) or []:
+            if child_status.get("child_id", "") == child_id:
+                return parent_id
+
+        return ""
+
+
+    def _v5_10_restore_center_workflow_focus_after_child_action(
+        self,
+        parent_id: str,
+        *,
+        status_message: str,
+    ) -> None:
+        tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
+
+        if (
+            tree is not None
+            and parent_id
+            and parent_id in getattr(tree, "nodes_by_id", {})
+        ):
+            self.selected_objective_node_id = parent_id
+            self.objective_tree_selection_message = (
+                "V5.10.7 preserved center workflow focus after child-card action."
+            )
+
+        CrankshaftUIShell._v5_10_refresh_after_center_primary_action(
+            self,
+            status_message,
+        )
 
     def _v5_10_run_center_primary_workflow_action(self) -> bool:
         """
         V5.10.6 Center Map Parent Draft / Attach Loop.
+        V5.10.7 Preserve Center Workflow Focus.
 
         Runs the one currently-valid parent/workflow-level center action.
+
+        When this parent strip action temporarily selects a child for legacy
+        selected-node methods, restore the parent/workstream focus afterward.
 
         Boundary:
         - delegates to existing UI workflow methods
@@ -6425,13 +6486,14 @@ class CrankshaftUIShell:
             if action_key == "generate_missing_child_output":
                 child_id = descriptor.get("target_child_id", "")
                 child_label = descriptor.get("target_child_label", "") or child_id
+                parent_id = descriptor.get("target_parent_id", "") or ""
 
                 selected = CrankshaftUIShell._v5_10_select_objective_node_for_primary_action(
                     self,
                     child_id,
                     message=(
-                        "V5.10.6 center workflow action selected child for generation: "
-                        f"{child_label}"
+                        "V5.10.7 center workflow action temporarily selected child "
+                        f"for generation: {child_label}"
                     ),
                 )
 
@@ -6460,9 +6522,10 @@ class CrankshaftUIShell:
                     descriptor.get("message", "Child output generation attempted."),
                 )
 
-                CrankshaftUIShell._v5_10_refresh_after_center_primary_action(
+                CrankshaftUIShell._v5_10_restore_center_workflow_focus_after_child_action(
                     self,
-                    message,
+                    parent_id,
+                    status_message=message,
                 )
 
                 return getattr(self, "latest_child_output_source", None) is not None
@@ -6487,14 +6550,15 @@ class CrankshaftUIShell:
             if action_key == "write_accepted_output_upward":
                 child_id = descriptor.get("target_child_id", "")
                 child_label = descriptor.get("target_child_label", "") or child_id
+                parent_id = descriptor.get("target_parent_id", "") or ""
 
                 if child_id:
                     CrankshaftUIShell._v5_10_select_objective_node_for_primary_action(
                         self,
                         child_id,
                         message=(
-                            "V5.10.6 center workflow action selected accepted child "
-                            f"for upward write: {child_label}"
+                            "V5.10.7 center workflow action temporarily selected "
+                            f"accepted child for upward write: {child_label}"
                         ),
                     )
 
@@ -6508,9 +6572,10 @@ class CrankshaftUIShell:
                     descriptor.get("message", "Upward write attempted."),
                 )
 
-                CrankshaftUIShell._v5_10_refresh_after_center_primary_action(
+                CrankshaftUIShell._v5_10_restore_center_workflow_focus_after_child_action(
                     self,
-                    message,
+                    parent_id,
+                    status_message=message,
                 )
 
                 return getattr(
@@ -6527,7 +6592,7 @@ class CrankshaftUIShell:
                         self,
                         parent_id,
                         message=(
-                            "V5.10.6 center workflow action selected parent for draft build."
+                            "V5.10.7 center workflow action selected parent for draft build."
                         ),
                     )
 
@@ -6556,7 +6621,7 @@ class CrankshaftUIShell:
                         self,
                         parent_id,
                         message=(
-                            "V5.10.6 center workflow action selected parent for artifact attachment."
+                            "V5.10.7 center workflow action selected parent for artifact attachment."
                         ),
                     )
 
@@ -6589,7 +6654,7 @@ class CrankshaftUIShell:
                         self,
                         parent_id,
                         message=(
-                            "V5.10.6 center workflow action selected parent for review capture."
+                            "V5.10.7 center workflow action selected parent for review capture."
                         ),
                     )
 
@@ -6753,12 +6818,26 @@ class CrankshaftUIShell:
 
 
     def _v5_10_run_child_card_workflow_action(self, child: dict) -> bool:
+        """
+        V5.10.7 Preserve Center Workflow Focus.
+
+        Child-card actions may temporarily select a child for existing selected-node
+        workflow methods, but restore the parent/workstream selection afterward
+        when the action was launched from a parent/workstream center surface.
+        """
+
         descriptor = CrankshaftUIShell._v5_10_child_card_action_descriptor(
             self,
             child,
         )
 
         append_line = getattr(self, "_append_drawer_line", None)
+        preserved_parent_id = (
+            CrankshaftUIShell._v5_10_preserved_parent_focus_for_child_action(
+                self,
+                child,
+            )
+        )
 
         if not descriptor.get("enabled", False):
             message = descriptor.get("message", "Child-card action is unavailable.")
@@ -6766,9 +6845,10 @@ class CrankshaftUIShell:
             if callable(append_line):
                 append_line(message)
 
-            CrankshaftUIShell._v5_10_refresh_after_center_primary_action(
+            CrankshaftUIShell._v5_10_restore_center_workflow_focus_after_child_action(
                 self,
-                message,
+                preserved_parent_id,
+                status_message=message,
             )
             return False
 
@@ -6781,7 +6861,7 @@ class CrankshaftUIShell:
                 self,
                 child_id,
                 message=(
-                    "V5.10.4 child-card workflow action selected child: "
+                    "V5.10.7 child-card workflow action temporarily selected child: "
                     f"{child_label}"
                 ),
             )
@@ -6795,9 +6875,10 @@ class CrankshaftUIShell:
                 if callable(append_line):
                     append_line(message)
 
-                CrankshaftUIShell._v5_10_refresh_after_center_primary_action(
+                CrankshaftUIShell._v5_10_restore_center_workflow_focus_after_child_action(
                     self,
-                    message,
+                    preserved_parent_id,
+                    status_message=message,
                 )
                 return False
 
@@ -6812,9 +6893,10 @@ class CrankshaftUIShell:
                     descriptor.get("message", "Child output generation attempted."),
                 )
 
-                CrankshaftUIShell._v5_10_refresh_after_center_primary_action(
+                CrankshaftUIShell._v5_10_restore_center_workflow_focus_after_child_action(
                     self,
-                    message,
+                    preserved_parent_id,
+                    status_message=message,
                 )
 
                 return getattr(self, "latest_child_output_source", None) is not None
@@ -6830,9 +6912,10 @@ class CrankshaftUIShell:
                     descriptor.get("message", "Child output regeneration attempted."),
                 )
 
-                CrankshaftUIShell._v5_10_refresh_after_center_primary_action(
+                CrankshaftUIShell._v5_10_restore_center_workflow_focus_after_child_action(
                     self,
-                    message,
+                    preserved_parent_id,
+                    status_message=message,
                 )
 
                 return getattr(self, "latest_child_output_source", None) is not None
@@ -6848,9 +6931,10 @@ class CrankshaftUIShell:
                 if callable(append_line):
                     append_line(message)
 
-                CrankshaftUIShell._v5_10_refresh_after_center_primary_action(
+                CrankshaftUIShell._v5_10_restore_center_workflow_focus_after_child_action(
                     self,
-                    message,
+                    preserved_parent_id,
+                    status_message=message,
                 )
                 return True
 
@@ -6865,9 +6949,10 @@ class CrankshaftUIShell:
                     descriptor.get("message", "Upward write attempted."),
                 )
 
-                CrankshaftUIShell._v5_10_refresh_after_center_primary_action(
+                CrankshaftUIShell._v5_10_restore_center_workflow_focus_after_child_action(
                     self,
-                    message,
+                    preserved_parent_id,
+                    status_message=message,
                 )
 
                 return getattr(
@@ -6881,9 +6966,10 @@ class CrankshaftUIShell:
             if callable(append_line):
                 append_line(message)
 
-            CrankshaftUIShell._v5_10_refresh_after_center_primary_action(
+            CrankshaftUIShell._v5_10_restore_center_workflow_focus_after_child_action(
                 self,
-                message,
+                preserved_parent_id,
+                status_message=message,
             )
             return False
 
@@ -6893,9 +6979,10 @@ class CrankshaftUIShell:
             if callable(append_line):
                 append_line(message)
 
-            CrankshaftUIShell._v5_10_refresh_after_center_primary_action(
+            CrankshaftUIShell._v5_10_restore_center_workflow_focus_after_child_action(
                 self,
-                message,
+                preserved_parent_id,
+                status_message=message,
             )
             return False
 
@@ -6965,15 +7052,28 @@ class CrankshaftUIShell:
         child: dict,
         action_key: str,
     ) -> bool:
+        """
+        V5.10.7 Preserve Center Workflow Focus.
+
+        Accept/Reject quick actions temporarily select the child for existing
+        review methods, then restore the parent/workstream center workflow focus.
+        """
+
         child_id = child.get("child_id", "") or ""
         child_label = child.get("child_label", "") or child_id or "child"
         append_line = getattr(self, "_append_drawer_line", None)
+        preserved_parent_id = (
+            CrankshaftUIShell._v5_10_preserved_parent_focus_for_child_action(
+                self,
+                child,
+            )
+        )
 
         selected = CrankshaftUIShell._v5_10_select_objective_node_for_primary_action(
             self,
             child_id,
             message=(
-                "V5.10.5 child-card review action selected child: "
+                "V5.10.7 child-card review action temporarily selected child: "
                 f"{child_label}"
             ),
         )
@@ -6987,9 +7087,10 @@ class CrankshaftUIShell:
             if callable(append_line):
                 append_line(message)
 
-            CrankshaftUIShell._v5_10_refresh_after_center_primary_action(
+            CrankshaftUIShell._v5_10_restore_center_workflow_focus_after_child_action(
                 self,
-                message,
+                preserved_parent_id,
+                status_message=message,
             )
             return False
 
@@ -7010,9 +7111,10 @@ class CrankshaftUIShell:
                 if callable(append_line):
                     append_line(message)
 
-                CrankshaftUIShell._v5_10_refresh_after_center_primary_action(
+                CrankshaftUIShell._v5_10_restore_center_workflow_focus_after_child_action(
                     self,
-                    message,
+                    preserved_parent_id,
+                    status_message=message,
                 )
                 return bool(result)
 
@@ -7032,9 +7134,10 @@ class CrankshaftUIShell:
                 if callable(append_line):
                     append_line(message)
 
-                CrankshaftUIShell._v5_10_refresh_after_center_primary_action(
+                CrankshaftUIShell._v5_10_restore_center_workflow_focus_after_child_action(
                     self,
-                    message,
+                    preserved_parent_id,
+                    status_message=message,
                 )
                 return bool(result)
 
@@ -7043,9 +7146,10 @@ class CrankshaftUIShell:
             if callable(append_line):
                 append_line(message)
 
-            CrankshaftUIShell._v5_10_refresh_after_center_primary_action(
+            CrankshaftUIShell._v5_10_restore_center_workflow_focus_after_child_action(
                 self,
-                message,
+                preserved_parent_id,
+                status_message=message,
             )
             return False
 
@@ -7055,12 +7159,13 @@ class CrankshaftUIShell:
             if callable(append_line):
                 append_line(message)
 
-            CrankshaftUIShell._v5_10_refresh_after_center_primary_action(
+            CrankshaftUIShell._v5_10_restore_center_workflow_focus_after_child_action(
                 self,
-                message,
+                preserved_parent_id,
+                status_message=message,
             )
             return False
-
+        
     def _render_v5_10_center_workflow_surface(
         self,
         *,
@@ -7074,12 +7179,14 @@ class CrankshaftUIShell:
         V5.10.4 Child Card Action Integration.
         V5.10.5 Child Card Review / Accept Quick Actions.
         V5.10.6 Center Map Parent Draft / Attach Loop.
+        V5.10.7 Preserve Center Workflow Focus.
         
         Keeps the V5.10 center-map workflow ownership surface compact, keeps one
         primary parent/workflow action, keeps child-specific action buttons on
         child workflow cards, adds local Accept / Reject quick actions when
         a generated output is ready for operator decision, and advances the
-        parent/workstream action through draft, attach, and review capture.
+        parent/workstream action through draft, attach, and review capture,
+        while preserving parent/workstream focus after child-card actions.
 
         Boundary:
         - UI action routing only
