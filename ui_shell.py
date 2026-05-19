@@ -1020,9 +1020,22 @@ class CrankshaftUIShell:
         """
         Build the main shell.
 
-        V5.2.1 adds a top-level mode strip between the runtime belt and the main
-        body. ObjectiveTree Mode is default, while Runtime/Triad and Diagnostics
-        modes remain available without deleting legacy tools.
+        V5.10.2.1 hides the legacy Main UI Mode strip from the default
+        operator path so the center ObjectiveTree/card-map surface gets more
+        vertical room.
+
+        Legacy note:
+        - _build_mode_strip remains available as preserved legacy code.
+        - Default operator path no longer calls it.
+        - Main mode state still exists for compatibility/tests/diagnostics.
+
+        Boundary:
+        - layout/default visibility only
+        - does not delete legacy mode code
+        - does not mutate ObjectiveTree
+        - does not mutate RuntimeTopology
+        - does not create RuntimeTasks
+        - does not execute work
         """
 
         self.root.columnconfigure(0, weight=1)
@@ -1034,7 +1047,14 @@ class CrankshaftUIShell:
 
         self._build_menu_strip()
         self._build_runtime_strip()
-        self._build_mode_strip()
+
+        show_legacy_mode_strip = False
+
+        if show_legacy_mode_strip:
+            # Legacy V5.2 call preserved as gated fallback:
+            # self._build_mode_strip()
+            self._build_mode_strip()
+
         self._build_main_body()
         self._build_bottom_drawer()
 
@@ -1385,14 +1405,48 @@ class CrankshaftUIShell:
         ).grid(row=1, column=0, sticky="w", pady=(2, 0))
 
     def _build_main_body(self) -> None:
+        """
+        V5.10.2.1 Expand Center Map by Hiding Legacy Rails.
+
+        The left ObjectiveTree Controls rail is no longer part of the default
+        operator path. Its underlying tools remain available through menus and
+        the Legacy / Prototype Tools window.
+
+        Layout result:
+        - column 0: legacy left rail slot, collapsed by default
+        - column 1: expanded center card-map/operator surface
+        - column 2: right support panel, already demoted in V5.10.2
+
+        Boundary:
+        - layout/default visibility only
+        - does not delete _build_left_rail
+        - does not delete legacy/prototype tools
+        - does not mutate ObjectiveTree
+        - does not create RuntimeTasks
+        - does not mutate RuntimeTopology
+        - does not execute work
+        """
+
         main_frame = ttk.Frame(self.root, padding=(10, 0, 10, 8), style="Dark.TFrame")
         main_frame.grid(row=3, column=0, sticky="nsew")
-        main_frame.columnconfigure(0, weight=0, minsize=220)
-        main_frame.columnconfigure(1, weight=5, minsize=760)
-        main_frame.columnconfigure(2, weight=4, minsize=560)
+
+        # V5.10.2.1:
+        # Collapse the old left-rail slot so the center map gets the space.
+        # Legacy V5.2 layout used:
+        # main_frame.columnconfigure(0, weight=0, minsize=220)
+        main_frame.columnconfigure(0, weight=0, minsize=0)
+
+        main_frame.columnconfigure(1, weight=7, minsize=940)
+        main_frame.columnconfigure(2, weight=3, minsize=460)
         main_frame.rowconfigure(0, weight=1)
 
-        self._build_left_rail(main_frame)
+        show_legacy_left_rail = False
+
+        if show_legacy_left_rail:
+            # Legacy V5.2 call preserved as gated fallback:
+            # self._build_left_rail(main_frame)
+            self._build_left_rail(main_frame)
+
         self._build_center_map(main_frame)
         self._build_right_panels(main_frame)
 
@@ -3312,7 +3366,7 @@ class CrankshaftUIShell:
         # legacy/fallback action surface while the center card map owns the
         # operator workflow.
         self.objective_tree_right_notebook.select(selected_detail_tab)
-        
+
     def _build_bottom_drawer(self) -> None:
         """
         V5.2.2 compact command/report drawer.
