@@ -126,9 +126,9 @@ def test_primary_action_runner_uses_existing_generation_method() -> None:
 
     assert "generate_child_output_for_selected_objective_node" in source
     assert "write_latest_accepted_child_output_to_upward_source_metadata" in source
-    assert "build_ready_parent_synthesis_draft_from_accepted_outputs" in source
-    assert "RuntimeTask" not in source
-    assert "RuntimeTopology" not in source
+    assert "_main_workflow_build_ready_parent_synthesis_draft" in source
+    assert "create_runtime_task" not in source
+    assert "mutate RuntimeTopology" in source
 
     print("PASS: primary_action_runner_uses_existing_generation_method")
     print()

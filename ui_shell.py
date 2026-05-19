@@ -6154,6 +6154,23 @@ class CrankshaftUIShell:
     # - does not add autonomous multi-step approval
 
     def _v5_10_center_primary_action_descriptor(self) -> dict:
+        """
+        V5.10.6 Center Map Parent Draft / Attach Loop.
+
+        Chooses the one parent/workflow-level center action from current
+        selected workstream state.
+
+        Child-level actions still belong on child cards.
+        Parent-level actions belong on the selected parent/workstream strip.
+
+        Boundary:
+        - descriptor only
+        - does not execute work
+        - does not mutate ObjectiveTree
+        - does not create RuntimeTasks
+        - does not mutate RuntimeTopology
+        """
+
         snapshot = CrankshaftUIShell._v5_10_center_workflow_snapshot(self)
 
         disabled_result = {
@@ -6171,6 +6188,7 @@ class CrankshaftUIShell:
             return disabled_result
 
         child_statuses = list(snapshot.get("child_statuses", []) or [])
+        child_count = int(snapshot.get("child_count", 0) or 0)
 
         if not child_statuses:
             disabled_result["message"] = (
@@ -6191,7 +6209,7 @@ class CrankshaftUIShell:
                     "target_parent_id": snapshot.get("parent_id", ""),
                 }
 
-        if snapshot.get("accepted_count", 0) < snapshot.get("child_count", 0):
+        if snapshot.get("accepted_count", 0) < child_count:
             latest_source = getattr(self, "latest_child_output_source", None)
 
             return {
@@ -6216,7 +6234,7 @@ class CrankshaftUIShell:
                 "target_parent_id": snapshot.get("parent_id", ""),
             }
 
-        if snapshot.get("upward_ready_count", 0) < snapshot.get("child_count", 0):
+        if snapshot.get("upward_ready_count", 0) < child_count:
             latest_source = getattr(self, "latest_child_output_source", None)
 
             source_is_accepted = (
@@ -6247,16 +6265,87 @@ class CrankshaftUIShell:
                 "target_parent_id": snapshot.get("parent_id", ""),
             }
 
+        parent_id = snapshot.get("parent_id", "") or ""
+        artifact = getattr(self, "latest_parent_synthesis_artifact", None)
+        artifact_owner_id = getattr(artifact, "owner_objective_node_id", "") if artifact is not None else ""
+
+        artifact_matches_parent = (
+            artifact is not None
+            and (not artifact_owner_id or artifact_owner_id == parent_id)
+        )
+
+        attachment_result = getattr(
+            self,
+            "latest_parent_synthesis_artifact_attachment_result",
+            None,
+        )
+        attachment_node_id = (
+            getattr(attachment_result, "objective_node_id", "")
+            if attachment_result is not None
+            else ""
+        )
+        artifact_attached = (
+            attachment_result is not None
+            and bool(getattr(attachment_result, "attached", True))
+            and (not attachment_node_id or attachment_node_id == parent_id)
+        )
+
+        review_counts = snapshot.get("review_counts", {}) or {}
+        review_captured = bool(review_counts.get("captured", False))
+
+        if not artifact_matches_parent and not artifact_attached:
+            return {
+                "enabled": True,
+                "action_key": "build_parent_draft",
+                "button_text": "Build Parent Draft",
+                "message": "Build parent synthesis draft from accepted child outputs.",
+                "target_child_id": "",
+                "target_child_label": "",
+                "target_parent_id": parent_id,
+            }
+
+        if artifact_matches_parent and not artifact_attached:
+            return {
+                "enabled": True,
+                "action_key": "attach_parent_draft",
+                "button_text": "Attach Parent Draft",
+                "message": "Attach the latest parent synthesis artifact to the selected workstream.",
+                "target_child_id": "",
+                "target_child_label": "",
+                "target_parent_id": parent_id,
+            }
+
+        if artifact_attached and not review_captured:
+            return {
+                "enabled": True,
+                "action_key": "capture_parent_review_items",
+                "button_text": "Capture Review Items",
+                "message": "Capture review items from the attached parent synthesis artifact.",
+                "target_child_id": "",
+                "target_child_label": "",
+                "target_parent_id": parent_id,
+            }
+
+        if review_counts.get("open", 0) > 0:
+            return {
+                "enabled": True,
+                "action_key": "open_parent_review",
+                "button_text": "Open Parent Review",
+                "message": "Open parent synthesis preview/review details.",
+                "target_child_id": "",
+                "target_child_label": "",
+                "target_parent_id": parent_id,
+            }
+
         return {
             "enabled": True,
-            "action_key": "build_parent_draft",
-            "button_text": "Build Parent Draft",
-            "message": "Build parent synthesis draft from accepted child outputs.",
+            "action_key": "open_parent_review",
+            "button_text": "Parent Ready",
+            "message": "Parent workflow is ready for operator review or higher-level synthesis.",
             "target_child_id": "",
             "target_child_label": "",
-            "target_parent_id": snapshot.get("parent_id", ""),
+            "target_parent_id": parent_id,
         }
-
 
     def _v5_10_select_objective_node_for_primary_action(
         self,
@@ -6300,6 +6389,20 @@ class CrankshaftUIShell:
 
 
     def _v5_10_run_center_primary_workflow_action(self) -> bool:
+        """
+        V5.10.6 Center Map Parent Draft / Attach Loop.
+
+        Runs the one currently-valid parent/workflow-level center action.
+
+        Boundary:
+        - delegates to existing UI workflow methods
+        - does not create new backend execution semantics
+        - does not create RuntimeTasks
+        - does not mutate RuntimeTopology
+        - does not route through Judgment
+        - does not add autonomous multi-step approval
+        """
+
         descriptor = CrankshaftUIShell._v5_10_center_primary_action_descriptor(self)
 
         append_line = getattr(self, "_append_drawer_line", None)
@@ -6327,7 +6430,7 @@ class CrankshaftUIShell:
                     self,
                     child_id,
                     message=(
-                        "V5.10.3 center workflow action selected child for generation: "
+                        "V5.10.6 center workflow action selected child for generation: "
                         f"{child_label}"
                     ),
                 )
@@ -6390,7 +6493,7 @@ class CrankshaftUIShell:
                         self,
                         child_id,
                         message=(
-                            "V5.10.3 center workflow action selected accepted child "
+                            "V5.10.6 center workflow action selected accepted child "
                             f"for upward write: {child_label}"
                         ),
                     )
@@ -6424,11 +6527,11 @@ class CrankshaftUIShell:
                         self,
                         parent_id,
                         message=(
-                            "V5.10.3 center workflow action selected parent for draft build."
+                            "V5.10.6 center workflow action selected parent for draft build."
                         ),
                     )
 
-                CrankshaftUIShell.build_ready_parent_synthesis_draft_from_accepted_outputs(
+                CrankshaftUIShell._main_workflow_build_ready_parent_synthesis_draft(
                     self
                 )
 
@@ -6444,6 +6547,93 @@ class CrankshaftUIShell:
                 )
 
                 return getattr(self, "latest_parent_synthesis_artifact", None) is not None
+
+            if action_key == "attach_parent_draft":
+                parent_id = descriptor.get("target_parent_id", "")
+
+                if parent_id:
+                    CrankshaftUIShell._v5_10_select_objective_node_for_primary_action(
+                        self,
+                        parent_id,
+                        message=(
+                            "V5.10.6 center workflow action selected parent for artifact attachment."
+                        ),
+                    )
+
+                CrankshaftUIShell._main_workflow_attach_parent_synthesis_artifact(
+                    self
+                )
+
+                message = getattr(
+                    self,
+                    "latest_parent_synthesis_artifact_attachment_message",
+                    descriptor.get("message", "Parent artifact attachment attempted."),
+                )
+
+                CrankshaftUIShell._v5_10_refresh_after_center_primary_action(
+                    self,
+                    message,
+                )
+
+                return getattr(
+                    self,
+                    "latest_parent_synthesis_artifact_attachment_result",
+                    None,
+                ) is not None
+
+            if action_key == "capture_parent_review_items":
+                parent_id = descriptor.get("target_parent_id", "")
+
+                if parent_id:
+                    CrankshaftUIShell._v5_10_select_objective_node_for_primary_action(
+                        self,
+                        parent_id,
+                        message=(
+                            "V5.10.6 center workflow action selected parent for review capture."
+                        ),
+                    )
+
+                CrankshaftUIShell._main_workflow_capture_parent_synthesis_review_items(
+                    self
+                )
+
+                message = getattr(
+                    self,
+                    "latest_parent_synthesis_review_capture_message",
+                    descriptor.get("message", "Parent review capture attempted."),
+                )
+
+                CrankshaftUIShell._v5_10_refresh_after_center_primary_action(
+                    self,
+                    message,
+                )
+
+                return getattr(
+                    self,
+                    "latest_parent_synthesis_review_capture_result",
+                    None,
+                ) is not None
+
+            if action_key == "open_parent_review":
+                open_preview = getattr(
+                    self,
+                    "open_parent_synthesis_packet_preview_window",
+                    None,
+                )
+
+                if callable(open_preview):
+                    open_preview()
+
+                message = descriptor.get("message", "Opened parent synthesis review.")
+
+                if callable(append_line):
+                    append_line(message)
+
+                CrankshaftUIShell._v5_10_refresh_after_center_primary_action(
+                    self,
+                    message,
+                )
+                return True
 
             message = f"Center workflow action is not implemented: {action_key}"
 
@@ -6883,11 +7073,13 @@ class CrankshaftUIShell:
         V5.10.3 Center Map Primary Workflow Action.
         V5.10.4 Child Card Action Integration.
         V5.10.5 Child Card Review / Accept Quick Actions.
-
+        V5.10.6 Center Map Parent Draft / Attach Loop.
+        
         Keeps the V5.10 center-map workflow ownership surface compact, keeps one
         primary parent/workflow action, keeps child-specific action buttons on
-        child workflow cards, and adds local Accept / Reject quick actions when
-        a generated output is ready for operator decision.
+        child workflow cards, adds local Accept / Reject quick actions when
+        a generated output is ready for operator decision, and advances the
+        parent/workstream action through draft, attach, and review capture.
 
         Boundary:
         - UI action routing only
