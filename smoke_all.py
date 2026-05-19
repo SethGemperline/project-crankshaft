@@ -150,6 +150,7 @@ SMOKE_TESTS = [
     ("V5.10.5 child card review accept quick actions", "v5_10_5_child_card_review_accept_quick_actions_tests.py"),
     ("V5.10.6 center map parent draft attach loop", "v5_10_6_center_map_parent_draft_attach_loop_tests.py"),
     ("V5.10.7 preserve center workflow focus", "v5_10_7_preserve_center_workflow_focus_tests.py"),
+    ("V5.10.8 parent review status next-step clarity", "v5_10_8_parent_review_status_next_step_clarity_tests.py"),
 ]
 
 

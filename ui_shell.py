@@ -6019,8 +6019,132 @@ class CrankshaftUIShell:
             "next_action": next_action,
         }
 
+    # ============================================================
+    # PROJECT CRANKSHAFT V5.10.8
+    # PARENT REVIEW STATUS / NEXT-STEP CLARITY
+    # ============================================================
+    #
+    # Purpose:
+    # - After parent review items are captured, show the operator what happened.
+    # - Surface captured/open/revision/resolved counts in the center workflow.
+    # - Make the next parent action read like Review N Items instead of a vague
+    #   parent-ready state.
+    #
+    # Boundary:
+    # - UI status/descriptor clarity only
+    # - does not answer review items
+    # - does not resolve review items
+    # - does not regenerate output
+    # - does not create RuntimeTasks
+    # - does not mutate RuntimeTopology
+    # - does not route through Judgment
+    # - does not add autonomous review
+
+    def _v5_10_parent_review_counts_for_center_workflow(
+        self,
+        parent_id: str,
+    ) -> dict:
+        result = getattr(
+            self,
+            "latest_parent_synthesis_review_capture_result",
+            None,
+        )
+
+        default_counts = {
+            "captured": False,
+            "total": 0,
+            "open": 0,
+            "revision_requested": 0,
+            "resolved": 0,
+            "deferred": 0,
+            "ignored": 0,
+            "message": "No parent synthesis review items have been captured yet.",
+        }
+
+        if result is None:
+            return default_counts
+
+        result_node_id = getattr(result, "objective_node_id", "") or ""
+
+        if parent_id and result_node_id and result_node_id != parent_id:
+            return default_counts
+
+        review_items = list(getattr(result, "review_items", []) or [])
+
+        total_count = int(
+            getattr(result, "review_item_count", len(review_items)) or 0
+        )
+        open_count = int(
+            getattr(result, "open_item_count", 0) or 0
+        )
+
+        status_counts = {
+            "revision_requested": 0,
+            "resolved": 0,
+            "deferred": 0,
+            "ignored": 0,
+        }
+
+        explicit_open_count = 0
+
+        for item in review_items:
+            status = getattr(item, "status", "") or ""
+
+            if status == PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_OPEN:
+                explicit_open_count += 1
+            elif status == PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_REVISION_REQUESTED:
+                status_counts["revision_requested"] += 1
+            elif status == PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_RESOLVED:
+                status_counts["resolved"] += 1
+            elif status == PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_DEFERRED:
+                status_counts["deferred"] += 1
+            elif status == PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_IGNORED:
+                status_counts["ignored"] += 1
+
+        if open_count == 0 and explicit_open_count:
+            open_count = explicit_open_count
+
+        if total_count == 0 and review_items:
+            total_count = len(review_items)
+
+        return {
+            "captured": bool(getattr(result, "captured", False)),
+            "total": total_count,
+            "open": open_count,
+            "revision_requested": status_counts["revision_requested"],
+            "resolved": status_counts["resolved"],
+            "deferred": status_counts["deferred"],
+            "ignored": status_counts["ignored"],
+            "message": getattr(result, "message", "") or "",
+        }
+
+
+    def _v5_10_format_parent_review_status_line(self, snapshot: dict) -> str:
+        review_counts = snapshot.get("review_counts", {}) or {}
+
+        if not review_counts.get("captured", False):
+            return ""
+
+        total_count = int(review_counts.get("total", 0) or 0)
+        open_count = int(review_counts.get("open", 0) or 0)
+        revision_count = int(review_counts.get("revision_requested", 0) or 0)
+        resolved_count = int(review_counts.get("resolved", 0) or 0)
+
+        return (
+            f"Parent review: {total_count} captured  ·  "
+            f"{open_count} open  ·  "
+            f"{revision_count} revision requested  ·  "
+            f"{resolved_count} resolved"
+        )
 
     def _v5_10_center_workflow_snapshot(self) -> dict:
+        """
+        V5.10.8 Parent Review Status / Next-Step Clarity.
+
+        Builds the center workflow snapshot, now including parent review counts
+        when parent synthesis review items have been captured.
+        """
+
         tree, parent_node = CrankshaftUIShell._v5_10_selected_center_workflow_parent(
             self
         )
@@ -6035,6 +6159,16 @@ class CrankshaftUIShell:
                 "generated_count": 0,
                 "accepted_count": 0,
                 "upward_ready_count": 0,
+                "review_counts": {
+                    "captured": False,
+                    "total": 0,
+                    "open": 0,
+                    "revision_requested": 0,
+                    "resolved": 0,
+                    "deferred": 0,
+                    "ignored": 0,
+                    "message": "No parent synthesis review items have been captured yet.",
+                },
                 "phase": "Select parent/workstream",
                 "next_action": "Load or select an ObjectiveTree parent/workstream.",
             }
@@ -6064,9 +6198,30 @@ class CrankshaftUIShell:
             if child["accepted"] and child["upward_written"]
         )
 
+        parent_id = getattr(parent_node, "objective_node_id", "") or ""
+        review_counts = (
+            CrankshaftUIShell._v5_10_parent_review_counts_for_center_workflow(
+                self,
+                parent_id,
+            )
+        )
+
         if child_count == 0:
             phase = "No child workflow available"
             next_action = "Select a parent/workstream with child objectives."
+        elif review_counts.get("captured", False):
+            open_count = int(review_counts.get("open", 0) or 0)
+            total_count = int(review_counts.get("total", 0) or 0)
+
+            if open_count > 0:
+                phase = "Parent review items captured"
+                next_action = f"Review {open_count} open parent item(s)."
+            else:
+                phase = "Parent review ready"
+                next_action = (
+                    f"Parent review captured {total_count} item(s); "
+                    "review parent artifact or move upward."
+                )
         elif upward_ready_count == child_count:
             phase = "Parent synthesis ready"
             next_action = "Build parent draft from accepted child outputs."
@@ -6082,13 +6237,14 @@ class CrankshaftUIShell:
 
         return {
             "has_parent": True,
-            "parent_id": getattr(parent_node, "objective_node_id", "") or "",
+            "parent_id": parent_id,
             "parent_label": getattr(parent_node, "label", "") or "Selected Workstream",
             "child_statuses": child_statuses,
             "child_count": child_count,
             "generated_count": generated_count,
             "accepted_count": accepted_count,
             "upward_ready_count": upward_ready_count,
+            "review_counts": review_counts,
             "phase": phase,
             "next_action": next_action,
         }
@@ -6096,6 +6252,13 @@ class CrankshaftUIShell:
 
     def _format_v5_10_center_workflow_snapshot(self) -> str:
         snapshot = CrankshaftUIShell._v5_10_center_workflow_snapshot(self)
+
+        review_status_line = (
+            CrankshaftUIShell._v5_10_format_parent_review_status_line(
+                self,
+                snapshot,
+            )
+        )
 
         lines = [
             "V5.10.1 CENTER MAP WORKFLOW OWNERSHIP",
@@ -6107,10 +6270,18 @@ class CrankshaftUIShell:
                 f"{snapshot['accepted_count']}/{snapshot['child_count']} accepted; "
                 f"{snapshot['upward_ready_count']}/{snapshot['child_count']} written upward"
             ),
-            f"Next: {snapshot['next_action']}",
-            "",
-            "Immediate child workflow cards:",
         ]
+
+        if review_status_line:
+            lines.append(review_status_line)
+
+        lines.extend(
+            [
+                f"Next: {snapshot['next_action']}",
+                "",
+                "Immediate child workflow cards:",
+            ]
+        )
 
         if not snapshot["child_statuses"]:
             lines.append("- No immediate child objectives found.")
@@ -6326,12 +6497,34 @@ class CrankshaftUIShell:
                 "target_parent_id": parent_id,
             }
 
-        if review_counts.get("open", 0) > 0:
+        open_review_count = int(review_counts.get("open", 0) or 0)
+        total_review_count = int(review_counts.get("total", 0) or 0)
+
+        if open_review_count > 0:
+            item_label = "Item" if open_review_count == 1 else "Items"
+
             return {
                 "enabled": True,
                 "action_key": "open_parent_review",
-                "button_text": "Open Parent Review",
-                "message": "Open parent synthesis preview/review details.",
+                "button_text": f"Review {open_review_count} {item_label}",
+                "message": (
+                    f"Open parent review: {total_review_count} captured; "
+                    f"{open_review_count} open."
+                ),
+                "target_child_id": "",
+                "target_child_label": "",
+                "target_parent_id": parent_id,
+            }
+
+        if review_counts.get("captured", False):
+            return {
+                "enabled": True,
+                "action_key": "open_parent_review",
+                "button_text": "Parent Review Ready",
+                "message": (
+                    f"Parent review captured {total_review_count} item(s). "
+                    "Open parent synthesis review details."
+                ),
                 "target_child_id": "",
                 "target_child_label": "",
                 "target_parent_id": parent_id,
@@ -7180,13 +7373,15 @@ class CrankshaftUIShell:
         V5.10.5 Child Card Review / Accept Quick Actions.
         V5.10.6 Center Map Parent Draft / Attach Loop.
         V5.10.7 Preserve Center Workflow Focus.
+        V5.10.8 Parent Review Status / Next-Step Clarity.
         
         Keeps the V5.10 center-map workflow ownership surface compact, keeps one
         primary parent/workflow action, keeps child-specific action buttons on
         child workflow cards, adds local Accept / Reject quick actions when
         a generated output is ready for operator decision, and advances the
         parent/workstream action through draft, attach, and review capture,
-        while preserving parent/workstream focus after child-card actions.
+        while preserving parent/workstream focus after child-card actions and
+        surfacing parent review counts after review-item capture.
 
         Boundary:
         - UI action routing only
@@ -7201,6 +7396,12 @@ class CrankshaftUIShell:
         snapshot = CrankshaftUIShell._v5_10_center_workflow_snapshot(self)
         action_descriptor = (
             CrankshaftUIShell._v5_10_center_primary_action_descriptor(self)
+        )
+        review_status_line = (
+            CrankshaftUIShell._v5_10_format_parent_review_status_line(
+                self,
+                snapshot,
+            )
         )
 
         workflow_frame = tk.Frame(
@@ -7303,6 +7504,27 @@ class CrankshaftUIShell:
             anchor="w",
         ).grid(row=1, column=0, columnspan=2, sticky="ew", pady=(2, 0))
 
+        next_summary_row = 2
+
+        if review_status_line:
+            tk.Label(
+                summary_frame,
+                text=review_status_line,
+                bg=colors["bg"],
+                fg=colors["muted"],
+                font=("Segoe UI", 8, "bold"),
+                anchor="w",
+                wraplength=760,
+                justify="left",
+            ).grid(
+                row=next_summary_row,
+                column=0,
+                columnspan=3,
+                sticky="ew",
+                pady=(2, 0),
+            )
+            next_summary_row += 1
+
         tk.Label(
             summary_frame,
             text=f"Next: {snapshot['next_action']}",
@@ -7312,7 +7534,13 @@ class CrankshaftUIShell:
             anchor="w",
             wraplength=760,
             justify="left",
-        ).grid(row=2, column=0, columnspan=3, sticky="ew", pady=(2, 0))
+        ).grid(
+            row=next_summary_row,
+            column=0,
+            columnspan=3,
+            sticky="ew",
+            pady=(2, 0),
+        )
 
         child_frame = tk.Frame(
             workflow_frame,
