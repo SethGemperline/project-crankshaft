@@ -147,6 +147,7 @@ SMOKE_TESTS = [
     ("V5.10.2.2 compact center workflow surface", "v5_10_2_2_compact_center_workflow_surface_tests.py"),
     ("V5.10.3 center map primary workflow action", "v5_10_3_center_map_primary_workflow_action_tests.py"),
     ("V5.10.4 child card action integration", "v5_10_4_child_card_action_integration_tests.py"),
+    ("V5.10.5 child card review accept quick actions", "v5_10_5_child_card_review_accept_quick_actions_tests.py"),
 ]
 
 

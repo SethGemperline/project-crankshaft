@@ -6709,6 +6709,168 @@ class CrankshaftUIShell:
             )
             return False
 
+    # ============================================================
+    # PROJECT CRANKSHAFT V5.10.5
+    # CHILD CARD REVIEW / ACCEPT QUICK ACTIONS
+    # ============================================================
+    #
+    # Purpose:
+    # - Keep generated child-output review decisions on the child card.
+    # - Add compact Accept / Reject quick actions when the live latest generated
+    #   output belongs to that child card.
+    # - Preserve the existing full review window as fallback/detail view.
+    #
+    # Boundary:
+    # - UI action routing only
+    # - delegates to existing V5.8.3 accept/reject methods
+    # - does not write upward metadata
+    # - does not create new backend execution semantics
+    # - does not create RuntimeTasks
+    # - does not mutate RuntimeTopology
+    # - does not route through Judgment
+    # - does not add autonomous approval
+
+    def _v5_10_child_card_review_action_descriptors(self, child: dict) -> list[dict]:
+        child_id = child.get("child_id", "") or ""
+        child_label = child.get("child_label", "") or child_id or "child"
+
+        latest_source = getattr(self, "latest_child_output_source", None)
+
+        latest_source_matches_child = (
+            latest_source is not None
+            and getattr(latest_source, "child_objective_node_id", "") == child_id
+        )
+
+        latest_source_is_generated = (
+            latest_source_matches_child
+            and getattr(latest_source, "acceptance_status", "")
+            == CHILD_OUTPUT_ACCEPTANCE_STATUS_GENERATED
+        )
+
+        if not latest_source_is_generated:
+            return []
+
+        return [
+            {
+                "enabled": True,
+                "action_key": "accept_child_output",
+                "button_text": "Accept",
+                "message": f"Accept latest generated output for {child_label}.",
+                "target_child_id": child_id,
+                "target_child_label": child_label,
+            },
+            {
+                "enabled": True,
+                "action_key": "reject_child_output",
+                "button_text": "Reject",
+                "message": f"Reject latest generated output for {child_label}.",
+                "target_child_id": child_id,
+                "target_child_label": child_label,
+            },
+        ]
+
+
+    def _v5_10_run_child_card_review_action(
+        self,
+        child: dict,
+        action_key: str,
+    ) -> bool:
+        child_id = child.get("child_id", "") or ""
+        child_label = child.get("child_label", "") or child_id or "child"
+        append_line = getattr(self, "_append_drawer_line", None)
+
+        selected = CrankshaftUIShell._v5_10_select_objective_node_for_primary_action(
+            self,
+            child_id,
+            message=(
+                "V5.10.5 child-card review action selected child: "
+                f"{child_label}"
+            ),
+        )
+
+        if not selected:
+            message = (
+                "Child-card review action failed: could not select target child "
+                f"{child_label}."
+            )
+
+            if callable(append_line):
+                append_line(message)
+
+            CrankshaftUIShell._v5_10_refresh_after_center_primary_action(
+                self,
+                message,
+            )
+            return False
+
+        try:
+            if action_key == "accept_child_output":
+                result = (
+                    CrankshaftUIShell._main_workflow_accept_child_output_for_upward_synthesis(
+                        self
+                    )
+                )
+
+                message = getattr(
+                    self,
+                    "latest_child_output_review_message",
+                    f"Accept child output attempted for {child_label}.",
+                )
+
+                if callable(append_line):
+                    append_line(message)
+
+                CrankshaftUIShell._v5_10_refresh_after_center_primary_action(
+                    self,
+                    message,
+                )
+                return bool(result)
+
+            if action_key == "reject_child_output":
+                result = (
+                    CrankshaftUIShell._main_workflow_reject_child_output_for_upward_synthesis(
+                        self
+                    )
+                )
+
+                message = getattr(
+                    self,
+                    "latest_child_output_review_message",
+                    f"Reject child output attempted for {child_label}.",
+                )
+
+                if callable(append_line):
+                    append_line(message)
+
+                CrankshaftUIShell._v5_10_refresh_after_center_primary_action(
+                    self,
+                    message,
+                )
+                return bool(result)
+
+            message = f"Child-card review action is not implemented: {action_key}"
+
+            if callable(append_line):
+                append_line(message)
+
+            CrankshaftUIShell._v5_10_refresh_after_center_primary_action(
+                self,
+                message,
+            )
+            return False
+
+        except Exception as exc:
+            message = f"Child-card review action failed: {exc}"
+
+            if callable(append_line):
+                append_line(message)
+
+            CrankshaftUIShell._v5_10_refresh_after_center_primary_action(
+                self,
+                message,
+            )
+            return False
+
     def _render_v5_10_center_workflow_surface(
         self,
         *,
@@ -6720,10 +6882,12 @@ class CrankshaftUIShell:
         V5.10.2.2 Compact Center Workflow Surface.
         V5.10.3 Center Map Primary Workflow Action.
         V5.10.4 Child Card Action Integration.
+        V5.10.5 Child Card Review / Accept Quick Actions.
 
         Keeps the V5.10 center-map workflow ownership surface compact, keeps one
-        primary parent/workflow action, and adds child-specific action buttons
-        directly on the child workflow cards.
+        primary parent/workflow action, keeps child-specific action buttons on
+        child workflow cards, and adds local Accept / Reject quick actions when
+        a generated output is ready for operator decision.
 
         Boundary:
         - UI action routing only
@@ -6892,6 +7056,12 @@ class CrankshaftUIShell:
                     child,
                 )
             )
+            review_action_descriptors = (
+                CrankshaftUIShell._v5_10_child_card_review_action_descriptors(
+                    self,
+                    child,
+                )
+            )
 
             child_card = tk.Frame(
                 child_frame,
@@ -6989,6 +7159,65 @@ class CrankshaftUIShell:
                 child_button,
             )
 
+            next_row = 4
+
+            if review_action_descriptors:
+                review_button_frame = tk.Frame(
+                    child_card,
+                    bg=colors["card"],
+                )
+                review_button_frame.grid(row=next_row, column=0, sticky="ew", pady=(4, 0))
+                review_button_frame.columnconfigure(0, weight=1)
+                review_button_frame.columnconfigure(1, weight=1)
+
+                CrankshaftUIShell._bind_objective_tree_card_map_mousewheel(
+                    self,
+                    review_button_frame,
+                )
+
+                for button_index, review_descriptor in enumerate(
+                    review_action_descriptors
+                ):
+                    review_button = tk.Button(
+                        review_button_frame,
+                        text=review_descriptor.get("button_text", "Review"),
+                        command=lambda child_snapshot=child, action_key=review_descriptor.get("action_key", ""): (
+                            CrankshaftUIShell._v5_10_run_child_card_review_action(
+                                self,
+                                child_snapshot,
+                                action_key,
+                            )
+                        ),
+                        bg=colors["bg"],
+                        fg=colors["text"],
+                        activebackground=colors["card"],
+                        activeforeground=colors["text"],
+                        font=("Segoe UI", 7, "bold"),
+                        relief="ridge",
+                        bd=1,
+                        padx=5,
+                        pady=2,
+                        cursor="hand2",
+                        state=(
+                            tk.NORMAL
+                            if review_descriptor.get("enabled", False)
+                            else tk.DISABLED
+                        ),
+                    )
+                    review_button.grid(
+                        row=0,
+                        column=button_index,
+                        sticky="ew",
+                        padx=(0, 4 if button_index == 0 else 0),
+                    )
+
+                    CrankshaftUIShell._bind_objective_tree_card_map_mousewheel(
+                        self,
+                        review_button,
+                    )
+
+                next_row += 1
+
             if child["summary"]:
                 tk.Label(
                     child_card,
@@ -6999,7 +7228,7 @@ class CrankshaftUIShell:
                     anchor="center",
                     justify="center",
                     wraplength=200,
-                ).grid(row=4, column=0, sticky="ew", pady=(4, 0))
+                ).grid(row=next_row, column=0, sticky="ew", pady=(4, 0))
 
         return row + 1
     
