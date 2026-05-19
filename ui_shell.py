@@ -6468,6 +6468,247 @@ class CrankshaftUIShell:
             )
             return False
 
+    # ============================================================
+    # PROJECT CRANKSHAFT V5.10.4
+    # CHILD CARD ACTION INTEGRATION
+    # ============================================================
+    #
+    # Purpose:
+    # - Put child-specific actions directly on child workflow cards.
+    # - Keep the center card map as the operator surface.
+    # - Avoid rebuilding the old side-button pile.
+    #
+    # Boundary:
+    # - UI action routing only
+    # - delegates to existing generation/review/upward methods where available
+    # - does not create new backend execution semantics
+    # - does not create RuntimeTasks
+    # - does not mutate RuntimeTopology
+    # - does not route through Judgment
+    # - does not add autonomous approval
+
+    def _v5_10_child_card_action_descriptor(self, child: dict) -> dict:
+        child_id = child.get("child_id", "") or ""
+        child_label = child.get("child_label", "") or child_id or "child"
+
+        if not child.get("generated", False):
+            return {
+                "enabled": True,
+                "action_key": "generate_child_output",
+                "button_text": "Generate",
+                "message": f"Generate child output for {child_label}.",
+                "target_child_id": child_id,
+                "target_child_label": child_label,
+            }
+
+        latest_source = getattr(self, "latest_child_output_source", None)
+
+        latest_source_matches_child = (
+            latest_source is not None
+            and getattr(latest_source, "child_objective_node_id", "") == child_id
+        )
+
+        if child.get("rejected", False):
+            return {
+                "enabled": True,
+                "action_key": "regenerate_child_output",
+                "button_text": "Regenerate",
+                "message": f"Regenerate child output for {child_label}.",
+                "target_child_id": child_id,
+                "target_child_label": child_label,
+            }
+
+        if not child.get("accepted", False):
+            return {
+                "enabled": latest_source_matches_child,
+                "action_key": "open_child_review",
+                "button_text": "Review",
+                "message": (
+                    f"Review latest generated output for {child_label}."
+                    if latest_source_matches_child
+                    else (
+                        f"{child_label} has generated metadata, but no live latest "
+                        "review object is loaded yet."
+                    )
+                ),
+                "target_child_id": child_id,
+                "target_child_label": child_label,
+            }
+
+        if not child.get("upward_written", False):
+            return {
+                "enabled": latest_source_matches_child,
+                "action_key": "write_accepted_output_upward",
+                "button_text": "Write Upward",
+                "message": (
+                    f"Write accepted output upward for {child_label}."
+                    if latest_source_matches_child
+                    else (
+                        f"{child_label} appears accepted, but no live latest "
+                        "accepted output object is loaded yet."
+                    )
+                ),
+                "target_child_id": child_id,
+                "target_child_label": child_label,
+            }
+
+        return {
+            "enabled": False,
+            "action_key": "ready",
+            "button_text": "Ready",
+            "message": f"{child_label} is ready for parent synthesis.",
+            "target_child_id": child_id,
+            "target_child_label": child_label,
+        }
+
+
+    def _v5_10_run_child_card_workflow_action(self, child: dict) -> bool:
+        descriptor = CrankshaftUIShell._v5_10_child_card_action_descriptor(
+            self,
+            child,
+        )
+
+        append_line = getattr(self, "_append_drawer_line", None)
+
+        if not descriptor.get("enabled", False):
+            message = descriptor.get("message", "Child-card action is unavailable.")
+
+            if callable(append_line):
+                append_line(message)
+
+            CrankshaftUIShell._v5_10_refresh_after_center_primary_action(
+                self,
+                message,
+            )
+            return False
+
+        action_key = descriptor.get("action_key", "")
+        child_id = descriptor.get("target_child_id", "")
+        child_label = descriptor.get("target_child_label", "") or child_id
+
+        try:
+            selected = CrankshaftUIShell._v5_10_select_objective_node_for_primary_action(
+                self,
+                child_id,
+                message=(
+                    "V5.10.4 child-card workflow action selected child: "
+                    f"{child_label}"
+                ),
+            )
+
+            if not selected:
+                message = (
+                    "Child-card workflow action failed: could not select target child "
+                    f"{child_label}."
+                )
+
+                if callable(append_line):
+                    append_line(message)
+
+                CrankshaftUIShell._v5_10_refresh_after_center_primary_action(
+                    self,
+                    message,
+                )
+                return False
+
+            if action_key == "generate_child_output":
+                CrankshaftUIShell.generate_child_output_for_selected_objective_node(
+                    self
+                )
+
+                message = getattr(
+                    self,
+                    "latest_child_output_generation_message",
+                    descriptor.get("message", "Child output generation attempted."),
+                )
+
+                CrankshaftUIShell._v5_10_refresh_after_center_primary_action(
+                    self,
+                    message,
+                )
+
+                return getattr(self, "latest_child_output_source", None) is not None
+
+            if action_key == "regenerate_child_output":
+                CrankshaftUIShell.regenerate_child_output_for_selected_objective_node(
+                    self
+                )
+
+                message = getattr(
+                    self,
+                    "latest_child_output_regeneration_message",
+                    descriptor.get("message", "Child output regeneration attempted."),
+                )
+
+                CrankshaftUIShell._v5_10_refresh_after_center_primary_action(
+                    self,
+                    message,
+                )
+
+                return getattr(self, "latest_child_output_source", None) is not None
+
+            if action_key == "open_child_review":
+                open_review = getattr(self, "open_child_output_review_window", None)
+
+                if callable(open_review):
+                    open_review()
+
+                message = descriptor.get("message", "Opened child output review.")
+
+                if callable(append_line):
+                    append_line(message)
+
+                CrankshaftUIShell._v5_10_refresh_after_center_primary_action(
+                    self,
+                    message,
+                )
+                return True
+
+            if action_key == "write_accepted_output_upward":
+                CrankshaftUIShell.write_latest_accepted_child_output_to_upward_source_metadata(
+                    self
+                )
+
+                message = getattr(
+                    self,
+                    "latest_child_output_upward_source_bridge_message",
+                    descriptor.get("message", "Upward write attempted."),
+                )
+
+                CrankshaftUIShell._v5_10_refresh_after_center_primary_action(
+                    self,
+                    message,
+                )
+
+                return getattr(
+                    self,
+                    "latest_child_output_upward_source_bridge_result",
+                    None,
+                ) is not None
+
+            message = f"Child-card workflow action is not implemented: {action_key}"
+
+            if callable(append_line):
+                append_line(message)
+
+            CrankshaftUIShell._v5_10_refresh_after_center_primary_action(
+                self,
+                message,
+            )
+            return False
+
+        except Exception as exc:
+            message = f"Child-card workflow action failed: {exc}"
+
+            if callable(append_line):
+                append_line(message)
+
+            CrankshaftUIShell._v5_10_refresh_after_center_primary_action(
+                self,
+                message,
+            )
+            return False
+
     def _render_v5_10_center_workflow_surface(
         self,
         *,
@@ -6478,10 +6719,11 @@ class CrankshaftUIShell:
         """
         V5.10.2.2 Compact Center Workflow Surface.
         V5.10.3 Center Map Primary Workflow Action.
+        V5.10.4 Child Card Action Integration.
 
-        Keeps the V5.10 center-map workflow ownership surface compact and adds
-        one primary center workflow action. This begins moving useful operation
-        into the center map without recreating a side-button pile.
+        Keeps the V5.10 center-map workflow ownership surface compact, keeps one
+        primary parent/workflow action, and adds child-specific action buttons
+        directly on the child workflow cards.
 
         Boundary:
         - UI action routing only
@@ -6490,7 +6732,7 @@ class CrankshaftUIShell:
         - does not create RuntimeTasks
         - does not mutate RuntimeTopology
         - does not route through Judgment
-        - does not add autonomous multi-step approval
+        - does not add autonomous approval
         """
 
         snapshot = CrankshaftUIShell._v5_10_center_workflow_snapshot(self)
@@ -6644,6 +6886,13 @@ class CrankshaftUIShell:
             card_row = index // max_columns
             card_column = index % max_columns
 
+            child_action_descriptor = (
+                CrankshaftUIShell._v5_10_child_card_action_descriptor(
+                    self,
+                    child,
+                )
+            )
+
             child_card = tk.Frame(
                 child_frame,
                 bg=colors["card"],
@@ -6708,6 +6957,38 @@ class CrankshaftUIShell:
                 wraplength=200,
             ).grid(row=2, column=0, sticky="ew", pady=(4, 0))
 
+            child_button = tk.Button(
+                child_card,
+                text=child_action_descriptor.get("button_text", "Action"),
+                command=lambda child_snapshot=child: (
+                    CrankshaftUIShell._v5_10_run_child_card_workflow_action(
+                        self,
+                        child_snapshot,
+                    )
+                ),
+                bg=colors["bg"],
+                fg=colors["text"],
+                activebackground=colors["card"],
+                activeforeground=colors["text"],
+                font=("Segoe UI", 7, "bold"),
+                relief="ridge",
+                bd=1,
+                padx=6,
+                pady=2,
+                cursor="hand2",
+                state=(
+                    tk.NORMAL
+                    if child_action_descriptor.get("enabled", False)
+                    else tk.DISABLED
+                ),
+            )
+            child_button.grid(row=3, column=0, sticky="ew", pady=(5, 0))
+
+            CrankshaftUIShell._bind_objective_tree_card_map_mousewheel(
+                self,
+                child_button,
+            )
+
             if child["summary"]:
                 tk.Label(
                     child_card,
@@ -6718,10 +6999,10 @@ class CrankshaftUIShell:
                     anchor="center",
                     justify="center",
                     wraplength=200,
-                ).grid(row=3, column=0, sticky="ew", pady=(4, 0))
+                ).grid(row=4, column=0, sticky="ew", pady=(4, 0))
 
         return row + 1
-
+    
     def _render_objective_tree_card_map_surface(self) -> bool:
         """
         V5.6.8 card surface polish.
