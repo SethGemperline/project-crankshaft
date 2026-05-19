@@ -27,7 +27,7 @@ def test_center_workflow_surface_marks_v5_10_2_2_compaction() -> None:
     source = inspect.getsource(CrankshaftUIShell._render_v5_10_center_workflow_surface)
 
     assert "V5.10.2.2 Compact Center Workflow Surface" in source
-    assert "compact operator strip" in source
+    assert "one primary center workflow action" in source
 
     print("PASS: center_workflow_surface_marks_v5_10_2_2_compaction")
     print()

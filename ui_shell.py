@@ -6135,6 +6135,338 @@ class CrankshaftUIShell:
 
         return "\n".join(lines)
 
+    # ============================================================
+    # PROJECT CRANKSHAFT V5.10.3
+    # CENTER MAP PRIMARY WORKFLOW ACTION
+    # ============================================================
+    #
+    # Purpose:
+    # - Add one primary action to the center workflow strip.
+    # - Keep center map as the operator surface.
+    # - Avoid reintroducing side-button clutter.
+    #
+    # Boundary:
+    # - delegates to existing UI action methods
+    # - does not create new backend execution semantics
+    # - does not create RuntimeTasks
+    # - does not mutate RuntimeTopology
+    # - does not route through Judgment
+    # - does not add autonomous multi-step approval
+
+    def _v5_10_center_primary_action_descriptor(self) -> dict:
+        snapshot = CrankshaftUIShell._v5_10_center_workflow_snapshot(self)
+
+        disabled_result = {
+            "enabled": False,
+            "action_key": "none",
+            "button_text": "No Action",
+            "message": "No center workflow action is available.",
+            "target_child_id": "",
+            "target_child_label": "",
+            "target_parent_id": snapshot.get("parent_id", ""),
+        }
+
+        if not snapshot.get("has_parent", False):
+            disabled_result["message"] = "Select a parent/workstream first."
+            return disabled_result
+
+        child_statuses = list(snapshot.get("child_statuses", []) or [])
+
+        if not child_statuses:
+            disabled_result["message"] = (
+                "Selected workstream has no immediate child workflow cards."
+            )
+            return disabled_result
+
+        for child in child_statuses:
+            if not child.get("generated", False):
+                child_label = child.get("child_label", "") or "child"
+                return {
+                    "enabled": True,
+                    "action_key": "generate_missing_child_output",
+                    "button_text": f"Generate: {child_label}",
+                    "message": f"Generate child output for {child_label}.",
+                    "target_child_id": child.get("child_id", ""),
+                    "target_child_label": child_label,
+                    "target_parent_id": snapshot.get("parent_id", ""),
+                }
+
+        if snapshot.get("accepted_count", 0) < snapshot.get("child_count", 0):
+            latest_source = getattr(self, "latest_child_output_source", None)
+
+            return {
+                "enabled": latest_source is not None,
+                "action_key": "open_child_review",
+                "button_text": "Open Child Review",
+                "message": (
+                    "Open latest generated child output for operator review."
+                    if latest_source is not None
+                    else "No latest generated child output is available to review."
+                ),
+                "target_child_id": getattr(
+                    latest_source,
+                    "child_objective_node_id",
+                    "",
+                ) if latest_source is not None else "",
+                "target_child_label": getattr(
+                    latest_source,
+                    "child_label",
+                    "",
+                ) if latest_source is not None else "",
+                "target_parent_id": snapshot.get("parent_id", ""),
+            }
+
+        if snapshot.get("upward_ready_count", 0) < snapshot.get("child_count", 0):
+            latest_source = getattr(self, "latest_child_output_source", None)
+
+            source_is_accepted = (
+                latest_source is not None
+                and getattr(latest_source, "acceptance_status", "")
+                == CHILD_OUTPUT_ACCEPTANCE_STATUS_ACCEPTED
+            )
+
+            return {
+                "enabled": source_is_accepted,
+                "action_key": "write_accepted_output_upward",
+                "button_text": "Write Accepted Upward",
+                "message": (
+                    "Write latest accepted child output upward."
+                    if source_is_accepted
+                    else "No latest accepted child output is ready to write upward."
+                ),
+                "target_child_id": getattr(
+                    latest_source,
+                    "child_objective_node_id",
+                    "",
+                ) if latest_source is not None else "",
+                "target_child_label": getattr(
+                    latest_source,
+                    "child_label",
+                    "",
+                ) if latest_source is not None else "",
+                "target_parent_id": snapshot.get("parent_id", ""),
+            }
+
+        return {
+            "enabled": True,
+            "action_key": "build_parent_draft",
+            "button_text": "Build Parent Draft",
+            "message": "Build parent synthesis draft from accepted child outputs.",
+            "target_child_id": "",
+            "target_child_label": "",
+            "target_parent_id": snapshot.get("parent_id", ""),
+        }
+
+
+    def _v5_10_select_objective_node_for_primary_action(
+        self,
+        objective_node_id: str,
+        *,
+        message: str,
+    ) -> bool:
+        tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
+
+        if (
+            tree is None
+            or not objective_node_id
+            or objective_node_id not in getattr(tree, "nodes_by_id", {})
+        ):
+            return False
+
+        self.selected_objective_node_id = objective_node_id
+        self.objective_tree_selection_message = message
+
+        return True
+
+
+    def _v5_10_refresh_after_center_primary_action(self, status_message: str) -> None:
+        refresh_views = getattr(self, "refresh_views", None)
+
+        if callable(refresh_views):
+            try:
+                refresh_views(status_message)
+                return
+            except Exception:
+                pass
+
+        status_var = getattr(self, "status_var", None)
+
+        if status_var is not None and hasattr(status_var, "set"):
+            status_var.set(status_message)
+
+        CrankshaftUIShell._safe_refresh_objective_tree_visual_skeleton_surface(self)
+        CrankshaftUIShell._safe_refresh_selected_objective_detail_panel(self)
+        CrankshaftUIShell._safe_refresh_objective_tree_workflow_state_panel(self)
+
+
+    def _v5_10_run_center_primary_workflow_action(self) -> bool:
+        descriptor = CrankshaftUIShell._v5_10_center_primary_action_descriptor(self)
+
+        append_line = getattr(self, "_append_drawer_line", None)
+
+        if not descriptor.get("enabled", False):
+            message = descriptor.get("message", "Center workflow action is unavailable.")
+
+            if callable(append_line):
+                append_line(message)
+
+            CrankshaftUIShell._v5_10_refresh_after_center_primary_action(
+                self,
+                message,
+            )
+            return False
+
+        action_key = descriptor.get("action_key", "")
+
+        try:
+            if action_key == "generate_missing_child_output":
+                child_id = descriptor.get("target_child_id", "")
+                child_label = descriptor.get("target_child_label", "") or child_id
+
+                selected = CrankshaftUIShell._v5_10_select_objective_node_for_primary_action(
+                    self,
+                    child_id,
+                    message=(
+                        "V5.10.3 center workflow action selected child for generation: "
+                        f"{child_label}"
+                    ),
+                )
+
+                if not selected:
+                    message = (
+                        "Center workflow action failed: could not select target child "
+                        f"{child_label}."
+                    )
+
+                    if callable(append_line):
+                        append_line(message)
+
+                    CrankshaftUIShell._v5_10_refresh_after_center_primary_action(
+                        self,
+                        message,
+                    )
+                    return False
+
+                CrankshaftUIShell.generate_child_output_for_selected_objective_node(
+                    self
+                )
+
+                message = getattr(
+                    self,
+                    "latest_child_output_generation_message",
+                    descriptor.get("message", "Child output generation attempted."),
+                )
+
+                CrankshaftUIShell._v5_10_refresh_after_center_primary_action(
+                    self,
+                    message,
+                )
+
+                return getattr(self, "latest_child_output_source", None) is not None
+
+            if action_key == "open_child_review":
+                open_review = getattr(self, "open_child_output_review_window", None)
+
+                if callable(open_review):
+                    open_review()
+
+                message = descriptor.get("message", "Opened child output review.")
+
+                if callable(append_line):
+                    append_line(message)
+
+                CrankshaftUIShell._v5_10_refresh_after_center_primary_action(
+                    self,
+                    message,
+                )
+                return True
+
+            if action_key == "write_accepted_output_upward":
+                child_id = descriptor.get("target_child_id", "")
+                child_label = descriptor.get("target_child_label", "") or child_id
+
+                if child_id:
+                    CrankshaftUIShell._v5_10_select_objective_node_for_primary_action(
+                        self,
+                        child_id,
+                        message=(
+                            "V5.10.3 center workflow action selected accepted child "
+                            f"for upward write: {child_label}"
+                        ),
+                    )
+
+                CrankshaftUIShell.write_latest_accepted_child_output_to_upward_source_metadata(
+                    self
+                )
+
+                message = getattr(
+                    self,
+                    "latest_child_output_upward_source_bridge_message",
+                    descriptor.get("message", "Upward write attempted."),
+                )
+
+                CrankshaftUIShell._v5_10_refresh_after_center_primary_action(
+                    self,
+                    message,
+                )
+
+                return getattr(
+                    self,
+                    "latest_child_output_upward_source_bridge_result",
+                    None,
+                ) is not None
+
+            if action_key == "build_parent_draft":
+                parent_id = descriptor.get("target_parent_id", "")
+
+                if parent_id:
+                    CrankshaftUIShell._v5_10_select_objective_node_for_primary_action(
+                        self,
+                        parent_id,
+                        message=(
+                            "V5.10.3 center workflow action selected parent for draft build."
+                        ),
+                    )
+
+                CrankshaftUIShell.build_ready_parent_synthesis_draft_from_accepted_outputs(
+                    self
+                )
+
+                message = getattr(
+                    self,
+                    "latest_accepted_output_parent_synthesis_message",
+                    descriptor.get("message", "Parent draft build attempted."),
+                )
+
+                CrankshaftUIShell._v5_10_refresh_after_center_primary_action(
+                    self,
+                    message,
+                )
+
+                return getattr(self, "latest_parent_synthesis_artifact", None) is not None
+
+            message = f"Center workflow action is not implemented: {action_key}"
+
+            if callable(append_line):
+                append_line(message)
+
+            CrankshaftUIShell._v5_10_refresh_after_center_primary_action(
+                self,
+                message,
+            )
+            return False
+
+        except Exception as exc:
+            message = f"Center workflow action failed: {exc}"
+
+            if callable(append_line):
+                append_line(message)
+
+            CrankshaftUIShell._v5_10_refresh_after_center_primary_action(
+                self,
+                message,
+            )
+            return False
 
     def _render_v5_10_center_workflow_surface(
         self,
@@ -6145,25 +6477,26 @@ class CrankshaftUIShell:
     ) -> int:
         """
         V5.10.2.2 Compact Center Workflow Surface.
+        V5.10.3 Center Map Primary Workflow Action.
 
-        Keeps the V5.10 center-map workflow ownership surface, but removes the
-        bulky panel-style header and compresses the selected workstream/status
-        summary into a compact operator strip above the child cards.
+        Keeps the V5.10 center-map workflow ownership surface compact and adds
+        one primary center workflow action. This begins moving useful operation
+        into the center map without recreating a side-button pile.
 
         Boundary:
-        - display/layout only
-        - does not generate child output
-        - does not accept child output
-        - does not write upward-source metadata
-        - does not build parent synthesis
-        - does not capture review items
-        - does not regenerate child output
+        - UI action routing only
+        - delegates to existing action methods
+        - does not create new backend execution semantics
         - does not create RuntimeTasks
         - does not mutate RuntimeTopology
-        - does not execute work
+        - does not route through Judgment
+        - does not add autonomous multi-step approval
         """
 
         snapshot = CrankshaftUIShell._v5_10_center_workflow_snapshot(self)
+        action_descriptor = (
+            CrankshaftUIShell._v5_10_center_primary_action_descriptor(self)
+        )
 
         workflow_frame = tk.Frame(
             parent,
@@ -6194,6 +6527,7 @@ class CrankshaftUIShell:
         summary_frame.grid(row=0, column=0, sticky="ew", pady=(0, 6))
         summary_frame.columnconfigure(0, weight=1)
         summary_frame.columnconfigure(1, weight=0)
+        summary_frame.columnconfigure(2, weight=0)
 
         CrankshaftUIShell._bind_objective_tree_card_map_mousewheel(
             self,
@@ -6207,7 +6541,7 @@ class CrankshaftUIShell:
             fg=colors["text"],
             font=("Segoe UI", 10, "bold"),
             anchor="w",
-            wraplength=620,
+            wraplength=560,
             justify="left",
         ).grid(row=0, column=0, sticky="ew")
 
@@ -6219,8 +6553,37 @@ class CrankshaftUIShell:
             font=("Segoe UI", 8, "bold"),
             anchor="e",
             justify="right",
-            wraplength=240,
-        ).grid(row=0, column=1, sticky="e", padx=(8, 0))
+            wraplength=190,
+        ).grid(row=0, column=1, sticky="e", padx=(8, 8))
+
+        action_button = tk.Button(
+            summary_frame,
+            text=action_descriptor.get("button_text", "Run"),
+            command=lambda: CrankshaftUIShell._v5_10_run_center_primary_workflow_action(
+                self
+            ),
+            bg=colors["card"],
+            fg=colors["text"],
+            activebackground=colors["bg"],
+            activeforeground=colors["text"],
+            font=("Segoe UI", 8, "bold"),
+            relief="ridge",
+            bd=1,
+            padx=8,
+            pady=3,
+            cursor="hand2",
+            state=(
+                tk.NORMAL
+                if action_descriptor.get("enabled", False)
+                else tk.DISABLED
+            ),
+        )
+        action_button.grid(row=0, column=2, rowspan=2, sticky="e", padx=(4, 0))
+
+        CrankshaftUIShell._bind_objective_tree_card_map_mousewheel(
+            self,
+            action_button,
+        )
 
         tk.Label(
             summary_frame,
@@ -6233,7 +6596,7 @@ class CrankshaftUIShell:
             fg=colors["muted"],
             font=("Segoe UI", 8),
             anchor="w",
-        ).grid(row=1, column=0, sticky="ew", pady=(2, 0))
+        ).grid(row=1, column=0, columnspan=2, sticky="ew", pady=(2, 0))
 
         tk.Label(
             summary_frame,
@@ -6244,7 +6607,7 @@ class CrankshaftUIShell:
             anchor="w",
             wraplength=760,
             justify="left",
-        ).grid(row=2, column=0, columnspan=2, sticky="ew", pady=(2, 0))
+        ).grid(row=2, column=0, columnspan=3, sticky="ew", pady=(2, 0))
 
         child_frame = tk.Frame(
             workflow_frame,
