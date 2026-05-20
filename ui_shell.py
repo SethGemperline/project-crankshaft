@@ -432,6 +432,19 @@ class CrankshaftUIShell:
         self.objective_tree_center_notebook: Optional[ttk.Notebook] = None
         self.objective_tree_right_notebook: Optional[ttk.Notebook] = None
 
+        # V5.11.1 Review Item Dashboard / Center Map Entry.
+        #
+        # Right-side Review / Collaboration panel:
+        # - shows captured parent synthesis review items
+        # - starts the future human/AI collaboration surface
+        # - does not answer, resolve, regenerate, or route items yet
+        self.objective_tree_review_collaboration_tab: Optional[ttk.Frame] = None
+        self.objective_tree_review_collaboration_text: Optional[ScrolledText] = None
+        self.objective_tree_review_collaboration_selected_item_id: Optional[str] = None
+        self.objective_tree_review_collaboration_message = (
+            "No review item selected."
+        )
+
         self.artifact_text: Optional[ScrolledText] = None
         self.inspector_text: Optional[ScrolledText] = None
         self.drawer_text: Optional[ScrolledText] = None
@@ -2890,6 +2903,383 @@ class CrankshaftUIShell:
 
         CrankshaftUIShell._refresh_objective_tree_workflow_state_panel(self)
 
+    # ============================================================
+    # PROJECT CRANKSHAFT V5.11.1
+    # REVIEW ITEM DASHBOARD / CENTER MAP ENTRY
+    # ============================================================
+    #
+    # Purpose:
+    # - Add a right-side Review / Collaboration dashboard for captured
+    #   parent synthesis review items.
+    # - Let the center-map Review N Items action activate this panel.
+    # - Seed the future human/AI collaboration surface without building
+    #   a full chat system yet.
+    #
+    # Boundary:
+    # - UI/dashboard only
+    # - does not answer review items
+    # - does not change review item status
+    # - does not request revision
+    # - does not regenerate child output
+    # - does not rebuild parent synthesis
+    # - does not create RuntimeTasks
+    # - does not mutate RuntimeTopology
+    # - does not route through Judgment
+
+    def _v5_11_review_items_from_latest_capture(self) -> list:
+        result = getattr(
+            self,
+            "latest_parent_synthesis_review_capture_result",
+            None,
+        )
+
+        if result is None:
+            return []
+
+        return list(getattr(result, "review_items", []) or [])
+
+
+    def _v5_11_review_item_identifier(self, item, index: int) -> str:
+        for attr_name in (
+            "review_item_id",
+            "item_id",
+            "id",
+            "review_id",
+        ):
+            value = getattr(item, attr_name, "")
+
+            if value:
+                return str(value)
+
+        return f"review_item_{index + 1}"
+
+
+    def _v5_11_review_item_status(self, item) -> str:
+        return str(getattr(item, "status", "") or "open")
+
+
+    def _v5_11_review_item_question(self, item) -> str:
+        for attr_name in (
+            "question_or_prompt",
+            "question",
+            "prompt",
+            "open_question",
+            "summary",
+            "description",
+            "text",
+        ):
+            value = getattr(item, attr_name, "")
+
+            if value:
+                return str(value)
+
+        return "Review item detail is not available yet."
+
+
+    def _v5_11_review_item_source_line(self, item) -> str:
+        source_label = (
+            getattr(item, "source_label", "")
+            or getattr(item, "source_node_label", "")
+            or getattr(item, "objective_node_label", "")
+            or ""
+        )
+        source_id = (
+            getattr(item, "source_node_id", "")
+            or getattr(item, "objective_node_id", "")
+            or ""
+        )
+        artifact_ref = (
+            getattr(item, "source_artifact_ref", "")
+            or getattr(item, "artifact_id", "")
+            or ""
+        )
+
+        parts = []
+
+        if source_label:
+            parts.append(f"source={source_label}")
+
+        if source_id:
+            parts.append(f"id={source_id}")
+
+        if artifact_ref:
+            parts.append(f"artifact={artifact_ref}")
+
+        if not parts:
+            return "source: not yet classified"
+
+        return "; ".join(parts)
+
+
+    def _v5_11_selected_review_item_id(self, items: list) -> str:
+        selected_id = getattr(
+            self,
+            "objective_tree_review_collaboration_selected_item_id",
+            None,
+        )
+
+        if selected_id:
+            return selected_id
+
+        if not items:
+            return ""
+
+        return CrankshaftUIShell._v5_11_review_item_identifier(
+            self,
+            items[0],
+            0,
+        )
+
+
+    def _format_v5_11_review_collaboration_panel(self) -> str:
+        result = getattr(
+            self,
+            "latest_parent_synthesis_review_capture_result",
+            None,
+        )
+        items = CrankshaftUIShell._v5_11_review_items_from_latest_capture(self)
+
+        if result is None:
+            return "\n".join(
+                [
+                    "V5.11.1 REVIEW / COLLABORATION DASHBOARD",
+                    "========================================",
+                    "",
+                    "Future full AI chat / collaboration system",
+                    "",
+                    "No captured parent synthesis review items yet.",
+                    "",
+                    "Entry point:",
+                    "- Use the center-map parent action after Capture Review Items.",
+                    "- The Review N Items button will activate this panel.",
+                    "",
+                    "Boundary:",
+                    "- dashboard only",
+                    "- no answering",
+                    "- no revision routing",
+                    "- no regeneration",
+                    "- no automatic resolution",
+                ]
+            )
+
+        total_count = int(
+            getattr(result, "review_item_count", len(items)) or 0
+        )
+        open_count = int(getattr(result, "open_item_count", 0) or 0)
+
+        status_counts = {
+            "open": 0,
+            "revision_requested": 0,
+            "resolved": 0,
+            "deferred": 0,
+            "ignored": 0,
+        }
+
+        for item in items:
+            status = CrankshaftUIShell._v5_11_review_item_status(self, item)
+
+            if status in status_counts:
+                status_counts[status] += 1
+
+        if open_count == 0 and status_counts["open"]:
+            open_count = status_counts["open"]
+
+        if total_count == 0 and items:
+            total_count = len(items)
+
+        selected_item_id = CrankshaftUIShell._v5_11_selected_review_item_id(
+            self,
+            items,
+        )
+
+        selected_item = None
+
+        for index, item in enumerate(items):
+            item_id = CrankshaftUIShell._v5_11_review_item_identifier(
+                self,
+                item,
+                index,
+            )
+
+            if item_id == selected_item_id:
+                selected_item = item
+                break
+
+        lines = [
+            "V5.11.1 REVIEW / COLLABORATION DASHBOARD",
+            "========================================",
+            "",
+            "Future full AI chat / collaboration system",
+            "",
+            f"Captured review items: {total_count}",
+            (
+                "Status: "
+                f"{open_count} open; "
+                f"{status_counts['revision_requested']} revision requested; "
+                f"{status_counts['resolved']} resolved; "
+                f"{status_counts['deferred']} deferred; "
+                f"{status_counts['ignored']} ignored"
+            ),
+            "",
+            "Review item list:",
+        ]
+
+        if not items:
+            lines.extend(
+                [
+                    "- No review items are available in the latest capture.",
+                    "",
+                    "Selected item:",
+                    "No item selected.",
+                ]
+            )
+            return "\n".join(lines)
+
+        for index, item in enumerate(items):
+            item_id = CrankshaftUIShell._v5_11_review_item_identifier(
+                self,
+                item,
+                index,
+            )
+            status = CrankshaftUIShell._v5_11_review_item_status(self, item)
+            question = CrankshaftUIShell._v5_11_review_item_question(
+                self,
+                item,
+            )
+            marker = ">" if item_id == selected_item_id else "-"
+            compact_question = question.replace("\n", " ").strip()
+
+            if len(compact_question) > 120:
+                compact_question = compact_question[:117] + "..."
+
+            lines.append(
+                f"{marker} {index + 1}. [{status}] {compact_question}"
+            )
+
+        lines.append("")
+        lines.append("Selected item:")
+        lines.append("--------------")
+
+        if selected_item is None:
+            lines.append("No item selected.")
+        else:
+            selected_status = CrankshaftUIShell._v5_11_review_item_status(
+                self,
+                selected_item,
+            )
+            selected_question = CrankshaftUIShell._v5_11_review_item_question(
+                self,
+                selected_item,
+            )
+            source_line = CrankshaftUIShell._v5_11_review_item_source_line(
+                self,
+                selected_item,
+            )
+
+            target_label = (
+                getattr(selected_item, "target_label", "")
+                or getattr(selected_item, "target_node_label", "")
+                or ""
+            )
+            target_id = (
+                getattr(selected_item, "target_node_id", "")
+                or ""
+            )
+            target_type = (
+                getattr(selected_item, "target_type", "")
+                or "unresolved"
+            )
+
+            lines.extend(
+                [
+                    f"ID: {selected_item_id}",
+                    f"Status: {selected_status}",
+                    f"Source: {source_line}",
+                    f"Target: {target_type}"
+                    + (f" / {target_label}" if target_label else "")
+                    + (f" ({target_id})" if target_id else ""),
+                    "",
+                    "Question / prompt:",
+                    selected_question,
+                    "",
+                    "Available in later V5.11 slices:",
+                    "- select item explicitly",
+                    "- answer freeform",
+                    "- request revision",
+                    "- edit target",
+                    "- load as regeneration feedback",
+                    "- mark resolved / deferred / ignored",
+                ]
+            )
+
+        return "\n".join(lines)
+
+
+    def _refresh_v5_11_review_collaboration_panel(self) -> None:
+        text_widget = getattr(
+            self,
+            "objective_tree_review_collaboration_text",
+            None,
+        )
+
+        if text_widget is None:
+            return
+
+        text_widget.configure(state="normal")
+        text_widget.delete("1.0", "end")
+        text_widget.insert(
+            "1.0",
+            CrankshaftUIShell._format_v5_11_review_collaboration_panel(self),
+        )
+        text_widget.configure(state="disabled")
+
+
+    def _safe_refresh_v5_11_review_collaboration_panel(self) -> None:
+        refresh = getattr(
+            self,
+            "_refresh_v5_11_review_collaboration_panel",
+            None,
+        )
+
+        if callable(refresh):
+            refresh()
+            return
+
+        CrankshaftUIShell._refresh_v5_11_review_collaboration_panel(self)
+
+
+    def open_v5_11_review_collaboration_panel_from_center_map(self) -> bool:
+        notebook = getattr(self, "objective_tree_right_notebook", None)
+        review_tab = getattr(
+            self,
+            "objective_tree_review_collaboration_tab",
+            None,
+        )
+
+        if notebook is not None and review_tab is not None:
+            try:
+                notebook.select(review_tab)
+            except Exception:
+                pass
+
+        CrankshaftUIShell._safe_refresh_v5_11_review_collaboration_panel(self)
+
+        message = "Opened V5.11.1 Review / Collaboration dashboard."
+
+        self.objective_tree_review_collaboration_message = message
+
+        append_line = getattr(self, "_append_drawer_line", None)
+
+        if callable(append_line):
+            append_line(message)
+
+        status_var = getattr(self, "status_var", None)
+
+        if status_var is not None and hasattr(status_var, "set"):
+            status_var.set(message)
+
+        return True
+
     def _build_right_panels(self, parent: ttk.Frame) -> None:
         """
         V5.2.9 Tabbed Layout Consolidation.
@@ -3272,6 +3662,86 @@ class CrankshaftUIShell:
             height=30,
         )
         self.objective_tree_selected_detail_text.grid(row=0, column=0, sticky="nsew")
+
+        # V5.11.1 Review Item Dashboard / Center Map Entry.
+        #
+        # This tab starts the right-side collaboration surface. It is activated
+        # from the center-map Review N Items action and remains dashboard-only
+        # for this slice.
+        review_collaboration_tab = ttk.Frame(
+            self.objective_tree_right_notebook,
+            style="Dark.TFrame",
+        )
+        review_collaboration_tab.columnconfigure(0, weight=1)
+        review_collaboration_tab.rowconfigure(1, weight=1)
+
+        self.objective_tree_review_collaboration_tab = review_collaboration_tab
+
+        self.objective_tree_right_notebook.add(
+            review_collaboration_tab,
+            text="Review / Collaboration",
+        )
+
+        review_button_frame = ttk.Frame(
+            review_collaboration_tab,
+            style="Dark.TFrame",
+        )
+        review_button_frame.grid(row=0, column=0, sticky="ew", pady=(0, 6))
+        review_button_frame.columnconfigure(4, weight=1)
+
+        ttk.Button(
+            review_button_frame,
+            text="Refresh Review",
+            command=self._refresh_v5_11_review_collaboration_panel,
+            style="Dark.TButton",
+        ).grid(row=0, column=0, padx=(0, 6), sticky="w")
+
+        ttk.Button(
+            review_button_frame,
+            text="Open Parent Preview",
+            command=self.open_parent_synthesis_packet_preview_window,
+            style="Dark.TButton",
+        ).grid(row=0, column=1, padx=(0, 6), sticky="w")
+
+        ttk.Button(
+            review_button_frame,
+            text="Use Recommended (future)",
+            command=lambda: self._show_placeholder(
+                "Use Recommended",
+                "Future AI-delegated answer path. Not implemented in V5.11.1.",
+            ),
+            style="Dark.TButton",
+            state="disabled",
+        ).grid(row=0, column=2, padx=(0, 6), sticky="w")
+
+        ttk.Label(
+            review_button_frame,
+            text="Future full AI chat / collaboration system",
+            style="Dark.TLabel",
+        ).grid(row=0, column=4, sticky="e")
+
+        review_collaboration_frame = ttk.LabelFrame(
+            review_collaboration_tab,
+            text=(
+                "Review / Collaboration — V5.11.1 dashboard; "
+                "center map remains entry point"
+            ),
+            padding=8,
+            style="Dark.TLabelframe",
+        )
+        review_collaboration_frame.grid(row=1, column=0, sticky="nsew")
+        review_collaboration_frame.columnconfigure(0, weight=1)
+        review_collaboration_frame.rowconfigure(0, weight=1)
+
+        self.objective_tree_review_collaboration_text = self._make_text_widget(
+            review_collaboration_frame,
+            height=30,
+        )
+        self.objective_tree_review_collaboration_text.grid(
+            row=0,
+            column=0,
+            sticky="nsew",
+        )
 
         diagnostics_tab = ttk.Frame(
             self.objective_tree_right_notebook,
@@ -4632,6 +5102,7 @@ class CrankshaftUIShell:
         CrankshaftUIShell._safe_refresh_objective_tree_main_view(self)
         CrankshaftUIShell._safe_refresh_selected_objective_detail_panel(self)
         CrankshaftUIShell._safe_refresh_objective_tree_workflow_state_panel(self)
+        CrankshaftUIShell._safe_refresh_v5_11_review_collaboration_panel(self)
         self._refresh_artifact_panel(triad_workspace, node_workspace)
         self._refresh_inspector(triad_workspace, node_workspace)
         self._refresh_drawer()
@@ -6873,6 +7344,27 @@ class CrankshaftUIShell:
                 ) is not None
 
             if action_key == "open_parent_review":
+                snapshot = CrankshaftUIShell._v5_10_center_workflow_snapshot(self)
+                review_counts = snapshot.get("review_counts", {}) or {}
+
+                if review_counts.get("captured", False):
+                    opened = (
+                        CrankshaftUIShell.open_v5_11_review_collaboration_panel_from_center_map(
+                            self
+                        )
+                    )
+
+                    message = descriptor.get(
+                        "message",
+                        "Opened Review / Collaboration dashboard.",
+                    )
+
+                    CrankshaftUIShell._v5_10_refresh_after_center_primary_action(
+                        self,
+                        message,
+                    )
+                    return bool(opened)
+
                 open_preview = getattr(
                     self,
                     "open_parent_synthesis_packet_preview_window",

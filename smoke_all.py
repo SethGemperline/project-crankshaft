@@ -151,6 +151,7 @@ SMOKE_TESTS = [
     ("V5.10.6 center map parent draft attach loop", "v5_10_6_center_map_parent_draft_attach_loop_tests.py"),
     ("V5.10.7 preserve center workflow focus", "v5_10_7_preserve_center_workflow_focus_tests.py"),
     ("V5.10.8 parent review status next-step clarity", "v5_10_8_parent_review_status_next_step_clarity_tests.py"),
+    ("V5.11.1 review item dashboard center entry", "v5_11_1_review_item_dashboard_center_entry_tests.py"),
 ]
 
 
