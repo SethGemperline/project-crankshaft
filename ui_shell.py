@@ -3010,6 +3010,187 @@ class CrankshaftUIShell:
 
         return "; ".join(parts)
 
+    def _v5_11_review_item_context_excerpt(self, item) -> str:
+        for attr_name in (
+            "context_excerpt",
+            "relevant_excerpt",
+            "source_excerpt",
+            "excerpt",
+            "supporting_context",
+            "context",
+        ):
+            value = getattr(item, attr_name, "")
+
+            if value:
+                return str(value).strip()
+
+        return ""
+
+
+    def _v5_11_review_item_why_exists(self, item) -> str:
+        for attr_name in (
+            "why_exists",
+            "rationale",
+            "reason",
+            "capture_reason",
+            "review_reason",
+        ):
+            value = getattr(item, attr_name, "")
+
+            if value:
+                return str(value).strip()
+
+        item_type = getattr(item, "item_type", "") or ""
+
+        if item_type:
+            return f"Captured as review item type: {item_type}."
+
+        return ""
+
+
+    def _v5_11_review_item_related_context_line(self, item) -> str:
+        related_label = (
+            getattr(item, "related_label", "")
+            or getattr(item, "related_node_label", "")
+            or getattr(item, "related_child_label", "")
+            or getattr(item, "parent_label", "")
+            or ""
+        )
+        related_id = (
+            getattr(item, "related_node_id", "")
+            or getattr(item, "related_child_node_id", "")
+            or getattr(item, "parent_node_id", "")
+            or ""
+        )
+        related_type = (
+            getattr(item, "related_type", "")
+            or getattr(item, "related_node_type", "")
+            or ""
+        )
+
+        parts = []
+
+        if related_type:
+            parts.append(f"type={related_type}")
+
+        if related_label:
+            parts.append(f"label={related_label}")
+
+        if related_id:
+            parts.append(f"id={related_id}")
+
+        if not parts:
+            return "related context: not available yet"
+
+        return "; ".join(parts)
+
+
+    def _v5_11_format_selected_review_item_context_block(
+        self,
+        item,
+        *,
+        selected_item_id: str,
+    ) -> list[str]:
+        """
+        V5.11.2 Review Item Context Panel.
+
+        Builds compact context for the selected review item without turning the
+        panel into a giant raw metadata dump.
+
+        Boundary:
+        - display/context only
+        - does not answer review items
+        - does not edit target
+        - does not request revision
+        - does not regenerate output
+        - does not mutate review status
+        """
+
+        selected_status = CrankshaftUIShell._v5_11_review_item_status(
+            self,
+            item,
+        )
+        selected_question = CrankshaftUIShell._v5_11_review_item_question(
+            self,
+            item,
+        )
+        source_line = CrankshaftUIShell._v5_11_review_item_source_line(
+            self,
+            item,
+        )
+        context_excerpt = CrankshaftUIShell._v5_11_review_item_context_excerpt(
+            self,
+            item,
+        )
+        why_exists = CrankshaftUIShell._v5_11_review_item_why_exists(
+            self,
+            item,
+        )
+        related_line = CrankshaftUIShell._v5_11_review_item_related_context_line(
+            self,
+            item,
+        )
+
+        target_label = (
+            getattr(item, "target_label", "")
+            or getattr(item, "target_node_label", "")
+            or ""
+        )
+        target_id = (
+            getattr(item, "target_node_id", "")
+            or ""
+        )
+        target_type = (
+            getattr(item, "target_type", "")
+            or "unresolved"
+        )
+
+        if not context_excerpt:
+            context_excerpt = (
+                "Context excerpt is not available yet. Future collaboration "
+                "mode should let the operator ask what this means, where it "
+                "came from, or whether the assumption should be revised."
+            )
+
+        if not why_exists:
+            why_exists = (
+                "Capture rationale is not available yet. This item was captured "
+                "from parent synthesis review output, but the exact reasoning "
+                "has not been classified."
+            )
+
+        return [
+            f"ID: {selected_item_id}",
+            f"Status: {selected_status}",
+            f"Source: {source_line}",
+            f"Likely target: {target_type}"
+            + (f" / {target_label}" if target_label else "")
+            + (f" ({target_id})" if target_id else ""),
+            f"Related context: {related_line}",
+            "",
+            "Question / prompt:",
+            selected_question,
+            "",
+            "Context excerpt:",
+            context_excerpt,
+            "",
+            "Why this item exists:",
+            why_exists,
+            "",
+            "Future collaboration mode:",
+            "- ask for context, e.g. “Who is Lily?”",
+            "- revise the premise if the generated assumption is wrong",
+            "- redirect the item to a child, parent, or operator/global target",
+            "- use AI assistance later through Use Recommended",
+            "",
+            "Available in later V5.11 slices:",
+            "- select item explicitly",
+            "- answer freeform",
+            "- request revision",
+            "- edit target",
+            "- load as regeneration feedback",
+            "- mark resolved / deferred / ignored",
+        ]
 
     def _v5_11_selected_review_item_id(self, items: list) -> str:
         selected_id = getattr(
@@ -3163,55 +3344,13 @@ class CrankshaftUIShell:
         if selected_item is None:
             lines.append("No item selected.")
         else:
-            selected_status = CrankshaftUIShell._v5_11_review_item_status(
-                self,
-                selected_item,
-            )
-            selected_question = CrankshaftUIShell._v5_11_review_item_question(
-                self,
-                selected_item,
-            )
-            source_line = CrankshaftUIShell._v5_11_review_item_source_line(
-                self,
-                selected_item,
-            )
-
-            target_label = (
-                getattr(selected_item, "target_label", "")
-                or getattr(selected_item, "target_node_label", "")
-                or ""
-            )
-            target_id = (
-                getattr(selected_item, "target_node_id", "")
-                or ""
-            )
-            target_type = (
-                getattr(selected_item, "target_type", "")
-                or "unresolved"
-            )
-
             lines.extend(
-                [
-                    f"ID: {selected_item_id}",
-                    f"Status: {selected_status}",
-                    f"Source: {source_line}",
-                    f"Target: {target_type}"
-                    + (f" / {target_label}" if target_label else "")
-                    + (f" ({target_id})" if target_id else ""),
-                    "",
-                    "Question / prompt:",
-                    selected_question,
-                    "",
-                    "Available in later V5.11 slices:",
-                    "- select item explicitly",
-                    "- answer freeform",
-                    "- request revision",
-                    "- edit target",
-                    "- load as regeneration feedback",
-                    "- mark resolved / deferred / ignored",
-                ]
+                CrankshaftUIShell._v5_11_format_selected_review_item_context_block(
+                    self,
+                    selected_item,
+                    selected_item_id=selected_item_id,
+                )
             )
-
         return "\n".join(lines)
 
 
