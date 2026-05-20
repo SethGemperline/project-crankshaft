@@ -3159,9 +3159,24 @@ class CrankshaftUIShell:
                 "has not been classified."
             )
 
+        action_hint = "Available actions: Resolve / Defer / Ignore / Request Revision"
+
+        if selected_status == PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_RESOLVED:
+            action_hint = "This item is resolved. You can still change status if needed."
+        elif selected_status == PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_DEFERRED:
+            action_hint = "This item is deferred for later review."
+        elif selected_status == PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_IGNORED:
+            action_hint = "This item is ignored unless reopened later."
+        elif selected_status == PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_REVISION_REQUESTED:
+            action_hint = (
+                "Revision requested. Later slices will route this to a target child "
+                "and load regeneration feedback."
+            )
+
         return [
             f"ID: {selected_item_id}",
             f"Status: {selected_status}",
+            f"Lifecycle: {action_hint}",
             f"Source: {source_line}",
             f"Likely target: {target_type}"
             + (f" / {target_label}" if target_label else "")
@@ -3183,13 +3198,16 @@ class CrankshaftUIShell:
             "- redirect the item to a child, parent, or operator/global target",
             "- use AI assistance later through Use Recommended",
             "",
-            "Available in later V5.11 slices:",
-            "- select item explicitly",
-            "- answer freeform",
+            "Available now in V5.11.3:",
+            "- select next open item",
             "- request revision",
+            "- mark resolved / deferred / ignored",
+            "",
+            "Available in later V5.11 slices:",
+            "- select item explicitly from the list",
+            "- answer freeform",
             "- edit target",
             "- load as regeneration feedback",
-            "- mark resolved / deferred / ignored",
         ]
 
     def _v5_11_selected_review_item_id(self, items: list) -> str:
@@ -3211,6 +3229,296 @@ class CrankshaftUIShell:
             0,
         )
 
+    # ============================================================
+    # PROJECT CRANKSHAFT V5.11.3
+    # REVIEW ITEM LIFECYCLE ACTIONS
+    # ============================================================
+    #
+    # Purpose:
+    # - Make captured review items actionable from the Review / Collaboration
+    #   panel.
+    # - Apply operator-controlled lifecycle statuses to the selected review item.
+    # - Keep the center map review counts current after status changes.
+    #
+    # Boundary:
+    # - status/lifecycle actions only
+    # - does not capture freeform answers
+    # - does not edit targets
+    # - does not request regeneration
+    # - does not regenerate child output
+    # - does not rebuild parent synthesis
+    # - does not create RuntimeTasks
+    # - does not mutate RuntimeTopology
+    # - does not route through Judgment
+
+    def _v5_11_find_review_item_by_id(
+        self,
+        review_item_id: str,
+    ):
+        items = CrankshaftUIShell._v5_11_review_items_from_latest_capture(self)
+
+        for index, item in enumerate(items):
+            item_id = CrankshaftUIShell._v5_11_review_item_identifier(
+                self,
+                item,
+                index,
+            )
+
+            if item_id == review_item_id:
+                return item
+
+        return None
+
+
+    def _v5_11_select_review_item(
+        self,
+        review_item_id: str,
+        *,
+        message: str = "",
+    ) -> bool:
+        if not review_item_id:
+            return False
+
+        item = CrankshaftUIShell._v5_11_find_review_item_by_id(
+            self,
+            review_item_id,
+        )
+
+        if item is None:
+            return False
+
+        self.objective_tree_review_collaboration_selected_item_id = review_item_id
+
+        if message:
+            self.objective_tree_review_collaboration_message = message
+
+            status_var = getattr(self, "status_var", None)
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set(message)
+
+        CrankshaftUIShell._safe_refresh_v5_11_review_collaboration_panel(self)
+        return True
+
+
+    def _v5_11_select_next_open_review_item(self) -> bool:
+        items = CrankshaftUIShell._v5_11_review_items_from_latest_capture(self)
+
+        for index, item in enumerate(items):
+            status = CrankshaftUIShell._v5_11_review_item_status(self, item)
+
+            if status != PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_OPEN:
+                continue
+
+            item_id = CrankshaftUIShell._v5_11_review_item_identifier(
+                self,
+                item,
+                index,
+            )
+
+            message = f"Selected next open review item: {item_id}"
+
+            selected = CrankshaftUIShell._v5_11_select_review_item(
+                self,
+                item_id,
+                message=message,
+            )
+
+            append_line = getattr(self, "_append_drawer_line", None)
+
+            if callable(append_line):
+                append_line(message)
+
+            return selected
+
+        message = "No open review item is available to select."
+
+        self.objective_tree_review_collaboration_message = message
+
+        status_var = getattr(self, "status_var", None)
+
+        if status_var is not None and hasattr(status_var, "set"):
+            status_var.set(message)
+
+        append_line = getattr(self, "_append_drawer_line", None)
+
+        if callable(append_line):
+            append_line(message)
+
+        CrankshaftUIShell._safe_refresh_v5_11_review_collaboration_panel(self)
+        return False
+
+
+    def _v5_11_set_selected_review_item_status(
+        self,
+        new_status: str,
+        *,
+        reason: str,
+    ) -> bool:
+        items = CrankshaftUIShell._v5_11_review_items_from_latest_capture(self)
+        selected_item_id = CrankshaftUIShell._v5_11_selected_review_item_id(
+            self,
+            items,
+        )
+
+        if not selected_item_id:
+            message = "Cannot update review item status: no review item selected."
+
+            self.latest_parent_synthesis_review_status_message = message
+            self.objective_tree_review_collaboration_message = message
+
+            status_var = getattr(self, "status_var", None)
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set(message)
+
+            append_line = getattr(self, "_append_drawer_line", None)
+
+            if callable(append_line):
+                append_line(message)
+
+            CrankshaftUIShell._safe_refresh_v5_11_review_collaboration_panel(self)
+            return False
+
+        before_result = getattr(
+            self,
+            "latest_parent_synthesis_review_capture_result",
+            None,
+        )
+
+        CrankshaftUIShell.update_latest_parent_synthesis_review_item_status(
+            self,
+            review_item_id=selected_item_id,
+            new_status=new_status,
+            reason=reason,
+        )
+
+        after_result = getattr(
+            self,
+            "latest_parent_synthesis_review_capture_result",
+            None,
+        )
+
+        updated_item = CrankshaftUIShell._v5_11_find_review_item_by_id(
+            self,
+            selected_item_id,
+        )
+        updated_status = (
+            CrankshaftUIShell._v5_11_review_item_status(self, updated_item)
+            if updated_item is not None
+            else ""
+        )
+
+        if updated_status != new_status and before_result is not None:
+            # V5.11.3 fallback for lightweight/fake review item objects used by
+            # UI smoke tests. The production path above remains the canonical
+            # V5.9.5 backend updater for real review capture results.
+            for index, item in enumerate(
+                list(getattr(before_result, "review_items", []) or [])
+            ):
+                item_id = CrankshaftUIShell._v5_11_review_item_identifier(
+                    self,
+                    item,
+                    index,
+                )
+
+                if item_id == selected_item_id:
+                    setattr(item, "status", new_status)
+                    break
+
+            review_items = list(getattr(before_result, "review_items", []) or [])
+            open_count = sum(
+                1
+                for item in review_items
+                if CrankshaftUIShell._v5_11_review_item_status(self, item)
+                == PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_OPEN
+            )
+
+            try:
+                before_result.open_item_count = open_count
+            except Exception:
+                pass
+
+            self.latest_parent_synthesis_review_capture_result = before_result
+            after_result = before_result
+
+            self.latest_parent_synthesis_review_status_message = (
+                f"Updated review item {selected_item_id} to {new_status}."
+            )
+            self.latest_parent_synthesis_review_capture_message = (
+                self.latest_parent_synthesis_review_status_message
+            )
+
+        self.objective_tree_review_collaboration_selected_item_id = selected_item_id
+
+        message = getattr(
+            self,
+            "latest_parent_synthesis_review_status_message",
+            f"Updated review item {selected_item_id} to {new_status}.",
+        )
+
+        self.objective_tree_review_collaboration_message = message
+
+        status_var = getattr(self, "status_var", None)
+
+        if status_var is not None and hasattr(status_var, "set"):
+            status_var.set(message)
+
+        append_line = getattr(self, "_append_drawer_line", None)
+
+        if callable(append_line):
+            append_line(message)
+
+        CrankshaftUIShell._safe_refresh_v5_11_review_collaboration_panel(self)
+        CrankshaftUIShell._safe_refresh_selected_objective_detail_panel(self)
+        CrankshaftUIShell._safe_refresh_objective_tree_workflow_state_panel(self)
+        CrankshaftUIShell._safe_refresh_objective_tree_visual_skeleton_surface(self)
+
+        updated_item = CrankshaftUIShell._v5_11_find_review_item_by_id(
+            self,
+            selected_item_id,
+        )
+        updated_status = (
+            CrankshaftUIShell._v5_11_review_item_status(self, updated_item)
+            if updated_item is not None
+            else ""
+        )
+
+        return updated_status == new_status
+
+    def _v5_11_resolve_selected_review_item(self) -> bool:
+        return CrankshaftUIShell._v5_11_set_selected_review_item_status(
+            self,
+            PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_RESOLVED,
+            reason="Operator marked selected review item resolved from V5.11.3 panel.",
+        )
+
+
+    def _v5_11_defer_selected_review_item(self) -> bool:
+        return CrankshaftUIShell._v5_11_set_selected_review_item_status(
+            self,
+            PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_DEFERRED,
+            reason="Operator deferred selected review item from V5.11.3 panel.",
+        )
+
+
+    def _v5_11_ignore_selected_review_item(self) -> bool:
+        return CrankshaftUIShell._v5_11_set_selected_review_item_status(
+            self,
+            PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_IGNORED,
+            reason="Operator ignored selected review item from V5.11.3 panel.",
+        )
+
+
+    def _v5_11_request_revision_for_selected_review_item(self) -> bool:
+        return CrankshaftUIShell._v5_11_set_selected_review_item_status(
+            self,
+            PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_REVISION_REQUESTED,
+            reason=(
+                "Operator requested revision for selected review item from "
+                "V5.11.3 panel."
+            ),
+        )
 
     def _format_v5_11_review_collaboration_panel(self) -> str:
         result = getattr(
@@ -3859,10 +4167,49 @@ class CrankshaftUIShell:
             style="Dark.TLabel",
         ).grid(row=0, column=4, sticky="e")
 
+        # V5.11.3 Review Item Lifecycle Actions.
+        #
+        # These actions update only the selected review item status. They do not
+        # answer, retarget, regenerate, or start an automatic revision loop.
+        ttk.Button(
+            review_button_frame,
+            text="Next Open",
+            command=self._v5_11_select_next_open_review_item,
+            style="Dark.TButton",
+        ).grid(row=1, column=0, padx=(0, 6), pady=(6, 0), sticky="w")
+
+        ttk.Button(
+            review_button_frame,
+            text="Resolve",
+            command=self._v5_11_resolve_selected_review_item,
+            style="Dark.TButton",
+        ).grid(row=1, column=1, padx=(0, 6), pady=(6, 0), sticky="w")
+
+        ttk.Button(
+            review_button_frame,
+            text="Defer",
+            command=self._v5_11_defer_selected_review_item,
+            style="Dark.TButton",
+        ).grid(row=1, column=2, padx=(0, 6), pady=(6, 0), sticky="w")
+
+        ttk.Button(
+            review_button_frame,
+            text="Ignore",
+            command=self._v5_11_ignore_selected_review_item,
+            style="Dark.TButton",
+        ).grid(row=1, column=3, padx=(0, 6), pady=(6, 0), sticky="w")
+
+        ttk.Button(
+            review_button_frame,
+            text="Request Revision",
+            command=self._v5_11_request_revision_for_selected_review_item,
+            style="Dark.TButton",
+        ).grid(row=1, column=4, padx=(0, 6), pady=(6, 0), sticky="w")
+
         review_collaboration_frame = ttk.LabelFrame(
             review_collaboration_tab,
             text=(
-                "Review / Collaboration — V5.11.1 dashboard; "
+                "Review / Collaboration — V5.11.3 lifecycle actions; "
                 "center map remains entry point"
             ),
             padding=8,

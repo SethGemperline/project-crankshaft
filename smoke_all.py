@@ -153,6 +153,7 @@ SMOKE_TESTS = [
     ("V5.10.8 parent review status next-step clarity", "v5_10_8_parent_review_status_next_step_clarity_tests.py"),
     ("V5.11.1 review item dashboard center entry", "v5_11_1_review_item_dashboard_center_entry_tests.py"),
     ("V5.11.2 review item context panel", "v5_11_2_review_item_context_panel_tests.py"),
+    ("V5.11.3 review item lifecycle actions", "v5_11_3_review_item_lifecycle_actions_tests.py"),
 ]
 
 
