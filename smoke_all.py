@@ -154,6 +154,7 @@ SMOKE_TESTS = [
     ("V5.11.1 review item dashboard center entry", "v5_11_1_review_item_dashboard_center_entry_tests.py"),
     ("V5.11.2 review item context panel", "v5_11_2_review_item_context_panel_tests.py"),
     ("V5.11.3 review item lifecycle actions", "v5_11_3_review_item_lifecycle_actions_tests.py"),
+    ("V5.11.4 review item revision targeting", "v5_11_4_review_item_revision_targeting_tests.py"),
 ]
 
 

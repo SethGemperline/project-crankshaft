@@ -305,12 +305,12 @@ def test_context_block_shows_lifecycle_action_hint() -> None:
     )
 
     assert "Lifecycle:" in source
-    assert "Available now in V5.11.3" in source
+    assert "Available now in V5.11." in source
+    assert "mark resolved / deferred / ignored" in source
     assert "Revision requested. Later slices will route this to a target child" in source
 
     print("PASS: context_block_shows_lifecycle_action_hint")
     print()
-
 
 def test_lifecycle_actions_preserve_boundaries() -> None:
     methods = [

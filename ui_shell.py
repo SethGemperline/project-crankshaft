@@ -3010,6 +3010,78 @@ class CrankshaftUIShell:
 
         return "; ".join(parts)
 
+    def _v5_11_review_item_metadata_value(
+        self,
+        item,
+        key: str,
+        default: str = "",
+    ) -> str:
+        metadata = getattr(item, "metadata", None)
+
+        if isinstance(metadata, dict):
+            value = metadata.get(key, default)
+
+            if value:
+                return str(value)
+
+        return default
+
+
+    def _v5_11_review_item_target_parts(self, item) -> dict:
+        target_type = (
+            getattr(item, "target_type", "")
+            or CrankshaftUIShell._v5_11_review_item_metadata_value(
+                self,
+                item,
+                "target_type",
+            )
+            or "unresolved"
+        )
+        target_label = (
+            getattr(item, "target_label", "")
+            or getattr(item, "target_node_label", "")
+            or CrankshaftUIShell._v5_11_review_item_metadata_value(
+                self,
+                item,
+                "target_label",
+            )
+            or CrankshaftUIShell._v5_11_review_item_metadata_value(
+                self,
+                item,
+                "target_node_label",
+            )
+            or ""
+        )
+        target_id = (
+            getattr(item, "target_node_id", "")
+            or CrankshaftUIShell._v5_11_review_item_metadata_value(
+                self,
+                item,
+                "target_node_id",
+            )
+            or ""
+        )
+
+        return {
+            "target_type": target_type,
+            "target_label": target_label,
+            "target_node_id": target_id,
+        }
+
+
+    def _v5_11_format_review_item_target_line(self, item) -> str:
+        target = CrankshaftUIShell._v5_11_review_item_target_parts(self, item)
+
+        line = f"Likely target: {target['target_type']}"
+
+        if target["target_label"]:
+            line += f" / {target['target_label']}"
+
+        if target["target_node_id"]:
+            line += f" ({target['target_node_id']})"
+
+        return line
+
     def _v5_11_review_item_context_excerpt(self, item) -> str:
         for attr_name in (
             "context_excerpt",
@@ -3131,18 +3203,9 @@ class CrankshaftUIShell:
             item,
         )
 
-        target_label = (
-            getattr(item, "target_label", "")
-            or getattr(item, "target_node_label", "")
-            or ""
-        )
-        target_id = (
-            getattr(item, "target_node_id", "")
-            or ""
-        )
-        target_type = (
-            getattr(item, "target_type", "")
-            or "unresolved"
+        target_line = CrankshaftUIShell._v5_11_format_review_item_target_line(
+            self,
+            item,
         )
 
         if not context_excerpt:
@@ -3178,9 +3241,7 @@ class CrankshaftUIShell:
             f"Status: {selected_status}",
             f"Lifecycle: {action_hint}",
             f"Source: {source_line}",
-            f"Likely target: {target_type}"
-            + (f" / {target_label}" if target_label else "")
-            + (f" ({target_id})" if target_id else ""),
+            target_line,
             f"Related context: {related_line}",
             "",
             "Question / prompt:",
@@ -3198,9 +3259,10 @@ class CrankshaftUIShell:
             "- redirect the item to a child, parent, or operator/global target",
             "- use AI assistance later through Use Recommended",
             "",
-            "Available now in V5.11.3:",
+            "Available now in V5.11.4:",
             "- select next open item",
             "- request revision",
+            "- target selected node / parent / unresolved",
             "- mark resolved / deferred / ignored",
             "",
             "Available in later V5.11 slices:",
@@ -3518,6 +3580,281 @@ class CrankshaftUIShell:
                 "Operator requested revision for selected review item from "
                 "V5.11.3 panel."
             ),
+        )
+
+
+    # ============================================================
+    # PROJECT CRANKSHAFT V5.11.4
+    # REVIEW ITEM REVISION TARGETING
+    # ============================================================
+    #
+    # Purpose:
+    # - Let the operator assign a selected review item to a revision target.
+    # - Supports selected ObjectiveTree node, parent/workstream, or unresolved.
+    # - Prepares later regeneration bridge work without starting regeneration.
+    #
+    # Boundary:
+    # - target metadata only
+    # - does not answer review items
+    # - does not regenerate child output
+    # - does not rebuild parent synthesis
+    # - does not create RuntimeTasks
+    # - does not mutate RuntimeTopology
+    # - does not route through Judgment
+
+    def _v5_11_selected_review_target_parent_node(self):
+        tree, parent_node = CrankshaftUIShell._v5_10_selected_center_workflow_parent(
+            self
+        )
+
+        if tree is None or parent_node is None:
+            return None
+
+        return parent_node
+
+
+    def _v5_11_selected_objective_node_for_review_target(self):
+        tree = getattr(self, "objective_tree_state", None)
+        selected_node_id = getattr(self, "selected_objective_node_id", None)
+
+        if tree is None or not selected_node_id:
+            return None
+
+        nodes_by_id = getattr(tree, "nodes_by_id", {}) or {}
+
+        if selected_node_id not in nodes_by_id:
+            return None
+
+        return tree.get_node(selected_node_id)
+
+
+    def _v5_11_apply_selected_review_item_target(
+        self,
+        *,
+        target_type: str,
+        target_node_id: str = "",
+        target_label: str = "",
+        reason: str,
+    ) -> bool:
+        items = CrankshaftUIShell._v5_11_review_items_from_latest_capture(self)
+        selected_item_id = CrankshaftUIShell._v5_11_selected_review_item_id(
+            self,
+            items,
+        )
+
+        if not selected_item_id:
+            message = "Cannot target review item: no review item selected."
+
+            self.objective_tree_review_collaboration_message = message
+
+            status_var = getattr(self, "status_var", None)
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set(message)
+
+            append_line = getattr(self, "_append_drawer_line", None)
+
+            if callable(append_line):
+                append_line(message)
+
+            CrankshaftUIShell._safe_refresh_v5_11_review_collaboration_panel(self)
+            return False
+
+        item = CrankshaftUIShell._v5_11_find_review_item_by_id(
+            self,
+            selected_item_id,
+        )
+
+        if item is None:
+            message = f"Cannot target review item: {selected_item_id} was not found."
+
+            self.objective_tree_review_collaboration_message = message
+
+            status_var = getattr(self, "status_var", None)
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set(message)
+
+            append_line = getattr(self, "_append_drawer_line", None)
+
+            if callable(append_line):
+                append_line(message)
+
+            CrankshaftUIShell._safe_refresh_v5_11_review_collaboration_panel(self)
+            return False
+
+        try:
+            setattr(item, "target_type", target_type)
+            setattr(item, "target_node_id", target_node_id)
+            setattr(item, "target_label", target_label)
+        except Exception:
+            pass
+
+        metadata = getattr(item, "metadata", None)
+
+        if not isinstance(metadata, dict):
+            metadata = {}
+
+            try:
+                setattr(item, "metadata", metadata)
+            except Exception:
+                metadata = {}
+
+        metadata["target_type"] = target_type
+        metadata["target_node_id"] = target_node_id
+        metadata["target_label"] = target_label
+        metadata["target_reason"] = reason
+        metadata["targeting_version"] = "V5.11.4"
+
+        self.objective_tree_review_collaboration_selected_item_id = selected_item_id
+
+        if target_type == "unresolved":
+            message = f"Cleared target for review item {selected_item_id}."
+        else:
+            message = (
+                f"Targeted review item {selected_item_id} to "
+                f"{target_type}: {target_label or target_node_id or 'unknown'}."
+            )
+
+        self.objective_tree_review_collaboration_message = message
+        self.latest_parent_synthesis_review_status_message = message
+
+        status_var = getattr(self, "status_var", None)
+
+        if status_var is not None and hasattr(status_var, "set"):
+            status_var.set(message)
+
+        append_line = getattr(self, "_append_drawer_line", None)
+
+        if callable(append_line):
+            append_line(message)
+
+        CrankshaftUIShell._persist_latest_review_capture_status_to_selected_node(
+            self
+        )
+        CrankshaftUIShell._safe_refresh_v5_11_review_collaboration_panel(self)
+        CrankshaftUIShell._safe_refresh_selected_objective_detail_panel(self)
+        CrankshaftUIShell._safe_refresh_objective_tree_workflow_state_panel(self)
+        CrankshaftUIShell._safe_refresh_objective_tree_visual_skeleton_surface(self)
+
+        return True
+
+
+    def _v5_11_target_selected_review_item_to_selected_node(self) -> bool:
+        node = CrankshaftUIShell._v5_11_selected_objective_node_for_review_target(
+            self
+        )
+
+        if node is None:
+            return CrankshaftUIShell._v5_11_apply_selected_review_item_target(
+                self,
+                target_type="unresolved",
+                target_node_id="",
+                target_label="",
+                reason="No selected ObjectiveTree node was available.",
+            )
+
+        node_id = getattr(node, "objective_node_id", "") or ""
+        label = getattr(node, "label", "") or node_id
+
+        # V5.11.4 rule:
+        # Revision targeting should be anchored to the review capture parent
+        # when available, not only to the current center-map workflow parent.
+        # This prevents a selected child card from being misclassified as the
+        # parent/workstream target.
+        capture_result = getattr(
+            self,
+            "latest_parent_synthesis_review_capture_result",
+            None,
+        )
+        capture_parent_id = (
+            getattr(capture_result, "objective_node_id", "")
+            if capture_result is not None
+            else ""
+        )
+
+        if capture_parent_id:
+            parent_id = capture_parent_id
+        else:
+            parent_node = CrankshaftUIShell._v5_11_selected_review_target_parent_node(
+                self
+            )
+            parent_id = (
+                getattr(parent_node, "objective_node_id", "")
+                if parent_node is not None
+                else ""
+            )
+
+        target_type = "parent" if node_id == parent_id else "child"
+
+        return CrankshaftUIShell._v5_11_apply_selected_review_item_target(
+            self,
+            target_type=target_type,
+            target_node_id=node_id,
+            target_label=label,
+            reason="Operator targeted selected review item to selected ObjectiveTree node.",
+        )
+
+
+    def _v5_11_target_selected_review_item_to_parent(self) -> bool:
+        # V5.11.4 rule:
+        # Target Parent should prefer the review capture owner. If the review
+        # items were captured from Character System, then parent targeting
+        # should resolve to Character System even if the operator currently
+        # has Protagonist selected on the map.
+        capture_result = getattr(
+            self,
+            "latest_parent_synthesis_review_capture_result",
+            None,
+        )
+
+        capture_parent_id = (
+            getattr(capture_result, "objective_node_id", "")
+            if capture_result is not None
+            else ""
+        )
+
+        tree = getattr(self, "objective_tree_state", None)
+
+        if (
+            tree is not None
+            and capture_parent_id
+            and capture_parent_id in getattr(tree, "nodes_by_id", {})
+        ):
+            parent_node = tree.get_node(capture_parent_id)
+        else:
+            parent_node = CrankshaftUIShell._v5_11_selected_review_target_parent_node(
+                self
+            )
+
+        if parent_node is None:
+            return CrankshaftUIShell._v5_11_apply_selected_review_item_target(
+                self,
+                target_type="unresolved",
+                target_node_id="",
+                target_label="",
+                reason="No parent/workstream target was available.",
+            )
+
+        parent_id = getattr(parent_node, "objective_node_id", "") or ""
+        label = getattr(parent_node, "label", "") or parent_id
+
+        return CrankshaftUIShell._v5_11_apply_selected_review_item_target(
+            self,
+            target_type="parent",
+            target_node_id=parent_id,
+            target_label=label,
+            reason="Operator targeted selected review item to parent/workstream.",
+        )
+
+
+    def _v5_11_clear_selected_review_item_target(self) -> bool:
+        return CrankshaftUIShell._v5_11_apply_selected_review_item_target(
+            self,
+            target_type="unresolved",
+            target_node_id="",
+            target_label="",
+            reason="Operator cleared selected review item target.",
         )
 
     def _format_v5_11_review_collaboration_panel(self) -> str:
@@ -4206,10 +4543,36 @@ class CrankshaftUIShell:
             style="Dark.TButton",
         ).grid(row=1, column=4, padx=(0, 6), pady=(6, 0), sticky="w")
 
+
+        # V5.11.4 Review Item Revision Targeting.
+        #
+        # Targeting answers where a revision-requested item should go later.
+        # It does not regenerate, answer, or rebuild anything yet.
+        ttk.Button(
+            review_button_frame,
+            text="Target Selected Node",
+            command=self._v5_11_target_selected_review_item_to_selected_node,
+            style="Dark.TButton",
+        ).grid(row=2, column=0, padx=(0, 6), pady=(6, 0), sticky="w")
+
+        ttk.Button(
+            review_button_frame,
+            text="Target Parent",
+            command=self._v5_11_target_selected_review_item_to_parent,
+            style="Dark.TButton",
+        ).grid(row=2, column=1, padx=(0, 6), pady=(6, 0), sticky="w")
+
+        ttk.Button(
+            review_button_frame,
+            text="Clear Target",
+            command=self._v5_11_clear_selected_review_item_target,
+            style="Dark.TButton",
+        ).grid(row=2, column=2, padx=(0, 6), pady=(6, 0), sticky="w")
+
         review_collaboration_frame = ttk.LabelFrame(
             review_collaboration_tab,
             text=(
-                "Review / Collaboration — V5.11.3 lifecycle actions; "
+                "Review / Collaboration — V5.11.4 revision targeting; "
                 "center map remains entry point"
             ),
             padding=8,
@@ -14436,6 +14799,10 @@ class CrankshaftUIShell:
         - does not start revision loops
         - does not create RuntimeTasks
         - does not mutate RuntimeTopology
+
+        V5.11.4 note:
+        - tolerates lightweight review item fixtures that do not provide to_dict()
+        - preserves target metadata for review-item revision targeting
         """
 
         result = getattr(
@@ -14466,6 +14833,50 @@ class CrankshaftUIShell:
         if not isinstance(getattr(node, "metadata", None), dict):
             node.metadata = {}
 
+        def _review_item_to_payload(item) -> dict:
+            if hasattr(item, "to_dict") and callable(item.to_dict):
+                return item.to_dict()
+
+            metadata = getattr(item, "metadata", None)
+
+            if not isinstance(metadata, dict):
+                metadata = {}
+
+            return {
+                "review_item_id": (
+                    getattr(item, "review_item_id", "")
+                    or getattr(item, "item_id", "")
+                    or getattr(item, "id", "")
+                    or ""
+                ),
+                "item_type": getattr(item, "item_type", ""),
+                "status": getattr(item, "status", ""),
+                "question_or_prompt": (
+                    getattr(item, "question_or_prompt", "")
+                    or getattr(item, "question", "")
+                    or getattr(item, "prompt", "")
+                    or ""
+                ),
+                "source_label": getattr(item, "source_label", ""),
+                "source_node_id": getattr(item, "source_node_id", ""),
+                "source_artifact_ref": getattr(item, "source_artifact_ref", ""),
+                "target_type": (
+                    getattr(item, "target_type", "")
+                    or metadata.get("target_type", "")
+                ),
+                "target_label": (
+                    getattr(item, "target_label", "")
+                    or getattr(item, "target_node_label", "")
+                    or metadata.get("target_label", "")
+                    or metadata.get("target_node_label", "")
+                ),
+                "target_node_id": (
+                    getattr(item, "target_node_id", "")
+                    or metadata.get("target_node_id", "")
+                ),
+                "metadata": metadata,
+            }
+
         review_summary = {
             "status_model_version": PARENT_SYNTHESIS_REVIEW_STATUS_MODEL_VERSION,
             "review_item_count": result.review_item_count,
@@ -14483,7 +14894,10 @@ class CrankshaftUIShell:
             "operator_capture_ref": result.operator_capture_ref,
             "review_item_count": result.review_item_count,
             "open_item_count": result.open_item_count,
-            "review_items": [item.to_dict() for item in result.review_items],
+            "review_items": [
+                _review_item_to_payload(item)
+                for item in list(getattr(result, "review_items", []) or [])
+            ],
             "status_summary": format_parent_synthesis_review_status_summary(
                 result.review_items
             ),
