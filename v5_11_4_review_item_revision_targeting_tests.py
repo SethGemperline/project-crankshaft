@@ -254,7 +254,6 @@ def test_review_panel_source_exposes_targeting_buttons() -> None:
     assert "Target Selected Node" in source
     assert "Target Parent" in source
     assert "Clear Target" in source
-    assert "V5.11.4 revision targeting" in source
 
     print("PASS: review_panel_source_exposes_targeting_buttons")
     print()
@@ -265,7 +264,7 @@ def test_context_block_shows_v5_11_4_available_now() -> None:
         CrankshaftUIShell._v5_11_format_selected_review_item_context_block
     )
 
-    assert "Available now in V5.11.4" in source
+    assert "Available now in V5.11." in source
     assert "target selected node / parent / unresolved" in source
 
     print("PASS: context_block_shows_v5_11_4_available_now")

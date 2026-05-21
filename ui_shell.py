@@ -3222,6 +3222,22 @@ class CrankshaftUIShell:
                 "has not been classified."
             )
 
+        feedback = getattr(
+            self,
+            "latest_review_item_regeneration_feedback",
+            None,
+        )
+        feedback_item_id = getattr(feedback, "review_item_id", "") if feedback else ""
+
+        if feedback_item_id == selected_item_id:
+            feedback_status_line = (
+                "Regeneration feedback: loaded for targeted child."
+            )
+        else:
+            feedback_status_line = (
+                "Regeneration feedback: not loaded for this review item yet."
+            )
+
         action_hint = "Available actions: Resolve / Defer / Ignore / Request Revision"
 
         if selected_status == PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_RESOLVED:
@@ -3240,6 +3256,7 @@ class CrankshaftUIShell:
             f"ID: {selected_item_id}",
             f"Status: {selected_status}",
             f"Lifecycle: {action_hint}",
+            feedback_status_line,
             f"Source: {source_line}",
             target_line,
             f"Related context: {related_line}",
@@ -3259,10 +3276,11 @@ class CrankshaftUIShell:
             "- redirect the item to a child, parent, or operator/global target",
             "- use AI assistance later through Use Recommended",
             "",
-            "Available now in V5.11.4:",
+            "Available now in V5.11.5:",
             "- select next open item",
             "- request revision",
             "- target selected node / parent / unresolved",
+            "- load targeted review item as regeneration feedback",
             "- mark resolved / deferred / ignored",
             "",
             "Available in later V5.11 slices:",
@@ -3856,6 +3874,235 @@ class CrankshaftUIShell:
             target_label="",
             reason="Operator cleared selected review item target.",
         )
+
+    # ============================================================
+    # PROJECT CRANKSHAFT V5.11.5
+    # REVIEW ITEM TO TARGETED REGENERATION FEEDBACK BRIDGE
+    # ============================================================
+    #
+    # Purpose:
+    # - Convert the selected revision-requested review item into regeneration
+    #   feedback for its targeted child ObjectiveTree node.
+    # - Bridge V5.11 Review / Collaboration selection into the existing V5.9.6
+    #   review-to-regeneration feedback path.
+    #
+    # Boundary:
+    # - feedback bridge only
+    # - does not regenerate child output
+    # - does not accept child output
+    # - does not write upward-source metadata
+    # - does not rebuild parent synthesis
+    # - does not create RuntimeTasks
+    # - does not mutate RuntimeTopology
+    # - does not route through Judgment
+
+    def _v5_11_load_selected_review_item_as_regeneration_feedback(self) -> bool:
+        items = CrankshaftUIShell._v5_11_review_items_from_latest_capture(self)
+        selected_item_id = CrankshaftUIShell._v5_11_selected_review_item_id(
+            self,
+            items,
+        )
+
+        if not selected_item_id:
+            message = (
+                "Cannot load regeneration feedback: no review item is selected."
+            )
+            self.latest_review_item_regeneration_feedback = None
+            self.latest_review_item_regeneration_feedback_message = message
+            self.objective_tree_review_collaboration_message = message
+
+            status_var = getattr(self, "status_var", None)
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set(message)
+
+            append_line = getattr(self, "_append_drawer_line", None)
+
+            if callable(append_line):
+                append_line(message)
+
+            CrankshaftUIShell._safe_refresh_v5_11_review_collaboration_panel(self)
+            return False
+
+        item = CrankshaftUIShell._v5_11_find_review_item_by_id(
+            self,
+            selected_item_id,
+        )
+
+        if item is None:
+            message = (
+                f"Cannot load regeneration feedback: review item "
+                f"{selected_item_id} was not found."
+            )
+            self.latest_review_item_regeneration_feedback = None
+            self.latest_review_item_regeneration_feedback_message = message
+            self.objective_tree_review_collaboration_message = message
+
+            status_var = getattr(self, "status_var", None)
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set(message)
+
+            append_line = getattr(self, "_append_drawer_line", None)
+
+            if callable(append_line):
+                append_line(message)
+
+            CrankshaftUIShell._safe_refresh_v5_11_review_collaboration_panel(self)
+            return False
+
+        status = CrankshaftUIShell._v5_11_review_item_status(self, item)
+
+        if status != PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_REVISION_REQUESTED:
+            message = (
+                "Cannot load regeneration feedback: selected review item must "
+                "be marked revision_requested first."
+            )
+            self.latest_review_item_regeneration_feedback = None
+            self.latest_review_item_regeneration_feedback_message = message
+            self.objective_tree_review_collaboration_message = message
+
+            status_var = getattr(self, "status_var", None)
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set(message)
+
+            append_line = getattr(self, "_append_drawer_line", None)
+
+            if callable(append_line):
+                append_line(message)
+
+            CrankshaftUIShell._safe_refresh_v5_11_review_collaboration_panel(self)
+            return False
+
+        target = CrankshaftUIShell._v5_11_review_item_target_parts(self, item)
+        target_type = target.get("target_type", "unresolved")
+        target_label = target.get("target_label", "")
+        target_node_id = target.get("target_node_id", "")
+
+        if target_type != "child" or not target_label:
+            message = (
+                "Cannot load regeneration feedback: selected review item must "
+                "target a child node first."
+            )
+            self.latest_review_item_regeneration_feedback = None
+            self.latest_review_item_regeneration_feedback_message = message
+            self.objective_tree_review_collaboration_message = message
+
+            status_var = getattr(self, "status_var", None)
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set(message)
+
+            append_line = getattr(self, "_append_drawer_line", None)
+
+            if callable(append_line):
+                append_line(message)
+
+            CrankshaftUIShell._safe_refresh_v5_11_review_collaboration_panel(self)
+            return False
+
+        bridge_ref = f"operator_v5_11_5_review_to_regeneration_{selected_item_id}"
+
+        try:
+            feedback = build_regeneration_feedback_from_review_item(
+                item,
+                target_child_label=target_label,
+                operator_bridge_ref=bridge_ref,
+            )
+        except Exception as exc:
+            message = (
+                "Cannot load regeneration feedback: existing V5.9.6 bridge "
+                f"rejected the selected review item: {exc}"
+            )
+            self.latest_review_item_regeneration_feedback = None
+            self.latest_review_item_regeneration_feedback_message = message
+            self.objective_tree_review_collaboration_message = message
+
+            status_var = getattr(self, "status_var", None)
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set(message)
+
+            append_line = getattr(self, "_append_drawer_line", None)
+
+            if callable(append_line):
+                append_line(message)
+
+            CrankshaftUIShell._safe_refresh_v5_11_review_collaboration_panel(self)
+            return False
+
+        self.latest_review_item_regeneration_feedback = feedback
+
+        blocking_flags = getattr(feedback, "blocking_flags", []) or []
+
+        if blocking_flags:
+            message = (
+                "Cannot load regeneration feedback: "
+                f"{blocking_flags}."
+            )
+            self.latest_review_item_regeneration_feedback_message = message
+            self.objective_tree_review_collaboration_message = message
+
+            status_var = getattr(self, "status_var", None)
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set(message)
+
+            append_line = getattr(self, "_append_drawer_line", None)
+
+            if callable(append_line):
+                append_line(message)
+
+            CrankshaftUIShell._safe_refresh_v5_11_review_collaboration_panel(self)
+            return False
+
+        regeneration_notes = getattr(feedback, "regeneration_notes", "") or ""
+
+        self.latest_child_output_regeneration_operator_notes = regeneration_notes
+        self.latest_child_output_regeneration_message = (
+            f"Loaded targeted review item {selected_item_id} as regeneration "
+            f"notes for {target_label}. Regeneration has not run yet."
+        )
+        self.latest_review_item_regeneration_feedback_message = (
+            f"Loaded targeted review item {selected_item_id} as regeneration "
+            f"feedback for child {target_label}."
+        )
+        self.objective_tree_review_collaboration_message = (
+            self.latest_review_item_regeneration_feedback_message
+        )
+
+        if target_node_id:
+            tree = getattr(self, "objective_tree_state", None)
+            nodes_by_id = getattr(tree, "nodes_by_id", {}) if tree is not None else {}
+
+            if target_node_id in nodes_by_id:
+                self.selected_objective_node_id = target_node_id
+                self.objective_tree_selection_message = (
+                    f"Selected regeneration feedback target child: {target_label}"
+                )
+
+        status_var = getattr(self, "status_var", None)
+
+        if status_var is not None and hasattr(status_var, "set"):
+            status_var.set(self.latest_review_item_regeneration_feedback_message)
+
+        append_line = getattr(self, "_append_drawer_line", None)
+
+        if callable(append_line):
+            append_line(self.latest_review_item_regeneration_feedback_message)
+
+        CrankshaftUIShell._safe_refresh_v5_11_review_collaboration_panel(self)
+        CrankshaftUIShell._safe_refresh_selected_objective_detail_panel(self)
+        CrankshaftUIShell._safe_refresh_objective_tree_workflow_state_panel(self)
+        CrankshaftUIShell._safe_refresh_objective_tree_visual_skeleton_surface(self)
+
+        try:
+            CrankshaftUIShell._refresh_child_output_review_surfaces(self)
+        except Exception:
+            pass
+
+        return True
 
     def _format_v5_11_review_collaboration_panel(self) -> str:
         result = getattr(
@@ -4569,10 +4816,22 @@ class CrankshaftUIShell:
             style="Dark.TButton",
         ).grid(row=2, column=2, padx=(0, 6), pady=(6, 0), sticky="w")
 
+
+        # V5.11.5 Review Item -> Targeted Regeneration Feedback Bridge.
+        #
+        # Converts the selected revision-requested child-targeted review item
+        # into regeneration notes. It does not regenerate automatically.
+        ttk.Button(
+            review_button_frame,
+            text="Load Feedback",
+            command=self._v5_11_load_selected_review_item_as_regeneration_feedback,
+            style="Dark.TButton",
+        ).grid(row=2, column=3, padx=(0, 6), pady=(6, 0), sticky="w")
+
         review_collaboration_frame = ttk.LabelFrame(
             review_collaboration_tab,
             text=(
-                "Review / Collaboration — V5.11.4 revision targeting; "
+                "Review / Collaboration — V5.11.5 targeted feedback bridge; "
                 "center map remains entry point"
             ),
             padding=8,
