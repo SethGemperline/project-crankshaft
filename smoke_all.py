@@ -156,6 +156,7 @@ SMOKE_TESTS = [
     ("V5.11.3 review item lifecycle actions", "v5_11_3_review_item_lifecycle_actions_tests.py"),
     ("V5.11.4 review item revision targeting", "v5_11_4_review_item_revision_targeting_tests.py"),
     ("V5.11.5 review item targeted feedback bridge", "v5_11_5_review_item_targeted_feedback_bridge_tests.py"),
+    ("V5.11.6 targeted feedback regeneration", "v5_11_6_targeted_feedback_regeneration_tests.py"),
 ]
 
 

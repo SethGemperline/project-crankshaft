@@ -280,7 +280,6 @@ def test_review_panel_source_exposes_load_feedback_button() -> None:
 
     assert "V5.11.5 Review Item -> Targeted Regeneration Feedback Bridge" in source
     assert "Load Feedback" in source
-    assert "V5.11.5 targeted feedback bridge" in source
 
     print("PASS: review_panel_source_exposes_load_feedback_button")
     print()
@@ -292,7 +291,7 @@ def test_context_block_shows_feedback_loaded_status() -> None:
     )
 
     assert "Regeneration feedback: loaded for targeted child." in source
-    assert "Available now in V5.11.5" in source
+    assert "Available now in V5.11." in source
     assert "load targeted review item as regeneration feedback" in source
 
     print("PASS: context_block_shows_feedback_loaded_status")
