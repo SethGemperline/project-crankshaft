@@ -3238,6 +3238,59 @@ class CrankshaftUIShell:
                 "Regeneration feedback: not loaded for this review item yet."
             )
 
+        latest_source = getattr(self, "latest_child_output_source", None)
+        latest_source_status = (
+            getattr(latest_source, "acceptance_status", "")
+            if latest_source is not None
+            else ""
+        )
+        latest_source_label = (
+            getattr(latest_source, "child_label", "")
+            if latest_source is not None
+            else ""
+        )
+        feedback_target_label = (
+            getattr(feedback, "target_child_label", "")
+            if feedback is not None
+            else ""
+        )
+
+        if (
+            feedback_item_id == selected_item_id
+            and latest_source is not None
+            and latest_source_label == feedback_target_label
+            and latest_source_status == CHILD_OUTPUT_ACCEPTANCE_STATUS_ACCEPTED
+        ):
+            regenerated_review_status_line = (
+                "Regenerated output review: accepted; upward write not run yet."
+            )
+        elif (
+            feedback_item_id == selected_item_id
+            and latest_source is not None
+            and latest_source_label == feedback_target_label
+            and latest_source_status == CHILD_OUTPUT_ACCEPTANCE_STATUS_REJECTED
+        ):
+            regenerated_review_status_line = (
+                "Regenerated output review: rejected; item remains available."
+            )
+        elif (
+            feedback_item_id == selected_item_id
+            and latest_source is not None
+            and latest_source_label == feedback_target_label
+            and latest_source_status == CHILD_OUTPUT_ACCEPTANCE_STATUS_GENERATED
+        ):
+            regenerated_review_status_line = (
+                "Regenerated output review: awaiting operator acceptance."
+            )
+        elif feedback_item_id == selected_item_id:
+            regenerated_review_status_line = (
+                "Regenerated output review: no matching generated output yet."
+            )
+        else:
+            regenerated_review_status_line = (
+                "Regenerated output review: not linked to this review item."
+            )
+
         latest_regeneration_message = getattr(
             self,
             "latest_child_output_regeneration_message",
@@ -3279,6 +3332,7 @@ class CrankshaftUIShell:
             f"Lifecycle: {action_hint}",
             feedback_status_line,
             regeneration_status_line,
+            regenerated_review_status_line,
             f"Source: {source_line}",
             target_line,
             f"Related context: {related_line}",
@@ -3298,12 +3352,13 @@ class CrankshaftUIShell:
             "- redirect the item to a child, parent, or operator/global target",
             "- use AI assistance later through Use Recommended",
             "",
-            "Available now in V5.11.6:",
+            "Available now in V5.11.7:",
             "- select next open item",
             "- request revision",
             "- target selected node / parent / unresolved",
             "- load targeted review item as regeneration feedback",
             "- regenerate targeted child output from loaded feedback",
+            "- review / accept / reject regenerated child output",
             "- mark resolved / deferred / ignored",
             "",
             "Available in later V5.11 slices:",
@@ -4357,6 +4412,254 @@ class CrankshaftUIShell:
             pass
 
         return True
+    
+    # ============================================================
+    # PROJECT CRANKSHAFT V5.11.7
+    # REGENERATED CHILD OUTPUT REVIEW / ACCEPTANCE BRIDGE
+    # ============================================================
+    #
+    # Purpose:
+    # - Let the operator review, accept, or reject the child output regenerated
+    #   from V5.11.6 targeted review feedback.
+    # - Reuse existing V5.8.3 child-output review/accept/reject methods.
+    #
+    # Boundary:
+    # - review/acceptance state only
+    # - does not write upward-source metadata
+    # - does not rebuild parent synthesis
+    # - does not resolve review items automatically
+    # - does not recapture review items
+    # - does not create RuntimeTasks
+    # - does not mutate RuntimeTopology
+    # - does not route through Judgment
+
+    def _v5_11_latest_regenerated_child_output_matches_loaded_feedback(
+        self,
+    ) -> tuple[bool, str]:
+        feedback = getattr(
+            self,
+            "latest_review_item_regeneration_feedback",
+            None,
+        )
+
+        if feedback is None:
+            return (
+                False,
+                "No targeted review feedback has been loaded yet.",
+            )
+
+        target_child_label = str(
+            getattr(feedback, "target_child_label", "") or ""
+        ).strip()
+
+        if not target_child_label:
+            return (
+                False,
+                "Loaded review feedback has no target child label.",
+            )
+
+        source = getattr(self, "latest_child_output_source", None)
+
+        if source is None:
+            return (
+                False,
+                "No regenerated child output is available for review.",
+            )
+
+        source_child_label = str(getattr(source, "child_label", "") or "").strip()
+
+        if source_child_label != target_child_label:
+            return (
+                False,
+                (
+                    "Latest child output does not match loaded feedback target: "
+                    f"expected {target_child_label}, got {source_child_label or 'none'}."
+                ),
+            )
+
+        return True, f"Latest regenerated child output matches {target_child_label}."
+
+
+    def _v5_11_open_regenerated_child_output_review(self) -> bool:
+        matches, message = (
+            CrankshaftUIShell._v5_11_latest_regenerated_child_output_matches_loaded_feedback(
+                self
+            )
+        )
+
+        if not matches:
+            self.latest_child_output_review_message = message
+            self.objective_tree_review_collaboration_message = message
+
+            status_var = getattr(self, "status_var", None)
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set(message)
+
+            append_line = getattr(self, "_append_drawer_line", None)
+
+            if callable(append_line):
+                append_line(message)
+
+            CrankshaftUIShell._safe_refresh_v5_11_review_collaboration_panel(self)
+            return False
+
+        source = getattr(self, "latest_child_output_source", None)
+        child_label = getattr(source, "child_label", "child")
+
+        self.latest_child_output_review_message = (
+            f"Opened regenerated child output review for {child_label}."
+        )
+        self.objective_tree_review_collaboration_message = (
+            self.latest_child_output_review_message
+        )
+
+        append_line = getattr(self, "_append_drawer_line", None)
+
+        if callable(append_line):
+            append_line(self.latest_child_output_review_message)
+
+        try:
+            CrankshaftUIShell.open_child_output_review_window(self)
+        except Exception:
+            CrankshaftUIShell._refresh_child_output_review_surfaces(self)
+
+        CrankshaftUIShell._safe_refresh_v5_11_review_collaboration_panel(self)
+        return True
+
+
+    def _v5_11_accept_regenerated_child_output_for_review_loop(self) -> bool:
+        matches, message = (
+            CrankshaftUIShell._v5_11_latest_regenerated_child_output_matches_loaded_feedback(
+                self
+            )
+        )
+
+        if not matches:
+            self.latest_child_output_review_message = message
+            self.objective_tree_review_collaboration_message = message
+
+            status_var = getattr(self, "status_var", None)
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set(message)
+
+            append_line = getattr(self, "_append_drawer_line", None)
+
+            if callable(append_line):
+                append_line(message)
+
+            CrankshaftUIShell._safe_refresh_v5_11_review_collaboration_panel(self)
+            return False
+
+        result = CrankshaftUIShell._main_workflow_accept_child_output_for_upward_synthesis(
+            self
+        )
+
+        source = getattr(self, "latest_child_output_source", None)
+
+        if not result or source is None:
+            message = getattr(
+                self,
+                "latest_child_output_review_message",
+                "Could not accept regenerated child output.",
+            )
+            self.objective_tree_review_collaboration_message = message
+            CrankshaftUIShell._safe_refresh_v5_11_review_collaboration_panel(self)
+            return False
+
+        child_label = getattr(source, "child_label", "child")
+        message = (
+            f"Accepted regenerated child output for {child_label}. "
+            "Upward write has not run yet."
+        )
+
+        self.latest_child_output_review_message = message
+        self.objective_tree_review_collaboration_message = message
+
+        status_var = getattr(self, "status_var", None)
+
+        if status_var is not None and hasattr(status_var, "set"):
+            status_var.set(message)
+
+        append_line = getattr(self, "_append_drawer_line", None)
+
+        if callable(append_line):
+            append_line(message)
+
+        CrankshaftUIShell._safe_refresh_v5_11_review_collaboration_panel(self)
+        CrankshaftUIShell._safe_refresh_selected_objective_detail_panel(self)
+        CrankshaftUIShell._safe_refresh_objective_tree_workflow_state_panel(self)
+        CrankshaftUIShell._safe_refresh_objective_tree_visual_skeleton_surface(self)
+
+        return True
+
+
+    def _v5_11_reject_regenerated_child_output_for_review_loop(self) -> bool:
+        matches, message = (
+            CrankshaftUIShell._v5_11_latest_regenerated_child_output_matches_loaded_feedback(
+                self
+            )
+        )
+
+        if not matches:
+            self.latest_child_output_review_message = message
+            self.objective_tree_review_collaboration_message = message
+
+            status_var = getattr(self, "status_var", None)
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set(message)
+
+            append_line = getattr(self, "_append_drawer_line", None)
+
+            if callable(append_line):
+                append_line(message)
+
+            CrankshaftUIShell._safe_refresh_v5_11_review_collaboration_panel(self)
+            return False
+
+        result = CrankshaftUIShell._main_workflow_reject_child_output_for_upward_synthesis(
+            self
+        )
+
+        source = getattr(self, "latest_child_output_source", None)
+
+        if not result or source is None:
+            message = getattr(
+                self,
+                "latest_child_output_review_message",
+                "Could not reject regenerated child output.",
+            )
+            self.objective_tree_review_collaboration_message = message
+            CrankshaftUIShell._safe_refresh_v5_11_review_collaboration_panel(self)
+            return False
+
+        child_label = getattr(source, "child_label", "child")
+        message = (
+            f"Rejected regenerated child output for {child_label}. "
+            "Review item remains available for later revision."
+        )
+
+        self.latest_child_output_review_message = message
+        self.objective_tree_review_collaboration_message = message
+
+        status_var = getattr(self, "status_var", None)
+
+        if status_var is not None and hasattr(status_var, "set"):
+            status_var.set(message)
+
+        append_line = getattr(self, "_append_drawer_line", None)
+
+        if callable(append_line):
+            append_line(message)
+
+        CrankshaftUIShell._safe_refresh_v5_11_review_collaboration_panel(self)
+        CrankshaftUIShell._safe_refresh_selected_objective_detail_panel(self)
+        CrankshaftUIShell._safe_refresh_objective_tree_workflow_state_panel(self)
+        CrankshaftUIShell._safe_refresh_objective_tree_visual_skeleton_surface(self)
+
+        return True
 
     def _format_v5_11_review_collaboration_panel(self) -> str:
         result = getattr(
@@ -5094,10 +5397,36 @@ class CrankshaftUIShell:
             style="Dark.TButton",
         ).grid(row=2, column=4, padx=(0, 6), pady=(6, 0), sticky="w")
 
+
+        # V5.11.7 Regenerated Child Output Review / Acceptance Bridge.
+        #
+        # Reuses existing V5.8.3 child output review/accept/reject methods.
+        # It does not write upward metadata or rebuild parent synthesis.
+        ttk.Button(
+            review_button_frame,
+            text="Review Regen",
+            command=self._v5_11_open_regenerated_child_output_review,
+            style="Dark.TButton",
+        ).grid(row=3, column=0, padx=(0, 6), pady=(6, 0), sticky="w")
+
+        ttk.Button(
+            review_button_frame,
+            text="Accept Regen",
+            command=self._v5_11_accept_regenerated_child_output_for_review_loop,
+            style="Dark.TButton",
+        ).grid(row=3, column=1, padx=(0, 6), pady=(6, 0), sticky="w")
+
+        ttk.Button(
+            review_button_frame,
+            text="Reject Regen",
+            command=self._v5_11_reject_regenerated_child_output_for_review_loop,
+            style="Dark.TButton",
+        ).grid(row=3, column=2, padx=(0, 6), pady=(6, 0), sticky="w")
+
         review_collaboration_frame = ttk.LabelFrame(
             review_collaboration_tab,
             text=(
-                "Review / Collaboration — V5.11.6 targeted regeneration; "
+                "Review / Collaboration — V5.11.7 regenerated output review; "
                 "center map remains entry point"
             ),
             padding=8,

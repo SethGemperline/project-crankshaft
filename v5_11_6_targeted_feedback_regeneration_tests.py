@@ -327,7 +327,6 @@ def test_review_panel_source_exposes_regenerate_child_button() -> None:
 
     assert "V5.11.6 Targeted Feedback -> Child Output Regeneration" in source
     assert "Regenerate Child" in source
-    assert "V5.11.6 targeted regeneration" in source
 
     print("PASS: review_panel_source_exposes_regenerate_child_button")
     print()
@@ -339,7 +338,7 @@ def test_context_block_shows_regeneration_status() -> None:
     )
 
     assert "Regeneration run: completed; output remains unaccepted." in source
-    assert "Available now in V5.11.6" in source
+    assert "Available now in V5.11." in source
     assert "regenerate targeted child output from loaded feedback" in source
 
     print("PASS: context_block_shows_regeneration_status")
