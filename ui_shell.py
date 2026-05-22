@@ -9053,12 +9053,192 @@ class CrankshaftUIShell:
             f"{resolved_count} resolved"
         )
 
+    # ============================================================
+    # PROJECT CRANKSHAFT V5.12.3
+    # NODE QUESTION COUNTS / CENTER-MAP ENTRY POINT
+    # ============================================================
+    #
+    # Purpose:
+    # - Surface active synthesis questions where the operator already works:
+    #   on the selected parent/workstream center card and its child cards.
+    # - Map explicitly targeted review items to child nodes when available.
+    # - For unresolved captured items, infer a child display target from prompt
+    #   labels such as "Protagonist:" or "Antagonist / Opposition:".
+    #
+    # Boundary:
+    # - display-only question visibility
+    # - does not answer questions
+    # - does not begin maintenance sessions
+    # - does not approve guidance
+    # - does not regenerate output
+    # - does not rebuild synthesis
+    # - does not create RuntimeTasks
+    # - does not mutate ObjectiveTree or RuntimeTopology
+
+    def _v5_12_node_question_counts_for_center_map(
+        self,
+        *,
+        parent_id: str,
+        child_statuses: list[dict],
+    ) -> dict:
+        """
+        Derive active question counts for the selected center-map parent and
+        its immediate child cards from the latest captured review items.
+
+        Active visibility includes open and revision-requested items. Resolved,
+        deferred, and ignored items remain history rather than active map noise.
+        """
+
+        child_counts = {
+            str(child.get("child_id", "") or ""): 0
+            for child in child_statuses
+            if str(child.get("child_id", "") or "")
+        }
+
+        default_result = {
+            "captured": False,
+            "active_total": 0,
+            "mapped_to_children": 0,
+            "parent_or_unassigned": 0,
+            "child_counts": child_counts,
+        }
+
+        capture_result = getattr(
+            self,
+            "latest_parent_synthesis_review_capture_result",
+            None,
+        )
+
+        if capture_result is None:
+            return default_result
+
+        capture_parent_id = str(
+            getattr(capture_result, "objective_node_id", "") or ""
+        ).strip()
+
+        if parent_id and capture_parent_id and capture_parent_id != parent_id:
+            return default_result
+
+        review_items = list(
+            getattr(capture_result, "review_items", []) or []
+        )
+        active_statuses = {
+            PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_OPEN,
+            PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_REVISION_REQUESTED,
+        }
+
+        child_ids_by_label = {
+            str(child.get("child_label", "") or "").strip().lower(): str(
+                child.get("child_id", "") or ""
+            ).strip()
+            for child in child_statuses
+            if str(child.get("child_id", "") or "").strip()
+            and str(child.get("child_label", "") or "").strip()
+        }
+
+        active_total = 0
+        mapped_to_children = 0
+
+        for item in review_items:
+            status = CrankshaftUIShell._v5_11_review_item_status(self, item)
+
+            if status not in active_statuses:
+                continue
+
+            active_total += 1
+
+            target_type = str(
+                getattr(item, "target_type", "") or ""
+            ).strip().lower()
+            target_node_id = str(
+                getattr(item, "target_node_id", "") or ""
+            ).strip()
+            target_label = str(
+                getattr(item, "target_label", "") or ""
+            ).strip().lower()
+            question = CrankshaftUIShell._v5_11_review_item_question(
+                self,
+                item,
+            ).lower()
+
+            matched_child_id = ""
+
+            if target_node_id in child_counts:
+                matched_child_id = target_node_id
+            elif (
+                target_type == "child"
+                and target_label in child_ids_by_label
+            ):
+                matched_child_id = child_ids_by_label[target_label]
+            elif target_type != "parent" and target_node_id != parent_id:
+                for child_label, child_id in child_ids_by_label.items():
+                    if f"{child_label}:" in question:
+                        matched_child_id = child_id
+                        break
+
+            if matched_child_id:
+                child_counts[matched_child_id] += 1
+                mapped_to_children += 1
+
+        return {
+            "captured": bool(getattr(capture_result, "captured", False)),
+            "active_total": active_total,
+            "mapped_to_children": mapped_to_children,
+            "parent_or_unassigned": active_total - mapped_to_children,
+            "child_counts": child_counts,
+        }
+
+
+    def _v5_12_format_parent_question_badge_line(
+        self,
+        question_counts: dict,
+    ) -> str:
+        """
+        Compact parent/workstream collaboration attention summary.
+        """
+
+        if not question_counts.get("captured", False):
+            return ""
+
+        active_total = int(question_counts.get("active_total", 0) or 0)
+        mapped_count = int(question_counts.get("mapped_to_children", 0) or 0)
+        parent_count = int(question_counts.get("parent_or_unassigned", 0) or 0)
+
+        if active_total == 0:
+            return "Collaboration: no active questions remain on this workstream."
+
+        return (
+            f"Collaboration: {active_total} active question(s)  ·  "
+            f"{mapped_count} mapped to child cards  ·  "
+            f"{parent_count} parent / unassigned"
+        )
+
+
+    def _v5_12_format_child_question_badge_line(
+        self,
+        child: dict,
+        question_counts: dict,
+    ) -> str:
+        """
+        Compact child-card question count shown once a review capture exists.
+        """
+
+        if not question_counts.get("captured", False):
+            return ""
+
+        child_id = str(child.get("child_id", "") or "")
+        child_counts = question_counts.get("child_counts", {}) or {}
+        active_count = int(child_counts.get(child_id, 0) or 0)
+
+        return f"Questions: {active_count} active"
+
     def _v5_10_center_workflow_snapshot(self) -> dict:
         """
         V5.10.8 Parent Review Status / Next-Step Clarity.
+        V5.12.3 Node Question Counts / Center-Map Entry Point.
 
-        Builds the center workflow snapshot, now including parent review counts
-        when parent synthesis review items have been captured.
+        Builds the center workflow snapshot, including parent review counts and
+        display-only active-question counts mapped to immediate child cards.
         """
 
         tree, parent_node = CrankshaftUIShell._v5_10_selected_center_workflow_parent(
@@ -9084,6 +9264,13 @@ class CrankshaftUIShell:
                     "deferred": 0,
                     "ignored": 0,
                     "message": "No parent synthesis review items have been captured yet.",
+                },
+                "node_question_counts": {
+                    "captured": False,
+                    "active_total": 0,
+                    "mapped_to_children": 0,
+                    "parent_or_unassigned": 0,
+                    "child_counts": {},
                 },
                 "phase": "Select parent/workstream",
                 "next_action": "Load or select an ObjectiveTree parent/workstream.",
@@ -9119,6 +9306,13 @@ class CrankshaftUIShell:
             CrankshaftUIShell._v5_10_parent_review_counts_for_center_workflow(
                 self,
                 parent_id,
+            )
+        )
+        node_question_counts = (
+            CrankshaftUIShell._v5_12_node_question_counts_for_center_map(
+                self,
+                parent_id=parent_id,
+                child_statuses=child_statuses,
             )
         )
 
@@ -9161,6 +9355,7 @@ class CrankshaftUIShell:
             "accepted_count": accepted_count,
             "upward_ready_count": upward_ready_count,
             "review_counts": review_counts,
+            "node_question_counts": node_question_counts,
             "phase": phase,
             "next_action": next_action,
         }
@@ -10311,6 +10506,7 @@ class CrankshaftUIShell:
         V5.10.6 Center Map Parent Draft / Attach Loop.
         V5.10.7 Preserve Center Workflow Focus.
         V5.10.8 Parent Review Status / Next-Step Clarity.
+        V5.12.3 Node Question Counts / Center-Map Entry Point.
         
         Keeps the V5.10 center-map workflow ownership surface compact, keeps one
         primary parent/workflow action, keeps child-specific action buttons on
@@ -10318,7 +10514,8 @@ class CrankshaftUIShell:
         a generated output is ready for operator decision, and advances the
         parent/workstream action through draft, attach, and review capture,
         while preserving parent/workstream focus after child-card actions and
-        surfacing parent review counts after review-item capture.
+        surfacing parent review counts after review-item capture, and exposing
+        display-only active question counts on the parent and child map cards.
 
         Boundary:
         - UI action routing only
@@ -10338,6 +10535,16 @@ class CrankshaftUIShell:
             CrankshaftUIShell._v5_10_format_parent_review_status_line(
                 self,
                 snapshot,
+            )
+        )
+
+        # V5.12.3 Node Question Counts / Center-Map Entry Point.
+        #
+        # Display-only map visibility for active collaboration questions.
+        parent_question_badge_line = (
+            CrankshaftUIShell._v5_12_format_parent_question_badge_line(
+                self,
+                snapshot.get("node_question_counts", {}) or {},
             )
         )
 
@@ -10462,6 +10669,25 @@ class CrankshaftUIShell:
             )
             next_summary_row += 1
 
+        if parent_question_badge_line:
+            tk.Label(
+                summary_frame,
+                text=parent_question_badge_line,
+                bg=colors["bg"],
+                fg=colors["text"],
+                font=("Segoe UI", 8, "bold"),
+                anchor="w",
+                wraplength=760,
+                justify="left",
+            ).grid(
+                row=next_summary_row,
+                column=0,
+                columnspan=3,
+                sticky="ew",
+                pady=(2, 0),
+            )
+            next_summary_row += 1
+
         tk.Label(
             summary_frame,
             text=f"Next: {snapshot['next_action']}",
@@ -10552,6 +10778,13 @@ class CrankshaftUIShell:
 
             output_status = "generated" if child["generated"] else "not generated"
             upward_status = "written" if child["upward_written"] else "not written"
+            child_question_badge_line = (
+                CrankshaftUIShell._v5_12_format_child_question_badge_line(
+                    self,
+                    child,
+                    snapshot.get("node_question_counts", {}) or {},
+                )
+            )
 
             tk.Label(
                 child_card,
@@ -10591,6 +10824,21 @@ class CrankshaftUIShell:
                 wraplength=200,
             ).grid(row=2, column=0, sticky="ew", pady=(4, 0))
 
+            child_action_row = 3
+
+            if child_question_badge_line:
+                tk.Label(
+                    child_card,
+                    text=child_question_badge_line,
+                    bg=colors["card"],
+                    fg=colors["text"],
+                    font=("Segoe UI", 7, "bold"),
+                    anchor="center",
+                    justify="center",
+                    wraplength=200,
+                ).grid(row=3, column=0, sticky="ew", pady=(4, 0))
+                child_action_row = 4
+
             child_button = tk.Button(
                 child_card,
                 text=child_action_descriptor.get("button_text", "Action"),
@@ -10616,14 +10864,19 @@ class CrankshaftUIShell:
                     else tk.DISABLED
                 ),
             )
-            child_button.grid(row=3, column=0, sticky="ew", pady=(5, 0))
+            child_button.grid(
+                row=child_action_row,
+                column=0,
+                sticky="ew",
+                pady=(5, 0),
+            )
 
             CrankshaftUIShell._bind_objective_tree_card_map_mousewheel(
                 self,
                 child_button,
             )
 
-            next_row = 4
+            next_row = child_action_row + 1
 
             if review_action_descriptors:
                 review_button_frame = tk.Frame(

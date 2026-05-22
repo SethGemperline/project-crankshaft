@@ -162,6 +162,7 @@ SMOKE_TESTS = [
     ("V5.11.9 review-driven parent rebuild", "v5_11_9_review_driven_parent_rebuild_tests.py"),
     ("V5.12.1 collaboration workspace reclamation", "v5_12_1_collaboration_workspace_reclamation_tests.py"),
     ("V5.12.2 maintenance collaboration contract", "v5_12_2_maintenance_collaboration_contract_tests.py"),
+    ("V5.12.3 node question counts center map", "v5_12_3_node_question_counts_center_map_tests.py"),
 ]
 
 
