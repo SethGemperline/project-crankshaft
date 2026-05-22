@@ -772,6 +772,17 @@ class CrankshaftUIShell:
         )
         self.latest_parent_synthesis_rebuild_count = 0
 
+        # V5.11.9 review-driven parent rebuild provenance state.
+        #
+        # Rebuild clears the prior artifact's captured-review state because that
+        # capture belongs to the old draft. This lightweight provenance snapshot
+        # preserves which selected review item caused the rebuilt parent draft
+        # so a later reconciliation slice can explicitly resolve or supersede it.
+        self.latest_review_driven_parent_rebuild_origin_item = None
+        self.latest_review_driven_parent_rebuild_message = (
+            "No parent rebuild has been launched from a targeted review revision yet."
+        )
+
         self.runtime_topology_window: Optional[tk.Toplevel] = None
         self.runtime_topology_text: Optional[ScrolledText] = None
 
@@ -3326,6 +3337,44 @@ class CrankshaftUIShell:
                 "Upward write: not linked to this review item."
             )
 
+        latest_review_rebuild_origin = getattr(
+            self,
+            "latest_review_driven_parent_rebuild_origin_item",
+            None,
+        )
+        rebuild_origin_item_id = (
+            getattr(latest_review_rebuild_origin, "review_item_id", "")
+            if latest_review_rebuild_origin is not None
+            else ""
+        )
+        parent_rebuild_result = getattr(
+            self,
+            "latest_parent_synthesis_rebuild_result",
+            None,
+        )
+
+        if (
+            selected_item_id
+            and rebuild_origin_item_id == selected_item_id
+            and getattr(parent_rebuild_result, "rebuilt", False)
+        ):
+            parent_rebuild_status_line = (
+                "Parent rebuild: complete from revised child output; "
+                "review reconciliation still pending."
+            )
+        elif feedback_item_id == selected_item_id and bridge_bridged:
+            parent_rebuild_status_line = (
+                "Parent rebuild: revised upward source ready for rebuild."
+            )
+        elif feedback_item_id == selected_item_id:
+            parent_rebuild_status_line = (
+                "Parent rebuild: waiting for revised upward source."
+            )
+        else:
+            parent_rebuild_status_line = (
+                "Parent rebuild: not linked to this review item."
+            )
+
         latest_regeneration_message = getattr(
             self,
             "latest_child_output_regeneration_message",
@@ -3369,6 +3418,7 @@ class CrankshaftUIShell:
             regeneration_status_line,
             regenerated_review_status_line,
             upward_write_status_line,
+            parent_rebuild_status_line,
             f"Source: {source_line}",
             target_line,
             f"Related context: {related_line}",
@@ -3388,7 +3438,7 @@ class CrankshaftUIShell:
             "- redirect the item to a child, parent, or operator/global target",
             "- use AI assistance later through Use Recommended",
             "",
-            "Available now in V5.11.8:",
+            "Available now in V5.11.9:",
             "- select next open item",
             "- request revision",
             "- target selected node / parent / unresolved",
@@ -3396,6 +3446,7 @@ class CrankshaftUIShell:
             "- regenerate targeted child output from loaded feedback",
             "- review / accept / reject regenerated child output",
             "- write accepted regenerated output upward",
+            "- rebuild parent draft from revised upward source",
             "- mark resolved / deferred / ignored",
             "",
             "Available in later V5.11 slices:",
@@ -4860,6 +4911,293 @@ class CrankshaftUIShell:
 
         return True
 
+    # ============================================================
+    # PROJECT CRANKSHAFT V5.11.9
+    # REVIEW-DRIVEN REVISED PARENT SYNTHESIS REBUILD BRIDGE
+    # ============================================================
+    #
+    # Purpose:
+    # - Rebuild the parent synthesis draft after an accepted regenerated child
+    #   output has been written upward.
+    # - Reuse the existing V5.9.7 parent synthesis rebuild path.
+    # - Preserve a lightweight snapshot of the originating review item before
+    #   rebuild clears the old draft's stale capture state.
+    #
+    # Boundary:
+    # - parent draft rebuild only
+    # - does not attach rebuilt artifact automatically
+    # - does not resolve review items automatically
+    # - does not recapture review items automatically
+    # - does not create RuntimeTasks
+    # - does not mutate RuntimeTopology
+    # - does not route through Judgment
+
+    def _v5_11_rebuild_parent_synthesis_from_revised_feedback(self) -> bool:
+        items = CrankshaftUIShell._v5_11_review_items_from_latest_capture(self)
+        selected_item_id = CrankshaftUIShell._v5_11_selected_review_item_id(
+            self,
+            items,
+        )
+
+        if not selected_item_id:
+            message = (
+                "Cannot rebuild parent synthesis from revision feedback: "
+                "no review item is selected."
+            )
+            self.latest_review_driven_parent_rebuild_message = message
+            self.objective_tree_review_collaboration_message = message
+
+            status_var = getattr(self, "status_var", None)
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set(message)
+
+            append_line = getattr(self, "_append_drawer_line", None)
+
+            if callable(append_line):
+                append_line(message)
+
+            CrankshaftUIShell._safe_refresh_v5_11_review_collaboration_panel(self)
+            return False
+
+        origin_item = CrankshaftUIShell._v5_11_find_review_item_by_id(
+            self,
+            selected_item_id,
+        )
+
+        if origin_item is None:
+            message = (
+                "Cannot rebuild parent synthesis from revision feedback: "
+                f"selected review item {selected_item_id} was not found."
+            )
+            self.latest_review_driven_parent_rebuild_message = message
+            self.objective_tree_review_collaboration_message = message
+
+            status_var = getattr(self, "status_var", None)
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set(message)
+
+            append_line = getattr(self, "_append_drawer_line", None)
+
+            if callable(append_line):
+                append_line(message)
+
+            CrankshaftUIShell._safe_refresh_v5_11_review_collaboration_panel(self)
+            return False
+
+        origin_status = CrankshaftUIShell._v5_11_review_item_status(
+            self,
+            origin_item,
+        )
+
+        if origin_status != PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_REVISION_REQUESTED:
+            message = (
+                "Cannot rebuild parent synthesis from revision feedback: "
+                "selected review item must be revision_requested."
+            )
+            self.latest_review_driven_parent_rebuild_message = message
+            self.objective_tree_review_collaboration_message = message
+
+            status_var = getattr(self, "status_var", None)
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set(message)
+
+            append_line = getattr(self, "_append_drawer_line", None)
+
+            if callable(append_line):
+                append_line(message)
+
+            CrankshaftUIShell._safe_refresh_v5_11_review_collaboration_panel(self)
+            return False
+
+        feedback = getattr(
+            self,
+            "latest_review_item_regeneration_feedback",
+            None,
+        )
+        source = getattr(self, "latest_child_output_source", None)
+        bridge_result = getattr(
+            self,
+            "latest_child_output_upward_source_bridge_result",
+            None,
+        )
+
+        if feedback is None or source is None:
+            message = (
+                "Cannot rebuild parent synthesis from revision feedback: "
+                "no regenerated child feedback/output is available."
+            )
+            self.latest_review_driven_parent_rebuild_message = message
+            self.objective_tree_review_collaboration_message = message
+
+            status_var = getattr(self, "status_var", None)
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set(message)
+
+            append_line = getattr(self, "_append_drawer_line", None)
+
+            if callable(append_line):
+                append_line(message)
+
+            CrankshaftUIShell._safe_refresh_v5_11_review_collaboration_panel(self)
+            return False
+
+        child_label = str(getattr(source, "child_label", "") or "").strip()
+        feedback_child_label = str(
+            getattr(feedback, "target_child_label", "") or ""
+        ).strip()
+
+        if not child_label or child_label != feedback_child_label:
+            message = (
+                "Cannot rebuild parent synthesis from revision feedback: "
+                "latest child output does not match the loaded feedback target."
+            )
+            self.latest_review_driven_parent_rebuild_message = message
+            self.objective_tree_review_collaboration_message = message
+
+            status_var = getattr(self, "status_var", None)
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set(message)
+
+            append_line = getattr(self, "_append_drawer_line", None)
+
+            if callable(append_line):
+                append_line(message)
+
+            CrankshaftUIShell._safe_refresh_v5_11_review_collaboration_panel(self)
+            return False
+
+        if not getattr(bridge_result, "bridged", False):
+            message = (
+                f"Cannot rebuild parent synthesis from revision feedback for "
+                f"{child_label}: revised child output has not been written upward yet."
+            )
+            self.latest_review_driven_parent_rebuild_message = message
+            self.objective_tree_review_collaboration_message = message
+
+            status_var = getattr(self, "status_var", None)
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set(message)
+
+            append_line = getattr(self, "_append_drawer_line", None)
+
+            if callable(append_line):
+                append_line(message)
+
+            CrankshaftUIShell._safe_refresh_v5_11_review_collaboration_panel(self)
+            return False
+
+        capture_result = getattr(
+            self,
+            "latest_parent_synthesis_review_capture_result",
+            None,
+        )
+        parent_node_id = (
+            getattr(capture_result, "objective_node_id", "")
+            if capture_result is not None
+            else ""
+        )
+
+        if not parent_node_id:
+            parent_node_id = str(
+                getattr(source, "parent_objective_node_id", "") or ""
+            ).strip()
+
+        tree = getattr(self, "objective_tree_state", None)
+        nodes_by_id = getattr(tree, "nodes_by_id", {}) if tree is not None else {}
+
+        if not parent_node_id or parent_node_id not in nodes_by_id:
+            message = (
+                "Cannot rebuild parent synthesis from revision feedback: "
+                "owning parent/workstream node was not found."
+            )
+            self.latest_review_driven_parent_rebuild_message = message
+            self.objective_tree_review_collaboration_message = message
+
+            status_var = getattr(self, "status_var", None)
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set(message)
+
+            append_line = getattr(self, "_append_drawer_line", None)
+
+            if callable(append_line):
+                append_line(message)
+
+            CrankshaftUIShell._safe_refresh_v5_11_review_collaboration_panel(self)
+            return False
+
+        parent_node = tree.get_node(parent_node_id)
+        parent_label = getattr(parent_node, "label", "") or parent_node_id
+
+        # Preserve review origin before V5.9.7 correctly clears stale capture
+        # state belonging to the prior parent draft.
+        self.latest_review_driven_parent_rebuild_origin_item = origin_item
+
+        self.selected_objective_node_id = parent_node_id
+        self.objective_tree_selection_message = (
+            f"Selected V5.11.9 revised parent rebuild target: {parent_label}"
+        )
+
+        rebuilt = (
+            CrankshaftUIShell._main_workflow_rebuild_parent_synthesis_draft_from_revised_outputs(
+                self
+            )
+        )
+
+        rebuild_result = getattr(
+            self,
+            "latest_parent_synthesis_rebuild_result",
+            None,
+        )
+
+        if not rebuilt or rebuild_result is None or not getattr(
+            rebuild_result,
+            "rebuilt",
+            False,
+        ):
+            message = getattr(
+                self,
+                "latest_parent_synthesis_rebuild_message",
+                "Parent synthesis rebuild from review-driven revision failed.",
+            )
+            self.latest_review_driven_parent_rebuild_message = message
+            self.objective_tree_review_collaboration_message = message
+
+            CrankshaftUIShell._safe_refresh_v5_11_review_collaboration_panel(self)
+            return False
+
+        message = (
+            f"Rebuilt parent synthesis draft for {parent_label} from revised "
+            f"child output for {child_label}. Originating review item remains "
+            "pending explicit reconciliation."
+        )
+
+        self.latest_review_driven_parent_rebuild_message = message
+        self.objective_tree_review_collaboration_message = message
+
+        status_var = getattr(self, "status_var", None)
+
+        if status_var is not None and hasattr(status_var, "set"):
+            status_var.set(message)
+
+        append_line = getattr(self, "_append_drawer_line", None)
+
+        if callable(append_line):
+            append_line(message)
+
+        CrankshaftUIShell._safe_refresh_v5_11_review_collaboration_panel(self)
+        CrankshaftUIShell._safe_refresh_selected_objective_detail_panel(self)
+        CrankshaftUIShell._safe_refresh_objective_tree_workflow_state_panel(self)
+        CrankshaftUIShell._safe_refresh_objective_tree_visual_skeleton_surface(self)
+
+        return True
+
     def _format_v5_11_review_collaboration_panel(self) -> str:
         result = getattr(
             self,
@@ -5634,10 +5972,22 @@ class CrankshaftUIShell:
             style="Dark.TButton",
         ).grid(row=3, column=3, padx=(0, 6), pady=(6, 0), sticky="w")
 
+
+        # V5.11.9 Review-Driven Revised Parent Synthesis Rebuild Bridge.
+        #
+        # Rebuilds the owning parent/workstream draft from the revised upward
+        # child source. It does not attach the draft or resolve review items.
+        ttk.Button(
+            review_button_frame,
+            text="Rebuild Revised Parent",
+            command=self._v5_11_rebuild_parent_synthesis_from_revised_feedback,
+            style="Dark.TButton",
+        ).grid(row=3, column=4, padx=(0, 6), pady=(6, 0), sticky="w")
+
         review_collaboration_frame = ttk.LabelFrame(
             review_collaboration_tab,
             text=(
-                "Review / Collaboration — V5.11.8 upward write bridge; "
+                "Review / Collaboration — V5.11.9 revised parent rebuild; "
                 "center map remains entry point"
             ),
             padding=8,

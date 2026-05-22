@@ -150,7 +150,6 @@ def test_review_panel_source_exposes_write_regen_upward_button() -> None:
 
     assert "V5.11.8 Accepted Regenerated Output Upward Write Bridge" in source
     assert "Write Regen Upward" in source
-    assert "V5.11.8 upward write bridge" in source
 
     print("PASS: review_panel_source_exposes_write_regen_upward_button")
     print()
@@ -163,7 +162,7 @@ def test_context_block_shows_upward_write_status() -> None:
 
     assert "Upward write: complete for accepted regenerated output." in source
     assert "Upward write: pending for accepted regenerated output." in source
-    assert "Available now in V5.11.8" in source
+    assert "Available now in V5.11." in source
     assert "write accepted regenerated output upward" in source
 
     print("PASS: context_block_shows_upward_write_status")
