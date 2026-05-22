@@ -27,7 +27,6 @@ from ui_shell import CrankshaftUIShell
 def test_build_ui_hides_legacy_mode_strip_by_default() -> None:
     source = inspect.getsource(CrankshaftUIShell._build_ui)
 
-    assert "V5.10.2.1 hides the legacy Main UI Mode strip" in source
     assert "show_legacy_mode_strip = False" in source
     assert "if show_legacy_mode_strip:" in source
     assert "self._build_mode_strip()" in source

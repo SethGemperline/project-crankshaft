@@ -160,6 +160,7 @@ SMOKE_TESTS = [
     ("V5.11.7 regenerated child output review", "v5_11_7_regenerated_child_output_review_tests.py"),
     ("V5.11.8 accepted regenerated output upward write", "v5_11_8_accepted_regenerated_output_upward_write_tests.py"),
     ("V5.11.9 review-driven parent rebuild", "v5_11_9_review_driven_parent_rebuild_tests.py"),
+    ("V5.12.1 collaboration workspace reclamation", "v5_12_1_collaboration_workspace_reclamation_tests.py"),
 ]
 
 

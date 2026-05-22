@@ -450,6 +450,14 @@ class CrankshaftUIShell:
         self.drawer_text: Optional[ScrolledText] = None
         self.command_entry: Optional[ttk.Entry] = None
 
+        # V5.12.1 Collaboration Workspace Reclamation.
+        #
+        # Default operator view keeps only a compact last-action/status bar.
+        # Full command/report history remains accessible as a developer/
+        # diagnostic fallback rather than occupying primary workspace height.
+        self.command_report_history_window: Optional[tk.Toplevel] = None
+        self.command_report_history_text: Optional[ScrolledText] = None
+
         self.judgment_diagnostics_window: Optional[tk.Toplevel] = None
         self.judgment_diagnostics_text: Optional[ScrolledText] = None
 
@@ -1044,22 +1052,28 @@ class CrankshaftUIShell:
         """
         Build the main shell.
 
-        V5.10.2.1 hides the legacy Main UI Mode strip from the default
-        operator path so the center ObjectiveTree/card-map surface gets more
-        vertical room.
+        V5.12.1 Collaboration Workspace Reclamation:
+        - preserve the center ObjectiveTree/card-map as the main work surface
+        - preserve the right Review / Collaboration area for the new grounded
+          AI collaboration direction
+        - remove the large command/report drawer and unused bottom input from
+          the default operator view
+        - keep a compact last-action/status bar visible
+        - preserve full history/debug access through a secondary window
 
         Legacy note:
         - _build_mode_strip remains available as preserved legacy code.
-        - Default operator path no longer calls it.
-        - Main mode state still exists for compatibility/tests/diagnostics.
+        - _build_bottom_drawer remains available as preserved legacy code.
+        - Default operator path no longer calls either one.
 
         Boundary:
         - layout/default visibility only
-        - does not delete legacy mode code
+        - does not delete legacy/debug code
         - does not mutate ObjectiveTree
         - does not mutate RuntimeTopology
         - does not create RuntimeTasks
         - does not execute work
+        - does not change V5.11 revision behavior
         """
 
         self.root.columnconfigure(0, weight=1)
@@ -1080,7 +1094,11 @@ class CrankshaftUIShell:
             self._build_mode_strip()
 
         self._build_main_body()
-        self._build_bottom_drawer()
+
+        # V5.12.1 primary operator surface:
+        # status remains visible, while the old multi-line drawer/input bar is
+        # demoted out of the default workspace.
+        self._build_compact_last_action_bar()
 
     def _build_menu_strip(self) -> None:
         """
@@ -1162,6 +1180,10 @@ class CrankshaftUIShell:
         view_menu.add_command(
             label="Judgment Diagnostics",
             command=self.open_judgment_diagnostics_window,
+        )
+        view_menu.add_command(
+            label="Command / Report History (Developer)",
+            command=self.open_command_report_history_window,
         )
         view_menu.add_separator()
         view_menu.add_command(
@@ -6101,12 +6123,163 @@ class CrankshaftUIShell:
         # operator workflow.
         self.objective_tree_right_notebook.select(selected_detail_tab)
 
+    # ============================================================
+    # PROJECT CRANKSHAFT V5.12.1
+    # COLLABORATION WORKSPACE RECLAMATION
+    # ============================================================
+    #
+    # Purpose:
+    # - Reclaim vertical workspace for the center ObjectiveTree/card-map and
+    #   the right Review / Collaboration surface.
+    # - Keep the useful live last-action/status confirmation visible.
+    # - Move command/report history to developer access instead of leaving a
+    #   multi-line drawer and unused input bar in the primary operator view.
+    #
+    # Boundary:
+    # - UI layout/default visibility only
+    # - does not remove drawer history data
+    # - does not mutate ObjectiveTree
+    # - does not create RuntimeTasks
+    # - does not mutate RuntimeTopology
+    # - does not execute work
+    # - does not change V5.11 review/revision behavior
+
+    def _build_compact_last_action_bar(self) -> None:
+        """
+        V5.12.1 default bottom surface.
+
+        The primary operator view keeps one compact status row only. Full
+        report history is preserved through open_command_report_history_window.
+        """
+
+        status_bar = ttk.LabelFrame(
+            self.root,
+            text="Last Action / Status",
+            padding=(8, 5),
+            style="Dark.TLabelframe",
+        )
+        status_bar.grid(row=4, column=0, sticky="ew", padx=10, pady=(0, 8))
+        status_bar.columnconfigure(0, weight=1)
+        status_bar.columnconfigure(1, weight=0)
+        status_bar.columnconfigure(2, weight=0)
+
+        ttk.Label(
+            status_bar,
+            textvariable=self.status_var,
+            style="Dark.TLabel",
+        ).grid(row=0, column=0, sticky="w")
+
+        ttk.Label(
+            status_bar,
+            textvariable=self.drawer_target_var,
+            style="Dark.TLabel",
+        ).grid(row=0, column=1, sticky="e", padx=(8, 10))
+
+        ttk.Button(
+            status_bar,
+            text="Open History / Debug Drawer",
+            command=self.open_command_report_history_window,
+            style="Dark.TButton",
+        ).grid(row=0, column=2, sticky="e")
+
+
+    def open_command_report_history_window(self) -> None:
+        """
+        V5.12.1 developer/diagnostic fallback for command/report history.
+
+        The old report stream remains available without dominating the normal
+        ObjectiveTree + Collaboration operator workspace.
+        """
+
+        if (
+            self.command_report_history_window is not None
+            and self.command_report_history_window.winfo_exists()
+        ):
+            self.command_report_history_window.lift()
+            self._refresh_command_report_history_window()
+            return
+
+        self.command_report_history_window = tk.Toplevel(self.root)
+        self.command_report_history_window.title(
+            "Developer / Diagnostic Command History"
+        )
+        self.command_report_history_window.geometry("980x480")
+
+        container = ttk.Frame(
+            self.command_report_history_window,
+            padding=10,
+            style="Dark.TFrame",
+        )
+        container.pack(fill="both", expand=True)
+        container.columnconfigure(0, weight=1)
+        container.rowconfigure(1, weight=1)
+
+        ttk.Label(
+            container,
+            text=(
+                "Preserved command/report history. This diagnostic surface is "
+                "demoted from the primary V5.12 collaboration workspace."
+            ),
+            style="Dark.TLabel",
+            wraplength=920,
+        ).grid(row=0, column=0, sticky="ew", pady=(0, 8))
+
+        self.command_report_history_text = self._make_text_widget(
+            container,
+            height=20,
+        )
+        self.command_report_history_text.grid(
+            row=1,
+            column=0,
+            sticky="nsew",
+        )
+
+        button_frame = ttk.Frame(container, style="Dark.TFrame")
+        button_frame.grid(row=2, column=0, sticky="e", pady=(8, 0))
+
+        ttk.Button(
+            button_frame,
+            text="Clear History",
+            command=self.clear_drawer,
+            style="Dark.TButton",
+        ).grid(row=0, column=0, sticky="e")
+
+        self._refresh_command_report_history_window()
+
+
+    def _refresh_command_report_history_window(self) -> None:
+        """
+        Refresh the demoted command/report history window when it is open.
+        """
+
+        history_text = getattr(self, "command_report_history_text", None)
+
+        if history_text is None:
+            return
+
+        if (
+            self.command_report_history_window is None
+            or not self.command_report_history_window.winfo_exists()
+        ):
+            return
+
+        if not self.drawer_lines:
+            self.drawer_lines = [
+                "[system] Drawer ready.",
+                "[system] Click node = inspect node | Inspect Triad = triad view.",
+                "[system] Maintenance actions require an active maintenance session.",
+            ]
+
+        self._set_text(history_text, "\n".join(self.drawer_lines))
+
     def _build_bottom_drawer(self) -> None:
         """
-        V5.2.2 compact command/report drawer.
+        Preserved legacy V5.2.2 compact command/report drawer.
 
-        The drawer remains available, but it no longer dominates vertical space in
-        the default ObjectiveTree-first layout.
+        V5.12.1 no longer calls this function from the default operator path.
+        The large report area and unused guidance-entry concept are retained as
+        fallback code while normal operator use receives the compact last-action
+        bar and developer history window instead.
         """
 
         drawer_frame = ttk.LabelFrame(
@@ -7422,8 +7595,14 @@ class CrankshaftUIShell:
         self._set_text(self.inspector_text, content)
 
     def _refresh_drawer(self) -> None:
-        if self.drawer_text is None:
-            return
+        """
+        Refresh preserved command/report history surfaces.
+
+        V5.12.1:
+        - default operator view uses status_var in the compact last-action bar
+        - full multi-line history refreshes only when a legacy/developer
+          history surface is open
+        """
 
         if not self.drawer_lines:
             self.drawer_lines = [
@@ -7432,8 +7611,10 @@ class CrankshaftUIShell:
                 "[system] Maintenance actions require an active maintenance session.",
             ]
 
-        self._set_text(self.drawer_text, "\n".join(self.drawer_lines))
+        if self.drawer_text is not None:
+            self._set_text(self.drawer_text, "\n".join(self.drawer_lines))
 
+        CrankshaftUIShell._refresh_command_report_history_window(self)
     # ============================================================
     # V4.8 RUNTIME TOPOLOGY WINDOW
     # ============================================================
