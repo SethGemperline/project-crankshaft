@@ -3290,6 +3290,41 @@ class CrankshaftUIShell:
             regenerated_review_status_line = (
                 "Regenerated output review: not linked to this review item."
             )
+        
+        bridge_result = getattr(
+            self,
+            "latest_child_output_upward_source_bridge_result",
+            None,
+        )
+        bridge_bridged = bool(getattr(bridge_result, "bridged", False))
+
+        if (
+            feedback_item_id == selected_item_id
+            and latest_source is not None
+            and latest_source_label == feedback_target_label
+            and latest_source_status == CHILD_OUTPUT_ACCEPTANCE_STATUS_ACCEPTED
+            and bridge_bridged
+        ):
+            upward_write_status_line = (
+                "Upward write: complete for accepted regenerated output."
+            )
+        elif (
+            feedback_item_id == selected_item_id
+            and latest_source is not None
+            and latest_source_label == feedback_target_label
+            and latest_source_status == CHILD_OUTPUT_ACCEPTANCE_STATUS_ACCEPTED
+        ):
+            upward_write_status_line = (
+                "Upward write: pending for accepted regenerated output."
+            )
+        elif feedback_item_id == selected_item_id:
+            upward_write_status_line = (
+                "Upward write: waiting for accepted regenerated output."
+            )
+        else:
+            upward_write_status_line = (
+                "Upward write: not linked to this review item."
+            )
 
         latest_regeneration_message = getattr(
             self,
@@ -3333,6 +3368,7 @@ class CrankshaftUIShell:
             feedback_status_line,
             regeneration_status_line,
             regenerated_review_status_line,
+            upward_write_status_line,
             f"Source: {source_line}",
             target_line,
             f"Related context: {related_line}",
@@ -3352,13 +3388,14 @@ class CrankshaftUIShell:
             "- redirect the item to a child, parent, or operator/global target",
             "- use AI assistance later through Use Recommended",
             "",
-            "Available now in V5.11.7:",
+            "Available now in V5.11.8:",
             "- select next open item",
             "- request revision",
             "- target selected node / parent / unresolved",
             "- load targeted review item as regeneration feedback",
             "- regenerate targeted child output from loaded feedback",
             "- review / accept / reject regenerated child output",
+            "- write accepted regenerated output upward",
             "- mark resolved / deferred / ignored",
             "",
             "Available in later V5.11 slices:",
@@ -4660,6 +4697,168 @@ class CrankshaftUIShell:
         CrankshaftUIShell._safe_refresh_objective_tree_visual_skeleton_surface(self)
 
         return True
+    
+    # ============================================================
+    # PROJECT CRANKSHAFT V5.11.8
+    # ACCEPTED REGENERATED OUTPUT UPWARD WRITE BRIDGE
+    # ============================================================
+    #
+    # Purpose:
+    # - Write an accepted regenerated child output upward as current child
+    #   source metadata for parent synthesis.
+    # - Reuse existing V5.8.4 accepted-output upward source bridge.
+    #
+    # Boundary:
+    # - upward-source write only
+    # - does not rebuild parent synthesis
+    # - does not resolve review items automatically
+    # - does not recapture review items
+    # - does not create RuntimeTasks
+    # - does not mutate RuntimeTopology
+    # - does not route through Judgment
+
+    def _v5_11_write_accepted_regenerated_child_output_upward_source(
+        self,
+    ) -> bool:
+        matches, message = (
+            CrankshaftUIShell._v5_11_latest_regenerated_child_output_matches_loaded_feedback(
+                self
+            )
+        )
+
+        if not matches:
+            self.latest_child_output_upward_source_bridge_message = message
+            self.objective_tree_review_collaboration_message = message
+
+            status_var = getattr(self, "status_var", None)
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set(message)
+
+            append_line = getattr(self, "_append_drawer_line", None)
+
+            if callable(append_line):
+                append_line(message)
+
+            CrankshaftUIShell._safe_refresh_v5_11_review_collaboration_panel(self)
+            return False
+
+        source = getattr(self, "latest_child_output_source", None)
+
+        if source is None:
+            message = "Cannot write regenerated output upward: no child output exists."
+
+            self.latest_child_output_upward_source_bridge_message = message
+            self.objective_tree_review_collaboration_message = message
+
+            status_var = getattr(self, "status_var", None)
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set(message)
+
+            append_line = getattr(self, "_append_drawer_line", None)
+
+            if callable(append_line):
+                append_line(message)
+
+            CrankshaftUIShell._safe_refresh_v5_11_review_collaboration_panel(self)
+            return False
+
+        child_label = getattr(source, "child_label", "child")
+        child_node_id = getattr(source, "child_objective_node_id", "") or ""
+
+        if (
+            getattr(source, "acceptance_status", "")
+            != CHILD_OUTPUT_ACCEPTANCE_STATUS_ACCEPTED
+        ):
+            message = (
+                f"Cannot write regenerated output upward for {child_label}: "
+                "regenerated output has not been accepted yet."
+            )
+
+            self.latest_child_output_upward_source_bridge_result = None
+            self.latest_child_output_upward_source_bridge_message = message
+            self.objective_tree_review_collaboration_message = message
+
+            status_var = getattr(self, "status_var", None)
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set(message)
+
+            append_line = getattr(self, "_append_drawer_line", None)
+
+            if callable(append_line):
+                append_line(message)
+
+            CrankshaftUIShell._safe_refresh_v5_11_review_collaboration_panel(self)
+            return False
+
+        if child_node_id:
+            self.selected_objective_node_id = child_node_id
+            self.objective_tree_selection_message = (
+                f"Selected V5.11.8 upward-write target child: {child_label}"
+            )
+
+        result = CrankshaftUIShell._main_workflow_write_accepted_child_output_upward_source(
+            self
+        )
+
+        bridge_result = getattr(
+            self,
+            "latest_child_output_upward_source_bridge_result",
+            None,
+        )
+
+        if not result or bridge_result is None or not getattr(
+            bridge_result,
+            "bridged",
+            False,
+        ):
+            message = getattr(
+                self,
+                "latest_child_output_upward_source_bridge_message",
+                "Accepted regenerated child output upward-source write failed.",
+            )
+
+            self.objective_tree_review_collaboration_message = message
+
+            status_var = getattr(self, "status_var", None)
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set(message)
+
+            CrankshaftUIShell._safe_refresh_v5_11_review_collaboration_panel(self)
+            return False
+
+        message = (
+            f"Wrote accepted regenerated child output for {child_label} upward. "
+            "Parent synthesis has not been rebuilt yet."
+        )
+
+        self.latest_child_output_upward_source_bridge_message = message
+        self.objective_tree_review_collaboration_message = message
+
+        status_var = getattr(self, "status_var", None)
+
+        if status_var is not None and hasattr(status_var, "set"):
+            status_var.set(message)
+
+        append_line = getattr(self, "_append_drawer_line", None)
+
+        if callable(append_line):
+            append_line(message)
+
+        CrankshaftUIShell._safe_refresh_v5_11_review_collaboration_panel(self)
+        CrankshaftUIShell._safe_refresh_selected_objective_detail_panel(self)
+        CrankshaftUIShell._safe_refresh_objective_tree_workflow_state_panel(self)
+        CrankshaftUIShell._safe_refresh_objective_tree_visual_skeleton_surface(self)
+
+        try:
+            CrankshaftUIShell._refresh_child_output_review_surfaces(self)
+        except Exception:
+            pass
+
+        return True
 
     def _format_v5_11_review_collaboration_panel(self) -> str:
         result = getattr(
@@ -5423,10 +5622,22 @@ class CrankshaftUIShell:
             style="Dark.TButton",
         ).grid(row=3, column=2, padx=(0, 6), pady=(6, 0), sticky="w")
 
+
+        # V5.11.8 Accepted Regenerated Output Upward Write Bridge.
+        #
+        # Writes the accepted regenerated child output into upward-source metadata.
+        # It does not rebuild parent synthesis or resolve the review item.
+        ttk.Button(
+            review_button_frame,
+            text="Write Regen Upward",
+            command=self._v5_11_write_accepted_regenerated_child_output_upward_source,
+            style="Dark.TButton",
+        ).grid(row=3, column=3, padx=(0, 6), pady=(6, 0), sticky="w")
+
         review_collaboration_frame = ttk.LabelFrame(
             review_collaboration_tab,
             text=(
-                "Review / Collaboration — V5.11.7 regenerated output review; "
+                "Review / Collaboration — V5.11.8 upward write bridge; "
                 "center map remains entry point"
             ),
             padding=8,

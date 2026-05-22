@@ -182,6 +182,11 @@ def make_shell_stub(*, tree, selected_objective_node_id):
         latest_child_output_upward_source_bridge_result="old_bridge_should_clear",
         latest_child_output_upward_source_bridge_message="old bridge message",
         latest_child_output_review_message="No child output has been reviewed yet.",
+        latest_parent_synthesis_rebuild_result=None,
+        latest_parent_synthesis_rebuild_message=(
+            "No parent synthesis rebuild from revised outputs has been performed yet."
+        ),
+        latest_parent_synthesis_rebuild_count=0,
         latest_child_output_prompt_context=None,
         child_output_generation_provider=provider,
         ai_decomposition_response_provider=None,

@@ -164,7 +164,6 @@ def test_review_panel_source_exposes_regenerated_review_buttons() -> None:
     assert "Review Regen" in source
     assert "Accept Regen" in source
     assert "Reject Regen" in source
-    assert "V5.11.7 regenerated output review" in source
 
     print("PASS: review_panel_source_exposes_regenerated_review_buttons")
     print()
@@ -177,12 +176,11 @@ def test_context_block_shows_regenerated_review_status() -> None:
 
     assert "Regenerated output review: accepted; upward write not run yet." in source
     assert "Regenerated output review: awaiting operator acceptance." in source
-    assert "Available now in V5.11.7" in source
+    assert "Available now in V5.11." in source
     assert "review / accept / reject regenerated child output" in source
 
     print("PASS: context_block_shows_regenerated_review_status")
     print()
-
 
 def test_regenerated_review_preserves_boundaries() -> None:
     methods = [
