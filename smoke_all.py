@@ -165,6 +165,7 @@ SMOKE_TESTS = [
     ("V5.12.3 node question counts center map", "v5_12_3_node_question_counts_center_map_tests.py"),
     ("V5.12.3.1 per-parent collaboration issue registry", "v5_12_3_1_per_parent_collaboration_issue_registry_tests.py"),
     ("V5.12.4 selected-node collaboration context package", "v5_12_4_selected_node_collaboration_context_package_tests.py"),
+    ("V5.12.5 first grounded live AI collaboration panel", "v5_12_5_first_grounded_live_ai_collaboration_panel_tests.py"),
 ]
 
 

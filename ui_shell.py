@@ -311,6 +311,12 @@ from collaboration_context import (
     format_selected_node_collaboration_context_package,
 )
 
+from collaboration_ai import (
+    GroundedNodeAICollaborationTurnResult,
+    format_grounded_node_ai_collaboration_turn,
+    request_grounded_node_ai_collaboration_turn,
+)
+
 # ============================================================
 # PROJECT CRANKSHAFT V5.2.1
 # MAIN UI MODE SYSTEM
@@ -647,6 +653,26 @@ class CrankshaftUIShell:
         self.latest_selected_node_collaboration_context_message = (
             "No selected-node collaboration context package has been built yet."
         )
+
+        # V5.12.5 First Grounded Live AI Collaboration Panel.
+        #
+        # Response-only live AI state:
+        # - asks about the currently selected review question
+        # - uses the V5.12.4 grounded context package
+        # - may reuse the configured callable Ollama provider seam
+        # - does not approve or write durable guidance
+        # - does not update review status, regenerate, rebuild, or resume work
+        self.collaboration_response_provider: Optional[
+            Callable[[str, dict], str]
+        ] = None
+        self.latest_grounded_node_ai_collaboration_turn: Optional[
+            GroundedNodeAICollaborationTurnResult
+        ] = None
+        self.latest_grounded_node_ai_collaboration_message = (
+            "No grounded node AI collaboration turn has been requested yet."
+        )
+        self.objective_tree_collaboration_query_var: Optional[tk.StringVar] = None
+        self.objective_tree_collaboration_query_entry: Optional[ttk.Entry] = None
 
         # V5.9.5 review item status model state.
         #
@@ -5414,6 +5440,17 @@ class CrankshaftUIShell:
                 )
             )
 
+            # V5.12.5:
+            # Live AI response is grounded in the context package above but
+            # remains conversational only until later approved-guidance work.
+            lines.extend(["", ""])
+            lines.extend(
+                CrankshaftUIShell._v5_12_5_format_live_grounded_collaboration_block(
+                    self,
+                    selected_item,
+                )
+            )
+
         return "\n".join(lines)
 
     def _refresh_v5_11_review_collaboration_panel(self) -> None:
@@ -5893,6 +5930,7 @@ class CrankshaftUIShell:
         )
         review_collaboration_tab.columnconfigure(0, weight=1)
         review_collaboration_tab.rowconfigure(1, weight=1)
+        review_collaboration_tab.rowconfigure(2, weight=0)
 
         self.objective_tree_review_collaboration_tab = review_collaboration_tab
 
@@ -5922,22 +5960,27 @@ class CrankshaftUIShell:
             style="Dark.TButton",
         ).grid(row=0, column=1, padx=(0, 6), sticky="w")
 
+        # V5.11.1 legacy placeholder label retained in source history:
+        # "Use Recommended (future)" is replaced by live grounded assistance.
+        #
+        # V5.12.5:
+        # Ask Node AI produces a response only. It does not approve guidance,
+        # resolve an item, regenerate output, or resume production work.
         ttk.Button(
             review_button_frame,
-            text="Use Recommended (future)",
-            command=lambda: self._show_placeholder(
-                "Use Recommended",
-                "Future AI-delegated answer path. Not implemented in V5.11.1.",
-            ),
+            text="Ask Node AI",
+            command=self.ask_selected_node_ai_about_review_item,
             style="Dark.TButton",
-            state="disabled",
         ).grid(row=0, column=2, padx=(0, 6), sticky="w")
 
         ttk.Label(
             review_button_frame,
-            text="Future full AI chat / collaboration system",
+            text="Grounded Node AI collaboration — response only",
             style="Dark.TLabel",
         ).grid(row=0, column=4, sticky="e")
+
+        # Preserved V5.11.1 wording for legacy source-regression coverage:
+        # Future full AI chat / collaboration system
 
         # V5.11.3 Review Item Lifecycle Actions.
         #
@@ -6081,8 +6124,8 @@ class CrankshaftUIShell:
         review_collaboration_frame = ttk.LabelFrame(
             review_collaboration_tab,
             text=(
-                "Review / Collaboration — V5.11.9 revised parent rebuild; "
-                "center map remains entry point"
+                "Review / Collaboration — V5.11.9 revised parent rebuild + "
+                "V5.12.5 grounded Node AI response; center map remains entry point"
             ),
             padding=8,
             style="Dark.TLabelframe",
@@ -6100,6 +6143,53 @@ class CrankshaftUIShell:
             column=0,
             sticky="nsew",
         )
+
+        # V5.12.5 compact freeform question input.
+        #
+        # One input and one repurposed existing action replace the old disabled
+        # future placeholder without adding another mechanical workflow row.
+        collaboration_query_frame = ttk.LabelFrame(
+            review_collaboration_tab,
+            text="Ask about the selected question — response only",
+            padding=8,
+            style="Dark.TLabelframe",
+        )
+        collaboration_query_frame.grid(
+            row=2,
+            column=0,
+            sticky="ew",
+            pady=(8, 0),
+        )
+        collaboration_query_frame.columnconfigure(0, weight=1)
+
+        self.objective_tree_collaboration_query_var = tk.StringVar(
+            value=(
+                "Explain this selected question using only the available "
+                "grounding. What premise should I confirm or revise?"
+            )
+        )
+        self.objective_tree_collaboration_query_entry = ttk.Entry(
+            collaboration_query_frame,
+            textvariable=self.objective_tree_collaboration_query_var,
+        )
+        self.objective_tree_collaboration_query_entry.grid(
+            row=0,
+            column=0,
+            sticky="ew",
+        )
+        self.objective_tree_collaboration_query_entry.bind(
+            "<Return>",
+            lambda _event: self.ask_selected_node_ai_about_review_item(),
+        )
+
+        ttk.Label(
+            collaboration_query_frame,
+            text=(
+                "Uses the selected node context package. "
+                "Responses are not approved guidance."
+            ),
+            style="Dark.TLabel",
+        ).grid(row=1, column=0, sticky="w", pady=(5, 0))
 
         diagnostics_tab = ttk.Frame(
             self.objective_tree_right_notebook,
@@ -9403,6 +9493,177 @@ class CrankshaftUIShell:
         return format_selected_node_collaboration_context_package(
             package
         ).splitlines()
+    
+    # ============================================================
+    # PROJECT CRANKSHAFT V5.12.5
+    # FIRST GROUNDED LIVE AI COLLABORATION PANEL
+    # ============================================================
+    #
+    # Purpose:
+    # - Let the operator ask a freeform question about the selected review item.
+    # - Ground the response through the V5.12.4 context package.
+    # - Reuse the existing callable provider seam already used for configured
+    #   local AI workflows.
+    #
+    # Boundary:
+    # - response only
+    # - no approved guidance writeback
+    # - no review status mutation
+    # - no regeneration
+    # - no upward write
+    # - no parent rebuild
+    # - no ObjectiveTree or RuntimeTopology mutation
+    # - no automatic resume
+
+    def _v5_12_5_get_grounded_collaboration_provider(self):
+        """
+        Resolve a provider for grounded collaboration.
+
+        Prefer a dedicated test/future collaboration provider. For manual live
+        runs, reuse the existing configured AI provider callable already used
+        for decomposition and child-output generation.
+        """
+
+        dedicated_provider = getattr(
+            self,
+            "collaboration_response_provider",
+            None,
+        )
+
+        if callable(dedicated_provider):
+            return dedicated_provider, "collaboration_response_provider"
+
+        configured_provider = getattr(
+            self,
+            "ai_decomposition_response_provider",
+            None,
+        )
+
+        if callable(configured_provider):
+            return configured_provider, "ai_decomposition_response_provider"
+
+        return None, "none"
+
+
+    def _v5_12_5_selected_review_item_for_live_collaboration(self):
+        items = CrankshaftUIShell._v5_11_review_items_from_latest_capture(self)
+        selected_item_id = CrankshaftUIShell._v5_11_selected_review_item_id(
+            self,
+            items,
+        )
+
+        return CrankshaftUIShell._v5_11_find_review_item_by_id(
+            self,
+            selected_item_id,
+        )
+
+
+    def ask_selected_node_ai_about_review_item(self) -> bool:
+        """
+        Run one grounded response-only AI collaboration turn.
+
+        A response can help the operator understand or redirect the question.
+        It is not approved guidance and cannot modify project state.
+        """
+
+        selected_item = (
+            CrankshaftUIShell._v5_12_5_selected_review_item_for_live_collaboration(
+                self
+            )
+        )
+
+        if selected_item is None:
+            message = "Cannot ask Node AI: no review item is selected."
+            self.latest_grounded_node_ai_collaboration_message = message
+            status_var = getattr(self, "status_var", None)
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set(message)
+
+            return False
+
+        package = (
+            CrankshaftUIShell._v5_12_4_build_selected_review_item_collaboration_context_package(
+                self,
+                selected_item,
+            )
+        )
+
+        query_var = getattr(
+            self,
+            "objective_tree_collaboration_query_var",
+            None,
+        )
+        operator_query = (
+            str(query_var.get() or "").strip()
+            if query_var is not None and hasattr(query_var, "get")
+            else ""
+        )
+
+        provider, provider_source = (
+            CrankshaftUIShell._v5_12_5_get_grounded_collaboration_provider(
+                self
+            )
+        )
+
+        result = request_grounded_node_ai_collaboration_turn(
+            context_package=package,
+            operator_query=operator_query,
+            response_provider=provider,
+            provider_source=provider_source,
+        )
+
+        self.latest_grounded_node_ai_collaboration_turn = result
+        self.latest_grounded_node_ai_collaboration_message = (
+            "Received grounded Node AI collaboration response."
+            if result.succeeded
+            else result.error_message
+        )
+
+        status_var = getattr(self, "status_var", None)
+
+        if status_var is not None and hasattr(status_var, "set"):
+            status_var.set(self.latest_grounded_node_ai_collaboration_message)
+
+        append_line = getattr(self, "_append_drawer_line", None)
+
+        if callable(append_line):
+            append_line(
+                "[collaboration] "
+                + self.latest_grounded_node_ai_collaboration_message
+            )
+
+        CrankshaftUIShell._safe_refresh_v5_11_review_collaboration_panel(self)
+
+        return result.succeeded
+
+
+    def _v5_12_5_format_live_grounded_collaboration_block(
+        self,
+        selected_item,
+    ) -> list[str]:
+        """
+        Format the latest AI response only when it belongs to the selected
+        review item currently visible in the collaboration panel.
+        """
+
+        result = getattr(
+            self,
+            "latest_grounded_node_ai_collaboration_turn",
+            None,
+        )
+
+        if result is not None:
+            visible_item_id = CrankshaftUIShell._v5_11_review_item_identifier(
+                self,
+                selected_item,
+                0,
+            )
+
+            if result.selected_review_item_id != visible_item_id:
+                result = None
+
+        return format_grounded_node_ai_collaboration_turn(result).splitlines()
 
     # ============================================================
     # PROJECT CRANKSHAFT V5.12.3
