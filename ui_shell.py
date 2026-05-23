@@ -328,6 +328,12 @@ from collaboration_conversation import (
     provider_history_from_thread,
 )
 
+from collaboration_guidance import (
+    ConversationGuidanceCaptureResult,
+    capture_approved_guidance_from_conversation,
+    format_conversation_guidance_capture_result,
+)
+
 # ============================================================
 # PROJECT CRANKSHAFT V5.2.1
 # MAIN UI MODE SYSTEM
@@ -702,6 +708,26 @@ class CrankshaftUIShell:
         self.node_collaboration_conversation_message = (
             "No node-grounded collaboration conversation has started yet."
         )
+
+        # V5.12.7 Conversation-to-Guidance Capture.
+        #
+        # Explicit operator-approved decision state:
+        # - converts a discussed Node Chat issue into durable guidance
+        # - stores guidance separately per issue/thread
+        # - reuses the V5.12.2 maintenance/collaboration contract
+        # - does not yet change visible review-item/map status
+        # - does not regenerate, rebuild, or resume production
+        self.node_collaboration_guidance_registry: dict[
+            str, ConversationGuidanceCaptureResult
+        ] = {}
+        self.latest_node_collaboration_guidance_capture_result: Optional[
+            ConversationGuidanceCaptureResult
+        ] = None
+        self.latest_node_collaboration_guidance_message = (
+            "No approved Node Chat guidance has been captured yet."
+        )
+        self.objective_tree_node_chat_guidance_var: Optional[tk.StringVar] = None
+        self.objective_tree_node_chat_guidance_entry: Optional[ttk.Entry] = None
 
         # V5.9.5 review item status model state.
         #
@@ -6099,7 +6125,54 @@ class CrankshaftUIShell:
         ttk.Label(
             node_chat_input_frame,
             text=(
-                "No project guidance is applied from conversation in V5.12.6."
+                "Messages remain discussion until you explicitly approve "
+                "guidance below."
+            ),
+            style="Dark.TLabel",
+        ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(5, 0))
+
+        # V5.12.7 explicit conversation-to-guidance capture.
+        #
+        # The operator writes or edits the concise decision to preserve.
+        # Nothing is silently extracted or approved by the AI.
+        node_chat_guidance_frame = ttk.LabelFrame(
+            node_chat_tab,
+            text="Approve Decision as Guidance — future production use",
+            padding=8,
+            style="Dark.TLabelframe",
+        )
+        node_chat_guidance_frame.grid(
+            row=3,
+            column=0,
+            sticky="ew",
+            pady=(8, 0),
+        )
+        node_chat_guidance_frame.columnconfigure(0, weight=1)
+
+        self.objective_tree_node_chat_guidance_var = tk.StringVar(value="")
+        self.objective_tree_node_chat_guidance_entry = ttk.Entry(
+            node_chat_guidance_frame,
+            textvariable=self.objective_tree_node_chat_guidance_var,
+        )
+        self.objective_tree_node_chat_guidance_entry.grid(
+            row=0,
+            column=0,
+            sticky="ew",
+            padx=(0, 8),
+        )
+
+        ttk.Button(
+            node_chat_guidance_frame,
+            text="Approve Guidance",
+            command=self.approve_guidance_from_node_chat_conversation,
+            style="Dark.TButton",
+        ).grid(row=0, column=1, sticky="e")
+
+        ttk.Label(
+            node_chat_guidance_frame,
+            text=(
+                "Approval stores node/issue/thread provenance. "
+                "Visible question-count reduction arrives in V5.12.8."
             ),
             style="Dark.TLabel",
         ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(5, 0))
@@ -9972,6 +10045,14 @@ class CrankshaftUIShell:
 
 
     def _format_v5_12_6_node_chat_surface(self) -> str:
+        """
+        V5.12.6 Node Collaboration Conversation Surface.
+        V5.12.7 Conversation-to-Guidance Capture.
+
+        Shows grounded issue conversation plus any explicit operator-approved
+        guidance stored for that issue.
+        """
+
         selected_item, package = (
             CrankshaftUIShell._v5_12_6_selected_item_and_context_package(self)
         )
@@ -9979,7 +10060,7 @@ class CrankshaftUIShell:
         if selected_item is None:
             return "\n".join(
                 [
-                    "V5.12.6 NODE COLLABORATION CONVERSATION",
+                    "V5.12.7 NODE COLLABORATION CONVERSATION",
                     "=======================================",
                     "",
                     "No active review issue is selected.",
@@ -9992,7 +10073,7 @@ class CrankshaftUIShell:
         if package is None:
             return "\n".join(
                 [
-                    "V5.12.6 NODE COLLABORATION CONVERSATION",
+                    "V5.12.7 NODE COLLABORATION CONVERSATION",
                     "=======================================",
                     "",
                     "The selected issue does not yet have a usable grounding package.",
@@ -10006,15 +10087,23 @@ class CrankshaftUIShell:
             )
         )
 
+        guidance_block = CrankshaftUIShell._v5_12_7_format_guidance_block(
+            self,
+            package,
+        )
+
         return "\n\n".join(
             [
                 format_node_collaboration_compact_header(package),
                 format_node_collaboration_thread(thread),
+                guidance_block,
                 (
                     "BOUNDARY\n"
                     "--------\n"
-                    "Conversation is not approved guidance. "
-                    "Nothing is written back to project state yet."
+                    "Ordinary conversation is not approved guidance. "
+                    "Only an explicit Approve Guidance action stores a "
+                    "future-production decision. No regeneration, rebuild, "
+                    "or cycle resume occurs in V5.12.7."
                 ),
             ]
         )
@@ -10068,6 +10157,146 @@ class CrankshaftUIShell:
 
         CrankshaftUIShell._safe_refresh_v5_11_review_collaboration_panel(self)
         return True
+
+    # ============================================================
+    # PROJECT CRANKSHAFT V5.12.7
+    # CONVERSATION-TO-GUIDANCE CAPTURE UI BRIDGE
+    # ============================================================
+    #
+    # Purpose:
+    # - Convert one explicitly approved Node Chat decision into durable,
+    #   provenance-linked guidance.
+    # - Keep the interaction in Node Chat rather than returning the operator
+    #   to the V5.11 mechanical workflow surface.
+    #
+    # Boundary:
+    # - approval is explicit and operator-controlled
+    # - no visible Reconcile Origin action
+    # - no map/review-item status reduction until V5.12.8
+    # - no regeneration, upward write, parent rebuild, or cycle resume
+
+    def _v5_12_7_guidance_registry(self) -> dict:
+        registry = getattr(
+            self,
+            "node_collaboration_guidance_registry",
+            None,
+        )
+
+        if not isinstance(registry, dict):
+            registry = {}
+            self.node_collaboration_guidance_registry = registry
+
+        return registry
+
+
+    def _v5_12_7_guidance_result_for_package(
+        self,
+        package: SelectedNodeCollaborationContextPackage,
+    ):
+        registry = CrankshaftUIShell._v5_12_7_guidance_registry(self)
+        thread_key = build_node_collaboration_thread_key(package)
+
+        return registry.get(thread_key)
+
+
+    def _v5_12_7_format_guidance_block(
+        self,
+        package: SelectedNodeCollaborationContextPackage,
+    ) -> str:
+        result = CrankshaftUIShell._v5_12_7_guidance_result_for_package(
+            self,
+            package,
+        )
+
+        return format_conversation_guidance_capture_result(result)
+
+
+    def approve_guidance_from_node_chat_conversation(self) -> bool:
+        """
+        Capture one concise, operator-approved decision from the current
+        issue-scoped Node Chat conversation.
+
+        This records guidance for later Production / Cycle Mode consumption.
+        It does not regenerate work, rebuild parent synthesis, resume cycles,
+        or visibly reduce map issue counts in V5.12.7.
+        """
+
+        selected_item, package = (
+            CrankshaftUIShell._v5_12_6_selected_item_and_context_package(self)
+        )
+
+        if selected_item is None or package is None:
+            message = (
+                "Cannot approve guidance: no grounded Node Chat issue is selected."
+            )
+            self.latest_node_collaboration_guidance_message = message
+
+            status_var = getattr(self, "status_var", None)
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set(message)
+
+            return False
+
+        thread = (
+            CrankshaftUIShell._v5_12_6_get_or_create_thread_for_package(
+                self,
+                package,
+            )
+        )
+
+        guidance_var = getattr(
+            self,
+            "objective_tree_node_chat_guidance_var",
+            None,
+        )
+        guidance_text = (
+            str(guidance_var.get() or "").strip()
+            if guidance_var is not None and hasattr(guidance_var, "get")
+            else ""
+        )
+
+        registry = CrankshaftUIShell._v5_12_7_guidance_registry(self)
+        existing_result = registry.get(thread.thread_key)
+        existing_session = (
+            existing_result.maintenance_session
+            if existing_result is not None and existing_result.captured
+            else None
+        )
+
+        result = capture_approved_guidance_from_conversation(
+            package=package,
+            thread=thread,
+            approved_guidance_text=guidance_text,
+            existing_session=existing_session,
+        )
+
+        self.latest_node_collaboration_guidance_capture_result = result
+        self.latest_node_collaboration_guidance_message = (
+            result.message if result.captured else result.error_message
+        )
+
+        if result.captured:
+            registry[thread.thread_key] = result
+
+            if guidance_var is not None and hasattr(guidance_var, "set"):
+                guidance_var.set("")
+
+        status_var = getattr(self, "status_var", None)
+
+        if status_var is not None and hasattr(status_var, "set"):
+            status_var.set(self.latest_node_collaboration_guidance_message)
+
+        append_line = getattr(self, "_append_drawer_line", None)
+
+        if callable(append_line):
+            append_line(
+                "[guidance] " + self.latest_node_collaboration_guidance_message
+            )
+
+        CrankshaftUIShell._safe_refresh_v5_12_6_node_chat_surface(self)
+
+        return result.captured
 
     # ============================================================
     # PROJECT CRANKSHAFT V5.12.3
