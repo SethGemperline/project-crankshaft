@@ -121,6 +121,7 @@ def make_shell_stub(*, tree, selected_objective_node_id):
         objective_tree_review_collaboration_message="No review item selected.",
         objective_tree_right_notebook=FakeNotebook(),
         objective_tree_review_collaboration_tab="review_collaboration_tab",
+        objective_tree_node_chat_tab="node_chat_tab",
         objective_tree_review_collaboration_text=None,
         drawer_lines=[],
         status_var=FakeStatusVar(),
@@ -202,7 +203,7 @@ def test_center_review_action_routes_to_review_dashboard() -> None:
     print()
 
 
-def test_open_review_dashboard_selects_right_tab() -> None:
+def test_center_review_entry_opens_primary_node_chat_surface() -> None:
     tree = build_default_novel_objective_tree()
     character_system = find_node_by_label(tree, "Character System")
 
@@ -219,11 +220,17 @@ def test_open_review_dashboard_selects_right_tab() -> None:
     )
 
     assert result is True
-    assert shell.objective_tree_right_notebook.selected == "review_collaboration_tab"
-    assert shell.status_var.value == "Opened V5.11.1 Review / Collaboration dashboard."
-    assert shell.drawer_lines[-1] == "Opened V5.11.1 Review / Collaboration dashboard."
+    assert shell.objective_tree_right_notebook.selected == "node_chat_tab"
+    assert (
+        shell.status_var.value
+        == "Opened V5.12.6 Node Chat for selected workstream issue."
+    )
+    assert (
+        shell.drawer_lines[-1]
+        == "Opened V5.12.6 Node Chat for selected workstream issue."
+    )
 
-    print("PASS: open_review_dashboard_selects_right_tab")
+    print("PASS: center_review_entry_opens_primary_node_chat_surface")
     print()
 
 
@@ -232,7 +239,7 @@ def main() -> None:
     test_review_dashboard_formats_item_list_and_selected_detail()
     test_review_collaboration_tab_is_added_to_right_panel_source()
     test_center_review_action_routes_to_review_dashboard()
-    test_open_review_dashboard_selects_right_tab()
+    test_center_review_entry_opens_primary_node_chat_surface()
 
     print("=" * 80)
     print("ALL V5.11.1 REVIEW ITEM DASHBOARD / CENTER MAP ENTRY TESTS PASSED")

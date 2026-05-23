@@ -317,6 +317,17 @@ from collaboration_ai import (
     request_grounded_node_ai_collaboration_turn,
 )
 
+from collaboration_conversation import (
+    NodeCollaborationThread,
+    append_ai_result_to_thread,
+    append_operator_message_to_thread,
+    build_node_collaboration_thread,
+    build_node_collaboration_thread_key,
+    format_node_collaboration_compact_header,
+    format_node_collaboration_thread,
+    provider_history_from_thread,
+)
+
 # ============================================================
 # PROJECT CRANKSHAFT V5.2.1
 # MAIN UI MODE SYSTEM
@@ -673,6 +684,24 @@ class CrankshaftUIShell:
         )
         self.objective_tree_collaboration_query_var: Optional[tk.StringVar] = None
         self.objective_tree_collaboration_query_entry: Optional[ttk.Entry] = None
+
+        # V5.12.6 Node Collaboration Conversation Surface.
+        #
+        # Primary product-facing collaboration UI:
+        # - gives one selected review issue a ChatGPT-like conversation surface
+        # - stores conversation history separately per issue
+        # - reuses V5.12.4 grounding and V5.12.5 response-only live AI turns
+        # - keeps V5.11 lifecycle/regeneration controls in legacy fallback view
+        # - does not approve guidance or mutate production state
+        self.objective_tree_node_chat_tab: Optional[ttk.Frame] = None
+        self.objective_tree_node_chat_text: Optional[ScrolledText] = None
+        self.objective_tree_node_chat_query_var: Optional[tk.StringVar] = None
+        self.objective_tree_node_chat_query_entry: Optional[ttk.Entry] = None
+        self.node_collaboration_threads: dict[str, NodeCollaborationThread] = {}
+        self.active_node_collaboration_thread_key = ""
+        self.node_collaboration_conversation_message = (
+            "No node-grounded collaboration conversation has started yet."
+        )
 
         # V5.9.5 review item status model state.
         #
@@ -3633,7 +3662,18 @@ class CrankshaftUIShell:
 
 
     def _v5_11_select_next_open_review_item(self) -> bool:
+        """
+        Select the next open review item after the currently selected item.
+
+        V5.11 behavior originally selected the first open item, which was
+        sufficient when the operator closed items one by one. V5.12.6 Node
+        Chat requires navigation across still-open issues without resolving
+        the current conversation first, so this now cycles forward and wraps.
+        """
+
         items = CrankshaftUIShell._v5_11_review_items_from_latest_capture(self)
+
+        open_item_ids = []
 
         for index, item in enumerate(items):
             status = CrankshaftUIShell._v5_11_review_item_status(self, item)
@@ -3641,44 +3681,61 @@ class CrankshaftUIShell:
             if status != PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_OPEN:
                 continue
 
-            item_id = CrankshaftUIShell._v5_11_review_item_identifier(
-                self,
-                item,
-                index,
+            open_item_ids.append(
+                CrankshaftUIShell._v5_11_review_item_identifier(
+                    self,
+                    item,
+                    index,
+                )
             )
 
-            message = f"Selected next open review item: {item_id}"
+        if not open_item_ids:
+            message = "No open review item is available to select."
 
-            selected = CrankshaftUIShell._v5_11_select_review_item(
-                self,
-                item_id,
-                message=message,
-            )
+            self.objective_tree_review_collaboration_message = message
+
+            status_var = getattr(self, "status_var", None)
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set(message)
 
             append_line = getattr(self, "_append_drawer_line", None)
 
             if callable(append_line):
                 append_line(message)
 
-            return selected
+            CrankshaftUIShell._safe_refresh_v5_11_review_collaboration_panel(self)
+            return False
 
-        message = "No open review item is available to select."
+        current_item_id = str(
+            getattr(
+                self,
+                "objective_tree_review_collaboration_selected_item_id",
+                "",
+            )
+            or ""
+        ).strip()
 
-        self.objective_tree_review_collaboration_message = message
+        if current_item_id in open_item_ids:
+            current_index = open_item_ids.index(current_item_id)
+            next_item_id = open_item_ids[(current_index + 1) % len(open_item_ids)]
+        else:
+            next_item_id = open_item_ids[0]
 
-        status_var = getattr(self, "status_var", None)
+        message = f"Selected next open review item: {next_item_id}"
 
-        if status_var is not None and hasattr(status_var, "set"):
-            status_var.set(message)
+        selected = CrankshaftUIShell._v5_11_select_review_item(
+            self,
+            next_item_id,
+            message=message,
+        )
 
         append_line = getattr(self, "_append_drawer_line", None)
 
         if callable(append_line):
             append_line(message)
 
-        CrankshaftUIShell._safe_refresh_v5_11_review_collaboration_panel(self)
-        return False
-
+        return selected
 
     def _v5_11_set_selected_review_item_status(
         self,
@@ -5488,12 +5545,15 @@ class CrankshaftUIShell:
 
     def open_v5_11_review_collaboration_panel_from_center_map(self) -> bool:
         """
-        Open the preserved Review / Collaboration detail panel.
+        Open collaboration from the center-map review/question entry point.
 
         V5.12.3.1:
-        - when opened from a selected parent/workstream center card, activate
-          that parent's registered capture in the existing V5.11 detail panel
-          before rendering.
+        - activate the selected parent/workstream's registered issue capture.
+
+        V5.12.6:
+        - Node Chat becomes the primary operator-facing collaboration surface.
+        - The preserved V5.11 mechanical dashboard remains accessible in the
+          separate Legacy Review Tools tab.
         """
 
         snapshot = CrankshaftUIShell._v5_10_center_workflow_snapshot(self)
@@ -5506,23 +5566,21 @@ class CrankshaftUIShell:
             )
 
         notebook = getattr(self, "objective_tree_right_notebook", None)
-        review_tab = getattr(
-            self,
-            "objective_tree_review_collaboration_tab",
-            None,
-        )
+        node_chat_tab = getattr(self, "objective_tree_node_chat_tab", None)
 
-        if notebook is not None and review_tab is not None:
+        if notebook is not None and node_chat_tab is not None:
             try:
-                notebook.select(review_tab)
+                notebook.select(node_chat_tab)
             except Exception:
                 pass
 
+        CrankshaftUIShell._safe_refresh_v5_12_6_node_chat_surface(self)
         CrankshaftUIShell._safe_refresh_v5_11_review_collaboration_panel(self)
 
-        message = "Opened V5.11.1 Review / Collaboration dashboard."
+        message = "Opened V5.12.6 Node Chat for selected workstream issue."
 
         self.objective_tree_review_collaboration_message = message
+        self.node_collaboration_conversation_message = message
 
         append_line = getattr(self, "_append_drawer_line", None)
 
@@ -5924,6 +5982,127 @@ class CrankshaftUIShell:
         # This tab starts the right-side collaboration surface. It is activated
         # from the center-map Review N Items action and remains dashboard-only
         # for this slice.
+        # ========================================================
+        # V5.12.6 NODE COLLABORATION CONVERSATION SURFACE
+        # ========================================================
+        #
+        # Primary operator-facing collaboration surface.
+        # The older V5.11 action-heavy review panel remains below as a
+        # separate legacy/fallback tab for mechanical testing and debugging.
+
+        node_chat_tab = ttk.Frame(
+            self.objective_tree_right_notebook,
+            style="Dark.TFrame",
+        )
+        node_chat_tab.columnconfigure(0, weight=1)
+        node_chat_tab.rowconfigure(1, weight=1)
+
+        self.objective_tree_node_chat_tab = node_chat_tab
+
+        self.objective_tree_right_notebook.add(
+            node_chat_tab,
+            text="Node Chat",
+        )
+
+        node_chat_header = ttk.LabelFrame(
+            node_chat_tab,
+            text="Node-Grounded Collaboration",
+            padding=8,
+            style="Dark.TLabelframe",
+        )
+        node_chat_header.grid(row=0, column=0, sticky="ew", pady=(0, 8))
+        node_chat_header.columnconfigure(0, weight=1)
+
+        ttk.Label(
+            node_chat_header,
+            text=(
+                "Discuss the selected issue naturally. "
+                "Conversation remains response-only until guidance writeback exists."
+            ),
+            style="Dark.TLabel",
+            wraplength=580,
+        ).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 6))
+
+        ttk.Button(
+            node_chat_header,
+            text="Next Issue",
+            command=self._v5_12_6_select_next_open_issue_for_chat,
+            style="Dark.TButton",
+        ).grid(row=1, column=0, padx=(0, 6), sticky="w")
+
+        ttk.Button(
+            node_chat_header,
+            text="Legacy Review Tools",
+            command=self._v5_12_6_open_legacy_review_tools_tab,
+            style="Dark.TButton",
+        ).grid(row=1, column=1, padx=(0, 6), sticky="w")
+
+        ttk.Button(
+            node_chat_header,
+            text="Refresh Chat",
+            command=self._refresh_v5_12_6_node_chat_surface,
+            style="Dark.TButton",
+        ).grid(row=1, column=2, sticky="w")
+
+        node_chat_transcript_frame = ttk.LabelFrame(
+            node_chat_tab,
+            text="Conversation",
+            padding=8,
+            style="Dark.TLabelframe",
+        )
+        node_chat_transcript_frame.grid(row=1, column=0, sticky="nsew")
+        node_chat_transcript_frame.columnconfigure(0, weight=1)
+        node_chat_transcript_frame.rowconfigure(0, weight=1)
+
+        self.objective_tree_node_chat_text = self._make_text_widget(
+            node_chat_transcript_frame,
+            height=30,
+        )
+        self.objective_tree_node_chat_text.grid(
+            row=0,
+            column=0,
+            sticky="nsew",
+        )
+
+        node_chat_input_frame = ttk.LabelFrame(
+            node_chat_tab,
+            text="Message Node AI — discussion only",
+            padding=8,
+            style="Dark.TLabelframe",
+        )
+        node_chat_input_frame.grid(row=2, column=0, sticky="ew", pady=(8, 0))
+        node_chat_input_frame.columnconfigure(0, weight=1)
+
+        self.objective_tree_node_chat_query_var = tk.StringVar(value="")
+        self.objective_tree_node_chat_query_entry = ttk.Entry(
+            node_chat_input_frame,
+            textvariable=self.objective_tree_node_chat_query_var,
+        )
+        self.objective_tree_node_chat_query_entry.grid(
+            row=0,
+            column=0,
+            sticky="ew",
+            padx=(0, 8),
+        )
+        self.objective_tree_node_chat_query_entry.bind(
+            "<Return>",
+            lambda _event: self.ask_selected_node_ai_about_review_item(),
+        )
+
+        ttk.Button(
+            node_chat_input_frame,
+            text="Send Message",
+            command=self.ask_selected_node_ai_about_review_item,
+            style="Dark.TButton",
+        ).grid(row=0, column=1, sticky="e")
+
+        ttk.Label(
+            node_chat_input_frame,
+            text=(
+                "No project guidance is applied from conversation in V5.12.6."
+            ),
+            style="Dark.TLabel",
+        ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(5, 0))
         review_collaboration_tab = ttk.Frame(
             self.objective_tree_right_notebook,
             style="Dark.TFrame",
@@ -5934,9 +6113,12 @@ class CrankshaftUIShell:
 
         self.objective_tree_review_collaboration_tab = review_collaboration_tab
 
+        # Preserved V5.11 tab role: "Review / Collaboration".
+        # V5.12.6 demotes mechanical lifecycle/regeneration actions behind a
+        # secondary fallback tab while Node Chat becomes the primary surface.
         self.objective_tree_right_notebook.add(
             review_collaboration_tab,
-            text="Review / Collaboration",
+            text="Legacy Review Tools",
         )
 
         review_button_frame = ttk.Frame(
@@ -9560,20 +9742,21 @@ class CrankshaftUIShell:
 
     def ask_selected_node_ai_about_review_item(self) -> bool:
         """
-        Run one grounded response-only AI collaboration turn.
+        V5.12.6 Node Collaboration Conversation Surface.
 
-        A response can help the operator understand or redirect the question.
-        It is not approved guidance and cannot modify project state.
+        Run one grounded response-only AI conversation turn and preserve the
+        visible operator/assistant exchange in the selected issue's thread.
+
+        A response can help the operator understand, answer, or redirect the
+        question. It is not approved guidance and cannot modify project state.
         """
 
-        selected_item = (
-            CrankshaftUIShell._v5_12_5_selected_review_item_for_live_collaboration(
-                self
-            )
+        selected_item, package = (
+            CrankshaftUIShell._v5_12_6_selected_item_and_context_package(self)
         )
 
         if selected_item is None:
-            message = "Cannot ask Node AI: no review item is selected."
+            message = "Cannot send Node Chat message: no review item is selected."
             self.latest_grounded_node_ai_collaboration_message = message
             status_var = getattr(self, "status_var", None)
 
@@ -9582,23 +9765,39 @@ class CrankshaftUIShell:
 
             return False
 
-        package = (
-            CrankshaftUIShell._v5_12_4_build_selected_review_item_collaboration_context_package(
-                self,
-                selected_item,
-            )
-        )
+        if package is None:
+            message = "Cannot send Node Chat message: grounded context is unavailable."
+            self.latest_grounded_node_ai_collaboration_message = message
+            status_var = getattr(self, "status_var", None)
 
-        query_var = getattr(
-            self,
-            "objective_tree_collaboration_query_var",
-            None,
-        )
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set(message)
+
+            return False
+
+        query_var = getattr(self, "objective_tree_node_chat_query_var", None)
+
+        if query_var is None:
+            query_var = getattr(
+                self,
+                "objective_tree_collaboration_query_var",
+                None,
+            )
+
         operator_query = (
             str(query_var.get() or "").strip()
             if query_var is not None and hasattr(query_var, "get")
             else ""
         )
+
+        thread = (
+            CrankshaftUIShell._v5_12_6_get_or_create_thread_for_package(
+                self,
+                package,
+            )
+        )
+
+        provider_history = provider_history_from_thread(thread)
 
         provider, provider_source = (
             CrankshaftUIShell._v5_12_5_get_grounded_collaboration_provider(
@@ -9611,14 +9810,33 @@ class CrankshaftUIShell:
             operator_query=operator_query,
             response_provider=provider,
             provider_source=provider_source,
+            conversation_history=provider_history,
         )
+
+        if operator_query:
+            thread = append_operator_message_to_thread(
+                thread,
+                operator_query,
+            )
+
+        thread = append_ai_result_to_thread(thread, result)
+
+        registry = CrankshaftUIShell._v5_12_6_thread_registry(self)
+        registry[thread.thread_key] = thread
+        self.active_node_collaboration_thread_key = thread.thread_key
 
         self.latest_grounded_node_ai_collaboration_turn = result
         self.latest_grounded_node_ai_collaboration_message = (
-            "Received grounded Node AI collaboration response."
+            "Received grounded Node Chat response."
             if result.succeeded
             else result.error_message
         )
+        self.node_collaboration_conversation_message = (
+            self.latest_grounded_node_ai_collaboration_message
+        )
+
+        if result.succeeded and query_var is not None and hasattr(query_var, "set"):
+            query_var.set("")
 
         status_var = getattr(self, "status_var", None)
 
@@ -9629,14 +9847,14 @@ class CrankshaftUIShell:
 
         if callable(append_line):
             append_line(
-                "[collaboration] "
+                "[node chat] "
                 + self.latest_grounded_node_ai_collaboration_message
             )
 
+        CrankshaftUIShell._safe_refresh_v5_12_6_node_chat_surface(self)
         CrankshaftUIShell._safe_refresh_v5_11_review_collaboration_panel(self)
 
         return result.succeeded
-
 
     def _v5_12_5_format_live_grounded_collaboration_block(
         self,
@@ -9644,7 +9862,7 @@ class CrankshaftUIShell:
     ) -> list[str]:
         """
         Format the latest AI response only when it belongs to the selected
-        review item currently visible in the collaboration panel.
+        review item currently visible in the legacy collaboration panel.
         """
 
         result = getattr(
@@ -9664,6 +9882,192 @@ class CrankshaftUIShell:
                 result = None
 
         return format_grounded_node_ai_collaboration_turn(result).splitlines()
+
+    # ============================================================
+    # PROJECT CRANKSHAFT V5.12.6
+    # NODE COLLABORATION CONVERSATION SURFACE
+    # ============================================================
+    #
+    # Purpose:
+    # - Make grounded node conversation the primary collaboration experience.
+    # - Preserve separate in-memory chat histories by selected review issue.
+    # - Keep the V5.11 mechanical review toolchain accessible as a legacy tab.
+    #
+    # Boundary:
+    # - response-only conversation
+    # - no approved guidance writeback
+    # - no review item status mutation
+    # - no regeneration
+    # - no upward write
+    # - no parent rebuild
+    # - no ObjectiveTree or RuntimeTopology mutation
+    # - no automatic resume
+
+    def _v5_12_6_selected_item_and_context_package(self):
+        selected_item = (
+            CrankshaftUIShell._v5_12_5_selected_review_item_for_live_collaboration(
+                self
+            )
+        )
+
+        if selected_item is None:
+            return None, None
+
+        package = (
+            CrankshaftUIShell._v5_12_4_build_selected_review_item_collaboration_context_package(
+                self,
+                selected_item,
+            )
+        )
+
+        if package is None or not package.built:
+            return selected_item, None
+
+        return selected_item, package
+
+
+    def _v5_12_6_thread_registry(self) -> dict:
+        registry = getattr(self, "node_collaboration_threads", None)
+
+        if not isinstance(registry, dict):
+            registry = {}
+            self.node_collaboration_threads = registry
+
+        return registry
+
+
+    def _v5_12_6_get_or_create_thread_for_package(
+        self,
+        package: SelectedNodeCollaborationContextPackage,
+    ) -> NodeCollaborationThread:
+        registry = CrankshaftUIShell._v5_12_6_thread_registry(self)
+        thread_key = build_node_collaboration_thread_key(package)
+        thread = registry.get(thread_key)
+
+        if thread is None:
+            thread = build_node_collaboration_thread(package)
+            registry[thread_key] = thread
+
+        self.active_node_collaboration_thread_key = thread_key
+
+        return thread
+
+
+    def _v5_12_6_current_thread_for_selected_issue(self):
+        _selected_item, package = (
+            CrankshaftUIShell._v5_12_6_selected_item_and_context_package(self)
+        )
+
+        if package is None:
+            return None, package
+
+        thread = (
+            CrankshaftUIShell._v5_12_6_get_or_create_thread_for_package(
+                self,
+                package,
+            )
+        )
+
+        return thread, package
+
+
+    def _format_v5_12_6_node_chat_surface(self) -> str:
+        selected_item, package = (
+            CrankshaftUIShell._v5_12_6_selected_item_and_context_package(self)
+        )
+
+        if selected_item is None:
+            return "\n".join(
+                [
+                    "V5.12.6 NODE COLLABORATION CONVERSATION",
+                    "=======================================",
+                    "",
+                    "No active review issue is selected.",
+                    "",
+                    "Open a workstream with active questions from the center map.",
+                    "Legacy review mechanics remain available in Legacy Review Tools.",
+                ]
+            )
+
+        if package is None:
+            return "\n".join(
+                [
+                    "V5.12.6 NODE COLLABORATION CONVERSATION",
+                    "=======================================",
+                    "",
+                    "The selected issue does not yet have a usable grounding package.",
+                ]
+            )
+
+        thread = (
+            CrankshaftUIShell._v5_12_6_get_or_create_thread_for_package(
+                self,
+                package,
+            )
+        )
+
+        return "\n\n".join(
+            [
+                format_node_collaboration_compact_header(package),
+                format_node_collaboration_thread(thread),
+                (
+                    "BOUNDARY\n"
+                    "--------\n"
+                    "Conversation is not approved guidance. "
+                    "Nothing is written back to project state yet."
+                ),
+            ]
+        )
+
+
+    def _refresh_v5_12_6_node_chat_surface(self) -> None:
+        text_widget = getattr(self, "objective_tree_node_chat_text", None)
+
+        if text_widget is None:
+            return
+
+        text_widget.configure(state="normal")
+        text_widget.delete("1.0", "end")
+        text_widget.insert(
+            "1.0",
+            CrankshaftUIShell._format_v5_12_6_node_chat_surface(self),
+        )
+        text_widget.configure(state="disabled")
+        text_widget.see("end")
+
+
+    def _safe_refresh_v5_12_6_node_chat_surface(self) -> None:
+        refresh = getattr(self, "_refresh_v5_12_6_node_chat_surface", None)
+
+        if callable(refresh):
+            refresh()
+            return
+
+        CrankshaftUIShell._refresh_v5_12_6_node_chat_surface(self)
+
+
+    def _v5_12_6_select_next_open_issue_for_chat(self) -> bool:
+        selected = CrankshaftUIShell._v5_11_select_next_open_review_item(self)
+        CrankshaftUIShell._safe_refresh_v5_12_6_node_chat_surface(self)
+        return selected
+
+
+    def _v5_12_6_open_legacy_review_tools_tab(self) -> bool:
+        notebook = getattr(self, "objective_tree_right_notebook", None)
+        legacy_tab = getattr(
+            self,
+            "objective_tree_review_collaboration_tab",
+            None,
+        )
+
+        if notebook is not None and legacy_tab is not None:
+            try:
+                notebook.select(legacy_tab)
+            except Exception:
+                return False
+
+        CrankshaftUIShell._safe_refresh_v5_11_review_collaboration_panel(self)
+        return True
 
     # ============================================================
     # PROJECT CRANKSHAFT V5.12.3

@@ -86,7 +86,7 @@ def make_context_package() -> SelectedNodeCollaborationContextPackage:
 
 
 def fake_collaboration_provider(prompt: str, schema: dict) -> str:
-    assert "PROJECT CRANKSHAFT V5.12.5" in prompt
+    assert "PROJECT CRANKSHAFT V5.12.6" in prompt
     assert "Context Node: Protagonist" in prompt
     assert "Owning Workstream: Character System" in prompt
     assert "Lila's past connect to her investigation" in prompt

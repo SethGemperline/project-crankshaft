@@ -154,9 +154,13 @@ def build_grounded_node_ai_collaboration_prompt(
     *,
     context_package: SelectedNodeCollaborationContextPackage,
     operator_query: str,
+    conversation_history: Optional[list[dict[str, str]]] = None,
 ) -> str:
     """
     Build the prompt for one response-only grounded collaboration turn.
+
+    V5.12.6 adds compact prior conversation turns so live collaboration can
+    continue naturally instead of behaving like isolated one-shot requests.
     """
 
     query = _clean_text(operator_query)
@@ -174,10 +178,29 @@ def build_grounded_node_ai_collaboration_prompt(
         context_package
     )
 
+    history_lines: list[str] = []
+    history = list(conversation_history or [])
+
+    for turn in history:
+        if not isinstance(turn, dict):
+            continue
+
+        role = _clean_text(turn.get("role", "")).lower()
+        text = _clean_text(turn.get("text", ""))
+
+        if not text or role not in {"operator", "assistant"}:
+            continue
+
+        label = "Operator" if role == "operator" else "Node AI"
+        history_lines.extend([f"{label}: {text}", ""])
+
+    if not history_lines:
+        history_lines = ["No prior conversation turns for this issue.", ""]
+
     return "\n".join(
         [
-            "PROJECT CRANKSHAFT V5.12.5 — GROUNDED NODE AI COLLABORATION",
-            "============================================================",
+            "PROJECT CRANKSHAFT V5.12.6 — NODE COLLABORATION CONVERSATION",
+            "=============================================================",
             "",
             "ROLE",
             "----",
@@ -187,15 +210,19 @@ def build_grounded_node_ai_collaboration_prompt(
             "OPERATING RULES",
             "---------------",
             "- Answer the operator conversationally and clearly.",
-            "- Ground your answer only in the context package below.",
+            "- Ground your answer only in the context package and prior conversation below.",
             "- If the package does not establish a fact, identify it as unknown.",
+            "- The operator may answer, correct, reject, or redirect the issue naturally.",
             "- You may suggest a creative direction, correction, or clarification.",
             "- Do not claim a suggestion has been approved or saved.",
             "- Do not claim review items were resolved, regenerated, or rebuilt.",
             "- Do not invent unseen project history or character canon.",
             "",
-            "OPERATOR QUERY",
-            "--------------",
+            "PRIOR CONVERSATION FOR THIS ISSUE",
+            "---------------------------------",
+            *history_lines,
+            "CURRENT OPERATOR MESSAGE",
+            "------------------------",
             query,
             "",
             "SELECTED-NODE COLLABORATION CONTEXT PACKAGE",
@@ -204,11 +231,10 @@ def build_grounded_node_ai_collaboration_prompt(
             "",
             "RESPONSE INSTRUCTION",
             "--------------------",
-            "Return JSON matching the supplied schema. response_text should be",
-            "useful to a human operator deciding how to answer or redirect the",
-            "selected question. grounding_used should identify the provided",
-            "context facts you relied on. questions_for_operator should contain",
-            "only remaining decisions the operator may need to make.",
+            "Return JSON matching the supplied schema. response_text should read",
+            "like the next useful conversational reply to the operator. Treat",
+            "previous operator statements as discussion unless and until later",
+            "UI explicitly applies approved guidance.",
         ]
     )
 
@@ -252,6 +278,7 @@ def request_grounded_node_ai_collaboration_turn(
     operator_query: str,
     response_provider: Optional[Callable[[str, dict], str]],
     provider_source: str,
+    conversation_history: Optional[list[dict[str, str]]] = None,
 ) -> GroundedNodeAICollaborationTurnResult:
     """
     Request one grounded, response-only live collaboration turn.
@@ -293,6 +320,7 @@ def request_grounded_node_ai_collaboration_turn(
         prompt = build_grounded_node_ai_collaboration_prompt(
             context_package=context_package,
             operator_query=operator_query,
+            conversation_history=conversation_history,
         )
         schema = grounded_node_ai_collaboration_response_schema()
         raw_text = str(response_provider(prompt, schema) or "")
