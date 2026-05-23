@@ -729,6 +729,17 @@ class CrankshaftUIShell:
         self.objective_tree_node_chat_guidance_var: Optional[tk.StringVar] = None
         self.objective_tree_node_chat_guidance_entry: Optional[ttk.Entry] = None
 
+        # V5.12.8 Approved Guidance Addressed-Issue Integration.
+        #
+        # Operator-facing completion of the Node Chat guidance loop:
+        # - approved guidance automatically resolves its originating visible issue
+        # - active node/workstream question counts update through existing review status
+        # - Node Chat advances to the next still-open issue when available
+        # - failed/rejected approval attempts are displayed clearly in Node Chat
+        # - no visible reconcile-origin chore
+        # - no regeneration, rebuild, upward write, or cycle resume
+        self.node_collaboration_guidance_action_message = ""
+
         # V5.9.5 review item status model state.
         #
         # Status only:
@@ -6171,8 +6182,8 @@ class CrankshaftUIShell:
         ttk.Label(
             node_chat_guidance_frame,
             text=(
-                "Approval stores node/issue/thread provenance. "
-                "Visible question-count reduction arrives in V5.12.8."
+                "Approval stores node/issue/thread provenance and removes "
+                "the addressed issue from active question counts."
             ),
             style="Dark.TLabel",
         ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(5, 0))
@@ -10048,37 +10059,57 @@ class CrankshaftUIShell:
         """
         V5.12.6 Node Collaboration Conversation Surface.
         V5.12.7 Conversation-to-Guidance Capture.
+        V5.12.8 Approved Guidance Addressed-Issue Integration.
 
-        Shows grounded issue conversation plus any explicit operator-approved
-        guidance stored for that issue.
+        Shows grounded issue conversation plus approved guidance and visible
+        guidance-action feedback. Approved guidance now removes its originating
+        issue from active map/question counts without a separate reconcile step.
         """
 
         selected_item, package = (
             CrankshaftUIShell._v5_12_6_selected_item_and_context_package(self)
         )
 
+        action_notice = (
+            CrankshaftUIShell._v5_12_8_format_guidance_action_notice(self)
+        )
+
         if selected_item is None:
-            return "\n".join(
-                [
-                    "V5.12.7 NODE COLLABORATION CONVERSATION",
-                    "=======================================",
-                    "",
-                    "No active review issue is selected.",
-                    "",
-                    "Open a workstream with active questions from the center map.",
-                    "Legacy review mechanics remain available in Legacy Review Tools.",
-                ]
-            )
+            blocks = [
+                "\n".join(
+                    [
+                        "V5.12.8 NODE COLLABORATION CONVERSATION",
+                        "=======================================",
+                        "",
+                        "No active review issue is selected.",
+                        "",
+                        "Open a workstream with active questions from the center map.",
+                        "Legacy review mechanics remain available in Legacy Review Tools.",
+                    ]
+                )
+            ]
+
+            if action_notice:
+                blocks.append(action_notice)
+
+            return "\n\n".join(blocks)
 
         if package is None:
-            return "\n".join(
-                [
-                    "V5.12.7 NODE COLLABORATION CONVERSATION",
-                    "=======================================",
-                    "",
-                    "The selected issue does not yet have a usable grounding package.",
-                ]
-            )
+            blocks = [
+                "\n".join(
+                    [
+                        "V5.12.8 NODE COLLABORATION CONVERSATION",
+                        "=======================================",
+                        "",
+                        "The selected issue does not yet have a usable grounding package.",
+                    ]
+                )
+            ]
+
+            if action_notice:
+                blocks.append(action_notice)
+
+            return "\n\n".join(blocks)
 
         thread = (
             CrankshaftUIShell._v5_12_6_get_or_create_thread_for_package(
@@ -10092,22 +10123,29 @@ class CrankshaftUIShell:
             package,
         )
 
-        return "\n\n".join(
-            [
-                format_node_collaboration_compact_header(package),
-                format_node_collaboration_thread(thread),
-                guidance_block,
-                (
-                    "BOUNDARY\n"
-                    "--------\n"
-                    "Ordinary conversation is not approved guidance. "
-                    "Only an explicit Approve Guidance action stores a "
-                    "future-production decision. No regeneration, rebuild, "
-                    "or cycle resume occurs in V5.12.7."
-                ),
-            ]
+        blocks = [
+            format_node_collaboration_compact_header(package),
+            format_node_collaboration_thread(thread),
+            guidance_block,
+        ]
+
+        if action_notice:
+            blocks.append(action_notice)
+
+        blocks.append(
+            "\n".join(
+                [
+                    "BOUNDARY",
+                    "--------",
+                    "Ordinary conversation is not approved guidance. Only an "
+                    "explicit Approve Guidance action stores a future-production "
+                    "decision and addresses its originating active issue. No "
+                    "regeneration, rebuild, or cycle resume occurs in V5.12.8.",
+                ]
+            )
         )
 
+        return "\n\n".join(blocks)
 
     def _refresh_v5_12_6_node_chat_surface(self) -> None:
         text_widget = getattr(self, "objective_tree_node_chat_text", None)
@@ -10210,15 +10248,115 @@ class CrankshaftUIShell:
 
         return format_conversation_guidance_capture_result(result)
 
+    # ============================================================
+    # PROJECT CRANKSHAFT V5.12.8
+    # APPROVED GUIDANCE ADDRESSED-ISSUE INTEGRATION
+    # ============================================================
+    #
+    # Purpose:
+    # - Translate an explicitly approved Node Chat guidance result into the
+    #   existing visible review-item status system.
+    # - Remove answered questions from active center-map attention counts
+    #   without exposing a separate reconcile-origin operator step.
+    #
+    # Boundary:
+    # - no regeneration
+    # - no upward write
+    # - no parent rebuild
+    # - no cycle resume
+    # - no ObjectiveTree structural mutation
+    # - no RuntimeTopology mutation
+
+    def _v5_12_8_format_guidance_action_notice(self) -> str:
+        message = str(
+            getattr(self, "node_collaboration_guidance_action_message", "")
+            or ""
+        ).strip()
+
+        if not message:
+            return ""
+
+        return "\n".join(
+            [
+                "GUIDANCE ACTION STATUS",
+                "----------------------",
+                message,
+            ]
+        )
+
+
+    def _v5_12_8_mark_approved_guidance_issue_addressed(
+        self,
+        result: ConversationGuidanceCaptureResult,
+    ) -> bool:
+        """
+        Apply an approved guidance result to the visible review-item lifecycle.
+
+        The V5.12.2 guidance backend already records its internal issue as
+        addressed. This bridge marks the originating captured review item
+        resolved so existing V5.12.3 question-count rendering stops treating
+        it as active map work.
+        """
+
+        if result is None or not result.captured:
+            return False
+
+        selected_item_id = str(
+            getattr(
+                self,
+                "objective_tree_review_collaboration_selected_item_id",
+                "",
+            )
+            or ""
+        ).strip()
+
+        if selected_item_id != result.selected_review_item_id:
+            return False
+
+        return CrankshaftUIShell._v5_11_set_selected_review_item_status(
+            self,
+            PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_RESOLVED,
+            reason=(
+                "Addressed through operator-approved Node Chat guidance "
+                f"{result.approved_guidance_ref}."
+            ),
+        )
+
+
+    def _v5_12_8_advance_after_addressed_guidance(self) -> bool:
+        """
+        Move the Node Chat surface away from a newly addressed issue and onto
+        the next open issue, without requiring a manual reconcile/navigation
+        step from the operator.
+        """
+
+        items = CrankshaftUIShell._v5_11_review_items_from_latest_capture(self)
+
+        has_open_item = any(
+            CrankshaftUIShell._v5_11_review_item_status(self, item)
+            == PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_OPEN
+            for item in items
+        )
+
+        if not has_open_item:
+            return False
+
+        return CrankshaftUIShell._v5_11_select_next_open_review_item(self)
 
     def approve_guidance_from_node_chat_conversation(self) -> bool:
         """
-        Capture one concise, operator-approved decision from the current
-        issue-scoped Node Chat conversation.
+        V5.12.7 captures one concise operator-approved Node Chat decision.
+        V5.12.8 automatically addresses its originating visible review item.
 
-        This records guidance for later Production / Cycle Mode consumption.
-        It does not regenerate work, rebuild parent synthesis, resume cycles,
-        or visibly reduce map issue counts in V5.12.7.
+        Once guidance is approved, the operator should not be forced through a
+        separate reconcile-origin workflow. The addressed question leaves the
+        active map/question surface through the existing review status model.
+
+        Boundary:
+        - no regeneration
+        - no upward write
+        - no parent rebuild
+        - no cycle resume
         """
 
         selected_item, package = (
@@ -10230,12 +10368,14 @@ class CrankshaftUIShell:
                 "Cannot approve guidance: no grounded Node Chat issue is selected."
             )
             self.latest_node_collaboration_guidance_message = message
+            self.node_collaboration_guidance_action_message = message
 
             status_var = getattr(self, "status_var", None)
 
             if status_var is not None and hasattr(status_var, "set"):
                 status_var.set(message)
 
+            CrankshaftUIShell._safe_refresh_v5_12_6_node_chat_surface(self)
             return False
 
         thread = (
@@ -10272,31 +10412,84 @@ class CrankshaftUIShell:
         )
 
         self.latest_node_collaboration_guidance_capture_result = result
-        self.latest_node_collaboration_guidance_message = (
-            result.message if result.captured else result.error_message
+
+        if not result.captured:
+            message = result.error_message or "Guidance approval did not succeed."
+            self.latest_node_collaboration_guidance_message = message
+            self.node_collaboration_guidance_action_message = message
+
+            status_var = getattr(self, "status_var", None)
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set(message)
+
+            append_line = getattr(self, "_append_drawer_line", None)
+
+            if callable(append_line):
+                append_line("[guidance] " + message)
+
+            CrankshaftUIShell._safe_refresh_v5_12_6_node_chat_surface(self)
+            return False
+
+        registry[thread.thread_key] = result
+
+        if guidance_var is not None and hasattr(guidance_var, "set"):
+            guidance_var.set("")
+
+        addressed = (
+            CrankshaftUIShell._v5_12_8_mark_approved_guidance_issue_addressed(
+                self,
+                result,
+            )
         )
 
-        if result.captured:
-            registry[thread.thread_key] = result
+        advanced = False
 
-            if guidance_var is not None and hasattr(guidance_var, "set"):
-                guidance_var.set("")
+        if addressed:
+            advanced = (
+                CrankshaftUIShell._v5_12_8_advance_after_addressed_guidance(
+                    self
+                )
+            )
+
+        if addressed and advanced:
+            message = (
+                "Approved guidance captured. Originating issue addressed and "
+                "removed from active question counts; advanced to the next "
+                "open issue."
+            )
+        elif addressed:
+            message = (
+                "Approved guidance captured. Originating issue addressed and "
+                "removed from active question counts; no remaining open issue "
+                "was available to advance to."
+            )
+        else:
+            message = (
+                "Approved guidance captured, but the originating visible "
+                "review item could not be marked addressed."
+            )
+
+        self.latest_node_collaboration_guidance_message = message
+        self.node_collaboration_guidance_action_message = message
 
         status_var = getattr(self, "status_var", None)
 
         if status_var is not None and hasattr(status_var, "set"):
-            status_var.set(self.latest_node_collaboration_guidance_message)
+            status_var.set(message)
 
         append_line = getattr(self, "_append_drawer_line", None)
 
         if callable(append_line):
-            append_line(
-                "[guidance] " + self.latest_node_collaboration_guidance_message
-            )
+            append_line("[guidance] " + message)
 
         CrankshaftUIShell._safe_refresh_v5_12_6_node_chat_surface(self)
+        CrankshaftUIShell._safe_refresh_v5_11_review_collaboration_panel(self)
+        CrankshaftUIShell._safe_refresh_selected_objective_detail_panel(self)
+        CrankshaftUIShell._safe_refresh_objective_tree_workflow_state_panel(self)
+        CrankshaftUIShell._safe_refresh_objective_tree_visual_skeleton_surface(self)
 
-        return result.captured
+        return addressed
 
     # ============================================================
     # PROJECT CRANKSHAFT V5.12.3

@@ -168,6 +168,7 @@ SMOKE_TESTS = [
     ("V5.12.5 first grounded live AI collaboration panel", "v5_12_5_first_grounded_live_ai_collaboration_panel_tests.py"),
     ("V5.12.6 node collaboration conversation surface", "v5_12_6_node_collaboration_conversation_surface_tests.py"),
     ("V5.12.7 conversation-to-guidance capture", "v5_12_7_conversation_to_guidance_capture_tests.py"),
+    ("V5.12.8 approved guidance addressed-issue integration", "v5_12_8_approved_guidance_addressed_issue_integration_tests.py"),
 ]
 
 

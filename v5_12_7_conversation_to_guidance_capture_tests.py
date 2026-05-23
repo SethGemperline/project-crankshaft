@@ -235,7 +235,8 @@ def test_guidance_formatter_states_visible_v5_12_8_boundary() -> None:
     assert "APPROVED GUIDANCE" in formatted
     assert "approved_for_future_production_consumption" in formatted
     assert "Keep unsupported trauma history undecided." in formatted
-    assert "Map/question count is intentionally unchanged until V5.12.8" in formatted
+    assert "Approved guidance marks the originating collaboration issue addressed." in formatted
+    assert "V5.12.8 removes that addressed issue from active map/question counts." in formatted
     assert "No regeneration, parent rebuild, or cycle resume has run." in formatted
 
     print("PASS: guidance_formatter_states_visible_v5_12_8_boundary")
@@ -258,7 +259,8 @@ def test_ui_exposes_one_explicit_guidance_action_in_node_chat() -> None:
 
     assert 'text="Approve Guidance"' in build_source
     assert "objective_tree_node_chat_guidance_entry" in build_source
-    assert "Visible question-count reduction arrives in V5.12.8." in build_source
+    assert "Approval stores node/issue/thread provenance and removes " in build_source
+    assert "the addressed issue from active question counts." in build_source
 
     assert "_v5_12_7_format_guidance_block" in surface_source
     assert "capture_approved_guidance_from_conversation" in approve_source
