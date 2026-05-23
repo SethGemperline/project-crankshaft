@@ -611,6 +611,22 @@ class CrankshaftUIShell:
             "No parent synthesis review items have been captured yet."
         )
 
+        # V5.12.3.1 Per-Parent Collaboration Issue Registry Foundation.
+        #
+        # V5.12.3 proved active-question visibility on the selected center-map
+        # parent/workstream, but the older latest-only capture slot could retain
+        # only one parent's questions at a time. This registry preserves the
+        # most recent captured review set for each parent/workstream node.
+        #
+        # Compatibility:
+        # - latest_parent_synthesis_review_capture_result remains the active
+        #   capture used by the Review / Collaboration detail panel.
+        # - this registry supplements that field for ObjectiveTree/map switching.
+        self.objective_tree_collaboration_issue_registry: dict[str, object] = {}
+        self.objective_tree_collaboration_issue_registry_message = (
+            "No per-parent collaboration issue captures have been registered yet."
+        )
+
         # V5.9.5 review item status model state.
         #
         # Status only:
@@ -3737,6 +3753,12 @@ class CrankshaftUIShell:
         if callable(append_line):
             append_line(message)
 
+        # V5.12.3.1: also covers the SimpleNamespace fallback path used in
+        # focused lifecycle tests, which may not persist through node metadata.
+        CrankshaftUIShell._v5_12_3_1_store_latest_review_capture_for_parent(
+            self
+        )
+
         CrankshaftUIShell._safe_refresh_v5_11_review_collaboration_panel(self)
         CrankshaftUIShell._safe_refresh_selected_objective_detail_panel(self)
         CrankshaftUIShell._safe_refresh_objective_tree_workflow_state_panel(self)
@@ -5396,6 +5418,24 @@ class CrankshaftUIShell:
 
 
     def open_v5_11_review_collaboration_panel_from_center_map(self) -> bool:
+        """
+        Open the preserved Review / Collaboration detail panel.
+
+        V5.12.3.1:
+        - when opened from a selected parent/workstream center card, activate
+          that parent's registered capture in the existing V5.11 detail panel
+          before rendering.
+        """
+
+        snapshot = CrankshaftUIShell._v5_10_center_workflow_snapshot(self)
+        parent_id = str(snapshot.get("parent_id", "") or "").strip()
+
+        if parent_id:
+            CrankshaftUIShell._v5_12_3_1_activate_registered_review_capture_for_parent(
+                self,
+                parent_id,
+            )
+
         notebook = getattr(self, "objective_tree_right_notebook", None)
         review_tab = getattr(
             self,
@@ -8960,10 +9000,19 @@ class CrankshaftUIShell:
         self,
         parent_id: str,
     ) -> dict:
-        result = getattr(
-            self,
-            "latest_parent_synthesis_review_capture_result",
-            None,
+        """
+        V5.10.8 Parent Review Status / Next-Step Clarity.
+        V5.12.3.1 Per-Parent Collaboration Issue Registry Foundation.
+
+        Parent review counts now resolve through the selected parent's
+        registered capture while retaining latest-capture compatibility.
+        """
+
+        result = (
+            CrankshaftUIShell._v5_12_3_1_registered_review_capture_for_parent(
+                self,
+                parent_id,
+            )
         )
 
         default_counts = {
@@ -8978,11 +9027,6 @@ class CrankshaftUIShell:
         }
 
         if result is None:
-            return default_counts
-
-        result_node_id = getattr(result, "objective_node_id", "") or ""
-
-        if parent_id and result_node_id and result_node_id != parent_id:
             return default_counts
 
         review_items = list(getattr(result, "review_items", []) or [])
@@ -9054,6 +9098,191 @@ class CrankshaftUIShell:
         )
 
     # ============================================================
+    # PROJECT CRANKSHAFT V5.12.3.1
+    # PER-PARENT COLLABORATION ISSUE REGISTRY FOUNDATION
+    # ============================================================
+    #
+    # Purpose:
+    # - Preserve captured parent synthesis review-question state by owning
+    #   parent/workstream ObjectiveTree node.
+    # - Allow multiple workstreams to retain active collaboration/question
+    #   counts while the operator switches between nodes.
+    # - Keep the V5.11 latest-capture field as the active right-panel detail
+    #   source for backward compatibility.
+    #
+    # Boundary:
+    # - state/display persistence only
+    # - does not create questions
+    # - does not answer questions
+    # - does not approve guidance
+    # - does not regenerate output
+    # - does not synthesize output
+    # - does not create RuntimeTasks
+    # - does not mutate ObjectiveTree structure or RuntimeTopology
+
+    def _v5_12_3_1_collaboration_issue_registry(self) -> dict:
+        """
+        Return the per-parent issue registry, initializing it lazily for older
+        focused test stubs that predate V5.12.3.1.
+        """
+
+        registry = getattr(
+            self,
+            "objective_tree_collaboration_issue_registry",
+            None,
+        )
+
+        if not isinstance(registry, dict):
+            registry = {}
+            self.objective_tree_collaboration_issue_registry = registry
+
+        return registry
+
+
+    def _v5_12_3_1_store_latest_review_capture_for_parent(self) -> bool:
+        """
+        Persist the currently active/latest captured review result under its
+        owning parent/workstream ObjectiveTree node ID.
+        """
+
+        result = getattr(
+            self,
+            "latest_parent_synthesis_review_capture_result",
+            None,
+        )
+
+        if result is None or not getattr(result, "captured", False):
+            return False
+
+        parent_id = str(
+            getattr(result, "objective_node_id", "") or ""
+        ).strip()
+
+        if not parent_id:
+            return False
+
+        registry = CrankshaftUIShell._v5_12_3_1_collaboration_issue_registry(
+            self
+        )
+        registry[parent_id] = result
+
+        parent_label = str(
+            getattr(result, "objective_node_label", "") or parent_id
+        ).strip()
+        review_item_count = int(
+            getattr(result, "review_item_count", 0) or 0
+        )
+
+        self.objective_tree_collaboration_issue_registry_message = (
+            f"Registered {review_item_count} collaboration review item(s) "
+            f"for parent/workstream {parent_label}."
+        )
+
+        return True
+
+
+    def _v5_12_3_1_registered_review_capture_for_parent(
+        self,
+        parent_id: str,
+    ):
+        """
+        Retrieve the captured review set belonging to one parent/workstream.
+
+        Compatibility fallback:
+        - older focused tests may populate only the existing latest-capture
+          field; use that field when it belongs to the requested parent.
+        """
+
+        normalized_parent_id = str(parent_id or "").strip()
+
+        if not normalized_parent_id:
+            return None
+
+        registry = CrankshaftUIShell._v5_12_3_1_collaboration_issue_registry(
+            self
+        )
+        registered = registry.get(normalized_parent_id)
+
+        if registered is not None:
+            return registered
+
+        latest = getattr(
+            self,
+            "latest_parent_synthesis_review_capture_result",
+            None,
+        )
+        latest_parent_id = str(
+            getattr(latest, "objective_node_id", "") or ""
+        ).strip() if latest is not None else ""
+
+        if latest is not None and latest_parent_id == normalized_parent_id:
+            return latest
+
+        return None
+
+
+    def _v5_12_3_1_activate_registered_review_capture_for_parent(
+        self,
+        parent_id: str,
+    ) -> bool:
+        """
+        Activate one parent's registered capture in the existing latest-capture
+        slot so the preserved V5.11 Review / Collaboration dashboard can show
+        that parent's details when opened from its center-map card.
+        """
+
+        result = (
+            CrankshaftUIShell._v5_12_3_1_registered_review_capture_for_parent(
+                self,
+                parent_id,
+            )
+        )
+
+        if result is None:
+            return False
+
+        self.latest_parent_synthesis_review_capture_result = result
+        self.latest_parent_synthesis_review_capture_message = str(
+            getattr(result, "message", "")
+            or "Activated registered collaboration issue capture."
+        )
+
+        return True
+
+
+    def _v5_12_3_1_remove_registered_review_capture_for_parent(
+        self,
+        parent_id: str,
+    ) -> bool:
+        """
+        Remove stale captured-question state for one rebuilt parent draft only.
+
+        Rebuilding a parent draft invalidates that parent's prior capture, but
+        must not erase sibling workstreams' collaboration issue state.
+        """
+
+        normalized_parent_id = str(parent_id or "").strip()
+
+        if not normalized_parent_id:
+            return False
+
+        registry = CrankshaftUIShell._v5_12_3_1_collaboration_issue_registry(
+            self
+        )
+
+        if normalized_parent_id not in registry:
+            return False
+
+        del registry[normalized_parent_id]
+
+        self.objective_tree_collaboration_issue_registry_message = (
+            "Removed stale registered collaboration issue capture for rebuilt "
+            f"parent/workstream {normalized_parent_id}."
+        )
+
+        return True
+
+    # ============================================================
     # PROJECT CRANKSHAFT V5.12.3
     # NODE QUESTION COUNTS / CENTER-MAP ENTRY POINT
     # ============================================================
@@ -9083,7 +9312,7 @@ class CrankshaftUIShell:
     ) -> dict:
         """
         Derive active question counts for the selected center-map parent and
-        its immediate child cards from the latest captured review items.
+        its immediate child cards from that parent's registered review capture.
 
         Active visibility includes open and revision-requested items. Resolved,
         deferred, and ignored items remain history rather than active map noise.
@@ -9103,20 +9332,14 @@ class CrankshaftUIShell:
             "child_counts": child_counts,
         }
 
-        capture_result = getattr(
-            self,
-            "latest_parent_synthesis_review_capture_result",
-            None,
+        capture_result = (
+            CrankshaftUIShell._v5_12_3_1_registered_review_capture_for_parent(
+                self,
+                parent_id,
+            )
         )
 
         if capture_result is None:
-            return default_result
-
-        capture_parent_id = str(
-            getattr(capture_result, "objective_node_id", "") or ""
-        ).strip()
-
-        if parent_id and capture_parent_id and capture_parent_id != parent_id:
             return default_result
 
         review_items = list(
@@ -9575,6 +9798,43 @@ class CrankshaftUIShell:
         review_counts = snapshot.get("review_counts", {}) or {}
         review_captured = bool(review_counts.get("captured", False))
 
+        # V5.12.3.1:
+        # A registered review capture belongs to this selected parent even
+        # when the older latest-artifact slot currently belongs to another
+        # parent/workstream. Preserve the review entry point first.
+        if review_captured:
+            open_review_count = int(review_counts.get("open", 0) or 0)
+            total_review_count = int(review_counts.get("total", 0) or 0)
+
+            if open_review_count > 0:
+                item_label = "Item" if open_review_count == 1 else "Items"
+
+                return {
+                    "enabled": True,
+                    "action_key": "open_parent_review",
+                    "button_text": f"Review {open_review_count} {item_label}",
+                    "message": (
+                        f"Open parent review: {total_review_count} captured; "
+                        f"{open_review_count} open."
+                    ),
+                    "target_child_id": "",
+                    "target_child_label": "",
+                    "target_parent_id": parent_id,
+                }
+
+            return {
+                "enabled": True,
+                "action_key": "open_parent_review",
+                "button_text": "Parent Review Ready",
+                "message": (
+                    f"Parent review captured {total_review_count} item(s). "
+                    "Open parent synthesis review details."
+                ),
+                "target_child_id": "",
+                "target_child_label": "",
+                "target_parent_id": parent_id,
+            }
+
         if not artifact_matches_parent and not artifact_attached:
             return {
                 "enabled": True,
@@ -9608,38 +9868,6 @@ class CrankshaftUIShell:
                 "target_parent_id": parent_id,
             }
 
-        open_review_count = int(review_counts.get("open", 0) or 0)
-        total_review_count = int(review_counts.get("total", 0) or 0)
-
-        if open_review_count > 0:
-            item_label = "Item" if open_review_count == 1 else "Items"
-
-            return {
-                "enabled": True,
-                "action_key": "open_parent_review",
-                "button_text": f"Review {open_review_count} {item_label}",
-                "message": (
-                    f"Open parent review: {total_review_count} captured; "
-                    f"{open_review_count} open."
-                ),
-                "target_child_id": "",
-                "target_child_label": "",
-                "target_parent_id": parent_id,
-            }
-
-        if review_counts.get("captured", False):
-            return {
-                "enabled": True,
-                "action_key": "open_parent_review",
-                "button_text": "Parent Review Ready",
-                "message": (
-                    f"Parent review captured {total_review_count} item(s). "
-                    "Open parent synthesis review details."
-                ),
-                "target_child_id": "",
-                "target_child_label": "",
-                "target_parent_id": parent_id,
-            }
 
         return {
             "enabled": True,
@@ -15724,6 +15952,21 @@ class CrankshaftUIShell:
             self.latest_parent_synthesis_artifact_attachment_message = (
                 "No parent synthesis artifact has been attached for the rebuilt draft yet."
             )
+
+            rebuilt_parent_id = str(
+                getattr(rebuilt_artifact, "owner_objective_node_id", "")
+                or getattr(self, "selected_objective_node_id", "")
+                or ""
+            ).strip()
+
+            # V5.12.3.1:
+            # A rebuilt draft invalidates only its own prior captured-question
+            # state. Sibling parent/workstream question sets remain registered.
+            CrankshaftUIShell._v5_12_3_1_remove_registered_review_capture_for_parent(
+                self,
+                rebuilt_parent_id,
+            )
+
             self.latest_parent_synthesis_review_capture_result = None
             self.latest_parent_synthesis_review_capture_message = (
                 "No parent synthesis review items have been captured for the rebuilt draft yet."
@@ -16564,6 +16807,12 @@ class CrankshaftUIShell:
         self.latest_parent_synthesis_review_capture_result = result
         self.latest_parent_synthesis_review_capture_message = result.message
 
+        # V5.12.3.1: preserve this capture by owning parent/workstream so
+        # selecting another branch does not erase its map-visible questions.
+        CrankshaftUIShell._v5_12_3_1_store_latest_review_capture_for_parent(
+            self
+        )
+
         append_line = getattr(self, "_append_drawer_line", None)
 
         if callable(append_line):
@@ -16756,6 +17005,12 @@ class CrankshaftUIShell:
         }
 
         node.metadata[PARENT_SYNTHESIS_REVIEW_CAPTURE_METADATA_KEY] = capture_payload
+
+        # V5.12.3.1: targeting/status changes made through the active review
+        # panel must remain reflected when the operator returns to this parent.
+        CrankshaftUIShell._v5_12_3_1_store_latest_review_capture_for_parent(
+            self
+        )
 
 
     def update_latest_parent_synthesis_review_item_status(
