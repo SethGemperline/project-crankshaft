@@ -230,17 +230,12 @@ def capture_approved_guidance_from_conversation(
 
     operator_count, assistant_count = _message_counts(thread)
 
-    if operator_count == 0 or assistant_count == 0:
-        return _failed_capture(
-            package=package,
-            thread=thread,
-            approved_guidance_text=guidance_text,
-            error_message=(
-                "Cannot approve guidance: discuss the issue in Node Chat "
-                "before approving guidance."
-            ),
-        )
-
+    # V5.12.8 operator-direct guidance correction:
+    #
+    # A grounded issue may be answered directly by the operator without first
+    # requiring a performative AI conversation. Prior Node Chat turns remain
+    # useful provenance when they exist, but explicit operator-written guidance
+    # is itself sufficient for controlled writeback.
     session = existing_session or _build_guidance_session(package, thread)
 
     existing_guidance = [
@@ -260,11 +255,17 @@ def capture_approved_guidance_from_conversation(
             ),
         )
 
-    provenance_note = (
-        "Operator approved guidance from Node Chat thread "
-        f"{thread.thread_key} after {len(thread.messages)} visible "
-        "conversation message(s)."
-    )
+    if thread.messages:
+        provenance_note = (
+            "Operator applied guidance from Node Chat thread "
+            f"{thread.thread_key} after {len(thread.messages)} visible "
+            "conversation message(s)."
+        )
+    else:
+        provenance_note = (
+            "Operator applied direct guidance for grounded Node Chat issue "
+            f"{thread.thread_key} without requiring an AI discussion turn."
+        )
 
     updated_session = approve_collaboration_guidance(
         session,

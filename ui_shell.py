@@ -6148,7 +6148,7 @@ class CrankshaftUIShell:
         # Nothing is silently extracted or approved by the AI.
         node_chat_guidance_frame = ttk.LabelFrame(
             node_chat_tab,
-            text="Approve Decision as Guidance — future production use",
+            text="Apply Decision as Guidance — future production use",
             padding=8,
             style="Dark.TLabelframe",
         )
@@ -6174,7 +6174,7 @@ class CrankshaftUIShell:
 
         ttk.Button(
             node_chat_guidance_frame,
-            text="Approve Guidance",
+            text="Apply Guidance",
             command=self.approve_guidance_from_node_chat_conversation,
             style="Dark.TButton",
         ).grid(row=0, column=1, sticky="e")
@@ -6182,8 +6182,8 @@ class CrankshaftUIShell:
         ttk.Label(
             node_chat_guidance_frame,
             text=(
-                "Approval stores node/issue/thread provenance and removes "
-                "the addressed issue from active question counts."
+                "Type a direct answer or discuss first; Apply Guidance stores "
+                "the decision and removes the addressed issue from active counts."
             ),
             style="Dark.TLabel",
         ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(5, 0))

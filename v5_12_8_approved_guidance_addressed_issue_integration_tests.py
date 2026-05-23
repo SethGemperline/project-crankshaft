@@ -9,6 +9,10 @@ from upward_synthesis import (
 )
 from ui_shell import CrankshaftUIShell
 
+from collaboration_context import SelectedNodeCollaborationContextPackage
+from collaboration_conversation import build_node_collaboration_thread
+from collaboration_guidance import capture_approved_guidance_from_conversation
+
 
 # ============================================================
 # PROJECT CRANKSHAFT V5.12.8
@@ -223,6 +227,60 @@ def test_action_notice_exposes_clear_rejection_or_success_message() -> None:
     print("PASS: action_notice_exposes_clear_rejection_or_success_message")
     print()
 
+def test_direct_operator_answer_can_be_applied_without_ai_turn() -> None:
+    package = SelectedNodeCollaborationContextPackage(
+        context_version="v5_12_4_selected_node_collaboration_context_package",
+        built=True,
+        operator_selected_node_id="parent_character_system",
+        operator_selected_node_label="Character System",
+        context_node_id="child_protagonist",
+        context_node_label="Protagonist",
+        context_node_description="",
+        context_node_depth=2,
+        owning_parent_node_id="parent_character_system",
+        owning_parent_label="Character System",
+        lineage_labels=["Write a Novel", "Character System", "Protagonist"],
+        selected_review_item_id="issue_1",
+        selected_review_item_status="open",
+        selected_question_or_prompt=(
+            "Protagonist: Is the hidden society real or a myth?"
+        ),
+        source_artifact_id="artifact_character_system",
+        source_artifact_title="Character System Draft",
+        source_artifact_summary="",
+        active_question_count_for_context_node=2,
+        accepted_child_output_available=True,
+        accepted_child_output_source_id="child_output_protagonist",
+        accepted_child_output_summary="",
+        accepted_child_output_objective="",
+        available_grounding=[],
+        missing_grounding=[],
+        future_collaboration_affordances=[],
+        warning_flags=[],
+        blocking_flags=[],
+    )
+    thread = build_node_collaboration_thread(package)
+
+    result = capture_approved_guidance_from_conversation(
+        package=package,
+        thread=thread,
+        approved_guidance_text=(
+            "The hidden society is neither; it is a membership scam "
+            "disguised as a cult."
+        ),
+        guidance_ref="approved_guidance_direct_operator_answer",
+    )
+
+    assert result.captured is True
+    assert result.conversation_message_count == 0
+    assert result.maintenance_session is not None
+    assert (
+        "without requiring an AI discussion turn"
+        in result.maintenance_session.approved_guidance[0].provenance_note
+    )
+
+    print("PASS: direct_operator_answer_can_be_applied_without_ai_turn")
+    print()
 
 def test_approval_wiring_preserves_no_execution_boundary() -> None:
     approve_source = inspect.getsource(
@@ -260,6 +318,7 @@ def main() -> None:
     test_resolved_guidance_issue_drops_from_center_map_question_counts()
     test_addressed_guidance_advances_to_next_open_issue()
     test_action_notice_exposes_clear_rejection_or_success_message()
+    test_direct_operator_answer_can_be_applied_without_ai_turn()
     test_approval_wiring_preserves_no_execution_boundary()
 
     print("=" * 80)

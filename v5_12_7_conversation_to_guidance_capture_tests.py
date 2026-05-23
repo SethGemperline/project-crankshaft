@@ -166,31 +166,38 @@ def test_discussed_issue_can_capture_explicit_approved_guidance() -> None:
     print()
 
 
-def test_guidance_capture_requires_discussion_and_explicit_text() -> None:
+def test_guidance_capture_allows_direct_operator_answer_but_requires_text() -> None:
     package = make_context_package()
     empty_thread = build_node_collaboration_thread(package)
 
-    no_discussion = capture_approved_guidance_from_conversation(
+    direct_answer = capture_approved_guidance_from_conversation(
         package=package,
         thread=empty_thread,
-        approved_guidance_text="Preserve the grounded motive only.",
+        approved_guidance_text=(
+            "The hidden society is a membership scam disguised as a cult."
+        ),
+        guidance_ref="approved_guidance_direct_answer",
     )
 
-    assert no_discussion.captured is False
-    assert "discuss the issue in Node Chat" in no_discussion.error_message
-
-    package, thread = make_discussed_thread()
+    assert direct_answer.captured is True
+    assert direct_answer.conversation_message_count == 0
+    assert direct_answer.operator_message_count == 0
+    assert direct_answer.assistant_message_count == 0
+    assert (
+        "without requiring an AI discussion turn"
+        in direct_answer.maintenance_session.approved_guidance[0].provenance_note
+    )
 
     no_text = capture_approved_guidance_from_conversation(
         package=package,
-        thread=thread,
+        thread=empty_thread,
         approved_guidance_text="",
     )
 
     assert no_text.captured is False
     assert "guidance text is empty" in no_text.error_message
 
-    print("PASS: guidance_capture_requires_discussion_and_explicit_text")
+    print("PASS: guidance_capture_allows_direct_operator_answer_but_requires_text")
     print()
 
 
@@ -257,10 +264,10 @@ def test_ui_exposes_one_explicit_guidance_action_in_node_chat() -> None:
     assert "def approve_guidance_from_node_chat_conversation" in source
     assert "node_collaboration_guidance_registry" in source
 
-    assert 'text="Approve Guidance"' in build_source
+    assert 'text="Apply Guidance"' in build_source
     assert "objective_tree_node_chat_guidance_entry" in build_source
-    assert "Approval stores node/issue/thread provenance and removes " in build_source
-    assert "the addressed issue from active question counts." in build_source
+    assert "Type a direct answer or discuss first; Apply Guidance stores " in build_source
+    assert "the decision and removes the addressed issue from active counts." in build_source
 
     assert "_v5_12_7_format_guidance_block" in surface_source
     assert "capture_approved_guidance_from_conversation" in approve_source
@@ -298,7 +305,7 @@ def test_guidance_bridge_preserves_no_execution_boundary() -> None:
 def main() -> None:
     test_guidance_capture_contract_exists()
     test_discussed_issue_can_capture_explicit_approved_guidance()
-    test_guidance_capture_requires_discussion_and_explicit_text()
+    test_guidance_capture_allows_direct_operator_answer_but_requires_text()
     test_existing_guidance_cannot_be_silently_overwritten()
     test_guidance_formatter_states_visible_v5_12_8_boundary()
     test_ui_exposes_one_explicit_guidance_action_in_node_chat()
