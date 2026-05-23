@@ -305,6 +305,11 @@ from upward_synthesis import (
     validate_parent_synthesis_packet,
     write_child_output_source_to_upward_source_metadata,
 )
+from collaboration_context import (
+    SelectedNodeCollaborationContextPackage,
+    build_selected_node_collaboration_context_package,
+    format_selected_node_collaboration_context_package,
+)
 
 # ============================================================
 # PROJECT CRANKSHAFT V5.2.1
@@ -625,6 +630,22 @@ class CrankshaftUIShell:
         self.objective_tree_collaboration_issue_registry: dict[str, object] = {}
         self.objective_tree_collaboration_issue_registry_message = (
             "No per-parent collaboration issue captures have been registered yet."
+        )
+
+        # V5.12.4 Selected-Node Collaboration Context Package.
+        #
+        # Read-only preview state for the future AI collaboration surface:
+        # - builds grounding for the selected review question
+        # - connects question -> inferred/target node -> parent artifact ->
+        #   accepted child upward-source context where available
+        # - does not call AI
+        # - does not approve guidance
+        # - does not mutate ObjectiveTree or review status
+        self.latest_selected_node_collaboration_context_package: Optional[
+            SelectedNodeCollaborationContextPackage
+        ] = None
+        self.latest_selected_node_collaboration_context_message = (
+            "No selected-node collaboration context package has been built yet."
         )
 
         # V5.9.5 review item status model state.
@@ -5381,8 +5402,19 @@ class CrankshaftUIShell:
                     selected_item_id=selected_item_id,
                 )
             )
-        return "\n".join(lines)
 
+            # V5.12.4:
+            # Preview the node/artifact/output grounding that a future live AI
+            # collaboration turn will receive. This remains read-only.
+            lines.extend(["", ""])
+            lines.extend(
+                CrankshaftUIShell._v5_12_4_format_selected_review_item_collaboration_context_package(
+                    self,
+                    selected_item,
+                )
+            )
+
+        return "\n".join(lines)
 
     def _refresh_v5_11_review_collaboration_panel(self) -> None:
         text_widget = getattr(
@@ -9281,6 +9313,96 @@ class CrankshaftUIShell:
         )
 
         return True
+
+    # ============================================================
+    # PROJECT CRANKSHAFT V5.12.4
+    # SELECTED-NODE COLLABORATION CONTEXT PACKAGE UI BRIDGE
+    # ============================================================
+    #
+    # Purpose:
+    # - Build and preview the read-only grounding package for the currently
+    #   selected review item in the Review / Collaboration panel.
+    # - Let future AI collaboration inherit the right node, artifact, lineage,
+    #   and accepted child source context.
+    #
+    # Boundary:
+    # - display/context preview only
+    # - no new buttons
+    # - no AI/provider calls
+    # - no approved guidance writeback
+    # - no review status mutation
+    # - no regeneration
+    # - no synthesis
+    # - no ObjectiveTree or RuntimeTopology mutation
+
+    def _v5_12_4_build_selected_review_item_collaboration_context_package(
+        self,
+        item,
+    ):
+        """
+        Build the read-only V5.12.4 context package for one selected item.
+        """
+
+        tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
+        capture_result = getattr(
+            self,
+            "latest_parent_synthesis_review_capture_result",
+            None,
+        )
+
+        if tree is None or capture_result is None or item is None:
+            self.latest_selected_node_collaboration_context_package = None
+            self.latest_selected_node_collaboration_context_message = (
+                "No selected-node collaboration context package is available."
+            )
+            return None
+
+        package = build_selected_node_collaboration_context_package(
+            tree=tree,
+            capture_result=capture_result,
+            review_item=item,
+            operator_selected_node_id=str(
+                getattr(self, "selected_objective_node_id", "") or ""
+            ).strip(),
+        )
+
+        self.latest_selected_node_collaboration_context_package = package
+        self.latest_selected_node_collaboration_context_message = (
+            "Built selected-node collaboration context package."
+            if package.built
+            else "Selected-node collaboration context package is unavailable."
+        )
+
+        return package
+
+
+    def _v5_12_4_format_selected_review_item_collaboration_context_package(
+        self,
+        item,
+    ) -> list[str]:
+        """
+        Format the selected-node grounding package inside the preserved
+        V5.11 Review / Collaboration text panel.
+        """
+
+        package = (
+            CrankshaftUIShell._v5_12_4_build_selected_review_item_collaboration_context_package(
+                self,
+                item,
+            )
+        )
+
+        if package is None:
+            return [
+                "V5.12.4 SELECTED-NODE COLLABORATION CONTEXT PACKAGE",
+                "===================================================",
+                "",
+                "No collaboration grounding package is available yet.",
+            ]
+
+        return format_selected_node_collaboration_context_package(
+            package
+        ).splitlines()
 
     # ============================================================
     # PROJECT CRANKSHAFT V5.12.3
