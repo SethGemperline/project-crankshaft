@@ -333,7 +333,11 @@ from collaboration_guidance import (
     capture_approved_guidance_from_conversation,
     format_conversation_guidance_capture_result,
 )
-
+from collaboration_consumption import (
+    ApprovedGuidanceConsumptionPreview,
+    build_approved_guidance_consumption_preview,
+    format_approved_guidance_consumption_preview,
+)
 # ============================================================
 # PROJECT CRANKSHAFT V5.2.1
 # MAIN UI MODE SYSTEM
@@ -739,6 +743,24 @@ class CrankshaftUIShell:
         # - no visible reconcile-origin chore
         # - no regeneration, rebuild, upward write, or cycle resume
         self.node_collaboration_guidance_action_message = ""
+
+        # V5.12.9 Approved Guidance Consumption Preview.
+        #
+        # Read-only bridge from handled collaboration decisions toward future
+        # production consumption:
+        # - builds a preview packet immediately after guidance is applied
+        # - remains visible after the addressed issue leaves active navigation
+        # - proves future target node/workstream/provenance routing
+        # - does not regenerate, rebuild, write upward, or resume cycles
+        self.approved_guidance_consumption_preview_registry: dict[
+            str, ApprovedGuidanceConsumptionPreview
+        ] = {}
+        self.latest_approved_guidance_consumption_preview: Optional[
+            ApprovedGuidanceConsumptionPreview
+        ] = None
+        self.latest_approved_guidance_consumption_preview_message = (
+            "No applied guidance consumption preview has been built yet."
+        )
 
         # V5.9.5 review item status model state.
         #
@@ -10060,10 +10082,11 @@ class CrankshaftUIShell:
         V5.12.6 Node Collaboration Conversation Surface.
         V5.12.7 Conversation-to-Guidance Capture.
         V5.12.8 Approved Guidance Addressed-Issue Integration.
+        V5.12.9 Approved Guidance Consumption Preview.
 
-        Shows grounded issue conversation plus approved guidance and visible
-        guidance-action feedback. Approved guidance now removes its originating
-        issue from active map/question counts without a separate reconcile step.
+        Shows grounded issue conversation, applied-guidance feedback, and a
+        read-only preview of the latest handled guidance as future production
+        context. Preview does not execute regeneration, synthesis, or cycles.
         """
 
         selected_item, package = (
@@ -10073,12 +10096,17 @@ class CrankshaftUIShell:
         action_notice = (
             CrankshaftUIShell._v5_12_8_format_guidance_action_notice(self)
         )
+        consumption_preview_block = (
+            CrankshaftUIShell._v5_12_9_format_latest_approved_guidance_consumption_preview(
+                self
+            )
+        )
 
         if selected_item is None:
             blocks = [
                 "\n".join(
                     [
-                        "V5.12.8 NODE COLLABORATION CONVERSATION",
+                        "V5.12.9 NODE COLLABORATION CONVERSATION",
                         "=======================================",
                         "",
                         "No active review issue is selected.",
@@ -10092,13 +10120,15 @@ class CrankshaftUIShell:
             if action_notice:
                 blocks.append(action_notice)
 
+            blocks.append(consumption_preview_block)
+
             return "\n\n".join(blocks)
 
         if package is None:
             blocks = [
                 "\n".join(
                     [
-                        "V5.12.8 NODE COLLABORATION CONVERSATION",
+                        "V5.12.9 NODE COLLABORATION CONVERSATION",
                         "=======================================",
                         "",
                         "The selected issue does not yet have a usable grounding package.",
@@ -10108,6 +10138,8 @@ class CrankshaftUIShell:
 
             if action_notice:
                 blocks.append(action_notice)
+
+            blocks.append(consumption_preview_block)
 
             return "\n\n".join(blocks)
 
@@ -10132,15 +10164,18 @@ class CrankshaftUIShell:
         if action_notice:
             blocks.append(action_notice)
 
+        blocks.append(consumption_preview_block)
+
         blocks.append(
             "\n".join(
                 [
                     "BOUNDARY",
                     "--------",
-                    "Ordinary conversation is not approved guidance. Only an "
-                    "explicit Approve Guidance action stores a future-production "
-                    "decision and addresses its originating active issue. No "
-                    "regeneration, rebuild, or cycle resume occurs in V5.12.8.",
+                    "Ordinary conversation is not applied guidance. Only an "
+                    "explicit Apply Guidance action stores a future-production "
+                    "decision and addresses its originating active issue. The "
+                    "consumption preview is read-only: no regeneration, rebuild, "
+                    "upward write, or cycle resume occurs in V5.12.9.",
                 ]
             )
         )
@@ -10343,6 +10378,72 @@ class CrankshaftUIShell:
 
         return CrankshaftUIShell._v5_11_select_next_open_review_item(self)
 
+    # ============================================================
+    # PROJECT CRANKSHAFT V5.12.9
+    # APPROVED GUIDANCE CONSUMPTION PREVIEW UI BRIDGE
+    # ============================================================
+    #
+    # Purpose:
+    # - Build a read-only preview of how the latest applied Node Chat guidance
+    #   can later become Production / Cycle Mode context.
+    # - Keep the handled issue visible as future-production context after it
+    #   leaves active unresolved-question navigation.
+    #
+    # Boundary:
+    # - preview only
+    # - no child regeneration
+    # - no upward write
+    # - no parent synthesis rebuild
+    # - no cycle resume
+    # - no ObjectiveTree or RuntimeTopology mutation
+
+    def _v5_12_9_consumption_preview_registry(self) -> dict:
+        registry = getattr(
+            self,
+            "approved_guidance_consumption_preview_registry",
+            None,
+        )
+
+        if not isinstance(registry, dict):
+            registry = {}
+            self.approved_guidance_consumption_preview_registry = registry
+
+        return registry
+
+
+    def _v5_12_9_build_and_store_approved_guidance_consumption_preview(
+        self,
+        result: ConversationGuidanceCaptureResult,
+    ):
+        preview = build_approved_guidance_consumption_preview(result)
+
+        self.latest_approved_guidance_consumption_preview = preview
+        self.latest_approved_guidance_consumption_preview_message = (
+            "Built approved-guidance future-production consumption preview."
+            if preview.built
+            else "Approved-guidance consumption preview could not be built."
+        )
+
+        if preview.built:
+            registry = CrankshaftUIShell._v5_12_9_consumption_preview_registry(
+                self
+            )
+            registry[preview.guidance_ref] = preview
+
+        return preview
+
+
+    def _v5_12_9_format_latest_approved_guidance_consumption_preview(
+        self,
+    ) -> str:
+        preview = getattr(
+            self,
+            "latest_approved_guidance_consumption_preview",
+            None,
+        )
+
+        return format_approved_guidance_consumption_preview(preview)
+
     def approve_guidance_from_node_chat_conversation(self) -> bool:
         """
         V5.12.7 captures one concise operator-approved Node Chat decision.
@@ -10432,6 +10533,14 @@ class CrankshaftUIShell:
             return False
 
         registry[thread.thread_key] = result
+
+        # V5.12.9:
+        # Build a read-only packet showing what later production may consume
+        # from this approved decision. This does not execute production work.
+        CrankshaftUIShell._v5_12_9_build_and_store_approved_guidance_consumption_preview(
+            self,
+            result,
+        )
 
         if guidance_var is not None and hasattr(guidance_var, "set"):
             guidance_var.set("")
