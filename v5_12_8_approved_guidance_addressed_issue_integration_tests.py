@@ -161,6 +161,27 @@ def test_approved_guidance_resolves_originating_visible_issue() -> None:
     print("PASS: approved_guidance_resolves_originating_visible_issue")
     print()
 
+def test_approved_guidance_resolves_fallback_visible_issue_without_stored_selection() -> None:
+    shell = make_shell_stub()
+
+    # Node Chat can display the first open item through fallback selection
+    # without having persisted an explicit selected-item ID yet.
+    shell.objective_tree_review_collaboration_selected_item_id = None
+
+    result = CrankshaftUIShell._v5_12_8_mark_approved_guidance_issue_addressed(
+        shell,
+        make_captured_guidance_result(),
+    )
+
+    assert result is True
+    assert shell.objective_tree_review_collaboration_selected_item_id == "issue_1"
+    assert shell.latest_parent_synthesis_review_capture_result.review_items[0].status == (
+        PARENT_SYNTHESIS_REVIEW_ITEM_STATUS_RESOLVED
+    )
+    assert shell.latest_parent_synthesis_review_capture_result.open_item_count == 1
+
+    print("PASS: approved_guidance_resolves_fallback_visible_issue_without_stored_selection")
+    print()
 
 def test_resolved_guidance_issue_drops_from_center_map_question_counts() -> None:
     shell = make_shell_stub()
@@ -315,6 +336,7 @@ def test_approval_wiring_preserves_no_execution_boundary() -> None:
 def main() -> None:
     test_addressed_issue_integration_helpers_exist()
     test_approved_guidance_resolves_originating_visible_issue()
+    test_approved_guidance_resolves_fallback_visible_issue_without_stored_selection()
     test_resolved_guidance_issue_drops_from_center_map_question_counts()
     test_addressed_guidance_advances_to_next_open_issue()
     test_action_notice_exposes_clear_rejection_or_success_message()

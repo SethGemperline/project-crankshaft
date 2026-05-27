@@ -10327,26 +10327,46 @@ class CrankshaftUIShell:
         """
         Apply an approved guidance result to the visible review-item lifecycle.
 
-        The V5.12.2 guidance backend already records its internal issue as
-        addressed. This bridge marks the originating captured review item
-        resolved so existing V5.12.3 question-count rendering stops treating
-        it as active map work.
+        V5.12.8:
+        - The V5.12.2 guidance backend already records its internal issue as
+          addressed.
+        - This bridge marks the originating captured review item resolved so
+          existing V5.12.3 question-count rendering stops treating it as
+          active map work.
+
+        V5.12.9 manual-validation fix:
+        - Node Chat may visibly display a fallback-selected open issue before
+          objective_tree_review_collaboration_selected_item_id has been
+          explicitly synchronized.
+        - Resolve by the guidance result's originating review-item ID after
+          confirming that item exists in the active capture.
         """
 
         if result is None or not result.captured:
             return False
 
-        selected_item_id = str(
-            getattr(
-                self,
-                "objective_tree_review_collaboration_selected_item_id",
-                "",
-            )
-            or ""
+        originating_item_id = str(
+            getattr(result, "selected_review_item_id", "") or ""
         ).strip()
 
-        if selected_item_id != result.selected_review_item_id:
+        if not originating_item_id:
             return False
+
+        originating_item = CrankshaftUIShell._v5_11_find_review_item_by_id(
+            self,
+            originating_item_id,
+        )
+
+        if originating_item is None:
+            return False
+
+        # Synchronize the visible lifecycle target to the issue that actually
+        # produced the approved guidance. This handles the case where Node Chat
+        # displayed a fallback-selected first open issue without previously
+        # persisting an explicit selected-item ID.
+        self.objective_tree_review_collaboration_selected_item_id = (
+            originating_item_id
+        )
 
         return CrankshaftUIShell._v5_11_set_selected_review_item_status(
             self,
