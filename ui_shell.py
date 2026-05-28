@@ -338,6 +338,12 @@ from collaboration_consumption import (
     build_approved_guidance_consumption_preview,
     format_approved_guidance_consumption_preview,
 )
+from synthesis_question_calibration import (
+    SynthesisQuestionCalibrationReport,
+    build_synthesis_question_calibration_report,
+    format_synthesis_question_calibration_report,
+    format_synthesis_question_calibration_summary_line,
+)
 # ============================================================
 # PROJECT CRANKSHAFT V5.2.1
 # MAIN UI MODE SYSTEM
@@ -641,6 +647,21 @@ class CrankshaftUIShell:
         ] = None
         self.latest_parent_synthesis_review_capture_message = (
             "No parent synthesis review items have been captured yet."
+        )
+
+        # V5.13.1 Synthesis Question Calibration Path.
+        #
+        # Read-only attention audit for the latest parent synthesis review
+        # capture:
+        # - traces which artifact/pass produced review items
+        # - separates blocking/operator-required/optional attention
+        # - permits a valid zero-question outcome
+        # - does not generate questions or execute production work
+        self.latest_synthesis_question_calibration_report: Optional[
+            SynthesisQuestionCalibrationReport
+        ] = None
+        self.latest_synthesis_question_calibration_message = (
+            "No synthesis question calibration report has been built yet."
         )
 
         # V5.12.3.1 Per-Parent Collaboration Issue Registry Foundation.
@@ -18132,6 +18153,20 @@ class CrankshaftUIShell:
 
         review_items = build_parent_synthesis_review_items_from_artifact(artifact)
 
+        # V5.13.1:
+        # Audit whether this synthesis artifact created genuine operator-attention
+        # demand or legitimately produced zero active questions.
+        calibration_report = build_synthesis_question_calibration_report(
+            artifact=artifact,
+            review_items=review_items,
+        )
+        self.latest_synthesis_question_calibration_report = calibration_report
+        self.latest_synthesis_question_calibration_message = (
+            format_synthesis_question_calibration_summary_line(
+                calibration_report
+            )
+        )
+
         capture_ref = f"operator_capture_review_{artifact.artifact_id}"
 
         result = capture_parent_synthesis_review_items_on_attached_artifact(
@@ -18155,6 +18190,7 @@ class CrankshaftUIShell:
 
         if callable(append_line):
             append_line(result.message)
+            append_line(self.latest_synthesis_question_calibration_message)
 
         CrankshaftUIShell._safe_refresh_selected_objective_detail_panel(self)
         CrankshaftUIShell._safe_refresh_objective_tree_workflow_state_panel(self)
@@ -18581,6 +18617,16 @@ class CrankshaftUIShell:
             "latest_parent_synthesis_review_capture_message",
             "No parent synthesis review items have been captured yet.",
         )
+        question_calibration_report = getattr(
+            self,
+            "latest_synthesis_question_calibration_report",
+            None,
+        )
+        question_calibration_message = getattr(
+            self,
+            "latest_synthesis_question_calibration_message",
+            "No synthesis question calibration report has been built yet.",
+        )
         review_status_message = getattr(
             self,
             "latest_parent_synthesis_review_status_message",
@@ -18635,6 +18681,10 @@ class CrankshaftUIShell:
             "REVIEW CAPTURE MESSAGE",
             "----------------------",
             review_capture_message,
+            "",
+            "V5.13.1 QUESTION CALIBRATION MESSAGE",
+            "------------------------------------",
+            question_calibration_message,
             "",
             "REVIEW STATUS MESSAGE",
             "---------------------",
@@ -18740,6 +18790,15 @@ class CrankshaftUIShell:
             return "\n".join(lines)
 
         lines.append(format_parent_synthesis_review_capture_result(review_capture_result))
+
+        lines.extend(
+            [
+                "",
+                format_synthesis_question_calibration_report(
+                    question_calibration_report
+                ),
+            ]
+        )
 
         return "\n".join(lines)
 

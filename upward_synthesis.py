@@ -1101,6 +1101,17 @@ def _accepted_facts_from_packet(packet: ParentSynthesisPacket) -> list[str]:
 
 
 def _revision_requests_from_packet(packet: ParentSynthesisPacket) -> list[str]:
+    """
+    V5.13.1 synthesis question calibration correction.
+
+    Create active revision requests only when the synthesis packet contains a
+    meaningful detected conflict, gap, or unresolved question.
+
+    Ordinary operator approval/review of a draft artifact remains part of the
+    workflow, but it is not itself an unresolved issue and must not create an
+    active collaboration question merely because the artifact exists.
+    """
+
     requests: list[str] = []
 
     for conflict in packet.detected_conflicts:
@@ -1111,9 +1122,6 @@ def _revision_requests_from_packet(packet: ParentSynthesisPacket) -> list[str]:
 
     for question in packet.detected_open_questions:
         requests.append(f"Answer open question before final approval: {question}")
-
-    if not requests:
-        requests.append("Review draft synthesis artifact before approval and attachment.")
 
     return _dedupe_strings(requests)
 
