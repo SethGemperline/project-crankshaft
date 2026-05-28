@@ -338,6 +338,11 @@ from collaboration_consumption import (
     build_approved_guidance_consumption_preview,
     format_approved_guidance_consumption_preview,
 )
+from collaboration_production_context import (
+    AppliedGuidanceProductionContext,
+    build_applied_guidance_production_context,
+    format_applied_guidance_production_context,
+)
 from synthesis_question_calibration import (
     SynthesisQuestionCalibrationReport,
     build_synthesis_question_calibration_report,
@@ -781,6 +786,23 @@ class CrankshaftUIShell:
         ] = None
         self.latest_approved_guidance_consumption_preview_message = (
             "No applied guidance consumption preview has been built yet."
+        )
+
+        # V5.13.2 Applied Guidance Consumption Contract.
+        #
+        # Production-context availability only:
+        # - converts applied-guidance preview into validated future input
+        # - preserves exact node/workstream/provenance scope
+        # - stores multiple available guidance contexts by target node
+        # - does not consume guidance or execute production work
+        self.applied_guidance_production_context_registry: dict[
+            str, list[AppliedGuidanceProductionContext]
+        ] = {}
+        self.latest_applied_guidance_production_context: Optional[
+            AppliedGuidanceProductionContext
+        ] = None
+        self.latest_applied_guidance_production_context_message = (
+            "No applied-guidance production context has been built yet."
         )
 
         # V5.9.5 review item status model state.
@@ -10104,10 +10126,12 @@ class CrankshaftUIShell:
         V5.12.7 Conversation-to-Guidance Capture.
         V5.12.8 Approved Guidance Addressed-Issue Integration.
         V5.12.9 Approved Guidance Consumption Preview.
+        V5.13.2 Applied Guidance Consumption Contract.
 
-        Shows grounded issue conversation, applied-guidance feedback, and a
-        read-only preview of the latest handled guidance as future production
-        context. Preview does not execute regeneration, synthesis, or cycles.
+        Shows grounded issue conversation, applied-guidance feedback, the
+        latest handled-guidance preview, and the validated production-context
+        contract now available for a later targeted output pass. No production
+        action is executed here.
         """
 
         selected_item, package = (
@@ -10119,6 +10143,11 @@ class CrankshaftUIShell:
         )
         consumption_preview_block = (
             CrankshaftUIShell._v5_12_9_format_latest_approved_guidance_consumption_preview(
+                self
+            )
+        )
+        production_context_block = (
+            CrankshaftUIShell._v5_13_2_format_latest_applied_guidance_production_context(
                 self
             )
         )
@@ -10142,6 +10171,7 @@ class CrankshaftUIShell:
                 blocks.append(action_notice)
 
             blocks.append(consumption_preview_block)
+            blocks.append(production_context_block)
 
             return "\n\n".join(blocks)
 
@@ -10161,6 +10191,7 @@ class CrankshaftUIShell:
                 blocks.append(action_notice)
 
             blocks.append(consumption_preview_block)
+            blocks.append(production_context_block)
 
             return "\n\n".join(blocks)
 
@@ -10186,6 +10217,7 @@ class CrankshaftUIShell:
             blocks.append(action_notice)
 
         blocks.append(consumption_preview_block)
+        blocks.append(production_context_block)
 
         blocks.append(
             "\n".join(
@@ -10195,8 +10227,9 @@ class CrankshaftUIShell:
                     "Ordinary conversation is not applied guidance. Only an "
                     "explicit Apply Guidance action stores a future-production "
                     "decision and addresses its originating active issue. The "
-                    "consumption preview is read-only: no regeneration, rebuild, "
-                    "upward write, or cycle resume occurs in V5.12.9.",
+                    "consumption preview and production-context contract do not "
+                    "execute work: no regeneration, rebuild, upward write, or "
+                    "cycle resume occurs in V5.13.2.",
                 ]
             )
         )
@@ -10451,6 +10484,75 @@ class CrankshaftUIShell:
 
         return registry
 
+    # ============================================================
+    # PROJECT CRANKSHAFT V5.13.2
+    # APPLIED GUIDANCE CONSUMPTION CONTRACT UI BRIDGE
+    # ============================================================
+    #
+    # Purpose:
+    # - Convert an applied-guidance preview into validated production context.
+    # - Store available context by exact target node for later V5.13 work.
+    #
+    # Boundary:
+    # - availability/inspection only
+    # - no child generation or regeneration
+    # - no parent synthesis rebuild
+    # - no upward write
+    # - no cycle resume
+
+    def _v5_13_2_production_context_registry(self) -> dict:
+        registry = getattr(
+            self,
+            "applied_guidance_production_context_registry",
+            None,
+        )
+
+        if not isinstance(registry, dict):
+            registry = {}
+            self.applied_guidance_production_context_registry = registry
+
+        return registry
+
+
+    def _v5_13_2_build_and_store_applied_guidance_production_context(
+        self,
+        preview: ApprovedGuidanceConsumptionPreview,
+    ):
+        context = build_applied_guidance_production_context(preview)
+
+        self.latest_applied_guidance_production_context = context
+        self.latest_applied_guidance_production_context_message = (
+            "Built applied-guidance production context for later targeted output."
+            if context.built
+            else "Applied-guidance production context could not be built."
+        )
+
+        if context.built:
+            registry = CrankshaftUIShell._v5_13_2_production_context_registry(
+                self
+            )
+            target_contexts = list(registry.get(context.target_node_id, []))
+            target_contexts = [
+                existing
+                for existing in target_contexts
+                if existing.context_ref != context.context_ref
+            ]
+            target_contexts.append(context)
+            registry[context.target_node_id] = target_contexts
+
+        return context
+
+
+    def _v5_13_2_format_latest_applied_guidance_production_context(
+        self,
+    ) -> str:
+        context = getattr(
+            self,
+            "latest_applied_guidance_production_context",
+            None,
+        )
+
+        return format_applied_guidance_production_context(context)
 
     def _v5_12_9_build_and_store_approved_guidance_consumption_preview(
         self,
@@ -10470,6 +10572,15 @@ class CrankshaftUIShell:
                 self
             )
             registry[preview.guidance_ref] = preview
+
+            # V5.13.2:
+            # Convert the read-only preview into a validated production-context
+            # packet. This makes guidance available for future targeted output
+            # work, but does not consume it or run any production action.
+            CrankshaftUIShell._v5_13_2_build_and_store_applied_guidance_production_context(
+                self,
+                preview,
+            )
 
         return preview
 

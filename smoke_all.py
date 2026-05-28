@@ -171,6 +171,7 @@ SMOKE_TESTS = [
     ("V5.12.8 approved guidance addressed-issue integration", "v5_12_8_approved_guidance_addressed_issue_integration_tests.py"),
     ("V5.12.9 approved guidance consumption preview", "v5_12_9_approved_guidance_consumption_preview_tests.py"),
     ("V5.13.1 synthesis question calibration path", "v5_13_1_synthesis_question_calibration_path_tests.py"),
+    ("V5.13.2 applied guidance consumption contract", "v5_13_2_applied_guidance_consumption_contract_tests.py"),
 ]
 
 
