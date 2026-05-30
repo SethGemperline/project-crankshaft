@@ -173,6 +173,7 @@ SMOKE_TESTS = [
     ("V5.13.1 synthesis question calibration path", "v5_13_1_synthesis_question_calibration_path_tests.py"),
     ("V5.13.2 applied guidance consumption contract", "v5_13_2_applied_guidance_consumption_contract_tests.py"),
     ("V5.13.3 zero-interruption multi-workstream production foundation", "v5_13_3_zero_interruption_multi_workstream_production_foundation_tests.py"),
+    ("V5.13.4 higher-level synthesis packet contract", "v5_13_4_higher_level_synthesis_packet_contract_tests.py"),
 ]
 
 

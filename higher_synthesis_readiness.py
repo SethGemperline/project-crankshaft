@@ -404,3 +404,4 @@ def format_higher_synthesis_readiness_report(
         lines.extend(["", f"Blocking: {report.blocking_flags}"])
 
     return "\n".join(lines)
+
