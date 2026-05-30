@@ -499,3 +499,421 @@ def format_higher_synthesis_packet(packet: HigherSynthesisPacket | None) -> str:
         lines.extend(["", f"Blocking: {packet.blocking_flags}"])
 
     return "\n".join(lines)
+
+# ============================================================
+# PROJECT CRANKSHAFT V5.13.5
+# HIGHER-LEVEL ROOT DRAFT PREVIEW
+# ============================================================
+#
+# Purpose:
+# - Convert a validated V5.13.4 HigherSynthesisPacket into a readable
+#   higher/root-level draft preview artifact.
+# - Preserve workstream identity instead of flattening inputs.
+# - Create the first direct proof that multiple completed workstreams can
+#   synthesize upward into a larger root-facing artifact.
+#
+# Boundary:
+# - No AI call.
+# - No ObjectiveTree mutation.
+# - No artifact attachment.
+# - No question capture.
+# - No Node Chat.
+# - No guidance consumption.
+# - No RuntimeTask creation.
+# - No RuntimeTopology mutation.
+# - No Production / Cycle Mode resume.
+
+
+HIGHER_SYNTHESIS_ROOT_DRAFT_PREVIEW_VERSION = (
+    "v5_13_5_higher_level_root_draft_preview"
+)
+
+HIGHER_SYNTHESIS_ROOT_DRAFT_STATUS_READY = "ready_for_operator_review"
+HIGHER_SYNTHESIS_ROOT_DRAFT_STATUS_BLOCKED = "blocked"
+
+
+@dataclass(frozen=True)
+class HigherSynthesisRootDraftPreview:
+    version: str
+    preview_id: str
+    built: bool
+    status: str
+
+    source_packet_id: str
+    root_node_id: str
+    root_label: str
+
+    title: str
+    executive_summary: str
+    workstream_sections: list[dict[str, Any]] = field(default_factory=list)
+    integrated_root_outline: list[str] = field(default_factory=list)
+    carried_forward_facts: list[str] = field(default_factory=list)
+    missing_workstream_notes: list[str] = field(default_factory=list)
+
+    ready_for_operator_review: bool = False
+    question_interruption_required: bool = False
+    created_at: str = ""
+
+    metadata: dict[str, Any] = field(default_factory=dict)
+    warning_flags: list[str] = field(default_factory=list)
+    blocking_flags: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class HigherSynthesisRootDraftPreviewValidationResult:
+    is_valid: bool
+    warning_flags: list[str] = field(default_factory=list)
+    blocking_flags: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def _make_root_preview_id(packet: HigherSynthesisPacket) -> str:
+    packet_ref = _clean_text(getattr(packet, "packet_id", "")) or "packet"
+    return f"higher_root_preview_{packet_ref}_{uuid4().hex[:12]}"
+
+
+def _root_section_from_packet_input(
+    item: HigherSynthesisPacketInput,
+) -> dict[str, Any]:
+    return {
+        "workstream_node_id": item.workstream_node_id,
+        "workstream_label": item.workstream_label,
+        "artifact_id": item.latest_artifact_id,
+        "artifact_title": item.latest_artifact_title,
+        "summary": item.integrated_summary,
+        "accepted_facts": list(item.accepted_facts),
+        "source_child_packet_refs": list(item.source_child_packet_refs),
+    }
+
+
+def _build_integrated_root_outline(
+    packet: HigherSynthesisPacket,
+) -> list[str]:
+    outline: list[str] = []
+
+    if not packet.workstream_inputs:
+        return outline
+
+    outline.append(
+        f"Root objective '{packet.root_label}' is informed by "
+        f"{len(packet.workstream_inputs)} preserved workstream artifact(s)."
+    )
+
+    for item in packet.workstream_inputs:
+        outline.append(
+            f"{item.workstream_label}: {item.integrated_summary}"
+        )
+
+    outline.append(
+        "Next synthesis pass should combine these workstream sections into a "
+        "single coherent root-level artifact while preserving each source role."
+    )
+
+    return outline
+
+
+def _build_root_preview_summary(
+    packet: HigherSynthesisPacket,
+) -> str:
+    if not packet.workstream_inputs:
+        return (
+            "No preserved workstream artifacts are available yet for a "
+            "higher-level/root draft preview."
+        )
+
+    labels = ", ".join(
+        item.workstream_label
+        for item in packet.workstream_inputs
+    )
+
+    return (
+        f"This higher-level draft preview gathers {packet.available_input_count} "
+        f"preserved workstream artifact(s) for '{packet.root_label}': {labels}. "
+        "It is a structured preview only; it does not execute final generation, "
+        "ask operator questions, or mutate project state."
+    )
+
+
+def build_higher_synthesis_root_draft_preview_from_packet(
+    packet: HigherSynthesisPacket,
+    *,
+    preview_id: Optional[str] = None,
+    created_at: Optional[str] = None,
+) -> HigherSynthesisRootDraftPreview:
+    """
+    Build the first root-facing draft preview from a higher synthesis packet.
+
+    This is deterministic/contractual in V5.13.5. It proves upward synthesis
+    shape before adding provider-based prose generation later.
+    """
+
+    validation = validate_higher_synthesis_packet(packet)
+
+    if not validation.is_valid:
+        return HigherSynthesisRootDraftPreview(
+            version=HIGHER_SYNTHESIS_ROOT_DRAFT_PREVIEW_VERSION,
+            preview_id=_clean_text(preview_id) or _make_root_preview_id(packet),
+            built=False,
+            status=HIGHER_SYNTHESIS_ROOT_DRAFT_STATUS_BLOCKED,
+            source_packet_id=_clean_text(getattr(packet, "packet_id", "")),
+            root_node_id=_clean_text(getattr(packet, "root_node_id", "")),
+            root_label=_clean_text(getattr(packet, "root_label", "")),
+            title="Higher-Level Root Draft Preview — Blocked",
+            executive_summary="Cannot build root draft preview from invalid higher synthesis packet.",
+            ready_for_operator_review=False,
+            question_interruption_required=False,
+            created_at=_clean_text(created_at) or _utc_now_iso(),
+            warning_flags=list(validation.warning_flags),
+            blocking_flags=list(validation.blocking_flags),
+        )
+
+    sections = [
+        _root_section_from_packet_input(item)
+        for item in packet.workstream_inputs
+    ]
+
+    carried_facts: list[str] = []
+
+    for item in packet.workstream_inputs:
+        for fact in item.accepted_facts:
+            carried_facts.append(f"{item.workstream_label}: {fact}")
+
+    missing_notes = [
+        f"{label}: not yet available for this first preview."
+        for label in packet.missing_workstream_labels
+    ]
+
+    return HigherSynthesisRootDraftPreview(
+        version=HIGHER_SYNTHESIS_ROOT_DRAFT_PREVIEW_VERSION,
+        preview_id=_clean_text(preview_id) or _make_root_preview_id(packet),
+        built=True,
+        status=HIGHER_SYNTHESIS_ROOT_DRAFT_STATUS_READY,
+        source_packet_id=packet.packet_id,
+        root_node_id=packet.root_node_id,
+        root_label=packet.root_label,
+        title=f"{packet.root_label} — Higher-Level Root Draft Preview",
+        executive_summary=_build_root_preview_summary(packet),
+        workstream_sections=sections,
+        integrated_root_outline=_build_integrated_root_outline(packet),
+        carried_forward_facts=carried_facts,
+        missing_workstream_notes=missing_notes,
+        ready_for_operator_review=True,
+        question_interruption_required=False,
+        created_at=_clean_text(created_at) or _utc_now_iso(),
+        metadata={
+            "root_draft_preview_version": HIGHER_SYNTHESIS_ROOT_DRAFT_PREVIEW_VERSION,
+            "source_packet_version": packet.version,
+            "source_packet_id": packet.packet_id,
+            "source_workstream_count": len(packet.workstream_inputs),
+            "does_not_call_ai": True,
+            "does_not_capture_questions": True,
+            "does_not_attach_artifact": True,
+            "does_not_mutate_objective_tree": True,
+        },
+        warning_flags=list(packet.warning_flags),
+        blocking_flags=[],
+    )
+
+
+def build_higher_synthesis_root_draft_preview_from_tree(
+    *,
+    tree: Any,
+    packet_id: Optional[str] = None,
+    preview_id: Optional[str] = None,
+    created_at: Optional[str] = None,
+) -> HigherSynthesisRootDraftPreview:
+    packet = build_higher_synthesis_packet_from_tree(
+        tree=tree,
+        packet_id=packet_id,
+        created_at=created_at,
+    )
+
+    return build_higher_synthesis_root_draft_preview_from_packet(
+        packet,
+        preview_id=preview_id,
+        created_at=created_at,
+    )
+
+
+def validate_higher_synthesis_root_draft_preview(
+    preview: HigherSynthesisRootDraftPreview,
+) -> HigherSynthesisRootDraftPreviewValidationResult:
+    warning_flags: list[str] = []
+    blocking_flags: list[str] = []
+
+    if preview is None:
+        return HigherSynthesisRootDraftPreviewValidationResult(
+            is_valid=False,
+            blocking_flags=["missing_higher_synthesis_root_draft_preview"],
+        )
+
+    if preview.version != HIGHER_SYNTHESIS_ROOT_DRAFT_PREVIEW_VERSION:
+        blocking_flags.append("unexpected_root_draft_preview_version")
+
+    if not preview.built:
+        blocking_flags.append("root_draft_preview_not_built")
+
+    if not _clean_text(preview.preview_id):
+        blocking_flags.append("missing_preview_id")
+
+    if not _clean_text(preview.source_packet_id):
+        blocking_flags.append("missing_source_packet_id")
+
+    if not _clean_text(preview.root_node_id):
+        blocking_flags.append("missing_root_node_id")
+
+    if not _clean_text(preview.title):
+        blocking_flags.append("missing_title")
+
+    if not _clean_text(preview.executive_summary):
+        blocking_flags.append("missing_executive_summary")
+
+    if not preview.workstream_sections:
+        blocking_flags.append("missing_workstream_sections")
+
+    if not preview.integrated_root_outline:
+        blocking_flags.append("missing_integrated_root_outline")
+
+    if preview.question_interruption_required:
+        blocking_flags.append("question_interruption_required")
+
+    if not preview.ready_for_operator_review:
+        warning_flags.append("preview_not_marked_ready_for_operator_review")
+
+    seen_workstream_ids: set[str] = set()
+
+    for section in preview.workstream_sections:
+        workstream_id = _clean_text(section.get("workstream_node_id", ""))
+        artifact_id = _clean_text(section.get("artifact_id", ""))
+        summary = _clean_text(section.get("summary", ""))
+
+        if not workstream_id:
+            blocking_flags.append("section_missing_workstream_node_id")
+
+        if workstream_id in seen_workstream_ids:
+            blocking_flags.append("duplicate_workstream_section")
+
+        seen_workstream_ids.add(workstream_id)
+
+        if not artifact_id:
+            blocking_flags.append("section_missing_artifact_id")
+
+        if not summary:
+            warning_flags.append("section_missing_summary")
+
+    return HigherSynthesisRootDraftPreviewValidationResult(
+        is_valid=not blocking_flags,
+        warning_flags=warning_flags,
+        blocking_flags=blocking_flags,
+    )
+
+
+def format_higher_synthesis_root_draft_preview(
+    preview: HigherSynthesisRootDraftPreview | None,
+) -> str:
+    lines = [
+        "V5.13.5 HIGHER-LEVEL ROOT DRAFT PREVIEW",
+        "=======================================",
+    ]
+
+    if preview is None:
+        lines.extend(
+            [
+                "",
+                "No higher-level root draft preview has been built yet.",
+            ]
+        )
+        return "\n".join(lines)
+
+    lines.extend(
+        [
+            "",
+            f"Version: {preview.version}",
+            f"Preview ID: {preview.preview_id}",
+            f"Built: {preview.built}",
+            f"Status: {preview.status}",
+            f"Ready for Operator Review: {preview.ready_for_operator_review}",
+            f"Question Interruption Required: {preview.question_interruption_required}",
+            "",
+            f"Root Objective: {preview.root_label or '(none)'}",
+            f"Root Node ID: {preview.root_node_id or '(none)'}",
+            f"Source Packet ID: {preview.source_packet_id or '(none)'}",
+            "",
+            "TITLE",
+            "-----",
+            preview.title,
+            "",
+            "EXECUTIVE SUMMARY",
+            "-----------------",
+            preview.executive_summary,
+            "",
+            "WORKSTREAM SECTIONS",
+            "-------------------",
+        ]
+    )
+
+    if not preview.workstream_sections:
+        lines.append("- No workstream sections available.")
+
+    for section in preview.workstream_sections:
+        lines.extend(
+            [
+                f"- {section.get('workstream_label', '(unknown workstream)')}",
+                f"  Artifact ID: {section.get('artifact_id', '')}",
+                f"  Artifact Title: {section.get('artifact_title', '') or '(untitled)'}",
+                f"  Summary: {section.get('summary', '') or '(missing summary)'}",
+            ]
+        )
+
+        accepted_facts = section.get("accepted_facts", []) or []
+
+        if accepted_facts:
+            lines.append("  Accepted Facts:")
+            lines.extend(f"    - {fact}" for fact in accepted_facts)
+
+    lines.extend(
+        [
+            "",
+            "INTEGRATED ROOT OUTLINE",
+            "-----------------------",
+        ]
+    )
+
+    if preview.integrated_root_outline:
+        lines.extend(f"- {line}" for line in preview.integrated_root_outline)
+    else:
+        lines.append("- No integrated outline available.")
+
+    if preview.missing_workstream_notes:
+        lines.extend(
+            [
+                "",
+                "MISSING WORKSTREAM NOTES",
+                "------------------------",
+            ]
+        )
+        lines.extend(f"- {note}" for note in preview.missing_workstream_notes)
+
+    lines.extend(
+        [
+            "",
+            "BOUNDARY",
+            "--------",
+            "This is a deterministic root-facing draft preview.",
+            "It does not call AI, attach artifacts, capture questions, mutate the",
+            "ObjectiveTree, create RuntimeTasks, or resume Production / Cycle Mode.",
+        ]
+    )
+
+    if preview.warning_flags:
+        lines.extend(["", f"Warnings: {preview.warning_flags}"])
+
+    if preview.blocking_flags:
+        lines.extend(["", f"Blocking: {preview.blocking_flags}"])
+
+    return "\n".join(lines)
