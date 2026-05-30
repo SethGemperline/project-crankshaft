@@ -349,6 +349,12 @@ from synthesis_question_calibration import (
     format_synthesis_question_calibration_report,
     format_synthesis_question_calibration_summary_line,
 )
+from higher_synthesis_readiness import (
+    HigherSynthesisReadinessReport,
+    build_higher_synthesis_readiness_report,
+    format_higher_synthesis_readiness_report,
+    format_higher_synthesis_readiness_summary_line,
+)
 # ============================================================
 # PROJECT CRANKSHAFT V5.2.1
 # MAIN UI MODE SYSTEM
@@ -803,6 +809,20 @@ class CrankshaftUIShell:
         ] = None
         self.latest_applied_guidance_production_context_message = (
             "No applied-guidance production context has been built yet."
+        )
+
+        # V5.13.3 Zero-Interruption Multi-Workstream Production Foundation.
+        #
+        # Production-readiness visibility only:
+        # - reads already-attached workstream parent artifacts
+        # - shows which workstreams are preserved for higher synthesis
+        # - does not capture questions
+        # - does not run root synthesis yet
+        self.latest_higher_synthesis_readiness_report: Optional[
+            HigherSynthesisReadinessReport
+        ] = None
+        self.latest_higher_synthesis_readiness_message = (
+            "No workstream parent artifacts have been preserved for higher synthesis yet."
         )
 
         # V5.9.5 review item status model state.
@@ -10554,6 +10574,54 @@ class CrankshaftUIShell:
 
         return format_applied_guidance_production_context(context)
 
+    # ============================================================
+    # PROJECT CRANKSHAFT V5.13.3
+    # ZERO-INTERRUPTION MULTI-WORKSTREAM PRODUCTION UI BRIDGE
+    # ============================================================
+    #
+    # Purpose:
+    # - Read attached workstream artifacts already stored in ObjectiveTree nodes.
+    # - Show progress toward a higher/root synthesis input set.
+    #
+    # Boundary:
+    # - no question capture
+    # - no Node Chat requirement
+    # - no root synthesis execution
+    # - no new ObjectiveTree structure
+
+    def _v5_13_3_refresh_higher_synthesis_readiness(
+        self,
+    ) -> HigherSynthesisReadinessReport:
+        tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
+
+        report = build_higher_synthesis_readiness_report(
+            tree=tree,
+        )
+
+        self.latest_higher_synthesis_readiness_report = report
+        self.latest_higher_synthesis_readiness_message = (
+            format_higher_synthesis_readiness_summary_line(report)
+        )
+
+        return report
+
+
+    def _format_v5_13_3_higher_synthesis_readiness(self) -> str:
+        report = getattr(
+            self,
+            "latest_higher_synthesis_readiness_report",
+            None,
+        )
+
+        if report is None:
+            report = CrankshaftUIShell._v5_13_3_refresh_higher_synthesis_readiness(
+                self
+            )
+
+        return format_higher_synthesis_readiness_report(report)
+
+
+
     def _v5_12_9_build_and_store_approved_guidance_consumption_preview(
         self,
         result: ConversationGuidanceCaptureResult,
@@ -10929,9 +10997,16 @@ class CrankshaftUIShell:
         """
         V5.10.8 Parent Review Status / Next-Step Clarity.
         V5.12.3 Node Question Counts / Center-Map Entry Point.
+        V5.13.3 Zero-Interruption Multi-Workstream Production Foundation.
 
         Builds the center workflow snapshot, including parent review counts and
         display-only active-question counts mapped to immediate child cards.
+
+        V5.13.3:
+        - Recognizes a parent/workstream artifact already preserved on its
+          ObjectiveTree node.
+        - Shows that workstream as ready for higher synthesis.
+        - Does not force review-question capture in the normal production path.
         """
 
         tree, parent_node = CrankshaftUIShell._v5_10_selected_center_workflow_parent(
@@ -11009,9 +11084,36 @@ class CrankshaftUIShell:
             )
         )
 
+        # V5.13.3:
+        # Attached parent/workstream artifacts already live in ObjectiveTree
+        # node metadata. Once one exists, this workstream is a preserved input
+        # for later higher-level synthesis and does not need to be routed into
+        # mandatory question capture.
+        parent_metadata = getattr(parent_node, "metadata", {}) or {}
+
+        attached_parent_artifacts = (
+            parent_metadata.get(PARENT_SYNTHESIS_ARTIFACT_METADATA_KEY, [])
+            if isinstance(parent_metadata, dict)
+            else []
+        )
+
+        parent_artifact_preserved = any(
+            isinstance(item, dict)
+            and str(item.get("artifact_id", "") or "").strip()
+            for item in list(attached_parent_artifacts or [])
+        )
+
         if child_count == 0:
             phase = "No child workflow available"
             next_action = "Select a parent/workstream with child objectives."
+        elif (
+            parent_artifact_preserved
+            and not review_counts.get("captured", False)
+        ):
+            phase = "Parent artifact ready for higher synthesis"
+            next_action = (
+                "Move to another workstream; no question capture required."
+            )
         elif review_counts.get("captured", False):
             open_count = int(review_counts.get("open", 0) or 0)
             total_count = int(review_counts.get("total", 0) or 0)
@@ -11052,7 +11154,6 @@ class CrankshaftUIShell:
             "phase": phase,
             "next_action": next_action,
         }
-
 
     def _format_v5_10_center_workflow_snapshot(self) -> str:
         snapshot = CrankshaftUIShell._v5_10_center_workflow_snapshot(self)
@@ -11265,6 +11366,38 @@ class CrankshaftUIShell:
             and (not attachment_node_id or attachment_node_id == parent_id)
         )
 
+        tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
+        selected_parent_node = None
+
+        if (
+            tree is not None
+            and parent_id
+            and parent_id in getattr(tree, "nodes_by_id", {})
+        ):
+            selected_parent_node = tree.get_node(parent_id)
+
+        selected_parent_metadata = (
+            getattr(selected_parent_node, "metadata", {}) or {}
+            if selected_parent_node is not None
+            else {}
+        )
+
+        stored_parent_artifacts = (
+            selected_parent_metadata.get(PARENT_SYNTHESIS_ARTIFACT_METADATA_KEY, [])
+            if isinstance(selected_parent_metadata, dict)
+            else []
+        )
+
+        artifact_preserved_on_selected_parent = any(
+            isinstance(item, dict)
+            and str(item.get("artifact_id", "") or "").strip()
+            for item in list(stored_parent_artifacts or [])
+        )
+
+        artifact_attached = (
+            artifact_attached or artifact_preserved_on_selected_parent
+        )
+
         review_counts = snapshot.get("review_counts", {}) or {}
         review_captured = bool(review_counts.get("captured", False))
 
@@ -11329,10 +11462,13 @@ class CrankshaftUIShell:
 
         if artifact_attached and not review_captured:
             return {
-                "enabled": True,
-                "action_key": "capture_parent_review_items",
-                "button_text": "Capture Review Items",
-                "message": "Capture review items from the attached parent synthesis artifact.",
+                "enabled": False,
+                "action_key": "workstream_artifact_ready_for_higher_synthesis",
+                "button_text": "Ready for Higher Synthesis",
+                "message": (
+                    "Parent artifact preserved as a higher-synthesis input. "
+                    "V5.13.3 does not force review-question capture."
+                ),
                 "target_child_id": "",
                 "target_child_label": "",
                 "target_parent_id": parent_id,
@@ -17591,6 +17727,8 @@ class CrankshaftUIShell:
             [
                 "",
                 CrankshaftUIShell._format_parent_synthesis_rebuild_status(self),
+                "",
+                CrankshaftUIShell._format_v5_13_3_higher_synthesis_readiness(self),
             ]
         )
         return "\n".join(lines)
@@ -18129,10 +18267,16 @@ class CrankshaftUIShell:
         self.latest_parent_synthesis_artifact_attachment_result = result
         self.latest_parent_synthesis_artifact_attachment_message = result.message
 
+        if result.attached:
+            CrankshaftUIShell._v5_13_3_refresh_higher_synthesis_readiness(self)
+
         append_line = getattr(self, "_append_drawer_line", None)
 
         if callable(append_line):
             append_line(result.message)
+
+            if result.attached:
+                append_line(self.latest_higher_synthesis_readiness_message)
 
         CrankshaftUIShell._safe_refresh_selected_objective_detail_panel(self)
         CrankshaftUIShell._safe_refresh_objective_tree_workflow_state_panel(self)

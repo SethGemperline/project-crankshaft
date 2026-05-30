@@ -153,7 +153,7 @@ def test_parent_loop_descriptor_marks_v5_10_6() -> None:
     assert "V5.10.6 Center Map Parent Draft / Attach Loop" in source
     assert "build_parent_draft" in source
     assert "attach_parent_draft" in source
-    assert "capture_parent_review_items" in source
+    assert "workstream_artifact_ready_for_higher_synthesis" in source
 
     print("PASS: parent_loop_descriptor_marks_v5_10_6")
     print()
@@ -203,7 +203,7 @@ def test_parent_draft_descriptor_next_attaches_artifact() -> None:
     print()
 
 
-def test_attached_parent_descriptor_next_captures_review_items() -> None:
+def test_attached_parent_descriptor_is_ready_for_higher_synthesis_without_forced_review() -> None:
     tree = build_default_novel_objective_tree()
     character_system = find_node_by_label(tree, "Character System")
     bridge_all_children(tree, character_system)
@@ -219,11 +219,17 @@ def test_attached_parent_descriptor_next_captures_review_items() -> None:
 
     descriptor = CrankshaftUIShell._v5_10_center_primary_action_descriptor(shell)
 
-    assert descriptor["enabled"] is True
-    assert descriptor["action_key"] == "capture_parent_review_items"
-    assert descriptor["button_text"] == "Capture Review Items"
+    assert descriptor["enabled"] is False
+    assert (
+        descriptor["action_key"]
+        == "workstream_artifact_ready_for_higher_synthesis"
+    )
+    assert descriptor["button_text"] == "Ready for Higher Synthesis"
+    assert "does not force review-question capture" in descriptor["message"]
 
-    print("PASS: attached_parent_descriptor_next_captures_review_items")
+    print(
+        "PASS: attached_parent_descriptor_is_ready_for_higher_synthesis_without_forced_review"
+    )
     print()
 
 
@@ -245,7 +251,7 @@ def main() -> None:
     test_parent_loop_descriptor_marks_v5_10_6()
     test_parent_ready_descriptor_builds_parent_draft_first()
     test_parent_draft_descriptor_next_attaches_artifact()
-    test_attached_parent_descriptor_next_captures_review_items()
+    test_attached_parent_descriptor_is_ready_for_higher_synthesis_without_forced_review()
     test_parent_loop_runner_delegates_to_existing_parent_methods()
 
     print("=" * 80)
