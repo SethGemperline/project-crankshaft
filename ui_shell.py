@@ -368,6 +368,11 @@ from higher_synthesis_generation import (
     format_higher_synthesis_generation_result,
     generate_higher_synthesis_root_draft_from_packet,
 )
+from higher_synthesis_attachment import (
+    HigherSynthesisRootDraftAttachmentResult,
+    attach_higher_synthesis_root_draft_to_objective_node,
+    format_higher_synthesis_root_draft_attachment_result,
+)
 # ============================================================
 # PROJECT CRANKSHAFT V5.2.1
 # MAIN UI MODE SYSTEM
@@ -867,6 +872,20 @@ class CrankshaftUIShell:
         ] = None
         self.latest_higher_synthesis_generation_message = (
             "No provider-generated higher/root draft candidate has been created yet."
+        )
+        # V5.13.9 Higher Root Candidate Attachment Contract.
+        #
+        # Operator-approved metadata attachment only:
+        # - attaches the latest generated higher/root draft candidate to the
+        #   existing root ObjectiveTree node
+        # - preserves provider/source packet/workstream provenance
+        # - does not generate content, capture questions, mutate structure,
+        #   create RuntimeTasks, or resume cycle mode
+        self.latest_higher_synthesis_root_draft_attachment_result: Optional[
+            HigherSynthesisRootDraftAttachmentResult
+        ] = None
+        self.latest_higher_synthesis_root_draft_attachment_message = (
+            "No generated higher/root draft candidate has been attached yet."
         )
         # V5.9.5 review item status model state.
         #
@@ -10867,6 +10886,84 @@ class CrankshaftUIShell:
         )
 
         return format_higher_synthesis_generation_result(result)
+    
+    # ============================================================
+    # PROJECT CRANKSHAFT V5.13.9
+    # HIGHER ROOT CANDIDATE ATTACHMENT UI BRIDGE
+    # ============================================================
+    #
+    # Purpose:
+    # - Attach the latest generated higher/root draft candidate to the existing
+    #   root ObjectiveTree node metadata after operator approval.
+    #
+    # Boundary:
+    # - no generation
+    # - no question capture
+    # - no Node Chat
+    # - no ObjectiveTree structural mutation
+    # - no RuntimeTask / RuntimeTopology mutation
+
+    def _v5_13_9_attach_latest_higher_root_draft_candidate(
+        self,
+    ) -> HigherSynthesisRootDraftAttachmentResult:
+        tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
+
+        generation_result = getattr(
+            self,
+            "latest_higher_synthesis_generation_result",
+            None,
+        )
+
+        draft = getattr(generation_result, "draft", None)
+
+        if draft is None:
+            result = HigherSynthesisRootDraftAttachmentResult(
+                version="v5_13_9_higher_root_candidate_attachment_contract",
+                attached=False,
+                message=(
+                    "Cannot attach higher root draft: no generated candidate is available."
+                ),
+                objective_node_id="",
+                objective_node_label="",
+                draft_id="",
+                metadata_key="v5_13_higher_root_draft_candidates",
+                latest_metadata_key="v5_13_latest_higher_root_draft_candidate",
+                operator_approval_ref="",
+                blocking_flags=["missing_generated_higher_root_draft_candidate"],
+            )
+        else:
+            result = attach_higher_synthesis_root_draft_to_objective_node(
+                tree=tree,
+                objective_node_id=draft.root_node_id,
+                draft=draft,
+                operator_approval_ref=f"operator_approval_attach_{draft.draft_id}",
+                notes="V5.13.9 operator-approved generated higher/root draft attachment.",
+            )
+
+        self.latest_higher_synthesis_root_draft_attachment_result = result
+        self.latest_higher_synthesis_root_draft_attachment_message = result.message
+
+        append_line = getattr(self, "_append_drawer_line", None)
+
+        if callable(append_line):
+            append_line(result.message)
+
+        if result.attached:
+            CrankshaftUIShell._safe_refresh_selected_objective_detail_panel(self)
+            CrankshaftUIShell._safe_refresh_objective_tree_workflow_state_panel(self)
+            CrankshaftUIShell._safe_refresh_objective_tree_visual_skeleton_surface(self)
+
+        return result
+
+
+    def _format_v5_13_9_higher_root_draft_attachment_result(self) -> str:
+        result = getattr(
+            self,
+            "latest_higher_synthesis_root_draft_attachment_result",
+            None,
+        )
+
+        return format_higher_synthesis_root_draft_attachment_result(result)
 
     def _v5_12_9_build_and_store_approved_guidance_consumption_preview(
         self,
@@ -17979,10 +18076,11 @@ class CrankshaftUIShell:
                 CrankshaftUIShell._format_v5_13_6_higher_synthesis_root_preview(self),
                 "",
                 CrankshaftUIShell._format_v5_13_8_higher_root_generation_result(self),
+                "",
+                CrankshaftUIShell._format_v5_13_9_higher_root_draft_attachment_result(self),
             ]
         )
         return "\n".join(lines)
-
     # ============================================================
     # V5.7.3 PARENT SYNTHESIS PACKET PREVIEW UI
     # ============================================================
@@ -19152,6 +19250,11 @@ class CrankshaftUIShell:
                 self
             )
         )
+        higher_synthesis_attachment_block = (
+            CrankshaftUIShell._format_v5_13_9_higher_root_draft_attachment_result(
+                self
+            )
+        )
         lines = [
             "PROJECT CRANKSHAFT — PARENT SYNTHESIS PACKET PREVIEW",
             "====================================================",
@@ -19216,6 +19319,10 @@ class CrankshaftUIShell:
             "V5.13.8 HIGHER ROOT GENERATION RESULT",
             "-------------------------------------",
             higher_synthesis_generation_block,
+            "",
+            "V5.13.9 HIGHER ROOT CANDIDATE ATTACHMENT",
+            "-----------------------------------------",
+            higher_synthesis_attachment_block,
             "",
         ]
 

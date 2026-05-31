@@ -178,6 +178,7 @@ SMOKE_TESTS = [
     ("V5.13.6 higher synthesis UI visibility", "v5_13_6_higher_synthesis_ui_visibility_tests.py"),
     ("V5.13.7 provider-based higher root draft generation", "v5_13_7_provider_based_higher_root_draft_generation_tests.py"),
     ("V5.13.8 higher root generation operator bridge", "v5_13_8_higher_root_generation_operator_bridge_tests.py"),
+    ("V5.13.9 higher root candidate attachment", "v5_13_9_higher_root_candidate_attachment_tests.py"),
 ]
 
 
