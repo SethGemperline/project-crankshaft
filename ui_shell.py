@@ -363,6 +363,11 @@ from higher_synthesis import (
     format_higher_synthesis_packet,
     format_higher_synthesis_root_draft_preview,
 )
+from higher_synthesis_generation import (
+    HigherSynthesisGenerationResult,
+    format_higher_synthesis_generation_result,
+    generate_higher_synthesis_root_draft_from_packet,
+)
 # ============================================================
 # PROJECT CRANKSHAFT V5.2.1
 # MAIN UI MODE SYSTEM
@@ -850,7 +855,19 @@ class CrankshaftUIShell:
         self.latest_higher_synthesis_root_preview_message = (
             "No higher-level root draft preview has been built yet."
         )
-
+        # V5.13.8 Higher Root Generation Operator Bridge.
+        #
+        # Operator/provider bridge only:
+        # - builds the current higher synthesis packet from preserved workstream artifacts
+        # - calls a configured provider when one is available
+        # - stores a generated higher/root draft candidate for review
+        # - does not attach, approve, mutate ObjectiveTree, capture questions, or resume cycle mode
+        self.latest_higher_synthesis_generation_result: Optional[
+            HigherSynthesisGenerationResult
+        ] = None
+        self.latest_higher_synthesis_generation_message = (
+            "No provider-generated higher/root draft candidate has been created yet."
+        )
         # V5.9.5 review item status model state.
         #
         # Status only:
@@ -10737,6 +10754,119 @@ class CrankshaftUIShell:
         )
 
         return "\n".join(lines)
+    
+    # ============================================================
+    # PROJECT CRANKSHAFT V5.13.8
+    # HIGHER ROOT GENERATION OPERATOR BRIDGE
+    # ============================================================
+    #
+    # Purpose:
+    # - Use the existing UI/tree state to build a V5.13.4 higher packet.
+    # - Call the configured provider to create a V5.13.7 generated root draft candidate.
+    # - Store the result for display through existing operator surfaces.
+    #
+    # Boundary:
+    # - no ObjectiveTree mutation
+    # - no root artifact attachment
+    # - no approval/save
+    # - no question capture
+    # - no Node Chat
+    # - no RuntimeTask / RuntimeTopology mutation
+
+    def _v5_13_8_provider_callable_for_higher_synthesis(self):
+        """
+        Return a callable provider for higher/root synthesis generation if one
+        has been configured on the shell.
+
+        This intentionally supports several existing provider shapes so V5.13.8
+        can reuse the current manually configured local/Ollama-style provider
+        without adding a new settings surface.
+        """
+
+        candidate_names = [
+            "higher_synthesis_response_provider",
+            "higher_synthesis_provider",
+            "ai_decomposition_response_provider",
+            "ai_response_provider",
+            "response_provider",
+            "provider",
+        ]
+
+        for name in candidate_names:
+            candidate = getattr(self, name, None)
+
+            if callable(candidate):
+                return candidate, name
+
+            if candidate is None:
+                continue
+
+            for method_name in [
+                "generate",
+                "complete",
+                "respond",
+                "ask",
+                "invoke",
+                "run",
+            ]:
+                method = getattr(candidate, method_name, None)
+
+                if callable(method):
+                    return method, f"{name}.{method_name}"
+
+        return None, ""
+
+
+    def _v5_13_8_generate_higher_root_draft_candidate(
+        self,
+    ) -> HigherSynthesisGenerationResult:
+        """
+        Generate and store an unattached higher/root draft candidate from the
+        currently preserved workstream artifacts.
+
+        This is the UI/operator bridge for V5.13.7 generation. It does not
+        attach the result to the ObjectiveTree or mark anything approved.
+        """
+
+        tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
+
+        packet = build_higher_synthesis_packet_from_tree(
+            tree=tree,
+        )
+
+        self.latest_higher_synthesis_packet = packet
+
+        provider, provider_name = (
+            CrankshaftUIShell._v5_13_8_provider_callable_for_higher_synthesis(
+                self
+            )
+        )
+
+        result = generate_higher_synthesis_root_draft_from_packet(
+            packet=packet,
+            provider=provider,
+            provider_name=provider_name or "unconfigured_higher_synthesis_provider",
+        )
+
+        self.latest_higher_synthesis_generation_result = result
+        self.latest_higher_synthesis_generation_message = result.message
+
+        append_line = getattr(self, "_append_drawer_line", None)
+
+        if callable(append_line):
+            append_line(result.message)
+
+        return result
+
+
+    def _format_v5_13_8_higher_root_generation_result(self) -> str:
+        result = getattr(
+            self,
+            "latest_higher_synthesis_generation_result",
+            None,
+        )
+
+        return format_higher_synthesis_generation_result(result)
 
     def _v5_12_9_build_and_store_approved_guidance_consumption_preview(
         self,
@@ -17847,6 +17977,8 @@ class CrankshaftUIShell:
                 CrankshaftUIShell._format_v5_13_3_higher_synthesis_readiness(self),
                 "",
                 CrankshaftUIShell._format_v5_13_6_higher_synthesis_root_preview(self),
+                "",
+                CrankshaftUIShell._format_v5_13_8_higher_root_generation_result(self),
             ]
         )
         return "\n".join(lines)
@@ -19015,6 +19147,11 @@ class CrankshaftUIShell:
                 self
             )
         )
+        higher_synthesis_generation_block = (
+            CrankshaftUIShell._format_v5_13_8_higher_root_generation_result(
+                self
+            )
+        )
         lines = [
             "PROJECT CRANKSHAFT — PARENT SYNTHESIS PACKET PREVIEW",
             "====================================================",
@@ -19075,6 +19212,10 @@ class CrankshaftUIShell:
             "V5.13.6 HIGHER SYNTHESIS ROOT PREVIEW",
             "-------------------------------------",
             higher_synthesis_root_preview_block,
+            "",
+            "V5.13.8 HIGHER ROOT GENERATION RESULT",
+            "-------------------------------------",
+            higher_synthesis_generation_block,
             "",
         ]
 
