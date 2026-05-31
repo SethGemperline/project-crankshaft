@@ -654,6 +654,58 @@ def build_higher_synthesis_root_draft_preview_from_packet(
 
     validation = validate_higher_synthesis_packet(packet)
 
+    if (
+        packet is not None
+        and not getattr(packet, "ready_for_higher_level_draft_preview", False)
+    ):
+        blocking_flags = list(validation.blocking_flags)
+
+        if "higher_synthesis_packet_not_ready_for_root_preview" not in blocking_flags:
+            blocking_flags.append(
+                "higher_synthesis_packet_not_ready_for_root_preview"
+            )
+
+        return HigherSynthesisRootDraftPreview(
+            version=HIGHER_SYNTHESIS_ROOT_DRAFT_PREVIEW_VERSION,
+            preview_id=_clean_text(preview_id) or _make_root_preview_id(packet),
+            built=False,
+            status=HIGHER_SYNTHESIS_ROOT_DRAFT_STATUS_BLOCKED,
+            source_packet_id=_clean_text(getattr(packet, "packet_id", "")),
+            root_node_id=_clean_text(getattr(packet, "root_node_id", "")),
+            root_label=_clean_text(getattr(packet, "root_label", "")),
+            title="Higher-Level Root Draft Preview — Not Ready",
+            executive_summary=(
+                "Cannot build root draft preview yet: the higher synthesis "
+                "packet does not have enough preserved workstream inputs."
+            ),
+            ready_for_operator_review=False,
+            question_interruption_required=False,
+            created_at=_clean_text(created_at) or _utc_now_iso(),
+            warning_flags=list(validation.warning_flags),
+            blocking_flags=blocking_flags,
+        )
+        return HigherSynthesisRootDraftPreview(
+            version=HIGHER_SYNTHESIS_ROOT_DRAFT_PREVIEW_VERSION,
+            preview_id=_clean_text(preview_id) or _make_root_preview_id(packet),
+            built=False,
+            status=HIGHER_SYNTHESIS_ROOT_DRAFT_STATUS_BLOCKED,
+            source_packet_id=_clean_text(getattr(packet, "packet_id", "")),
+            root_node_id=_clean_text(getattr(packet, "root_node_id", "")),
+            root_label=_clean_text(getattr(packet, "root_label", "")),
+            title="Higher-Level Root Draft Preview — Not Ready",
+            executive_summary=(
+                "Cannot build root draft preview yet: the higher synthesis "
+                "packet does not have enough preserved workstream inputs."
+            ),
+            ready_for_operator_review=False,
+            question_interruption_required=False,
+            created_at=_clean_text(created_at) or _utc_now_iso(),
+            warning_flags=list(validation.warning_flags),
+            blocking_flags=[
+                "higher_synthesis_packet_not_ready_for_root_preview",
+            ],
+        )
+
     if not validation.is_valid:
         return HigherSynthesisRootDraftPreview(
             version=HIGHER_SYNTHESIS_ROOT_DRAFT_PREVIEW_VERSION,

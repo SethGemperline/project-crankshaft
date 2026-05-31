@@ -175,6 +175,7 @@ SMOKE_TESTS = [
     ("V5.13.3 zero-interruption multi-workstream production foundation", "v5_13_3_zero_interruption_multi_workstream_production_foundation_tests.py"),
     ("V5.13.4 higher-level synthesis packet contract", "v5_13_4_higher_level_synthesis_packet_contract_tests.py"),
     ("V5.13.5 higher-level root draft preview", "v5_13_5_higher_level_root_draft_preview_tests.py"),
+    ("V5.13.6 higher synthesis UI visibility", "v5_13_6_higher_synthesis_ui_visibility_tests.py"),
 ]
 
 

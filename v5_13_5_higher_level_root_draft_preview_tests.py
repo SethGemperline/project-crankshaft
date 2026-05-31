@@ -280,6 +280,36 @@ def test_root_preview_preserves_no_execution_boundary() -> None:
     print("PASS: root_preview_preserves_no_execution_boundary")
     print()
 
+def test_insufficient_packet_blocks_root_preview_even_with_some_inputs() -> None:
+    tree = build_default_novel_objective_tree()
+
+    attach_workstream_artifact(tree, "Story Foundation", "story_foundation")
+    attach_workstream_artifact(tree, "Character System", "character_system")
+
+    packet = build_higher_synthesis_packet_from_tree(
+        tree=tree,
+        packet_id="packet_two_inputs_v5_13_5",
+        created_at="2026-05-30T00:10:00+00:00",
+    )
+
+    preview = build_higher_synthesis_root_draft_preview_from_packet(
+        packet,
+        preview_id="preview_two_inputs_blocked_v5_13_5",
+        created_at="2026-05-30T00:15:00+00:00",
+    )
+
+    assert packet.ready_for_higher_level_draft_preview is False
+    assert preview.built is False
+    assert preview.status == "blocked"
+    assert preview.ready_for_operator_review is False
+    assert preview.question_interruption_required is False
+    assert (
+        "higher_synthesis_packet_not_ready_for_root_preview"
+        in preview.blocking_flags
+    )
+
+    print("PASS: insufficient_packet_blocks_root_preview_even_with_some_inputs")
+    print()
 
 def main() -> None:
     test_root_draft_preview_contract_exists()
@@ -287,6 +317,7 @@ def main() -> None:
     test_root_preview_preserves_workstream_identity_and_carried_facts()
     test_root_preview_formatter_is_readable_and_zero_interruption()
     test_invalid_packet_blocks_root_preview_without_questions()
+    test_insufficient_packet_blocks_root_preview_even_with_some_inputs()
     test_root_preview_preserves_no_execution_boundary()
 
     print("=" * 80)

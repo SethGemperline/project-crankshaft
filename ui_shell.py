@@ -355,6 +355,14 @@ from higher_synthesis_readiness import (
     format_higher_synthesis_readiness_report,
     format_higher_synthesis_readiness_summary_line,
 )
+from higher_synthesis import (
+    HigherSynthesisPacket,
+    HigherSynthesisRootDraftPreview,
+    build_higher_synthesis_packet_from_tree,
+    build_higher_synthesis_root_draft_preview_from_packet,
+    format_higher_synthesis_packet,
+    format_higher_synthesis_root_draft_preview,
+)
 # ============================================================
 # PROJECT CRANKSHAFT V5.2.1
 # MAIN UI MODE SYSTEM
@@ -823,6 +831,24 @@ class CrankshaftUIShell:
         ] = None
         self.latest_higher_synthesis_readiness_message = (
             "No workstream parent artifacts have been preserved for higher synthesis yet."
+        )
+
+        # V5.13.6 Higher Synthesis UI Visibility.
+        #
+        # Display/preview only:
+        # - builds the current higher synthesis packet from preserved
+        #   workstream artifacts
+        # - builds the deterministic root draft preview from that packet
+        # - exposes the result through existing operator surfaces
+        # - does not call AI, attach artifacts, capture questions, or mutate tree structure
+        self.latest_higher_synthesis_packet: Optional[
+            HigherSynthesisPacket
+        ] = None
+        self.latest_higher_synthesis_root_draft_preview: Optional[
+            HigherSynthesisRootDraftPreview
+        ] = None
+        self.latest_higher_synthesis_root_preview_message = (
+            "No higher-level root draft preview has been built yet."
         )
 
         # V5.9.5 review item status model state.
@@ -10620,7 +10646,97 @@ class CrankshaftUIShell:
 
         return format_higher_synthesis_readiness_report(report)
 
+    # ============================================================
+    # PROJECT CRANKSHAFT V5.13.6
+    # HIGHER SYNTHESIS UI VISIBILITY BRIDGE
+    # ============================================================
+    #
+    # Purpose:
+    # - Build the current higher synthesis packet from preserved workstream
+    #   artifacts.
+    # - Build the deterministic root draft preview from that packet.
+    # - Expose the result through existing operator surfaces.
+    #
+    # Boundary:
+    # - no AI call
+    # - no root artifact attachment
+    # - no question capture
+    # - no Node Chat expansion
+    # - no ObjectiveTree structural mutation
+    # - no RuntimeTask / RuntimeTopology mutation
 
+    def _v5_13_6_build_and_store_higher_synthesis_root_preview(
+        self,
+    ) -> HigherSynthesisRootDraftPreview:
+        tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
+
+        packet = build_higher_synthesis_packet_from_tree(
+            tree=tree,
+        )
+
+        preview = build_higher_synthesis_root_draft_preview_from_packet(
+            packet,
+        )
+
+        self.latest_higher_synthesis_packet = packet
+        self.latest_higher_synthesis_root_draft_preview = preview
+
+        if preview.built:
+            self.latest_higher_synthesis_root_preview_message = (
+                "Higher-level root draft preview is ready for operator review."
+            )
+        else:
+            self.latest_higher_synthesis_root_preview_message = (
+                "Higher-level root draft preview is not ready yet."
+            )
+
+        return preview
+
+
+    def _format_v5_13_6_higher_synthesis_root_preview(self) -> str:
+        preview = CrankshaftUIShell._v5_13_6_build_and_store_higher_synthesis_root_preview(
+            self
+        )
+
+        packet = getattr(
+            self,
+            "latest_higher_synthesis_packet",
+            None,
+        )
+
+        lines = [
+            "V5.13.6 HIGHER SYNTHESIS UI VISIBILITY",
+            "======================================",
+            "",
+            getattr(
+                self,
+                "latest_higher_synthesis_root_preview_message",
+                "No higher-level root draft preview has been built yet.",
+            ),
+            "",
+        ]
+
+        if packet is not None:
+            lines.extend(
+                [
+                    format_higher_synthesis_packet(packet),
+                    "",
+                ]
+            )
+
+        lines.extend(
+            [
+                format_higher_synthesis_root_draft_preview(preview),
+                "",
+                "UI BOUNDARY",
+                "-----------",
+                "This surface displays the higher synthesis packet and root preview.",
+                "It does not call AI, attach a root artifact, capture questions,",
+                "mutate ObjectiveTree structure, or resume Production / Cycle Mode.",
+            ]
+        )
+
+        return "\n".join(lines)
 
     def _v5_12_9_build_and_store_approved_guidance_consumption_preview(
         self,
@@ -17729,6 +17845,8 @@ class CrankshaftUIShell:
                 CrankshaftUIShell._format_parent_synthesis_rebuild_status(self),
                 "",
                 CrankshaftUIShell._format_v5_13_3_higher_synthesis_readiness(self),
+                "",
+                CrankshaftUIShell._format_v5_13_6_higher_synthesis_root_preview(self),
             ]
         )
         return "\n".join(lines)
@@ -18892,6 +19010,11 @@ class CrankshaftUIShell:
             "latest_review_item_regeneration_feedback_message",
             "No review item has been converted into child-output regeneration feedback yet.",
         )
+        higher_synthesis_root_preview_block = (
+            CrankshaftUIShell._format_v5_13_6_higher_synthesis_root_preview(
+                self
+            )
+        )
         lines = [
             "PROJECT CRANKSHAFT — PARENT SYNTHESIS PACKET PREVIEW",
             "====================================================",
@@ -18948,6 +19071,10 @@ class CrankshaftUIShell:
             "REVIEW → REGENERATION FEEDBACK MESSAGE",
             "--------------------------------------",
             review_regeneration_feedback_message,
+            "",
+            "V5.13.6 HIGHER SYNTHESIS ROOT PREVIEW",
+            "-------------------------------------",
+            higher_synthesis_root_preview_block,
             "",
         ]
 
