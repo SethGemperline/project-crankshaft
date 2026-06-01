@@ -338,9 +338,19 @@ def test_ui_surfaces_attachment_without_new_button_wall() -> None:
     assert "_format_v5_13_9_higher_root_draft_attachment_result" in preview_source
     assert "V5.13.9 HIGHER ROOT CANDIDATE ATTACHMENT" in preview_source
 
-    assert "Attach Higher Root Draft" not in build_source
+    # V5.13.11 intentionally adds one manual generation trigger.
+    # V5.13.12 intentionally adds one manual attachment trigger.
+    # This older V5.13.9 guard should allow those two explicit actions while
+    # still blocking a return to a root-action button wall.
+    assert build_source.count("Generate Higher Root Draft") == 1
+    assert build_source.count("Attach Higher Root Draft") == 1
+
+    assert "Generate And Attach Root" not in build_source
+    assert "Auto Generate Root" not in build_source
+    assert "Auto Attach Root" not in build_source
     assert "Root Attachment Button" not in build_source
     assert "Approve Root Candidate Button" not in build_source
+    assert "Run Root Attachment" not in build_source
 
     print("PASS: ui_surfaces_attachment_without_new_button_wall")
     print()

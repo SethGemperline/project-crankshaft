@@ -6128,6 +6128,20 @@ class CrankshaftUIShell:
             command=self.open_objective_tree_inspector_window,
             style="Dark.TButton",
         ).grid(row=0, column=1, padx=(0, 6), sticky="w")
+        
+        ttk.Button(
+            selected_button_frame,
+            text="Generate Higher Root Draft",
+            command=self._v5_13_11_generate_higher_root_draft_manual_action,
+            style="Dark.TButton",
+        ).grid(row=0, column=3, padx=(0, 6), sticky="w")
+
+        ttk.Button(
+            selected_button_frame,
+            text="Attach Higher Root Draft",
+            command=self._v5_13_12_attach_higher_root_draft_manual_action,
+            style="Dark.TButton",
+        ).grid(row=0, column=4, padx=(0, 6), sticky="w")
 
         ttk.Button(
             selected_button_frame,
@@ -10888,6 +10902,49 @@ class CrankshaftUIShell:
         return format_higher_synthesis_generation_result(result)
     
     # ============================================================
+    # PROJECT CRANKSHAFT V5.13.11
+    # HIGHER ROOT GENERATION MANUAL TRIGGER
+    # ============================================================
+    #
+    # Purpose:
+    # - Expose the V5.13.8 higher-root generation bridge as one clear
+    #   operator-triggered action.
+    # - Generate an unattached higher/root draft candidate from preserved
+    #   workstream artifacts.
+    #
+    # Boundary:
+    # - no ObjectiveTree mutation
+    # - no root candidate attachment
+    # - no approval/save
+    # - no question capture
+    # - no Node Chat
+    # - no RuntimeTask / RuntimeTopology mutation
+
+    def _v5_13_11_generate_higher_root_draft_manual_action(self):
+        result = CrankshaftUIShell._v5_13_8_generate_higher_root_draft_candidate(
+            self
+        )
+
+        if getattr(result, "generated", False):
+            self.last_action_status_var.set(
+                "Generated higher/root draft candidate for operator review."
+            )
+        else:
+            self.last_action_status_var.set(
+                getattr(
+                    result,
+                    "message",
+                    "Higher/root draft generation did not complete.",
+                )
+            )
+
+        CrankshaftUIShell._safe_refresh_selected_objective_detail_panel(self)
+        CrankshaftUIShell._safe_refresh_objective_tree_workflow_state_panel(self)
+        CrankshaftUIShell._safe_refresh_objective_tree_visual_skeleton_surface(self)
+
+        return result
+
+    # ============================================================
     # PROJECT CRANKSHAFT V5.13.9
     # HIGHER ROOT CANDIDATE ATTACHMENT UI BRIDGE
     # ============================================================
@@ -10964,6 +11021,50 @@ class CrankshaftUIShell:
         )
 
         return format_higher_synthesis_root_draft_attachment_result(result)
+
+    # ============================================================
+    # PROJECT CRANKSHAFT V5.13.12
+    # HIGHER ROOT CANDIDATE ATTACHMENT MANUAL TRIGGER
+    # ============================================================
+    #
+    # Purpose:
+    # - Expose the V5.13.9 higher-root candidate attachment bridge as one clear
+    #   operator-triggered action.
+    # - Attach the latest generated higher/root draft candidate to the existing
+    #   root ObjectiveTree node metadata.
+    #
+    # Boundary:
+    # - no generation
+    # - no question capture
+    # - no Node Chat
+    # - no guidance consumption
+    # - no child regeneration
+    # - no ObjectiveTree structural mutation
+    # - no RuntimeTask / RuntimeTopology mutation
+
+    def _v5_13_12_attach_higher_root_draft_manual_action(self):
+        result = CrankshaftUIShell._v5_13_9_attach_latest_higher_root_draft_candidate(
+            self
+        )
+
+        if getattr(result, "attached", False):
+            self.last_action_status_var.set(
+                "Attached higher/root draft candidate to root node metadata."
+            )
+        else:
+            self.last_action_status_var.set(
+                getattr(
+                    result,
+                    "message",
+                    "Higher/root draft candidate attachment did not complete.",
+                )
+            )
+
+        CrankshaftUIShell._safe_refresh_selected_objective_detail_panel(self)
+        CrankshaftUIShell._safe_refresh_objective_tree_workflow_state_panel(self)
+        CrankshaftUIShell._safe_refresh_objective_tree_visual_skeleton_surface(self)
+
+        return result
 
     def _v5_12_9_build_and_store_approved_guidance_consumption_preview(
         self,

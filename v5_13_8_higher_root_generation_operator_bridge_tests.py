@@ -257,9 +257,20 @@ def test_existing_surfaces_reference_v5_13_8_without_new_button_wall() -> None:
     assert "_format_v5_13_8_higher_root_generation_result" in preview_source
     assert "V5.13.8 HIGHER ROOT GENERATION RESULT" in preview_source
 
-    assert "Generate Higher Root Draft" not in build_source
+    # V5.13.11 intentionally adds exactly one manual trigger for the
+    # V5.13.8 generation bridge. This older V5.13.8 test should still
+    # protect against a button wall, but must allow that one explicit action.
+    # V5.13.11 intentionally adds one manual generation trigger.
+    # V5.13.12 intentionally adds one manual attachment trigger.
+    # This older V5.13.8 guard now protects against a button wall while
+    # allowing those two explicit root-level operator actions.
+    assert build_source.count("Generate Higher Root Draft") == 1
+    assert build_source.count("Attach Higher Root Draft") == 1
     assert "Root Generation Button" not in build_source
     assert "Higher Root Button" not in build_source
+    assert "Generate And Attach Root" not in build_source
+    assert "Auto Generate Root" not in build_source
+    assert "Auto Attach Root" not in build_source
 
     print("PASS: existing_surfaces_reference_v5_13_8_without_new_button_wall")
     print()

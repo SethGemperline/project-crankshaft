@@ -180,6 +180,8 @@ SMOKE_TESTS = [
     ("V5.13.8 higher root generation operator bridge", "v5_13_8_higher_root_generation_operator_bridge_tests.py"),
     ("V5.13.9 higher root candidate attachment", "v5_13_9_higher_root_candidate_attachment_tests.py"),
     ("V5.13.10 real demo multi-level validation freeze", "v5_13_10_real_demo_multi_level_validation_freeze_tests.py"),
+    ("V5.13.11 higher root generation manual trigger", "v5_13_11_higher_root_generation_manual_trigger_tests.py"),
+    ("V5.13.12 higher root attachment manual trigger", "v5_13_12_higher_root_attachment_manual_trigger_tests.py"),
 ]
 
 
