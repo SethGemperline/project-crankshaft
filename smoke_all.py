@@ -186,6 +186,7 @@ SMOKE_TESTS = [
     ("V5.14.1 level synthesis readiness", "v5_14_1_level_synthesis_readiness_contract_tests.py"),
     ("V5.14.2 immediate child source gatherer", "v5_14_2_immediate_child_source_gatherer_tests.py"),
     ("V5.14.3 parent workstream synthesis artifact", "v5_14_3_parent_workstream_synthesis_artifact_builder_tests.py"),
+    ("V5.14.4 workstream synthesis UI actions", "v5_14_4_workstream_synthesis_ui_actions_tests.py"),
 ]
 
 

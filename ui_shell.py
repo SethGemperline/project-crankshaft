@@ -373,6 +373,16 @@ from higher_synthesis_attachment import (
     attach_higher_synthesis_root_draft_to_objective_node,
     format_higher_synthesis_root_draft_attachment_result,
 )
+from level_synthesis import (
+    LEVEL_SYNTHESIS_PARENT_ARTIFACT_BUILDER_VERSION,
+    LEVEL_SYNTHESIS_PARENT_ARTIFACT_STATUS_BUILT,
+    LEVEL_SYNTHESIS_STATUS_CHILDREN_READY_PARENT_UNSYNTHESIZED,
+    LEVEL_SYNTHESIS_STATUS_PARENT_SYNTHESIS_READY,
+    LEVEL_SYNTHESIS_STATUS_PARENT_SYNTHESIS_STALE,
+    build_level_synthesis_readiness_report,
+    build_parent_workstream_synthesis_artifact_from_immediate_sources,
+    format_parent_workstream_synthesis_artifact_build_result,
+)
 # ============================================================
 # PROJECT CRANKSHAFT V5.2.1
 # MAIN UI MODE SYSTEM
@@ -827,6 +837,20 @@ class CrankshaftUIShell:
         ] = None
         self.latest_applied_guidance_production_context_message = (
             "No applied-guidance production context has been built yet."
+        )
+
+        # V5.14.4 Workstream Synthesis UI Actions.
+        #
+        # Center-map action state:
+        # - builds a V5.14.3 parent/workstream synthesis artifact from
+        #   immediate child sources
+        # - stores it as the latest parent synthesis artifact draft
+        # - does not attach automatically
+        # - does not capture review questions
+        # - does not create RuntimeTasks or mutate RuntimeTopology
+        self.latest_level_synthesis_parent_artifact_build_result = None
+        self.latest_level_synthesis_parent_artifact_build_message = (
+            "No V5.14 parent/workstream synthesis artifact has been built yet."
         )
 
         # V5.13.3 Zero-Interruption Multi-Workstream Production Foundation.
@@ -12132,12 +12156,151 @@ class CrankshaftUIShell:
     # - does not route through Judgment
     # - does not add autonomous multi-step approval
 
+    # ============================================================
+    # PROJECT CRANKSHAFT V5.14.4
+    # WORKSTREAM SYNTHESIS UI ACTIONS
+    # ============================================================
+    #
+    # Purpose:
+    # - Surface the V5.14.3 parent/workstream synthesis builder through the
+    #   center-map selected-node workflow action.
+    # - Keep the primary operator action on the selected parent/workstream card.
+    # - Avoid adding another right-panel/bottom-drawer button pile.
+    #
+    # Boundary:
+    # - UI action routing only.
+    # - Does not attach artifacts automatically.
+    # - Does not capture questions.
+    # - Does not create RuntimeTasks.
+    # - Does not mutate RuntimeTopology.
+    # - Does not perform root/higher synthesis.
+
+    def _v5_14_4_selected_parent_id_for_level_synthesis_action(self) -> str:
+        tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
+
+        if tree is None or not getattr(tree, "nodes_by_id", None):
+            return ""
+
+        selected_id = str(getattr(self, "selected_objective_node_id", "") or "").strip()
+
+        if selected_id and selected_id in tree.nodes_by_id:
+            return selected_id
+
+        return str(getattr(tree, "root_objective_node_id", "") or "").strip()
+
+
+    def _v5_14_4_latest_level_synthesis_artifact_matches_parent(
+        self,
+        parent_id: str,
+    ) -> bool:
+        artifact = getattr(self, "latest_parent_synthesis_artifact", None)
+
+        if artifact is None:
+            return False
+
+        if getattr(artifact, "owner_objective_node_id", "") != parent_id:
+            return False
+
+        metadata = getattr(artifact, "metadata", {}) or {}
+
+        if not isinstance(metadata, dict):
+            return False
+
+        return (
+            metadata.get("level_synthesis_version")
+            == LEVEL_SYNTHESIS_PARENT_ARTIFACT_BUILDER_VERSION
+        )
+
+
+    def _v5_14_4_center_parent_synthesis_action_descriptor(self) -> dict:
+        tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
+        parent_id = (
+            CrankshaftUIShell._v5_14_4_selected_parent_id_for_level_synthesis_action(
+                self
+            )
+        )
+
+        if (
+            tree is None
+            or not getattr(tree, "nodes_by_id", None)
+            or not parent_id
+            or parent_id not in tree.nodes_by_id
+        ):
+            return {}
+
+        node = tree.get_node(parent_id)
+        parent_label = getattr(node, "label", "") or parent_id
+
+        readiness = build_level_synthesis_readiness_report(
+            tree=tree,
+            objective_node_id=parent_id,
+        )
+
+        if not readiness.built:
+            return {}
+
+        latest_artifact_matches_parent = (
+            CrankshaftUIShell._v5_14_4_latest_level_synthesis_artifact_matches_parent(
+                self,
+                parent_id,
+            )
+        )
+
+        if latest_artifact_matches_parent:
+            return {
+                "enabled": True,
+                "action_key": "attach_parent_draft",
+                "button_text": "Attach Parent Artifact",
+                "message": (
+                    f"Attach the latest V5.14 parent/workstream synthesis "
+                    f"artifact to {parent_label}."
+                ),
+                "target_child_id": "",
+                "target_child_label": "",
+                "target_parent_id": parent_id,
+            }
+
+        if readiness.synthesis_status in {
+            LEVEL_SYNTHESIS_STATUS_CHILDREN_READY_PARENT_UNSYNTHESIZED,
+            LEVEL_SYNTHESIS_STATUS_PARENT_SYNTHESIS_STALE,
+        }:
+            return {
+                "enabled": True,
+                "action_key": "build_level_parent_synthesis_artifact",
+                "button_text": "Synthesize Parent",
+                "message": (
+                    f"Synthesize {parent_label} from ready immediate child "
+                    "sources using the V5.14 level-by-level builder."
+                ),
+                "target_child_id": "",
+                "target_child_label": "",
+                "target_parent_id": parent_id,
+            }
+
+        if readiness.synthesis_status == LEVEL_SYNTHESIS_STATUS_PARENT_SYNTHESIS_READY:
+            return {
+                "enabled": False,
+                "action_key": "workstream_artifact_ready_for_higher_synthesis",
+                "button_text": "Ready for Higher Synthesis",
+                "message": (
+                    f"{parent_label} already has a current parent/workstream "
+                    "synthesis artifact ready for upward submission."
+                ),
+                "target_child_id": "",
+                "target_child_label": "",
+                "target_parent_id": parent_id,
+            }
+
+        return {}
+
     def _v5_10_center_primary_action_descriptor(self) -> dict:
         """
         V5.10.6 Center Map Parent Draft / Attach Loop.
 
-        Chooses the one parent/workflow-level center action from current
-        selected workstream state.
+        V5.14.4 update:
+        Prefer the corrected level-by-level parent/workstream synthesis action
+        when the selected ObjectiveTree node's immediate child sources are
+        already ready in ObjectiveTree metadata.
 
         Child-level actions still belong on child cards.
         Parent-level actions belong on the selected parent/workstream strip.
@@ -12175,6 +12338,21 @@ class CrankshaftUIShell:
             )
             return disabled_result
 
+        # V5.14.4:
+        # Check the corrected level-by-level synthesis descriptor before the
+        # older V5.10 child-card counters, but only for shells/fixtures that
+        # carry the V5.14 state field. This preserves older V5.10.6 smoke
+        # expectations while real V5.14 UI state uses the corrected path.
+        if hasattr(self, "latest_level_synthesis_parent_artifact_build_result"):
+            level_synthesis_descriptor = (
+                CrankshaftUIShell._v5_14_4_center_parent_synthesis_action_descriptor(
+                    self
+                )
+            )
+
+            if level_synthesis_descriptor:
+                return level_synthesis_descriptor
+
         for child in child_statuses:
             if not child.get("generated", False):
                 child_label = child.get("child_label", "") or "child"
@@ -12200,16 +12378,24 @@ class CrankshaftUIShell:
                     if latest_source is not None
                     else "No latest generated child output is available to review."
                 ),
-                "target_child_id": getattr(
-                    latest_source,
-                    "child_objective_node_id",
-                    "",
-                ) if latest_source is not None else "",
-                "target_child_label": getattr(
-                    latest_source,
-                    "child_label",
-                    "",
-                ) if latest_source is not None else "",
+                "target_child_id": (
+                    getattr(
+                        latest_source,
+                        "child_objective_node_id",
+                        "",
+                    )
+                    if latest_source is not None
+                    else ""
+                ),
+                "target_child_label": (
+                    getattr(
+                        latest_source,
+                        "child_label",
+                        "",
+                    )
+                    if latest_source is not None
+                    else ""
+                ),
                 "target_parent_id": snapshot.get("parent_id", ""),
             }
 
@@ -12231,22 +12417,34 @@ class CrankshaftUIShell:
                     if source_is_accepted
                     else "No latest accepted child output is ready to write upward."
                 ),
-                "target_child_id": getattr(
-                    latest_source,
-                    "child_objective_node_id",
-                    "",
-                ) if latest_source is not None else "",
-                "target_child_label": getattr(
-                    latest_source,
-                    "child_label",
-                    "",
-                ) if latest_source is not None else "",
+                "target_child_id": (
+                    getattr(
+                        latest_source,
+                        "child_objective_node_id",
+                        "",
+                    )
+                    if latest_source is not None
+                    else ""
+                ),
+                "target_child_label": (
+                    getattr(
+                        latest_source,
+                        "child_label",
+                        "",
+                    )
+                    if latest_source is not None
+                    else ""
+                ),
                 "target_parent_id": snapshot.get("parent_id", ""),
             }
 
         parent_id = snapshot.get("parent_id", "") or ""
         artifact = getattr(self, "latest_parent_synthesis_artifact", None)
-        artifact_owner_id = getattr(artifact, "owner_objective_node_id", "") if artifact is not None else ""
+        artifact_owner_id = (
+            getattr(artifact, "owner_objective_node_id", "")
+            if artifact is not None
+            else ""
+        )
 
         artifact_matches_parent = (
             artifact is not None
@@ -12357,7 +12555,10 @@ class CrankshaftUIShell:
                 "enabled": True,
                 "action_key": "attach_parent_draft",
                 "button_text": "Attach Parent Draft",
-                "message": "Attach the latest parent synthesis artifact to the selected workstream.",
+                "message": (
+                    "Attach the latest parent synthesis artifact to the selected "
+                    "workstream."
+                ),
                 "target_child_id": "",
                 "target_child_label": "",
                 "target_parent_id": parent_id,
@@ -12377,17 +12578,19 @@ class CrankshaftUIShell:
                 "target_parent_id": parent_id,
             }
 
-
         return {
             "enabled": True,
             "action_key": "open_parent_review",
             "button_text": "Parent Ready",
-            "message": "Parent workflow is ready for operator review or higher-level synthesis.",
+            "message": (
+                "Parent workflow is ready for operator review or higher-level "
+                "synthesis."
+            ),
             "target_child_id": "",
             "target_child_label": "",
             "target_parent_id": parent_id,
         }
-
+    
     def _v5_10_select_objective_node_for_primary_action(
         self,
         objective_node_id: str,
@@ -12624,6 +12827,39 @@ class CrankshaftUIShell:
                     "latest_child_output_upward_source_bridge_result",
                     None,
                 ) is not None
+
+            if action_key == "build_level_parent_synthesis_artifact":
+                parent_id = descriptor.get("target_parent_id", "")
+
+                if parent_id:
+                    CrankshaftUIShell._v5_10_select_objective_node_for_primary_action(
+                        self,
+                        parent_id,
+                        message=(
+                            "V5.14.4 center workflow action selected parent "
+                            "for level-by-level synthesis."
+                        ),
+                    )
+
+                CrankshaftUIShell._main_workflow_build_level_parent_synthesis_artifact(
+                    self
+                )
+
+                message = getattr(
+                    self,
+                    "latest_level_synthesis_parent_artifact_build_message",
+                    descriptor.get(
+                        "message",
+                        "Parent/workstream synthesis attempted.",
+                    ),
+                )
+
+                CrankshaftUIShell._v5_10_refresh_after_center_primary_action(
+                    self,
+                    message,
+                )
+
+                return getattr(self, "latest_parent_synthesis_artifact", None) is not None
 
             if action_key == "build_parent_draft":
                 parent_id = descriptor.get("target_parent_id", "")
@@ -18324,6 +18560,136 @@ class CrankshaftUIShell:
         if callable(refresh_preview):
             refresh_preview()
 
+    def build_level_parent_workstream_synthesis_artifact_for_selected_node(
+        self,
+    ) -> bool:
+        """
+        V5.14.4 build a V5.14.3 parent/workstream synthesis artifact from the
+        selected ObjectiveTree node's immediate child sources.
+
+        Draft only:
+        - uses V5.14.2 immediate child source gatherer
+        - uses V5.14.3 parent/workstream artifact builder
+        - stores the artifact as latest_parent_synthesis_artifact
+        - does not attach automatically
+        - does not capture questions
+        - does not create RuntimeTasks
+        - does not mutate RuntimeTopology
+        """
+
+        tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
+
+        if tree is None or not getattr(tree, "nodes_by_id", None):
+            self.latest_level_synthesis_parent_artifact_build_result = None
+            self.latest_level_synthesis_parent_artifact_build_message = (
+                "Cannot synthesize parent artifact: no ObjectiveTree is available."
+            )
+            return False
+
+        selected_id = (
+            CrankshaftUIShell._v5_14_4_selected_parent_id_for_level_synthesis_action(
+                self
+            )
+        )
+
+        if not selected_id or selected_id not in tree.nodes_by_id:
+            self.latest_level_synthesis_parent_artifact_build_result = None
+            self.latest_level_synthesis_parent_artifact_build_message = (
+                "Cannot synthesize parent artifact: no selected ObjectiveTree node."
+            )
+            return False
+
+        result = build_parent_workstream_synthesis_artifact_from_immediate_sources(
+            tree=tree,
+            objective_node_id=selected_id,
+            operator_approval_ref=(
+                f"operator_review_pending_level_synthesis_{selected_id}"
+            ),
+            provider_run_ref="v5_14_4_center_map_parent_synthesis_action",
+            synthesis_notes=(
+                "Built from the center-map selected-node workflow action."
+            ),
+        )
+
+        self.latest_level_synthesis_parent_artifact_build_result = result
+        self.latest_level_synthesis_parent_artifact_build_message = result.message
+
+        if (
+            result.built
+            and result.status == LEVEL_SYNTHESIS_PARENT_ARTIFACT_STATUS_BUILT
+            and result.artifact is not None
+        ):
+            self.latest_parent_synthesis_artifact = result.artifact
+            self.latest_parent_synthesis_artifact_message = result.message
+            self.latest_accepted_output_parent_synthesis_message = result.message
+        else:
+            self.latest_parent_synthesis_artifact = None
+            self.latest_parent_synthesis_artifact_message = result.message
+            self.latest_accepted_output_parent_synthesis_message = result.message
+
+        append_line = getattr(self, "_append_drawer_line", None)
+
+        if callable(append_line):
+            append_line(result.message)
+
+        CrankshaftUIShell._safe_refresh_selected_objective_detail_panel(self)
+        CrankshaftUIShell._safe_refresh_objective_tree_workflow_state_panel(self)
+        CrankshaftUIShell._safe_refresh_objective_tree_visual_skeleton_surface(self)
+
+        refresh_preview = getattr(
+            self,
+            "refresh_parent_synthesis_packet_preview_window",
+            None,
+        )
+
+        if callable(refresh_preview):
+            refresh_preview()
+
+        return bool(result.built and result.artifact is not None)
+
+
+    def _main_workflow_build_level_parent_synthesis_artifact(self) -> bool:
+        """
+        V5.14.4 center-map workflow entry point for parent/workstream synthesis.
+        """
+
+        try:
+            result = (
+                CrankshaftUIShell.build_level_parent_workstream_synthesis_artifact_for_selected_node(
+                    self
+                )
+            )
+
+            message = getattr(
+                self,
+                "latest_level_synthesis_parent_artifact_build_message",
+                "Parent/workstream synthesis action attempted.",
+            )
+
+            status_var = getattr(self, "status_var", None)
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set(message)
+
+            return bool(result)
+
+        except Exception as exc:
+            message = f"V5.14 parent/workstream synthesis failed: {exc}"
+
+            self.latest_level_synthesis_parent_artifact_build_result = None
+            self.latest_level_synthesis_parent_artifact_build_message = message
+
+            status_var = getattr(self, "status_var", None)
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set(message)
+
+            append_line = getattr(self, "_append_drawer_line", None)
+
+            if callable(append_line):
+                append_line(message)
+
+            return False
 
     def _main_workflow_build_ready_parent_synthesis_draft(self) -> bool:
         """
