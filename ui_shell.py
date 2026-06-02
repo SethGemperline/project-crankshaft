@@ -6128,20 +6128,20 @@ class CrankshaftUIShell:
             command=self.open_objective_tree_inspector_window,
             style="Dark.TButton",
         ).grid(row=0, column=1, padx=(0, 6), sticky="w")
-        
+
         ttk.Button(
             selected_button_frame,
             text="Generate Higher Root Draft",
-            command=self._v5_13_11_generate_higher_root_draft_manual_action,
+            command=lambda: CrankshaftUIShell._v5_13_11_generate_higher_root_draft_manual_action(self),
             style="Dark.TButton",
-        ).grid(row=0, column=3, padx=(0, 6), sticky="w")
+        ).grid(row=1, column=0, padx=(0, 6), pady=(6, 0), sticky="w")
 
         ttk.Button(
             selected_button_frame,
             text="Attach Higher Root Draft",
-            command=self._v5_13_12_attach_higher_root_draft_manual_action,
+            command=lambda: CrankshaftUIShell._v5_13_12_attach_higher_root_draft_manual_action(self),
             style="Dark.TButton",
-        ).grid(row=0, column=4, padx=(0, 6), sticky="w")
+        ).grid(row=1, column=1, padx=(0, 6), pady=(6, 0), sticky="w")
 
         ttk.Button(
             selected_button_frame,
@@ -10857,15 +10857,43 @@ class CrankshaftUIShell:
         Generate and store an unattached higher/root draft candidate from the
         currently preserved workstream artifacts.
 
-        This is the UI/operator bridge for V5.13.7 generation. It does not
-        attach the result to the ObjectiveTree or mark anything approved.
+        V5.13.12.1 patch:
+        - The Selected Detail formatter may already have built a ready
+          V5.13.4 higher synthesis packet.
+        - If a fresh packet rebuild reports not-ready but the latest visible
+          packet is ready, prefer the latest visible ready packet.
+        - This keeps the manual trigger aligned with the operator-visible
+          readiness surface.
         """
 
         tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
 
-        packet = build_higher_synthesis_packet_from_tree(
+        fresh_packet = build_higher_synthesis_packet_from_tree(
             tree=tree,
         )
+
+        latest_packet = getattr(
+            self,
+            "latest_higher_synthesis_packet",
+            None,
+        )
+
+        packet = fresh_packet
+
+        if (
+            latest_packet is not None
+            and getattr(
+                latest_packet,
+                "ready_for_higher_level_draft_preview",
+                False,
+            )
+            and not getattr(
+                fresh_packet,
+                "ready_for_higher_level_draft_preview",
+                False,
+            )
+        ):
+            packet = latest_packet
 
         self.latest_higher_synthesis_packet = packet
 
@@ -10888,6 +10916,12 @@ class CrankshaftUIShell:
 
         if callable(append_line):
             append_line(result.message)
+
+            if getattr(result, "blocking_flags", None):
+                append_line(
+                    "V5.13.8 generation blocking flags: "
+                    + ", ".join(result.blocking_flags)
+                )
 
         return result
 
@@ -10921,22 +10955,58 @@ class CrankshaftUIShell:
     # - no RuntimeTask / RuntimeTopology mutation
 
     def _v5_13_11_generate_higher_root_draft_manual_action(self):
+        print("V5.13.11 MANUAL GENERATE BUTTON FIRED")
+
+        def _set_status(message: str) -> None:
+            status_var = getattr(self, "status_var", None)
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set(message)
+
+            legacy_status_var = getattr(self, "last_action_status_var", None)
+
+            if legacy_status_var is not None and hasattr(legacy_status_var, "set"):
+                legacy_status_var.set(message)
+
+        _set_status("V5.13.11 manual generate button fired.")
+
+        append_line = getattr(self, "_append_drawer_line", None)
+
+        if callable(append_line):
+            append_line("V5.13.11: Generate Higher Root Draft button clicked.")
+
         result = CrankshaftUIShell._v5_13_8_generate_higher_root_draft_candidate(
             self
         )
 
+        self.latest_higher_synthesis_generation_result = result
+        self.latest_higher_synthesis_generation_message = getattr(
+            result,
+            "message",
+            "Higher/root draft generation action completed without a message.",
+        )
+
         if getattr(result, "generated", False):
-            self.last_action_status_var.set(
+            status_message = (
                 "Generated higher/root draft candidate for operator review."
             )
         else:
-            self.last_action_status_var.set(
-                getattr(
-                    result,
-                    "message",
-                    "Higher/root draft generation did not complete.",
-                )
+            status_message = getattr(
+                result,
+                "message",
+                "Higher/root draft generation did not complete.",
             )
+
+        _set_status(status_message)
+
+        if callable(append_line):
+            append_line(status_message)
+
+            if getattr(result, "blocking_flags", None):
+                append_line(
+                    "V5.13.11 blocking flags: "
+                    + ", ".join(result.blocking_flags)
+                )
 
         CrankshaftUIShell._safe_refresh_selected_objective_detail_panel(self)
         CrankshaftUIShell._safe_refresh_objective_tree_workflow_state_panel(self)
@@ -11043,29 +11113,65 @@ class CrankshaftUIShell:
     # - no RuntimeTask / RuntimeTopology mutation
 
     def _v5_13_12_attach_higher_root_draft_manual_action(self):
+        print("V5.13.12 MANUAL ATTACH BUTTON FIRED")
+
+        def _set_status(message: str) -> None:
+            status_var = getattr(self, "status_var", None)
+
+            if status_var is not None and hasattr(status_var, "set"):
+                status_var.set(message)
+
+            legacy_status_var = getattr(self, "last_action_status_var", None)
+
+            if legacy_status_var is not None and hasattr(legacy_status_var, "set"):
+                legacy_status_var.set(message)
+
+        _set_status("V5.13.12 manual attach button fired.")
+
+        append_line = getattr(self, "_append_drawer_line", None)
+
+        if callable(append_line):
+            append_line("V5.13.12: Attach Higher Root Draft button clicked.")
+
         result = CrankshaftUIShell._v5_13_9_attach_latest_higher_root_draft_candidate(
             self
         )
 
+        self.latest_higher_synthesis_root_draft_attachment_result = result
+        self.latest_higher_synthesis_root_draft_attachment_message = getattr(
+            result,
+            "message",
+            "Higher/root draft attachment action completed without a message.",
+        )
+
         if getattr(result, "attached", False):
-            self.last_action_status_var.set(
+            status_message = (
                 "Attached higher/root draft candidate to root node metadata."
             )
         else:
-            self.last_action_status_var.set(
-                getattr(
-                    result,
-                    "message",
-                    "Higher/root draft candidate attachment did not complete.",
-                )
+            status_message = getattr(
+                result,
+                "message",
+                "Higher/root draft candidate attachment did not complete.",
             )
+
+        _set_status(status_message)
+
+        if callable(append_line):
+            append_line(status_message)
+
+            if getattr(result, "blocking_flags", None):
+                append_line(
+                    "V5.13.12 blocking flags: "
+                    + ", ".join(result.blocking_flags)
+                )
 
         CrankshaftUIShell._safe_refresh_selected_objective_detail_panel(self)
         CrankshaftUIShell._safe_refresh_objective_tree_workflow_state_panel(self)
         CrankshaftUIShell._safe_refresh_objective_tree_visual_skeleton_surface(self)
 
         return result
-
+    
     def _v5_12_9_build_and_store_approved_guidance_consumption_preview(
         self,
         result: ConversationGuidanceCaptureResult,
