@@ -1515,3 +1515,253 @@ def format_parent_workstream_synthesis_artifact_build_result(
     )
 
     return "\n".join(lines)
+
+# ============================================================
+# PROJECT CRANKSHAFT V5.14.5
+# PARENT SYNTHESIS READINESS / STALENESS DISPLAY
+# ============================================================
+#
+# Purpose:
+# - Convert V5.14.1 readiness into compact operator-facing display state.
+# - Show children-ready / parent-unsynthesized, parent-ready, stale-after-child-
+#   change, missing synthesis levels, and submitted-upward states.
+# - Support center-map/card surfaces without adding another button pile.
+#
+# Boundary:
+# - Display only.
+# - Does not generate artifacts.
+# - Does not attach artifacts.
+# - Does not mutate ObjectiveTree.
+# - Does not create RuntimeTasks.
+# - Does not mutate RuntimeTopology.
+# - Does not call AI.
+# - Does not capture questions.
+# - Does not trigger higher/root synthesis.
+
+
+LEVEL_SYNTHESIS_DISPLAY_VERSION = (
+    "v5_14_5_parent_synthesis_readiness_staleness_display"
+)
+
+LEVEL_SYNTHESIS_DISPLAY_STATE_LEAF = "leaf_no_parent_synthesis_display"
+LEVEL_SYNTHESIS_DISPLAY_STATE_MISSING_LEVEL = "missing_synthesis_level"
+LEVEL_SYNTHESIS_DISPLAY_STATE_CHILDREN_READY_PARENT_MISSING = (
+    "children_ready_parent_synthesis_missing"
+)
+LEVEL_SYNTHESIS_DISPLAY_STATE_PARENT_READY = "parent_synthesis_ready"
+LEVEL_SYNTHESIS_DISPLAY_STATE_PARENT_STALE = "parent_synthesis_stale"
+LEVEL_SYNTHESIS_DISPLAY_STATE_SUBMITTED_UPWARD = "submitted_upward_ready"
+LEVEL_SYNTHESIS_DISPLAY_STATE_BLOCKED = "blocked"
+
+
+@dataclass(frozen=True)
+class LevelSynthesisDisplayState:
+    version: str
+    built: bool
+
+    objective_node_id: str
+    objective_label: str
+    objective_depth: int
+
+    display_state: str
+    badge_text: str
+    card_line: str
+    detail_line: str
+
+    children_ready: bool
+    parent_artifact_available: bool
+    parent_artifact_stale: bool
+    submitted_upward_ready: bool
+
+    immediate_child_count: int = 0
+    ready_immediate_child_count: int = 0
+    missing_immediate_child_count: int = 0
+
+    readiness_status: str = ""
+    source_artifact_id: str = ""
+    source_artifact_title: str = ""
+
+    warning_flags: list[str] = field(default_factory=list)
+    blocking_flags: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def build_level_synthesis_display_state(
+    *,
+    tree: Any,
+    objective_node_id: str,
+) -> LevelSynthesisDisplayState:
+    readiness = build_level_synthesis_readiness_report(
+        tree=tree,
+        objective_node_id=objective_node_id,
+    )
+
+    if not readiness.built:
+        return LevelSynthesisDisplayState(
+            version=LEVEL_SYNTHESIS_DISPLAY_VERSION,
+            built=False,
+            objective_node_id=_clean_text(objective_node_id),
+            objective_label="",
+            objective_depth=0,
+            display_state=LEVEL_SYNTHESIS_DISPLAY_STATE_BLOCKED,
+            badge_text="[SYNTHESIS BLOCKED]",
+            card_line="Synthesis: blocked",
+            detail_line="Level synthesis display could not be built.",
+            children_ready=False,
+            parent_artifact_available=False,
+            parent_artifact_stale=False,
+            submitted_upward_ready=False,
+            readiness_status=readiness.synthesis_status,
+            warning_flags=list(readiness.warning_flags),
+            blocking_flags=list(readiness.blocking_flags),
+        )
+
+    children_ready = (
+        readiness.immediate_child_count > 0
+        and readiness.ready_immediate_child_count == readiness.immediate_child_count
+        and readiness.missing_immediate_child_count == 0
+    )
+    parent_artifact_available = readiness.selected_parent_artifact_available
+    parent_artifact_stale = (
+        readiness.synthesis_status == LEVEL_SYNTHESIS_STATUS_PARENT_SYNTHESIS_STALE
+    )
+    submitted_upward_ready = (
+        readiness.synthesis_status == LEVEL_SYNTHESIS_STATUS_PARENT_SYNTHESIS_READY
+        and readiness.upward_ready
+    )
+
+    if readiness.synthesis_status == LEVEL_SYNTHESIS_STATUS_LEAF_NODE:
+        display_state = LEVEL_SYNTHESIS_DISPLAY_STATE_LEAF
+        badge_text = "[LEAF]"
+        card_line = "Synthesis: leaf / no parent artifact"
+        detail_line = (
+            f"{readiness.objective_label} is a leaf node for V5.14 display; "
+            "parent synthesis display applies to non-leaf nodes."
+        )
+
+    elif parent_artifact_stale:
+        display_state = LEVEL_SYNTHESIS_DISPLAY_STATE_PARENT_STALE
+        badge_text = "[PARENT STALE]"
+        card_line = "Synthesis: stale after child change"
+        detail_line = (
+            f"{readiness.objective_label} has a parent/workstream artifact, "
+            "but a newer immediate child source means it should be rebuilt."
+        )
+
+    elif submitted_upward_ready:
+        display_state = LEVEL_SYNTHESIS_DISPLAY_STATE_SUBMITTED_UPWARD
+        badge_text = "[SUBMITTED UPWARD]"
+        card_line = "Synthesis: parent artifact ready upward"
+        detail_line = (
+            f"{readiness.objective_label} has a current parent/workstream "
+            "artifact ready for its parent/root to consume."
+        )
+
+    elif readiness.synthesis_status == LEVEL_SYNTHESIS_STATUS_PARENT_SYNTHESIS_READY:
+        display_state = LEVEL_SYNTHESIS_DISPLAY_STATE_PARENT_READY
+        badge_text = "[PARENT READY]"
+        card_line = "Synthesis: parent artifact ready"
+        detail_line = (
+            f"{readiness.objective_label} has a current parent/workstream "
+            "synthesis artifact."
+        )
+
+    elif (
+        readiness.synthesis_status
+        == LEVEL_SYNTHESIS_STATUS_CHILDREN_READY_PARENT_UNSYNTHESIZED
+    ):
+        display_state = LEVEL_SYNTHESIS_DISPLAY_STATE_CHILDREN_READY_PARENT_MISSING
+        badge_text = "[CHILDREN READY]"
+        card_line = "Synthesis: children ready · parent missing"
+        detail_line = (
+            f"{readiness.objective_label} has ready immediate child sources, "
+            "but still needs its own parent/workstream synthesis artifact."
+        )
+
+    elif readiness.synthesis_status == LEVEL_SYNTHESIS_STATUS_CHILDREN_MISSING:
+        display_state = LEVEL_SYNTHESIS_DISPLAY_STATE_MISSING_LEVEL
+        badge_text = "[SYNTHESIS MISSING]"
+        card_line = (
+            "Synthesis: "
+            f"{readiness.ready_immediate_child_count}/"
+            f"{readiness.immediate_child_count} immediate sources ready"
+        )
+        detail_line = (
+            f"{readiness.objective_label} is missing immediate child source(s): "
+            f"{', '.join(readiness.missing_child_labels) or 'none'}."
+        )
+
+    else:
+        display_state = LEVEL_SYNTHESIS_DISPLAY_STATE_BLOCKED
+        badge_text = "[SYNTHESIS BLOCKED]"
+        card_line = f"Synthesis: {readiness.synthesis_status}"
+        detail_line = readiness.message
+
+    return LevelSynthesisDisplayState(
+        version=LEVEL_SYNTHESIS_DISPLAY_VERSION,
+        built=True,
+        objective_node_id=readiness.objective_node_id,
+        objective_label=readiness.objective_label,
+        objective_depth=readiness.objective_depth,
+        display_state=display_state,
+        badge_text=badge_text,
+        card_line=card_line,
+        detail_line=detail_line,
+        children_ready=children_ready,
+        parent_artifact_available=parent_artifact_available,
+        parent_artifact_stale=parent_artifact_stale,
+        submitted_upward_ready=submitted_upward_ready,
+        immediate_child_count=readiness.immediate_child_count,
+        ready_immediate_child_count=readiness.ready_immediate_child_count,
+        missing_immediate_child_count=readiness.missing_immediate_child_count,
+        readiness_status=readiness.synthesis_status,
+        source_artifact_id=readiness.selected_parent_artifact_id,
+        source_artifact_title=readiness.selected_parent_artifact_title,
+        warning_flags=list(readiness.warning_flags),
+        blocking_flags=list(readiness.blocking_flags),
+    )
+
+
+def format_level_synthesis_display_state(
+    display: LevelSynthesisDisplayState | None,
+) -> str:
+    lines = [
+        "V5.14.5 LEVEL SYNTHESIS DISPLAY STATE",
+        "=====================================",
+    ]
+
+    if display is None:
+        lines.append("No level synthesis display state has been built yet.")
+        return "\n".join(lines)
+
+    lines.extend(
+        [
+            f"Version: {display.version}",
+            f"Built: {display.built}",
+            f"Node: {display.objective_label}",
+            f"Node ID: {display.objective_node_id}",
+            f"Depth: {display.objective_depth}",
+            f"Display State: {display.display_state}",
+            f"Badge: {display.badge_text}",
+            f"Card Line: {display.card_line}",
+            f"Detail: {display.detail_line}",
+            "",
+            f"Children Ready: {display.children_ready}",
+            f"Parent Artifact Available: {display.parent_artifact_available}",
+            f"Parent Artifact Stale: {display.parent_artifact_stale}",
+            f"Submitted Upward Ready: {display.submitted_upward_ready}",
+            (
+                "Immediate Sources Ready: "
+                f"{display.ready_immediate_child_count}/"
+                f"{display.immediate_child_count}"
+            ),
+            f"Readiness Status: {display.readiness_status}",
+            f"Source Artifact ID: {display.source_artifact_id or 'none'}",
+            f"Warnings: {display.warning_flags or 'none'}",
+            f"Blocking: {display.blocking_flags or 'none'}",
+        ]
+    )
+
+    return "\n".join(lines)

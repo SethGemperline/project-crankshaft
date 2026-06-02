@@ -382,6 +382,9 @@ from level_synthesis import (
     build_level_synthesis_readiness_report,
     build_parent_workstream_synthesis_artifact_from_immediate_sources,
     format_parent_workstream_synthesis_artifact_build_result,
+    LEVEL_SYNTHESIS_DISPLAY_VERSION,
+    build_level_synthesis_display_state,
+    format_level_synthesis_display_state,
 )
 # ============================================================
 # PROJECT CRANKSHAFT V5.2.1
@@ -14069,6 +14072,63 @@ class CrankshaftUIShell:
 
         return True
 
+    # ============================================================
+    # PROJECT CRANKSHAFT V5.14.5
+    # PARENT SYNTHESIS READINESS / STALENESS DISPLAY
+    # ============================================================
+
+    def _v5_14_5_level_synthesis_display_for_node_id(
+        self,
+        objective_node_id: str,
+    ):
+        tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
+        node_id = str(objective_node_id or "").strip()
+
+        if (
+            tree is None
+            or not getattr(tree, "nodes_by_id", None)
+            or not node_id
+            or node_id not in tree.nodes_by_id
+        ):
+            return None
+
+        try:
+            return build_level_synthesis_display_state(
+                tree=tree,
+                objective_node_id=node_id,
+            )
+        except Exception:
+            return None
+
+
+    def _v5_14_5_level_synthesis_card_line_for_node_id(
+        self,
+        objective_node_id: str,
+    ) -> str:
+        display = CrankshaftUIShell._v5_14_5_level_synthesis_display_for_node_id(
+            self,
+            objective_node_id,
+        )
+
+        if display is None or not getattr(display, "built", False):
+            return ""
+
+        return f"{display.badge_text} {display.card_line}"
+
+
+    def _v5_14_5_level_synthesis_detail_block_for_node_id(
+        self,
+        objective_node_id: str,
+    ) -> str:
+        display = CrankshaftUIShell._v5_14_5_level_synthesis_display_for_node_id(
+            self,
+            objective_node_id,
+        )
+
+        if display is None:
+            return "No V5.14.5 level synthesis display state is available."
+
+        return format_level_synthesis_display_state(display)
 
     def _objective_tree_card_band_purpose(self, label: str) -> str:
         purposes = {
@@ -14097,6 +14157,14 @@ class CrankshaftUIShell:
         status = str(getattr(visual_node, "status", "") or "unknown")
         child_count = int(getattr(visual_node, "child_count", 0) or 0)
         child_text = "1 child" if child_count == 1 else f"{child_count} children"
+
+        node_id = getattr(visual_node, "objective_node_id", "")
+        synthesis_card_line = (
+            CrankshaftUIShell._v5_14_5_level_synthesis_card_line_for_node_id(
+                self,
+                node_id,
+            )
+        )
 
         detail_hint = (
             "shown in Selected Detail"
@@ -14137,9 +14205,17 @@ class CrankshaftUIShell:
             anchor="center",
         ).grid(row=1, column=0, sticky="ew", pady=(3, 0))
 
+        status_lines = [
+            f"{structural_level}",
+            f"{status} · {child_text}",
+        ]
+
+        if synthesis_card_line:
+            status_lines.append(synthesis_card_line)
+
         tk.Label(
             card,
-            text=f"{structural_level}\n{status} · {child_text}",
+            text="\n".join(status_lines),
             bg=colors["card"],
             fg=colors["muted"],
             font=("Segoe UI", 8),
@@ -14157,7 +14233,6 @@ class CrankshaftUIShell:
             anchor="center",
         ).grid(row=3, column=0, sticky="ew", pady=(4, 0))
 
-        node_id = getattr(visual_node, "objective_node_id", "")
 
         def _click_card(event=None, objective_node_id=node_id):
             CrankshaftUIShell._handle_objective_tree_visual_skeleton_node_click(
