@@ -10823,12 +10823,14 @@ class CrankshaftUIShell:
 
     def _v5_13_8_provider_callable_for_higher_synthesis(self):
         """
-        Return a callable provider for higher/root synthesis generation if one
+        Return a prompt-only provider for higher/root synthesis generation if one
         has been configured on the shell.
 
-        This intentionally supports several existing provider shapes so V5.13.8
-        can reuse the current manually configured local/Ollama-style provider
-        without adding a new settings surface.
+        V5.13.13.1 provider adapter:
+        - V5.13 generation expects a provider callable shaped like provider(prompt).
+        - The reused Ollama decomposition provider is shaped like provider(prompt, schema).
+        - Wrap configured providers so either shape works.
+        - If a JSON-shaped response is returned, extract the actual root draft text.
         """
 
         candidate_names = [
@@ -10840,11 +10842,75 @@ class CrankshaftUIShell:
             "provider",
         ]
 
+        root_synthesis_schema = {
+            "type": "object",
+            "properties": {
+                "root_synthesis_text": {
+                    "type": "string",
+                    "description": (
+                        "A readable generated higher/root synthesis artifact "
+                        "integrating the available workstream artifacts."
+                    ),
+                },
+                "source_workstreams_used": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                },
+                "missing_workstreams_noted": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                },
+            },
+            "required": ["root_synthesis_text"],
+        }
+
+        def _extract_root_synthesis_text(raw_text: object) -> str:
+            text = str(raw_text or "").strip()
+
+            if not text:
+                return ""
+
+            try:
+                payload = json.loads(text)
+            except Exception:
+                return text
+
+            if isinstance(payload, dict):
+                for key in [
+                    "root_synthesis_text",
+                    "generated_content",
+                    "draft_text",
+                    "response_text",
+                    "content",
+                    "text",
+                ]:
+                    value = payload.get(key)
+
+                    if str(value or "").strip():
+                        return str(value).strip()
+
+            return text
+
+        def _wrap_provider(candidate, source_name: str):
+            def _provider(prompt: str) -> str:
+                try:
+                    raw_text = candidate(prompt)
+                except TypeError as first_exc:
+                    try:
+                        raw_text = candidate(prompt, root_synthesis_schema)
+                    except TypeError:
+                        raise first_exc
+
+                return _extract_root_synthesis_text(raw_text)
+
+            _provider.__name__ = f"v5_13_13_1_wrapped_{source_name}"
+            return _provider
+
         for name in candidate_names:
             candidate = getattr(self, name, None)
 
             if callable(candidate):
-                return candidate, name
+                return _wrap_provider(candidate, name), name
 
             if candidate is None:
                 continue
@@ -10860,10 +10926,12 @@ class CrankshaftUIShell:
                 method = getattr(candidate, method_name, None)
 
                 if callable(method):
-                    return method, f"{name}.{method_name}"
+                    return (
+                        _wrap_provider(method, f"{name}.{method_name}"),
+                        f"{name}.{method_name}",
+                    )
 
         return None, ""
-
 
     def _v5_13_8_generate_higher_root_draft_candidate(
         self,

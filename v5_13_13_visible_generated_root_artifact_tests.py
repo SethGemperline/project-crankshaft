@@ -359,9 +359,52 @@ def test_visible_root_artifact_preserves_no_question_or_runtime_boundary() -> No
     print("PASS: visible_root_artifact_preserves_no_question_or_runtime_boundary")
     print()
 
+def test_higher_root_provider_adapter_supports_schema_based_ollama_shape() -> None:
+    calls = []
+
+    def schema_based_provider(prompt: str, schema: dict) -> str:
+        calls.append(
+            {
+                "prompt": prompt,
+                "schema": schema,
+            }
+        )
+
+        return (
+            '{"root_synthesis_text": "VISIBLE ROOT ARTIFACT FROM SCHEMA PROVIDER: '
+            'Story Foundation, Character System, and Plot and Chapter Structure '
+            'were synthesized into one root draft."}'
+        )
+
+    shell = SimpleNamespace(
+        higher_synthesis_response_provider=None,
+        higher_synthesis_provider=None,
+        ai_decomposition_response_provider=schema_based_provider,
+        ai_response_provider=None,
+        response_provider=None,
+        provider=None,
+    )
+
+    provider, source = CrankshaftUIShell._v5_13_8_provider_callable_for_higher_synthesis(
+        shell
+    )
+
+    assert source == "ai_decomposition_response_provider"
+    assert callable(provider)
+
+    result_text = provider("PROJECT CRANKSHAFT V5.13.13 provider adapter test")
+
+    assert calls
+    assert calls[0]["schema"]["required"] == ["root_synthesis_text"]
+    assert "VISIBLE ROOT ARTIFACT FROM SCHEMA PROVIDER" in result_text
+    assert "Story Foundation" in result_text
+
+    print("PASS: higher_root_provider_adapter_supports_schema_based_ollama_shape")
+    print()
 
 def main() -> None:
     test_visible_root_artifact_helpers_exist()
+    test_higher_root_provider_adapter_supports_schema_based_ollama_shape()
     test_visible_root_artifact_formatter_shows_generated_text()
     test_visible_root_artifact_formatter_updates_after_attachment()
     test_generation_manual_action_opens_visible_artifact_when_generated()
