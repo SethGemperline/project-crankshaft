@@ -188,6 +188,7 @@ SMOKE_TESTS = [
     ("V5.14.3 parent workstream synthesis artifact", "v5_14_3_parent_workstream_synthesis_artifact_builder_tests.py"),
     ("V5.14.4 workstream synthesis UI actions", "v5_14_4_workstream_synthesis_ui_actions_tests.py"),
     ("V5.14.5 parent synthesis readiness display", "v5_14_5_parent_synthesis_readiness_staleness_display_tests.py"),
+    ("V5.14.6 root higher synthesis gate", "v5_14_6_root_higher_synthesis_gate_tests.py"),
 ]
 
 

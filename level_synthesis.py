@@ -1765,3 +1765,371 @@ def format_level_synthesis_display_state(
     )
 
     return "\n".join(lines)
+# ============================================================
+# PROJECT CRANKSHAFT V5.14.6
+# ROOT / HIGHER SYNTHESIS GATE
+# ============================================================
+#
+# Purpose:
+# - Gate root/higher synthesis before V5.13 higher packet/root draft plumbing
+#   is allowed to run.
+# - Require the selected root/higher node to consume immediate child
+#   parent/workstream synthesis artifacts only.
+# - Block root/higher synthesis when intermediate parent/workstream synthesis
+#   is missing.
+# - Block root/higher synthesis when raw descendant or accepted child-output
+#   sources appear where synthesized parent/workstream artifacts are required.
+#
+# Boundary:
+# - Gate/report only.
+# - Does not build the V5.13 higher synthesis packet.
+# - Does not generate root artifacts.
+# - Does not call AI.
+# - Does not attach artifacts.
+# - Does not mutate ObjectiveTree.
+# - Does not create RuntimeTasks.
+# - Does not mutate RuntimeTopology.
+# - Does not capture review questions.
+# - Does not perform autonomous traversal.
+
+
+LEVEL_SYNTHESIS_ROOT_HIGHER_GATE_VERSION = (
+    "v5_14_6_root_higher_synthesis_gate"
+)
+
+LEVEL_SYNTHESIS_ROOT_HIGHER_GATE_STATUS_READY = (
+    "root_higher_synthesis_ready"
+)
+LEVEL_SYNTHESIS_ROOT_HIGHER_GATE_STATUS_BLOCKED = (
+    "root_higher_synthesis_blocked"
+)
+
+
+@dataclass(frozen=True)
+class LevelSynthesisRootHigherGateReport:
+    version: str
+    built: bool
+    status: str
+
+    root_node_id: str
+    root_label: str
+    root_depth: int
+
+    ready_for_higher_synthesis: bool
+    immediate_child_only: bool
+    requires_parent_workstream_artifacts: bool
+    raw_descendant_flattening_rejected: bool
+    no_skipped_levels: bool
+
+    expected_immediate_child_count: int = 0
+    gathered_source_count: int = 0
+    missing_immediate_child_count: int = 0
+
+    gathered_source_labels: list[str] = field(default_factory=list)
+    gathered_source_refs: list[str] = field(default_factory=list)
+    gathered_source_kinds: list[str] = field(default_factory=list)
+    missing_child_labels: list[str] = field(default_factory=list)
+    rejected_non_parent_artifact_labels: list[str] = field(default_factory=list)
+    rejected_non_parent_artifact_kinds: list[str] = field(default_factory=list)
+
+    gather_result: Optional[
+        LevelSynthesisImmediateChildSourceGatherResult
+    ] = None
+
+    message: str = ""
+    warning_flags: list[str] = field(default_factory=list)
+    blocking_flags: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        data = asdict(self)
+
+        if self.gather_result is not None:
+            data["gather_result"] = self.gather_result.to_dict()
+
+        return data
+
+
+def build_root_higher_synthesis_gate_report(
+    *,
+    tree: Any,
+    root_node_id: Optional[str] = None,
+) -> LevelSynthesisRootHigherGateReport:
+    """
+    Build a V5.14.6 root/higher synthesis gate report.
+
+    This is intentionally stricter than the V5.14.2 immediate child source
+    gatherer. A parent/workstream can synthesize accepted child output sources,
+    but root/higher synthesis must consume parent/workstream synthesis
+    artifacts as its immediate inputs.
+    """
+
+    if tree is None or not getattr(tree, "nodes_by_id", None):
+        return LevelSynthesisRootHigherGateReport(
+            version=LEVEL_SYNTHESIS_ROOT_HIGHER_GATE_VERSION,
+            built=False,
+            status=LEVEL_SYNTHESIS_ROOT_HIGHER_GATE_STATUS_BLOCKED,
+            root_node_id=_clean_text(root_node_id),
+            root_label="",
+            root_depth=0,
+            ready_for_higher_synthesis=False,
+            immediate_child_only=True,
+            requires_parent_workstream_artifacts=True,
+            raw_descendant_flattening_rejected=True,
+            no_skipped_levels=False,
+            message="Cannot build root/higher synthesis gate: no ObjectiveTree is available.",
+            blocking_flags=["missing_objective_tree"],
+        )
+
+    selected_root_id = _clean_text(root_node_id)
+
+    if not selected_root_id:
+        selected_root_id = _clean_text(getattr(tree, "root_objective_node_id", ""))
+
+    if not selected_root_id or selected_root_id not in tree.nodes_by_id:
+        return LevelSynthesisRootHigherGateReport(
+            version=LEVEL_SYNTHESIS_ROOT_HIGHER_GATE_VERSION,
+            built=False,
+            status=LEVEL_SYNTHESIS_ROOT_HIGHER_GATE_STATUS_BLOCKED,
+            root_node_id=selected_root_id,
+            root_label="",
+            root_depth=0,
+            ready_for_higher_synthesis=False,
+            immediate_child_only=True,
+            requires_parent_workstream_artifacts=True,
+            raw_descendant_flattening_rejected=True,
+            no_skipped_levels=False,
+            message="Cannot build root/higher synthesis gate: root node is missing.",
+            blocking_flags=["root_objective_node_missing"],
+        )
+
+    root_node = tree.get_node(selected_root_id)
+    root_label = _clean_text(getattr(root_node, "label", "")) or selected_root_id
+    root_depth = int(getattr(root_node, "depth", 0) or 0)
+
+    gather = build_immediate_child_source_gather_result(
+        tree=tree,
+        objective_node_id=selected_root_id,
+    )
+
+    gathered_sources = list(getattr(gather, "gathered_sources", []) or [])
+    missing_labels = list(getattr(gather, "missing_child_labels", []) or [])
+
+    rejected_non_parent_sources = [
+        source
+        for source in gathered_sources
+        if source.source_kind != "parent_synthesis_artifact"
+    ]
+
+    gathered_labels = [
+        source.child_label
+        for source in gathered_sources
+    ]
+    gathered_refs = [
+        source.source_ref
+        for source in gathered_sources
+    ]
+    gathered_kinds = [
+        source.source_kind
+        for source in gathered_sources
+    ]
+
+    blocking_flags = list(getattr(gather, "blocking_flags", []) or [])
+    warning_flags = list(getattr(gather, "warning_flags", []) or [])
+
+    if not gather.built:
+        blocking_flags.append("root_higher_source_gather_not_built")
+
+    if gather.status != LEVEL_SYNTHESIS_GATHER_STATUS_READY:
+        blocking_flags.append("root_higher_immediate_child_sources_not_ready")
+
+    if not gather.no_skipped_levels:
+        blocking_flags.append("root_higher_skipped_synthesis_level_blocked")
+
+    if rejected_non_parent_sources:
+        blocking_flags.append(
+            "root_higher_requires_parent_workstream_artifacts"
+        )
+        blocking_flags.append(
+            "root_higher_rejected_accepted_child_output_or_raw_descendant_source"
+        )
+
+    if gather.raw_descendant_flattening_rejected is not True:
+        blocking_flags.append("raw_descendant_flattening_not_rejected")
+
+    ready = (
+        gather.built
+        and gather.status == LEVEL_SYNTHESIS_GATHER_STATUS_READY
+        and gather.no_skipped_levels
+        and not rejected_non_parent_sources
+        and not blocking_flags
+    )
+
+    status = (
+        LEVEL_SYNTHESIS_ROOT_HIGHER_GATE_STATUS_READY
+        if ready
+        else LEVEL_SYNTHESIS_ROOT_HIGHER_GATE_STATUS_BLOCKED
+    )
+
+    if ready:
+        message = (
+            f"{root_label} is ready for root/higher synthesis: "
+            f"{len(gathered_sources)} immediate parent/workstream artifact(s) "
+            "are available, and no skipped synthesis levels were detected."
+        )
+    else:
+        message = (
+            f"{root_label} is blocked for root/higher synthesis: root/higher "
+            "must consume immediate parent/workstream artifacts only."
+        )
+
+        if missing_labels:
+            message += " Missing synthesized workstream(s): " + ", ".join(
+                missing_labels
+            ) + "."
+
+        if rejected_non_parent_sources:
+            message += " Rejected non-parent-artifact source(s): " + ", ".join(
+                source.child_label for source in rejected_non_parent_sources
+            ) + "."
+
+    return LevelSynthesisRootHigherGateReport(
+        version=LEVEL_SYNTHESIS_ROOT_HIGHER_GATE_VERSION,
+        built=True,
+        status=status,
+        root_node_id=selected_root_id,
+        root_label=root_label,
+        root_depth=root_depth,
+        ready_for_higher_synthesis=ready,
+        immediate_child_only=True,
+        requires_parent_workstream_artifacts=True,
+        raw_descendant_flattening_rejected=True,
+        no_skipped_levels=bool(getattr(gather, "no_skipped_levels", False)),
+        expected_immediate_child_count=getattr(
+            gather,
+            "expected_immediate_child_count",
+            0,
+        ),
+        gathered_source_count=len(gathered_sources),
+        missing_immediate_child_count=getattr(
+            gather,
+            "missing_immediate_child_count",
+            0,
+        ),
+        gathered_source_labels=gathered_labels,
+        gathered_source_refs=gathered_refs,
+        gathered_source_kinds=gathered_kinds,
+        missing_child_labels=missing_labels,
+        rejected_non_parent_artifact_labels=[
+            source.child_label
+            for source in rejected_non_parent_sources
+        ],
+        rejected_non_parent_artifact_kinds=[
+            source.source_kind
+            for source in rejected_non_parent_sources
+        ],
+        gather_result=gather,
+        message=message,
+        warning_flags=_dedupe_clean_strings(warning_flags),
+        blocking_flags=_dedupe_clean_strings(blocking_flags),
+    )
+
+
+def validate_root_higher_synthesis_gate(
+    report: LevelSynthesisRootHigherGateReport,
+) -> bool:
+    if report is None:
+        return False
+
+    return (
+        report.built
+        and report.ready_for_higher_synthesis
+        and report.status == LEVEL_SYNTHESIS_ROOT_HIGHER_GATE_STATUS_READY
+        and report.immediate_child_only
+        and report.requires_parent_workstream_artifacts
+        and report.raw_descendant_flattening_rejected
+        and report.no_skipped_levels
+        and not report.rejected_non_parent_artifact_labels
+        and not report.blocking_flags
+    )
+
+
+def format_root_higher_synthesis_gate_report(
+    report: LevelSynthesisRootHigherGateReport | None,
+) -> str:
+    lines = [
+        "V5.14.6 ROOT / HIGHER SYNTHESIS GATE",
+        "====================================",
+    ]
+
+    if report is None:
+        lines.append("No root/higher synthesis gate report has been built yet.")
+        return "\n".join(lines)
+
+    lines.extend(
+        [
+            f"Version: {report.version}",
+            f"Built: {report.built}",
+            f"Status: {report.status}",
+            f"Root: {report.root_label}",
+            f"Root Node ID: {report.root_node_id}",
+            f"Root Depth: {report.root_depth}",
+            f"Ready For Higher Synthesis: {report.ready_for_higher_synthesis}",
+            f"Immediate Child Only: {report.immediate_child_only}",
+            (
+                "Requires Parent/Workstream Artifacts: "
+                f"{report.requires_parent_workstream_artifacts}"
+            ),
+            (
+                "Raw Descendant Flattening Rejected: "
+                f"{report.raw_descendant_flattening_rejected}"
+            ),
+            f"No Skipped Levels: {report.no_skipped_levels}",
+            "",
+            f"Message: {report.message}",
+            "",
+            (
+                "Immediate Sources Gathered: "
+                f"{report.gathered_source_count}/"
+                f"{report.expected_immediate_child_count}"
+            ),
+            "",
+            "GATHERED ROOT/HIGHER SOURCES",
+            "----------------------------",
+        ]
+    )
+
+    if not report.gathered_source_labels:
+        lines.append("- none")
+    else:
+        for label, kind, ref in zip(
+            report.gathered_source_labels,
+            report.gathered_source_kinds,
+            report.gathered_source_refs,
+        ):
+            lines.append(f"- {label}: {kind} ({ref})")
+
+    lines.extend(
+        [
+            "",
+            (
+                "Missing Immediate Children: "
+                + (
+                    ", ".join(report.missing_child_labels)
+                    if report.missing_child_labels
+                    else "none"
+                )
+            ),
+            (
+                "Rejected Non-Parent Artifact Sources: "
+                + (
+                    ", ".join(report.rejected_non_parent_artifact_labels)
+                    if report.rejected_non_parent_artifact_labels
+                    else "none"
+                )
+            ),
+            f"Warnings: {report.warning_flags or 'none'}",
+            f"Blocking: {report.blocking_flags or 'none'}",
+        ]
+    )
+
+    return "\n".join(lines)
