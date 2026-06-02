@@ -184,6 +184,7 @@ SMOKE_TESTS = [
     ("V5.13.12 higher root attachment manual trigger", "v5_13_12_higher_root_attachment_manual_trigger_tests.py"),
     ("V5.13.13 visible generated root artifact", "v5_13_13_visible_generated_root_artifact_tests.py"),
     ("V5.14.1 level synthesis readiness", "v5_14_1_level_synthesis_readiness_contract_tests.py"),
+    ("V5.14.2 immediate child source gatherer", "v5_14_2_immediate_child_source_gatherer_tests.py"),
 ]
 
 

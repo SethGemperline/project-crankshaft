@@ -536,6 +536,383 @@ def validate_no_skipped_synthesis_levels(
         for flag in report.blocking_flags
     )
 
+# ============================================================
+# PROJECT CRANKSHAFT V5.14.2
+# IMMEDIATE CHILD SOURCE GATHERER
+# ============================================================
+#
+# Purpose:
+# - Gather only immediate child sources for a selected ObjectiveTree node.
+# - Accept either:
+#   1. accepted child output source from an immediate child, or
+#   2. parent/workstream synthesis artifact from an immediate child.
+# - Reject raw descendant flattening by construction.
+# - Preserve source refs, source kind, child identity, and no-skipped-level
+#   readiness context.
+#
+# Boundary:
+# - Does not generate artifacts.
+# - Does not attach artifacts.
+# - Does not mutate ObjectiveTree.
+# - Does not call AI.
+# - Does not create RuntimeTasks.
+# - Does not mutate RuntimeTopology.
+# - Does not capture review questions.
+# - Does not traverse descendants as synthesis inputs.
+
+
+LEVEL_SYNTHESIS_IMMEDIATE_CHILD_SOURCE_GATHER_VERSION = (
+    "v5_14_2_immediate_child_source_gatherer"
+)
+
+LEVEL_SYNTHESIS_GATHER_STATUS_READY = "ready_immediate_child_sources"
+LEVEL_SYNTHESIS_GATHER_STATUS_PARTIAL = "partial_immediate_child_sources"
+LEVEL_SYNTHESIS_GATHER_STATUS_BLOCKED = "blocked_immediate_child_sources"
+
+
+@dataclass(frozen=True)
+class LevelSynthesisGatheredImmediateChildSource:
+    source_ref: str
+    source_kind: str
+
+    child_objective_node_id: str
+    child_label: str
+    child_depth: int
+
+    source_title: str = ""
+    source_summary: str = ""
+    source_timestamp: str = ""
+
+    accepted_facts: list[str] = field(default_factory=list)
+    source_child_packet_refs: list[str] = field(default_factory=list)
+
+    source_is_immediate_child: bool = True
+    raw_descendant_source: bool = False
+
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class LevelSynthesisImmediateChildSourceGatherResult:
+    version: str
+    built: bool
+    status: str
+
+    objective_node_id: str
+    objective_label: str
+    objective_depth: int
+
+    source_count: int
+    expected_immediate_child_count: int
+    missing_immediate_child_count: int
+
+    gathered_sources: list[LevelSynthesisGatheredImmediateChildSource] = field(
+        default_factory=list
+    )
+    missing_child_labels: list[str] = field(default_factory=list)
+
+    readiness_report: Optional[LevelSynthesisReadinessReport] = None
+
+    immediate_child_only: bool = True
+    raw_descendant_flattening_rejected: bool = True
+    no_skipped_levels: bool = True
+
+    message: str = ""
+    warning_flags: list[str] = field(default_factory=list)
+    blocking_flags: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        data = asdict(self)
+
+        if self.readiness_report is not None:
+            data["readiness_report"] = self.readiness_report.to_dict()
+
+        return data
+
+
+def _source_payload_text(payload: dict[str, Any], key: str) -> str:
+    direct = _clean_text(payload.get(key, ""))
+
+    if direct:
+        return direct
+
+    artifact = payload.get("artifact", {})
+
+    if isinstance(artifact, dict):
+        return _clean_text(artifact.get(key, ""))
+
+    return ""
+
+
+def _source_payload_string_list(payload: dict[str, Any], key: str) -> list[str]:
+    values = payload.get(key, None)
+
+    if values is None:
+        artifact = payload.get("artifact", {})
+
+        if isinstance(artifact, dict):
+            values = artifact.get(key, None)
+
+    if not isinstance(values, list):
+        return []
+
+    cleaned: list[str] = []
+
+    for value in values:
+        text = _clean_text(value)
+
+        if text:
+            cleaned.append(text)
+
+    return cleaned
+
+
+def _gathered_source_from_child_state(
+    *,
+    tree: Any,
+    state: LevelSynthesisImmediateChildState,
+) -> Optional[LevelSynthesisGatheredImmediateChildSource]:
+    if not state.immediate_source_ready:
+        return None
+
+    if state.child_objective_node_id not in getattr(tree, "nodes_by_id", {}):
+        return None
+
+    child_node = tree.get_node(state.child_objective_node_id)
+
+    if state.immediate_source_kind == "accepted_child_output_source":
+        payload = _accepted_upward_source_payload(child_node)
+
+        return LevelSynthesisGatheredImmediateChildSource(
+            source_ref=state.immediate_source_ref,
+            source_kind=state.immediate_source_kind,
+            child_objective_node_id=state.child_objective_node_id,
+            child_label=state.child_label,
+            child_depth=state.child_depth,
+            source_title=(
+                _source_payload_text(payload, "title")
+                or f"{state.child_label} Accepted Child Output"
+            ),
+            source_summary=(
+                _source_payload_text(payload, "parent_ready_summary")
+                or _source_payload_text(payload, "accepted_output_summary")
+                or _source_payload_text(payload, "summary")
+            ),
+            source_timestamp=state.latest_source_timestamp,
+            accepted_facts=_source_payload_string_list(payload, "accepted_facts"),
+            source_child_packet_refs=[
+                state.immediate_source_ref,
+            ],
+            metadata={
+                "source": LEVEL_SYNTHESIS_IMMEDIATE_CHILD_SOURCE_GATHER_VERSION,
+                "accepted_output_payload_keys": sorted(payload.keys()),
+            },
+        )
+
+    if state.immediate_source_kind == "parent_synthesis_artifact":
+        payload = _latest_parent_artifact_payload(child_node)
+
+        return LevelSynthesisGatheredImmediateChildSource(
+            source_ref=state.immediate_source_ref,
+            source_kind=state.immediate_source_kind,
+            child_objective_node_id=state.child_objective_node_id,
+            child_label=state.child_label,
+            child_depth=state.child_depth,
+            source_title=(
+                _source_payload_text(payload, "title")
+                or f"{state.child_label} Parent Synthesis Artifact"
+            ),
+            source_summary=(
+                _source_payload_text(payload, "integrated_summary")
+                or _source_payload_text(payload, "summary")
+            ),
+            source_timestamp=state.latest_source_timestamp,
+            accepted_facts=_source_payload_string_list(payload, "accepted_facts"),
+            source_child_packet_refs=_source_payload_string_list(
+                payload,
+                "source_child_packet_refs",
+            ),
+            metadata={
+                "source": LEVEL_SYNTHESIS_IMMEDIATE_CHILD_SOURCE_GATHER_VERSION,
+                "parent_artifact_payload_keys": sorted(payload.keys()),
+            },
+        )
+
+    return None
+
+
+def build_immediate_child_source_gather_result(
+    *,
+    tree: Any,
+    objective_node_id: str,
+) -> LevelSynthesisImmediateChildSourceGatherResult:
+    readiness = build_level_synthesis_readiness_report(
+        tree=tree,
+        objective_node_id=objective_node_id,
+    )
+
+    if not readiness.built:
+        return LevelSynthesisImmediateChildSourceGatherResult(
+            version=LEVEL_SYNTHESIS_IMMEDIATE_CHILD_SOURCE_GATHER_VERSION,
+            built=False,
+            status=LEVEL_SYNTHESIS_GATHER_STATUS_BLOCKED,
+            objective_node_id=_clean_text(objective_node_id),
+            objective_label="",
+            objective_depth=0,
+            source_count=0,
+            expected_immediate_child_count=0,
+            missing_immediate_child_count=0,
+            readiness_report=readiness,
+            immediate_child_only=True,
+            raw_descendant_flattening_rejected=True,
+            no_skipped_levels=False,
+            message="Immediate child source gather could not be built.",
+            blocking_flags=list(readiness.blocking_flags),
+        )
+
+    gathered_sources = [
+        source
+        for source in (
+            _gathered_source_from_child_state(
+                tree=tree,
+                state=state,
+            )
+            for state in readiness.immediate_child_states
+        )
+        if source is not None
+    ]
+
+    # V5.14.2 gatherer only cares whether immediate child sources can be
+    # gathered. The selected node missing its own parent/workstream artifact is
+    # expected when this gatherer is being used to build that artifact.
+    blocking_flags = [
+        flag
+        for flag in readiness.blocking_flags
+        if flag != "selected_parent_synthesis_artifact_missing"
+        and not flag.startswith("parent_synthesis_stale_after_child_change:")
+    ]
+    warning_flags = list(readiness.warning_flags)
+    if not readiness.no_skipped_levels:
+        if "raw_descendant_flattening_rejected" not in blocking_flags:
+            blocking_flags.append("raw_descendant_flattening_rejected")
+
+    if readiness.missing_immediate_child_count > 0:
+        status = LEVEL_SYNTHESIS_GATHER_STATUS_BLOCKED
+    elif len(gathered_sources) < readiness.immediate_child_count:
+        status = LEVEL_SYNTHESIS_GATHER_STATUS_PARTIAL
+    else:
+        status = LEVEL_SYNTHESIS_GATHER_STATUS_READY
+
+    if status == LEVEL_SYNTHESIS_GATHER_STATUS_READY:
+        message = (
+            f"Gathered {len(gathered_sources)} immediate child source(s) for "
+            f"{readiness.objective_label}. Raw descendant flattening was not used."
+        )
+    else:
+        message = (
+            f"Immediate child source gather for {readiness.objective_label} is "
+            f"not ready: {len(gathered_sources)}/"
+            f"{readiness.immediate_child_count} immediate source(s) gathered."
+        )
+
+    return LevelSynthesisImmediateChildSourceGatherResult(
+        version=LEVEL_SYNTHESIS_IMMEDIATE_CHILD_SOURCE_GATHER_VERSION,
+        built=True,
+        status=status,
+        objective_node_id=readiness.objective_node_id,
+        objective_label=readiness.objective_label,
+        objective_depth=readiness.objective_depth,
+        source_count=len(gathered_sources),
+        expected_immediate_child_count=readiness.immediate_child_count,
+        missing_immediate_child_count=readiness.missing_immediate_child_count,
+        gathered_sources=gathered_sources,
+        missing_child_labels=list(readiness.missing_child_labels),
+        readiness_report=readiness,
+        immediate_child_only=True,
+        raw_descendant_flattening_rejected=True,
+        no_skipped_levels=readiness.no_skipped_levels,
+        message=message,
+        warning_flags=warning_flags,
+        blocking_flags=blocking_flags,
+    )
+
+
+def format_immediate_child_source_gather_result(
+    result: LevelSynthesisImmediateChildSourceGatherResult | None,
+) -> str:
+    lines = [
+        "V5.14.2 IMMEDIATE CHILD SOURCE GATHER",
+        "======================================",
+    ]
+
+    if result is None:
+        lines.append("No immediate child source gather result has been built yet.")
+        return "\n".join(lines)
+
+    lines.extend(
+        [
+            f"Version: {result.version}",
+            f"Built: {result.built}",
+            f"Node: {result.objective_label}",
+            f"Node ID: {result.objective_node_id}",
+            f"Depth: {result.objective_depth}",
+            f"Status: {result.status}",
+            f"Immediate Child Only: {result.immediate_child_only}",
+            (
+                "Raw Descendant Flattening Rejected: "
+                f"{result.raw_descendant_flattening_rejected}"
+            ),
+            f"No Skipped Levels: {result.no_skipped_levels}",
+            "",
+            f"Message: {result.message}",
+            "",
+            (
+                "Sources Gathered: "
+                f"{result.source_count}/"
+                f"{result.expected_immediate_child_count}"
+            ),
+            "",
+            "GATHERED SOURCES",
+            "----------------",
+        ]
+    )
+
+    if not result.gathered_sources:
+        lines.append("- none")
+    else:
+        for source in result.gathered_sources:
+            lines.append(
+                f"- {source.child_label}: "
+                f"source_kind={source.source_kind}; "
+                f"source_ref={source.source_ref}"
+            )
+
+            if source.source_title:
+                lines.append(f"  Title: {source.source_title}")
+
+            if source.source_summary:
+                lines.append(f"  Summary: {source.source_summary}")
+
+    lines.extend(
+        [
+            "",
+            (
+                "Missing Immediate Children: "
+                + (
+                    ", ".join(result.missing_child_labels)
+                    if result.missing_child_labels
+                    else "none"
+                )
+            ),
+            f"Warnings: {result.warning_flags or 'none'}",
+            f"Blocking: {result.blocking_flags or 'none'}",
+        ]
+    )
+
+    return "\n".join(lines)
 
 def format_level_synthesis_readiness_report(
     report: LevelSynthesisReadinessReport | None,
