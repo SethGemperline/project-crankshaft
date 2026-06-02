@@ -191,6 +191,7 @@ SMOKE_TESTS = [
     ("V5.14.6 root higher synthesis gate", "v5_14_6_root_higher_synthesis_gate_tests.py"),
     ("V5.14.7 higher synthesis packet uses root gate", "v5_14_7_higher_synthesis_packet_uses_root_gate_tests.py"),
     ("V5.14.8 demo validation three parent artifacts", "v5_14_8_demo_validation_three_parent_artifacts_tests.py"),
+    ("V5.14.9 full five workstream root preview", "v5_14_9_full_five_workstream_root_preview_validation_tests.py"),
 ]
 
 
