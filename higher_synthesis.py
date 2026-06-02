@@ -11,7 +11,14 @@ from higher_synthesis_readiness import (
     WORKSTREAM_INPUT_STATUS_AVAILABLE,
     build_higher_synthesis_readiness_report,
 )
-
+from level_synthesis import (
+    LEVEL_SYNTHESIS_ROOT_HIGHER_GATE_VERSION,
+    LEVEL_SYNTHESIS_ROOT_HIGHER_GATE_STATUS_READY,
+    LevelSynthesisGatheredImmediateChildSource,
+    LevelSynthesisRootHigherGateReport,
+    build_root_higher_synthesis_gate_report,
+    validate_root_higher_synthesis_gate,
+)
 
 # ============================================================
 # PROJECT CRANKSHAFT V5.13.4
@@ -323,6 +330,256 @@ def build_higher_synthesis_packet_from_tree(
         minimum_input_count=minimum_input_count,
     )
 
+# ============================================================
+# PROJECT CRANKSHAFT V5.14.7
+# HIGHER SYNTHESIS PACKET FROM ROOT/HIGHER GATE
+# ============================================================
+#
+# Purpose:
+# - Build a HigherSynthesisPacket only from V5.14.6 gate-approved
+#   immediate parent/workstream synthesis artifacts.
+# - Prevent V5.13 higher synthesis packet construction from treating partial
+#   workstream availability as ready in the corrected V5.14 path.
+# - Preserve the old V5.13 packet builder for compatibility while creating the
+#   explicit repaired V5.14 packet path.
+#
+# Boundary:
+# - Does not generate root artifact.
+# - Does not call AI.
+# - Does not attach artifacts.
+# - Does not mutate ObjectiveTree.
+# - Does not create RuntimeTasks.
+# - Does not mutate RuntimeTopology.
+# - Does not capture review questions.
+
+
+HIGHER_SYNTHESIS_PACKET_V5_14_GATE_VERSION = (
+    "v5_14_7_higher_synthesis_packet_uses_root_higher_gate"
+)
+
+
+def _packet_input_from_v5_14_gate_source(
+    source: LevelSynthesisGatheredImmediateChildSource,
+) -> HigherSynthesisPacketInput | None:
+    if source is None:
+        return None
+
+    if source.source_kind != "parent_synthesis_artifact":
+        return None
+
+    if not _clean_text(source.source_ref):
+        return None
+
+    return HigherSynthesisPacketInput(
+        workstream_node_id=source.child_objective_node_id,
+        workstream_label=source.child_label,
+        latest_artifact_id=source.source_ref,
+        latest_artifact_title=source.source_title,
+        latest_artifact_type="Parent/Workstream Synthesis Artifact",
+        integrated_summary=source.source_summary,
+        accepted_facts=list(source.accepted_facts),
+        source_child_packet_refs=list(source.source_child_packet_refs),
+        attached_at=source.source_timestamp,
+        warning_flags=[],
+    )
+
+
+def build_higher_synthesis_packet_from_v5_14_gate_report(
+    gate_report: LevelSynthesisRootHigherGateReport,
+    *,
+    packet_id: Optional[str] = None,
+    created_at: Optional[str] = None,
+) -> HigherSynthesisPacket:
+    """
+    Build a HigherSynthesisPacket from the V5.14.6 root/higher synthesis gate.
+
+    Unlike the V5.13 packet builder, this V5.14 path requires the selected
+    root/higher node to have all immediate parent/workstream artifacts ready.
+    Partial workstream availability is blocked here.
+    """
+
+    if gate_report is None:
+        return HigherSynthesisPacket(
+            version=HIGHER_SYNTHESIS_PACKET_VERSION,
+            packet_id=_make_packet_id("missing_v5_14_gate"),
+            built=False,
+            status=HIGHER_SYNTHESIS_PACKET_STATUS_BLOCKED,
+            root_node_id="",
+            root_label="",
+            total_workstream_count=0,
+            available_input_count=0,
+            missing_input_count=0,
+            missing_workstream_labels=[],
+            ready_for_higher_level_draft_preview=False,
+            question_interruption_required=False,
+            created_at=_clean_text(created_at) or _utc_now_iso(),
+            metadata={
+                "higher_synthesis_packet_version": HIGHER_SYNTHESIS_PACKET_VERSION,
+                "v5_14_gate_packet_version": HIGHER_SYNTHESIS_PACKET_V5_14_GATE_VERSION,
+                "source_gate_version": "",
+                "requires_root_higher_gate": True,
+                "requires_all_immediate_parent_workstream_artifacts": True,
+            },
+            blocking_flags=["missing_v5_14_root_higher_gate_report"],
+        )
+
+    gate_valid = validate_root_higher_synthesis_gate(gate_report)
+
+    if not gate_valid:
+        blocking_flags = list(gate_report.blocking_flags)
+
+        if "v5_14_root_higher_gate_not_ready" not in blocking_flags:
+            blocking_flags.append("v5_14_root_higher_gate_not_ready")
+
+        return HigherSynthesisPacket(
+            version=HIGHER_SYNTHESIS_PACKET_VERSION,
+            packet_id=_clean_text(packet_id) or _make_packet_id(
+                gate_report.root_node_id
+            ),
+            built=False,
+            status=HIGHER_SYNTHESIS_PACKET_STATUS_BLOCKED,
+            root_node_id=gate_report.root_node_id,
+            root_label=gate_report.root_label,
+            total_workstream_count=gate_report.expected_immediate_child_count,
+            available_input_count=gate_report.gathered_source_count,
+            missing_input_count=gate_report.missing_immediate_child_count,
+            missing_workstream_labels=list(gate_report.missing_child_labels),
+            ready_for_higher_level_draft_preview=False,
+            question_interruption_required=False,
+            workstream_inputs=[],
+            synthesis_instructions=_build_synthesis_instructions(
+                root_label=gate_report.root_label,
+                input_count=gate_report.gathered_source_count,
+                missing_labels=list(gate_report.missing_child_labels),
+            ),
+            recommended_artifact_type="Higher-Level Root Draft Preview",
+            created_at=_clean_text(created_at) or _utc_now_iso(),
+            metadata={
+                "higher_synthesis_packet_version": HIGHER_SYNTHESIS_PACKET_VERSION,
+                "v5_14_gate_packet_version": HIGHER_SYNTHESIS_PACKET_V5_14_GATE_VERSION,
+                "source_gate_version": gate_report.version,
+                "source_gate_status": gate_report.status,
+                "requires_root_higher_gate": True,
+                "requires_all_immediate_parent_workstream_artifacts": True,
+                "immediate_child_only": gate_report.immediate_child_only,
+                "raw_descendant_flattening_rejected": (
+                    gate_report.raw_descendant_flattening_rejected
+                ),
+                "no_skipped_levels": gate_report.no_skipped_levels,
+                "does_not_capture_questions": True,
+                "does_not_generate_root_draft": True,
+                "does_not_mutate_objective_tree": True,
+            },
+            warning_flags=list(gate_report.warning_flags),
+            blocking_flags=blocking_flags,
+        )
+
+    packet_inputs: list[HigherSynthesisPacketInput] = []
+
+    for source in list(gate_report.gather_result.gathered_sources or []):
+        packet_input = _packet_input_from_v5_14_gate_source(source)
+
+        if packet_input is not None:
+            packet_inputs.append(packet_input)
+
+    available_count = len(packet_inputs)
+    expected_count = int(gate_report.expected_immediate_child_count or 0)
+
+    blocking_flags: list[str] = []
+
+    if available_count != expected_count:
+        blocking_flags.append("v5_14_gate_packet_input_count_mismatch")
+
+    if not packet_inputs:
+        blocking_flags.append("missing_workstream_inputs")
+
+    ready = not blocking_flags
+
+    return HigherSynthesisPacket(
+        version=HIGHER_SYNTHESIS_PACKET_VERSION,
+        packet_id=_clean_text(packet_id) or _make_packet_id(gate_report.root_node_id),
+        built=ready,
+        status=(
+            HIGHER_SYNTHESIS_PACKET_STATUS_READY
+            if ready
+            else HIGHER_SYNTHESIS_PACKET_STATUS_BLOCKED
+        ),
+        root_node_id=gate_report.root_node_id,
+        root_label=gate_report.root_label,
+        total_workstream_count=expected_count,
+        available_input_count=available_count,
+        missing_input_count=0 if ready else max(0, expected_count - available_count),
+        missing_workstream_labels=[] if ready else list(gate_report.missing_child_labels),
+        ready_for_higher_level_draft_preview=ready,
+        question_interruption_required=False,
+        workstream_inputs=packet_inputs if ready else [],
+        synthesis_instructions=_build_synthesis_instructions(
+            root_label=gate_report.root_label,
+            input_count=available_count,
+            missing_labels=[] if ready else list(gate_report.missing_child_labels),
+        ),
+        recommended_artifact_type="Higher-Level Root Draft Preview",
+        created_at=_clean_text(created_at) or _utc_now_iso(),
+        metadata={
+            "higher_synthesis_packet_version": HIGHER_SYNTHESIS_PACKET_VERSION,
+            "v5_14_gate_packet_version": HIGHER_SYNTHESIS_PACKET_V5_14_GATE_VERSION,
+            "source_gate_version": gate_report.version,
+            "source_gate_status": gate_report.status,
+            "requires_root_higher_gate": True,
+            "requires_all_immediate_parent_workstream_artifacts": True,
+            "immediate_child_only": True,
+            "raw_descendant_flattening_rejected": True,
+            "no_skipped_levels": True,
+            "source_workstream_labels": list(gate_report.gathered_source_labels),
+            "source_artifact_ids": list(gate_report.gathered_source_refs),
+            "does_not_capture_questions": True,
+            "does_not_generate_root_draft": True,
+            "does_not_mutate_objective_tree": True,
+        },
+        warning_flags=list(gate_report.warning_flags),
+        blocking_flags=blocking_flags,
+    )
+
+
+def build_higher_synthesis_packet_from_v5_14_gate(
+    *,
+    tree: Any,
+    root_node_id: Optional[str] = None,
+    packet_id: Optional[str] = None,
+    created_at: Optional[str] = None,
+) -> HigherSynthesisPacket:
+    gate_report = build_root_higher_synthesis_gate_report(
+        tree=tree,
+        root_node_id=root_node_id,
+    )
+
+    return build_higher_synthesis_packet_from_v5_14_gate_report(
+        gate_report,
+        packet_id=packet_id,
+        created_at=created_at,
+    )
+
+
+def build_higher_synthesis_root_draft_preview_from_v5_14_gate(
+    *,
+    tree: Any,
+    root_node_id: Optional[str] = None,
+    packet_id: Optional[str] = None,
+    preview_id: Optional[str] = None,
+    created_at: Optional[str] = None,
+) -> HigherSynthesisRootDraftPreview:
+    packet = build_higher_synthesis_packet_from_v5_14_gate(
+        tree=tree,
+        root_node_id=root_node_id,
+        packet_id=packet_id,
+        created_at=created_at,
+    )
+
+    return build_higher_synthesis_root_draft_preview_from_packet(
+        packet,
+        preview_id=preview_id,
+        created_at=created_at,
+    )
 
 def validate_higher_synthesis_packet(
     packet: HigherSynthesisPacket,
