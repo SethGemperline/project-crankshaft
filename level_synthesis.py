@@ -9,6 +9,7 @@ from upward_synthesis import (
     PARENT_SYNTHESIS_ARTIFACT_METADATA_KEY,
     PARENT_SYNTHESIS_LATEST_ARTIFACT_METADATA_KEY,
     UPWARD_OUTPUT_SOURCE_METADATA_KEY,
+    ParentSynthesisArtifact,
 )
 
 
@@ -982,6 +983,534 @@ def format_level_synthesis_readiness_report(
             "",
             f"Warnings: {report.warning_flags or 'none'}",
             f"Blocking: {report.blocking_flags or 'none'}",
+        ]
+    )
+
+    return "\n".join(lines)
+
+# ============================================================
+# PROJECT CRANKSHAFT V5.14.3
+# PARENT / WORKSTREAM SYNTHESIS ARTIFACT BUILDER
+# ============================================================
+#
+# Purpose:
+# - Deterministically build a real parent/workstream synthesis artifact from
+#   V5.14.2 immediate child sources.
+# - Preserve relationship structure among immediate children.
+# - Preserve parent-level decisions and no-skipped-level provenance.
+# - Produce a normal ParentSynthesisArtifact without attaching it.
+#
+# Boundary:
+# - Does not call AI.
+# - Does not attach artifacts.
+# - Does not mutate ObjectiveTree.
+# - Does not create RuntimeTasks.
+# - Does not mutate RuntimeTopology.
+# - Does not capture review questions.
+# - Does not auto-approve output.
+# - Does not traverse raw descendants.
+
+
+LEVEL_SYNTHESIS_PARENT_ARTIFACT_BUILDER_VERSION = (
+    "v5_14_3_parent_workstream_synthesis_artifact_builder"
+)
+
+LEVEL_SYNTHESIS_PARENT_ARTIFACT_STATUS_BUILT = (
+    "parent_workstream_synthesis_artifact_built"
+)
+LEVEL_SYNTHESIS_PARENT_ARTIFACT_STATUS_BLOCKED = (
+    "parent_workstream_synthesis_artifact_blocked"
+)
+
+
+@dataclass(frozen=True)
+class LevelSynthesisParentArtifactBuildResult:
+    version: str
+    built: bool
+    status: str
+
+    objective_node_id: str
+    objective_label: str
+    objective_depth: int
+
+    source_count: int
+    source_labels: list[str] = field(default_factory=list)
+    source_refs: list[str] = field(default_factory=list)
+
+    artifact: Optional[ParentSynthesisArtifact] = None
+    gather_result: Optional[LevelSynthesisImmediateChildSourceGatherResult] = None
+
+    immediate_child_only: bool = True
+    raw_descendant_flattening_rejected: bool = True
+    no_skipped_levels: bool = True
+    attached_to_objective_tree: bool = False
+    requires_operator_approval: bool = True
+
+    message: str = ""
+    warning_flags: list[str] = field(default_factory=list)
+    blocking_flags: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        data = asdict(self)
+
+        if self.artifact is not None:
+            data["artifact"] = self.artifact.to_dict()
+
+        if self.gather_result is not None:
+            data["gather_result"] = self.gather_result.to_dict()
+
+        return data
+
+
+def _utc_now_iso() -> str:
+    return datetime.utcnow().isoformat() + "+00:00"
+
+
+def _make_level_synthesis_artifact_id(objective_node_id: str) -> str:
+    cleaned = _clean_text(objective_node_id).replace(" ", "_")
+
+    if not cleaned:
+        cleaned = "unknown_node"
+
+    timestamp = (
+        _utc_now_iso()
+        .replace("+00:00", "")
+        .replace("-", "")
+        .replace(":", "")
+        .replace(".", "_")
+    )
+
+    return f"level_synthesis_artifact_{cleaned}_{timestamp}"
+
+
+def _dedupe_clean_strings(values: list[str]) -> list[str]:
+    result: list[str] = []
+    seen: set[str] = set()
+
+    for value in values:
+        text = _clean_text(value)
+
+        if not text:
+            continue
+
+        if text in seen:
+            continue
+
+        seen.add(text)
+        result.append(text)
+
+    return result
+
+
+def _relationship_structure_lines(
+    *,
+    parent_label: str,
+    sources: list[LevelSynthesisGatheredImmediateChildSource],
+) -> list[str]:
+    labels = [source.child_label for source in sources]
+
+    lines = [
+        "Relationship / interaction structure among immediate children:",
+        (
+            f"- {parent_label} integrates only its immediate children: "
+            f"{', '.join(labels)}."
+        ),
+        (
+            "- These sources are treated as sibling inputs to one parent "
+            "objective, not as raw descendants flattened upward."
+        ),
+    ]
+
+    normalized_labels = {
+        " ".join(label.lower().split())
+        for label in labels
+    }
+
+    if {
+        "protagonist",
+        "antagonist / opposition",
+        "supporting cast",
+    }.issubset(normalized_labels):
+        lines.extend(
+            [
+                (
+                    "- Character-system relationship: the protagonist supplies "
+                    "the central desire/pressure point; the antagonist/opposition "
+                    "defines the resisting force; the supporting cast shapes, "
+                    "mirrors, complicates, or relieves that pressure."
+                ),
+                (
+                    "- Parent-level synthesis decision: character logic should "
+                    "be evaluated as an interaction system, not as three isolated "
+                    "profiles."
+                ),
+            ]
+        )
+    else:
+        lines.extend(
+            [
+                (
+                    "- Parent-level relationship rule: each immediate child is "
+                    "interpreted by how it constrains, supports, sequences, or "
+                    "clarifies the other immediate children."
+                ),
+                (
+                    "- Parent-level synthesis decision: the selected parent now "
+                    "owns an integrated artifact that can be submitted upward as "
+                    "one synthesized unit."
+                ),
+            ]
+        )
+
+    return lines
+
+
+def _integrated_artifact_text(
+    *,
+    parent_label: str,
+    parent_description: str,
+    sources: list[LevelSynthesisGatheredImmediateChildSource],
+    synthesis_notes: str = "",
+) -> str:
+    lines = [
+        f"{parent_label} synthesized artifact",
+        "",
+        "Parent objective answered:",
+        (
+            parent_description
+            if parent_description
+            else (
+                f"Integrate the immediate child outputs/artifacts of "
+                f"{parent_label} into one parent-level synthesis artifact."
+            )
+        ),
+        "",
+        "Immediate child sources consumed:",
+    ]
+
+    for source in sources:
+        lines.append(
+            f"- {source.child_label} [{source.source_kind}] "
+            f"{source.source_ref}"
+        )
+
+        if source.source_summary:
+            lines.append(f"  Summary used: {source.source_summary}")
+
+    lines.extend(
+        [
+            "",
+            *_relationship_structure_lines(
+                parent_label=parent_label,
+                sources=sources,
+            ),
+            "",
+            "New parent-level decisions created by synthesis:",
+            (
+                "- The selected parent/workstream is now represented by a "
+                "single synthesized artifact for upward submission."
+            ),
+            (
+                "- Higher/root synthesis should consume this parent artifact "
+                "instead of reaching through to raw descendants."
+            ),
+            "",
+            "No-skipped-level provenance:",
+            "- Inputs were gathered through the V5.14.2 immediate-child source gatherer.",
+            "- Raw descendant flattening was rejected.",
+            "- Source list contains immediate child sources only.",
+        ]
+    )
+
+    if synthesis_notes:
+        lines.extend(
+            [
+                "",
+                "Operator / synthesis notes:",
+                synthesis_notes,
+            ]
+        )
+
+    return "\n".join(lines).strip()
+
+
+def _accepted_facts_from_sources(
+    sources: list[LevelSynthesisGatheredImmediateChildSource],
+) -> list[str]:
+    facts: list[str] = []
+
+    for source in sources:
+        facts.append(
+            f"{source.child_label} contributed {source.source_kind}: "
+            f"{source.source_ref}"
+        )
+        facts.extend(source.accepted_facts)
+
+    return _dedupe_clean_strings(facts)
+
+
+def _source_refs_from_sources(
+    sources: list[LevelSynthesisGatheredImmediateChildSource],
+) -> list[str]:
+    refs: list[str] = []
+
+    for source in sources:
+        refs.append(source.source_ref)
+        refs.extend(source.source_child_packet_refs)
+
+    return _dedupe_clean_strings(refs)
+
+
+def build_parent_workstream_synthesis_artifact_from_immediate_sources(
+    *,
+    tree: Any,
+    objective_node_id: str,
+    artifact_id: Optional[str] = None,
+    operator_approval_ref: Optional[str] = None,
+    provider_run_ref: Optional[str] = None,
+    created_at: Optional[str] = None,
+    synthesis_notes: str = "",
+) -> LevelSynthesisParentArtifactBuildResult:
+    gather = build_immediate_child_source_gather_result(
+        tree=tree,
+        objective_node_id=objective_node_id,
+    )
+
+    if (
+        not gather.built
+        or gather.status != LEVEL_SYNTHESIS_GATHER_STATUS_READY
+        or not gather.no_skipped_levels
+    ):
+        blocking_flags = list(gather.blocking_flags)
+
+        if gather.status != LEVEL_SYNTHESIS_GATHER_STATUS_READY:
+            blocking_flags.append("immediate_child_sources_not_ready")
+
+        if not gather.no_skipped_levels:
+            blocking_flags.append("skipped_level_sources_blocked")
+
+        return LevelSynthesisParentArtifactBuildResult(
+            version=LEVEL_SYNTHESIS_PARENT_ARTIFACT_BUILDER_VERSION,
+            built=False,
+            status=LEVEL_SYNTHESIS_PARENT_ARTIFACT_STATUS_BLOCKED,
+            objective_node_id=gather.objective_node_id,
+            objective_label=gather.objective_label,
+            objective_depth=gather.objective_depth,
+            source_count=gather.source_count,
+            source_labels=[
+                source.child_label for source in gather.gathered_sources
+            ],
+            source_refs=[
+                source.source_ref for source in gather.gathered_sources
+            ],
+            artifact=None,
+            gather_result=gather,
+            immediate_child_only=True,
+            raw_descendant_flattening_rejected=True,
+            no_skipped_levels=gather.no_skipped_levels,
+            attached_to_objective_tree=False,
+            requires_operator_approval=True,
+            message=(
+                "Cannot build parent/workstream synthesis artifact because "
+                "immediate child sources are not fully ready."
+            ),
+            warning_flags=list(gather.warning_flags),
+            blocking_flags=_dedupe_clean_strings(blocking_flags),
+        )
+
+    if objective_node_id not in getattr(tree, "nodes_by_id", {}):
+        return LevelSynthesisParentArtifactBuildResult(
+            version=LEVEL_SYNTHESIS_PARENT_ARTIFACT_BUILDER_VERSION,
+            built=False,
+            status=LEVEL_SYNTHESIS_PARENT_ARTIFACT_STATUS_BLOCKED,
+            objective_node_id=_clean_text(objective_node_id),
+            objective_label="",
+            objective_depth=0,
+            source_count=0,
+            artifact=None,
+            gather_result=gather,
+            immediate_child_only=True,
+            raw_descendant_flattening_rejected=True,
+            no_skipped_levels=False,
+            attached_to_objective_tree=False,
+            requires_operator_approval=True,
+            message="Cannot build parent/workstream synthesis artifact: node missing.",
+            blocking_flags=["objective_node_missing"],
+        )
+
+    node = tree.get_node(objective_node_id)
+    node_label = _clean_text(getattr(node, "label", "")) or _clean_text(objective_node_id)
+    node_description = _clean_text(getattr(node, "description", ""))
+
+    built_at = _clean_text(created_at) or _utc_now_iso()
+    cleaned_artifact_id = (
+        _clean_text(artifact_id)
+        or _make_level_synthesis_artifact_id(objective_node_id)
+    )
+
+    source_labels = [
+        source.child_label
+        for source in gather.gathered_sources
+    ]
+    source_refs = [
+        source.source_ref
+        for source in gather.gathered_sources
+    ]
+
+    integrated_text = _integrated_artifact_text(
+        parent_label=node_label,
+        parent_description=node_description,
+        sources=gather.gathered_sources,
+        synthesis_notes=synthesis_notes,
+    )
+
+    artifact = ParentSynthesisArtifact(
+        artifact_id=cleaned_artifact_id,
+        owner_objective_node_id=objective_node_id,
+        artifact_type="V5.14 Parent/Workstream Synthesis Artifact",
+        title=f"{node_label} — Parent/Workstream Synthesis Artifact",
+        integrated_summary=integrated_text,
+        accepted_facts=_accepted_facts_from_sources(gather.gathered_sources),
+        resolved_conflicts=[],
+        unresolved_questions=[],
+        revision_requests=[],
+        recommended_next_actions=[
+            "Review this parent/workstream synthesis artifact.",
+            "Approve and attach it to the selected ObjectiveTree node.",
+            "Submit the attached parent artifact upward as the next level's immediate source.",
+        ],
+        source_child_packet_refs=_source_refs_from_sources(gather.gathered_sources),
+        operator_approval_ref=_clean_text(operator_approval_ref),
+        created_at=built_at,
+        provider_run_ref=(
+            _clean_text(provider_run_ref)
+            or LEVEL_SYNTHESIS_PARENT_ARTIFACT_BUILDER_VERSION
+        ),
+        metadata={
+            "level_synthesis_version": LEVEL_SYNTHESIS_PARENT_ARTIFACT_BUILDER_VERSION,
+            "source_gather_version": gather.version,
+            "source_readiness_version": (
+                gather.readiness_report.version
+                if gather.readiness_report is not None
+                else ""
+            ),
+            "source_gather_status": gather.status,
+            "immediate_child_only": True,
+            "raw_descendant_flattening_rejected": True,
+            "no_skipped_levels": gather.no_skipped_levels,
+            "source_count": gather.source_count,
+            "source_labels": list(source_labels),
+            "source_refs": list(source_refs),
+            "source_kinds": [
+                source.source_kind for source in gather.gathered_sources
+            ],
+            "relationship_structure_present": True,
+            "parent_level_decisions_present": True,
+            "ready_for_upward_submission_after_operator_attachment": True,
+            "draft_only": True,
+            "attached_to_objective_tree": False,
+            "requires_operator_approval": True,
+        },
+    )
+
+    return LevelSynthesisParentArtifactBuildResult(
+        version=LEVEL_SYNTHESIS_PARENT_ARTIFACT_BUILDER_VERSION,
+        built=True,
+        status=LEVEL_SYNTHESIS_PARENT_ARTIFACT_STATUS_BUILT,
+        objective_node_id=objective_node_id,
+        objective_label=node_label,
+        objective_depth=gather.objective_depth,
+        source_count=gather.source_count,
+        source_labels=source_labels,
+        source_refs=source_refs,
+        artifact=artifact,
+        gather_result=gather,
+        immediate_child_only=True,
+        raw_descendant_flattening_rejected=True,
+        no_skipped_levels=True,
+        attached_to_objective_tree=False,
+        requires_operator_approval=True,
+        message=(
+            f"Built parent/workstream synthesis artifact for {node_label} "
+            f"from {gather.source_count} immediate child source(s)."
+        ),
+        warning_flags=list(gather.warning_flags),
+        blocking_flags=[],
+    )
+
+
+def format_parent_workstream_synthesis_artifact_build_result(
+    result: LevelSynthesisParentArtifactBuildResult | None,
+) -> str:
+    lines = [
+        "V5.14.3 PARENT / WORKSTREAM SYNTHESIS ARTIFACT BUILDER",
+        "=======================================================",
+    ]
+
+    if result is None:
+        lines.append("No parent/workstream synthesis artifact build result exists yet.")
+        return "\n".join(lines)
+
+    lines.extend(
+        [
+            f"Version: {result.version}",
+            f"Built: {result.built}",
+            f"Status: {result.status}",
+            f"Node: {result.objective_label}",
+            f"Node ID: {result.objective_node_id}",
+            f"Depth: {result.objective_depth}",
+            f"Sources: {result.source_count}",
+            f"Immediate Child Only: {result.immediate_child_only}",
+            (
+                "Raw Descendant Flattening Rejected: "
+                f"{result.raw_descendant_flattening_rejected}"
+            ),
+            f"No Skipped Levels: {result.no_skipped_levels}",
+            f"Attached To ObjectiveTree: {result.attached_to_objective_tree}",
+            f"Requires Operator Approval: {result.requires_operator_approval}",
+            "",
+            f"Message: {result.message}",
+            "",
+            "SOURCE LABELS",
+            "-------------",
+        ]
+    )
+
+    if result.source_labels:
+        for label in result.source_labels:
+            lines.append(f"- {label}")
+    else:
+        lines.append("- none")
+
+    lines.append("")
+
+    if result.artifact is None:
+        lines.append("Artifact: none")
+    else:
+        lines.extend(
+            [
+                f"Artifact ID: {result.artifact.artifact_id}",
+                f"Artifact Type: {result.artifact.artifact_type}",
+                f"Title: {result.artifact.title}",
+                "",
+                "Integrated Artifact Text:",
+                result.artifact.integrated_summary or "(none)",
+                "",
+                "Source Refs:",
+            ]
+        )
+
+        if result.artifact.source_child_packet_refs:
+            for ref in result.artifact.source_child_packet_refs:
+                lines.append(f"- {ref}")
+        else:
+            lines.append("- none")
+
+    lines.extend(
+        [
+            "",
+            f"Warnings: {result.warning_flags or 'none'}",
+            f"Blocking: {result.blocking_flags or 'none'}",
         ]
     )
 
