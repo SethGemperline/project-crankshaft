@@ -182,6 +182,7 @@ SMOKE_TESTS = [
     ("V5.13.10 real demo multi-level validation freeze", "v5_13_10_real_demo_multi_level_validation_freeze_tests.py"),
     ("V5.13.11 higher root generation manual trigger", "v5_13_11_higher_root_generation_manual_trigger_tests.py"),
     ("V5.13.12 higher root attachment manual trigger", "v5_13_12_higher_root_attachment_manual_trigger_tests.py"),
+    ("V5.13.13 visible generated root artifact", "v5_13_13_visible_generated_root_artifact_tests.py"),
 ]
 
 

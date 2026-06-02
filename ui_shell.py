@@ -887,6 +887,21 @@ class CrankshaftUIShell:
         self.latest_higher_synthesis_root_draft_attachment_message = (
             "No generated higher/root draft candidate has been attached yet."
         )
+        # V5.13.13 First Visible Generated Root Artifact.
+        #
+        # Visibility only:
+        # - opens a readable preview window for the generated higher/root draft
+        # - shows the generated root artifact text and attachment status
+        # - does not call AI by itself
+        # - does not attach artifacts by itself
+        # - does not mutate ObjectiveTree structure
+        # - does not create RuntimeTasks
+        # - does not mutate RuntimeTopology
+        self.higher_root_artifact_window: Optional[tk.Toplevel] = None
+        self.higher_root_artifact_text: Optional[ScrolledText] = None
+        self.latest_visible_higher_root_artifact_message = (
+            "No visible generated higher/root artifact has been opened yet."
+        )
         # V5.9.5 review item status model state.
         #
         # Status only:
@@ -11012,6 +11027,9 @@ class CrankshaftUIShell:
         CrankshaftUIShell._safe_refresh_objective_tree_workflow_state_panel(self)
         CrankshaftUIShell._safe_refresh_objective_tree_visual_skeleton_surface(self)
 
+        if getattr(result, "generated", False):
+            CrankshaftUIShell.open_v5_13_13_higher_root_artifact_window(self)
+
         return result
 
     # ============================================================
@@ -11170,7 +11188,274 @@ class CrankshaftUIShell:
         CrankshaftUIShell._safe_refresh_objective_tree_workflow_state_panel(self)
         CrankshaftUIShell._safe_refresh_objective_tree_visual_skeleton_surface(self)
 
+        if getattr(result, "attached", False):
+            opened = CrankshaftUIShell.open_v5_13_13_higher_root_artifact_window(
+                self
+            )
+
+            if not opened:
+                CrankshaftUIShell._refresh_v5_13_13_higher_root_artifact_window(
+                    self
+                )
+
         return result
+    
+    # ============================================================
+    # PROJECT CRANKSHAFT V5.13.13
+    # FIRST VISIBLE GENERATED ROOT ARTIFACT
+    # ============================================================
+    #
+    # Purpose:
+    # - Make the generated higher/root draft candidate visibly inspectable.
+    # - Show generated root artifact text in a readable window.
+    # - Show whether the latest generated draft has been attached.
+    #
+    # Boundary:
+    # - no AI call by itself
+    # - no attachment by itself
+    # - no question capture
+    # - no Node Chat
+    # - no guidance consumption
+    # - no child regeneration
+    # - no ObjectiveTree structural mutation
+    # - no RuntimeTask / RuntimeTopology mutation
+
+    def _v5_13_13_set_status(self, message: str) -> None:
+        status_var = getattr(self, "status_var", None)
+
+        if status_var is not None and hasattr(status_var, "set"):
+            status_var.set(message)
+
+        legacy_status_var = getattr(self, "last_action_status_var", None)
+
+        if legacy_status_var is not None and hasattr(legacy_status_var, "set"):
+            legacy_status_var.set(message)
+
+
+    def _format_v5_13_13_visible_higher_root_artifact(self) -> str:
+        generation_result = getattr(
+            self,
+            "latest_higher_synthesis_generation_result",
+            None,
+        )
+        attachment_result = getattr(
+            self,
+            "latest_higher_synthesis_root_draft_attachment_result",
+            None,
+        )
+
+        lines = [
+            "V5.13.13 VISIBLE GENERATED ROOT ARTIFACT",
+            "========================================",
+            "",
+        ]
+
+        if generation_result is None:
+            lines.extend(
+                [
+                    "No generated higher/root draft candidate is available yet.",
+                    "",
+                    "Expected path:",
+                    "1. Produce at least three workstream parent artifacts.",
+                    "2. Select the root objective.",
+                    "3. Click Generate Higher Root Draft.",
+                    "4. Review the generated root artifact here.",
+                    "5. Click Attach Higher Root Draft when ready.",
+                    "",
+                    "BOUNDARY",
+                    "--------",
+                    "This view is display-only. It does not call AI, attach artifacts,",
+                    "capture questions, mutate ObjectiveTree structure, create RuntimeTasks,",
+                    "or mutate RuntimeTopology.",
+                ]
+            )
+            return "\n".join(lines)
+
+        draft = getattr(generation_result, "draft", None)
+        generated = bool(getattr(generation_result, "generated", False))
+
+        lines.extend(
+            [
+                f"Generated: {generated}",
+                f"Generation Status: {getattr(generation_result, 'status', '(none)')}",
+                f"Generation Message: {getattr(generation_result, 'message', '(none)')}",
+                f"Provider: {getattr(generation_result, 'provider_name', '(none)')}",
+                "",
+            ]
+        )
+
+        blocking_flags = getattr(generation_result, "blocking_flags", []) or []
+
+        if blocking_flags:
+            lines.extend(
+                [
+                    f"Generation Blocking: {blocking_flags}",
+                    "",
+                ]
+            )
+
+        if draft is None:
+            lines.extend(
+                [
+                    "No generated draft payload is available.",
+                    "",
+                    "BOUNDARY",
+                    "--------",
+                    "This view is display-only. It does not call AI, attach artifacts,",
+                    "capture questions, mutate ObjectiveTree structure, create RuntimeTasks,",
+                    "or mutate RuntimeTopology.",
+                ]
+            )
+            return "\n".join(lines)
+
+        attached = bool(
+            attachment_result is not None
+            and getattr(attachment_result, "attached", False)
+            and getattr(attachment_result, "draft_id", "") == getattr(draft, "draft_id", "")
+        )
+
+        lines.extend(
+            [
+                "ROOT DRAFT IDENTITY",
+                "-------------------",
+                f"Draft ID: {getattr(draft, 'draft_id', '(none)')}",
+                f"Title: {getattr(draft, 'title', '(none)')}",
+                f"Root: {getattr(draft, 'root_label', '(none)')}",
+                f"Root Node ID: {getattr(draft, 'root_node_id', '(none)')}",
+                f"Source Packet ID: {getattr(draft, 'source_packet_id', '(none)')}",
+                f"Provider Run Ref: {getattr(draft, 'provider_run_ref', '(none)')}",
+                f"Ready for Operator Review: {getattr(draft, 'ready_for_operator_review', False)}",
+                f"Attached to ObjectiveTree: {attached}",
+                f"Question Interruption Required: {getattr(draft, 'question_interruption_required', False)}",
+                "",
+                "SOURCE WORKSTREAMS",
+                "------------------",
+            ]
+        )
+
+        workstream_labels = list(getattr(draft, "workstream_source_labels", []) or [])
+
+        if workstream_labels:
+            lines.extend(f"- {label}" for label in workstream_labels)
+        else:
+            lines.append("- none")
+
+        lines.extend(
+            [
+                "",
+                "GENERATED ROOT ARTIFACT TEXT",
+                "----------------------------",
+                getattr(draft, "generated_content", "") or "(empty generated content)",
+                "",
+                "ATTACHMENT STATUS",
+                "-----------------",
+            ]
+        )
+
+        if attachment_result is None:
+            lines.append("No attachment attempt has been made for this generated draft.")
+        else:
+            lines.extend(
+                [
+                    f"Attached: {getattr(attachment_result, 'attached', False)}",
+                    f"Message: {getattr(attachment_result, 'message', '(none)')}",
+                    f"Operator Approval Ref: {getattr(attachment_result, 'operator_approval_ref', '(none)')}",
+                ]
+            )
+
+            attach_blocking = getattr(attachment_result, "blocking_flags", []) or []
+
+            if attach_blocking:
+                lines.append(f"Attachment Blocking: {attach_blocking}")
+
+        lines.extend(
+            [
+                "",
+                "BOUNDARY",
+                "--------",
+                "This is the first visible generated higher/root artifact surface.",
+                "It displays the provider-written root draft candidate and attachment status.",
+                "It does not call AI, attach artifacts, capture questions, mutate ObjectiveTree",
+                "structure, create RuntimeTasks, or mutate RuntimeTopology.",
+            ]
+        )
+
+        return "\n".join(lines)
+
+
+    def _refresh_v5_13_13_higher_root_artifact_window(self) -> None:
+        text_widget = getattr(self, "higher_root_artifact_text", None)
+
+        if text_widget is None:
+            return
+
+        try:
+            text_widget.configure(state="normal")
+            text_widget.delete("1.0", "end")
+            text_widget.insert(
+                "1.0",
+                CrankshaftUIShell._format_v5_13_13_visible_higher_root_artifact(
+                    self
+                ),
+            )
+            text_widget.configure(state="disabled")
+        except Exception:
+            return
+
+
+    def open_v5_13_13_higher_root_artifact_window(self) -> bool:
+        root = getattr(self, "root", None)
+
+        if root is None:
+            return False
+
+        if (
+            getattr(self, "higher_root_artifact_window", None) is not None
+            and self.higher_root_artifact_window.winfo_exists()
+        ):
+            self.higher_root_artifact_window.lift()
+            CrankshaftUIShell._refresh_v5_13_13_higher_root_artifact_window(self)
+            return True
+
+        self.higher_root_artifact_window = tk.Toplevel(root)
+        self.higher_root_artifact_window.title(
+            "V5.13.13 Generated Higher Root Artifact"
+        )
+        self.higher_root_artifact_window.geometry("980x760")
+
+        container = ttk.Frame(
+            self.higher_root_artifact_window,
+            padding=10,
+            style="Dark.TFrame",
+        )
+        container.pack(fill="both", expand=True)
+        container.columnconfigure(0, weight=1)
+        container.rowconfigure(1, weight=1)
+
+        ttk.Label(
+            container,
+            text="Generated Higher Root Artifact",
+            style="Dark.TLabel",
+        ).grid(row=0, column=0, sticky="w", pady=(0, 8))
+
+        self.higher_root_artifact_text = self._make_text_widget(
+            container,
+            height=34,
+        )
+        self.higher_root_artifact_text.grid(row=1, column=0, sticky="nsew")
+
+        CrankshaftUIShell._refresh_v5_13_13_higher_root_artifact_window(self)
+
+        self.latest_visible_higher_root_artifact_message = (
+            "Opened visible generated higher/root artifact window."
+        )
+
+        status = getattr(self, "status_var", None)
+
+        if status is not None and hasattr(status, "set"):
+            status.set(self.latest_visible_higher_root_artifact_message)
+
+        return True
     
     def _v5_12_9_build_and_store_approved_guidance_consumption_preview(
         self,
@@ -18285,6 +18570,8 @@ class CrankshaftUIShell:
                 CrankshaftUIShell._format_v5_13_8_higher_root_generation_result(self),
                 "",
                 CrankshaftUIShell._format_v5_13_9_higher_root_draft_attachment_result(self),
+                "",
+                CrankshaftUIShell._format_v5_13_13_visible_higher_root_artifact(self),
             ]
         )
         return "\n".join(lines)
