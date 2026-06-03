@@ -332,7 +332,7 @@ def test_root_card_shows_zero_to_five_progress_until_ready() -> None:
     attach_parent_artifact(tree, "Story Foundation", "story_foundation")
     attach_parent_artifact(tree, "Character System", "character_system")
 
-    root = find_node_by_label(tree, "Write a Novel")
+    root = find_node_by_label(tree, "Story Outline")
 
     state = build_map_card_action_state(
         tree=tree,
@@ -359,7 +359,7 @@ def test_root_card_shows_generate_root_draft_when_all_five_ready() -> None:
     tree = build_default_novel_objective_tree()
     attach_all_root_workstream_artifacts(tree)
 
-    root = find_node_by_label(tree, "Write a Novel")
+    root = find_node_by_label(tree, "Story Outline")
 
     state = build_map_card_action_state(
         tree=tree,
@@ -390,7 +390,7 @@ def test_tree_action_state_builder_covers_all_demo_nodes() -> None:
 
     labels = [state.label for state in states]
 
-    assert "Write a Novel" in labels
+    assert "Story Outline" in labels
     assert "Story Foundation" in labels
     assert "Character System" in labels
     assert "Protagonist" in labels

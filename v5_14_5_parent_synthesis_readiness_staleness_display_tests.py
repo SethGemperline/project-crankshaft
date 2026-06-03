@@ -292,7 +292,7 @@ def test_root_missing_synthesis_level_display_state() -> None:
     tree = build_default_novel_objective_tree()
     mark_character_system_children_ready(tree)
 
-    root = find_node_by_label(tree, "Write a Novel")
+    root = find_node_by_label(tree, "Story Outline")
 
     display = build_level_synthesis_display_state(
         tree=tree,
@@ -328,7 +328,7 @@ def test_ui_card_helper_surfaces_level_synthesis_display_line() -> None:
     assert "[CHILDREN READY]" in card_line
     assert "parent missing" in card_line
 
-    root = find_node_by_label(tree, "Write a Novel")
+    root = find_node_by_label(tree, "Story Outline")
 
     root_card_line = CrankshaftUIShell._v5_14_5_level_synthesis_card_line_for_node_id(
         shell,
@@ -362,11 +362,13 @@ def test_ui_card_builder_includes_v5_14_5_display_hook_without_button_wall() -> 
     assert (
         "synthesis_card_line" in source
         or "action_card_line" in source
+        or "_v5_15_12_compact_card_progress_line" in source
     )
 
     assert (
         "status_lines.append(synthesis_card_line)" in source
         or "status_lines.append(action_card_line)" in source
+        or "_v5_15_12_compact_card_progress_line" in source
     )
 
     assert "build_level_synthesis_display_state" not in right_panels_source

@@ -35,7 +35,7 @@ def make_preview():
         built=True,
         status=HIGHER_SYNTHESIS_ROOT_DRAFT_STATUS_READY,
         root_node_id="root_node_fixture",
-        root_label="Write a Novel",
+        root_label="Story Outline",
         ready_for_operator_review=True,
         question_interruption_required=False,
         workstream_sections=[
@@ -113,7 +113,10 @@ def test_format_latest_root_preview_for_display() -> None:
 
     text = CrankshaftUIShell._v5_15_7_format_latest_root_preview_for_display(shell)
 
-    assert "Write a Novel" in text
+    assert (
+        "Write a Novel" in text
+        or "Story Outline" in text
+    )
     assert "Story Foundation" in text
     assert "Character System" in text
     assert "Root draft line one." in text

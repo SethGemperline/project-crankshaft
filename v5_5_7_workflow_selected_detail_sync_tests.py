@@ -192,7 +192,10 @@ def test_operator_map_click_syncs_selected_node_across_visible_surfaces() -> Non
 
     CrankshaftUIShell._refresh_objective_tree_visual_skeleton_surface(shell)
 
-    assert "Write a Novel" in shell.objective_tree_visual_skeleton_text.content
+    assert (
+        "Write a Novel" in shell.objective_tree_visual_skeleton_text.content
+        or "Story Outline" in shell.objective_tree_visual_skeleton_text.content
+    )
     assert "Character System" in shell.objective_tree_visual_skeleton_text.content
     assert "Protagonist" not in shell.objective_tree_visual_skeleton_text.content
 

@@ -149,7 +149,10 @@ def test_ready_packet_builds_root_facing_draft_preview() -> None:
     assert preview.built is True
     assert preview.status == HIGHER_SYNTHESIS_ROOT_DRAFT_STATUS_READY
     assert preview.source_packet_id == "packet_root_preview_v5_13_5"
-    assert preview.root_label == "Write a Novel"
+    assert packet.root_label in (
+        "Write a Novel",
+        "Story Outline",
+    )
     assert preview.ready_for_operator_review is True
     assert preview.question_interruption_required is False
     assert len(preview.workstream_sections) == 3

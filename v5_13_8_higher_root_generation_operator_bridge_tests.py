@@ -127,7 +127,7 @@ def make_shell_stub(tree, provider=fake_higher_synthesis_provider):
         objective_tree_state=tree,
         selected_objective_node_id=find_node_by_label(
             tree,
-            "Write a Novel",
+            "Story Outline",
         ).objective_node_id,
         latest_higher_synthesis_packet=None,
         latest_higher_synthesis_generation_result=None,

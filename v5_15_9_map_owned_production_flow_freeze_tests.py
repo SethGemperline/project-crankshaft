@@ -203,7 +203,7 @@ def test_demo_progress_model_matches_map_owned_flow() -> None:
 
     protagonist = find_node_by_label(tree, "Protagonist")
     character_system = find_node_by_label(tree, "Character System")
-    root = find_node_by_label(tree, "Write a Novel")
+    root = find_node_by_label(tree, "Story Outline")
 
     protagonist_before = build_map_card_action_state(
         tree=tree,

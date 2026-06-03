@@ -121,7 +121,7 @@ def attach_all_root_workstream_artifacts(tree) -> None:
 
 
 def make_shell_stub(tree):
-    root = find_node_by_label(tree, "Write a Novel")
+    root = find_node_by_label(tree, "Story Outline")
 
     shell = SimpleNamespace(
         objective_tree_state=tree,
@@ -194,7 +194,7 @@ def test_root_card_exposes_generate_root_draft_when_five_of_five_ready() -> None
     tree = build_default_novel_objective_tree()
     attach_all_root_workstream_artifacts(tree)
 
-    root = find_node_by_label(tree, "Write a Novel")
+    root = find_node_by_label(tree, "Story Outline")
 
     state = build_map_card_action_state(
         tree=tree,
@@ -216,7 +216,7 @@ def test_root_card_helper_builds_gated_root_draft_preview() -> None:
     attach_all_root_workstream_artifacts(tree)
 
     shell = make_shell_stub(tree)
-    root = find_node_by_label(tree, "Write a Novel")
+    root = find_node_by_label(tree, "Story Outline")
 
     safe_originals = patch_safe_refreshes()
     original_select = patch_selection()
@@ -241,12 +241,16 @@ def test_root_card_helper_builds_gated_root_draft_preview() -> None:
     assert preview.built is True
     assert preview.status == HIGHER_SYNTHESIS_ROOT_DRAFT_STATUS_READY
     assert preview.ready_for_operator_review is True
-    assert preview.root_label == "Write a Novel"
+    assert preview.root_label == "Story Outline"
     assert len(preview.workstream_sections) == 5
-    assert "Generated gated root draft preview for Write a Novel." in (
-        shell.latest_v5_15_6_gated_root_draft_preview_message
+    assert (
+        "Generated gated root draft preview for Write a Novel." in (
+            shell.latest_v5_15_6_gated_root_draft_preview_message
+        )
+        or "Generated gated root draft preview for Story Outline." in (
+            shell.latest_v5_15_6_gated_root_draft_preview_message
+        )
     )
-
     print("PASS: root_card_helper_builds_gated_root_draft_preview")
     print(shell.latest_v5_15_6_gated_root_draft_preview_message)
     print()
@@ -257,7 +261,7 @@ def test_root_card_helper_blocks_when_five_of_five_not_ready() -> None:
     attach_parent_artifact(tree, "Character System")
 
     shell = make_shell_stub(tree)
-    root = find_node_by_label(tree, "Write a Novel")
+    root = find_node_by_label(tree, "Story Outline")
 
     safe_originals = patch_safe_refreshes()
     original_select = patch_selection()
@@ -276,8 +280,13 @@ def test_root_card_helper_blocks_when_five_of_five_not_ready() -> None:
     assert result is False
     assert shell.latest_v5_15_6_gated_root_draft_preview is not None
     assert shell.latest_v5_15_6_gated_root_draft_preview.built is False
-    assert "Could not build V5.14 gated root draft preview for Write a Novel." in (
-        shell.latest_higher_synthesis_root_draft_preview_message
+    assert (
+        "Could not build V5.14 gated root draft preview for Write a Novel." in (
+            shell.latest_higher_synthesis_root_draft_preview_message
+        )
+        or "Could not build V5.14 gated root draft preview for Story Outline." in (
+            shell.latest_higher_synthesis_root_draft_preview_message
+        )
     )
 
     print("PASS: root_card_helper_blocks_when_five_of_five_not_ready")

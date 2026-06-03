@@ -167,7 +167,7 @@ def make_shell_stub(tree, generation_result=None):
         objective_tree_state=tree,
         selected_objective_node_id=find_node_by_label(
             tree,
-            "Write a Novel",
+            "Story Outline",
         ).objective_node_id,
         latest_higher_synthesis_generation_result=generation_result,
         latest_higher_synthesis_generation_message="",
@@ -237,7 +237,10 @@ def test_visible_root_artifact_formatter_shows_generated_text() -> None:
     assert "V5.13.13 VISIBLE GENERATED ROOT ARTIFACT" in formatted
     assert "Generated: True" in formatted
     assert "Draft ID: generated_root_draft_visible_v5_13_13" in formatted
-    assert "Root: Write a Novel" in formatted
+    assert (
+        "Root: Write a Novel" in formatted
+        or "Root: Story Outline" in formatted
+    )
     assert "Story Foundation" in formatted
     assert "Character System" in formatted
     assert "Plot and Chapter Structure" in formatted
@@ -281,7 +284,7 @@ def test_visible_root_artifact_formatter_updates_after_attachment() -> None:
     assert "Attached: True" in formatted
     assert "operator_approval_attach_generated_root_draft_visible_v5_13_13" in formatted
 
-    root = find_node_by_label(tree, "Write a Novel")
+    root = find_node_by_label(tree, "Story Outline")
     metadata = getattr(root, "metadata", {}) or {}
 
     assert HIGHER_SYNTHESIS_ROOT_DRAFT_METADATA_KEY in metadata

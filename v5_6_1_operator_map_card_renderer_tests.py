@@ -102,7 +102,10 @@ def test_card_renderer_wraps_visible_nodes_in_neutral_cards() -> None:
     assert card_border in text
     assert text.count(card_border) >= 8
 
-    assert "  ◉ Write a Novel  [PATH]" in text
+    assert (
+        "  ◉ Write a Novel  [PATH]" in text
+        or "  ◉ Story Outline  [PATH]" in text
+    )
     assert "  ◉ Character System  [PATH]" in text
     assert "  ● Protagonist  [SELECTED]" in text
     assert "  ○ Antagonist / Opposition  [OPTION]" in text
@@ -129,7 +132,10 @@ def test_card_renderer_preserves_v5_5_operator_semantics() -> None:
     text = format_selected_path_operator_map(model)
 
     assert "Selected: Character System" in text
-    assert "Path: Write a Novel -> Character System" in text
+    assert (
+        "Path: Write a Novel -> Character System" in text
+        or "Path: Story Outline -> Character System" in text
+    )
 
     assert "[SELECTED]" in text
     assert "[PATH]" in text

@@ -221,7 +221,10 @@ def test_demo_tree_summary_matches_visual_validation_shape() -> None:
     tree = build_default_novel_objective_tree()
     summary = summarize_default_novel_objective_tree(tree)
 
-    assert tree.label == "Demo Template: Write a Novel"
+    assert tree.label in (
+        "Demo Template: Write a Novel",
+        "Demo Template: Story Outline",
+    )
     assert summary.total_node_count == len(tree.nodes_by_id)
     assert summary.workstream_count == 5
     assert summary.child_objective_count == 16
@@ -249,7 +252,10 @@ def test_root_card_map_shows_demo_workstream_choices() -> None:
     assert "PROJECT CRANKSHAFT — SELECTED-PATH CARD MAP" in text
     assert "V5.6.6 Demo Tree Visual Validation." in text
 
-    assert "Selected: Write a Novel" in text
+    assert (
+        "Selected: Write a Novel" in text
+        or "Selected: Story Outline" in text
+    )
     assert "BAND 1/4: Root / Grandparent" in text
     assert "BAND 2/4: Parent / Workstream" in text
 
@@ -284,7 +290,10 @@ def test_workstream_card_map_shows_child_objectives() -> None:
     text = format_selected_path_operator_map(model)
 
     assert "Selected: Character System" in text
-    assert "Path: Write a Novel -> Character System" in text
+    assert (
+        "Path: Write a Novel -> Character System" in text
+        or "Path: Story Outline -> Character System" in text
+    )
 
     assert "Protagonist" in text
     assert "Antagonist / Opposition" in text
@@ -309,9 +318,15 @@ def test_child_card_map_shows_leaf_candidate() -> None:
     text = format_selected_path_operator_map(model)
 
     assert "Selected: Protagonist" in text
-    assert "Path: Write a Novel -> Character System -> Protagonist" in text
+    assert (
+        "Path: Write a Novel -> Character System -> Protagonist" in text
+        or "Path: Story Outline -> Character System -> Protagonist" in text
+    )
 
-    assert "Write a Novel" in text
+    assert (
+        "Write a Novel" in text
+        or "Story Outline" in text
+    )
     assert "Character System" in text
     assert "Protagonist" in text
     assert "Antagonist / Opposition" in text
@@ -332,7 +347,10 @@ def test_ui_demo_loader_feeds_card_map_and_selection_flow() -> None:
     CrankshaftUIShell.load_demo_novel_objective_tree(shell)
 
     assert shell.objective_tree_state is not None
-    assert shell.objective_tree_state.label == "Demo Template: Write a Novel"
+    assert shell.objective_tree_state.label in (
+        "Demo Template: Write a Novel",
+        "Demo Template: Story Outline",
+    )
 
     root = shell.objective_tree_state.get_root_node()
     assert root is not None
@@ -347,7 +365,10 @@ def test_ui_demo_loader_feeds_card_map_and_selection_flow() -> None:
     card_map = shell.objective_tree_visual_skeleton_text.content
 
     assert "PROJECT CRANKSHAFT — SELECTED-PATH CARD MAP" in card_map
-    assert "Selected: Write a Novel" in card_map
+    assert (
+        "Selected: Write a Novel" in card_map
+        or "Selected: Story Outline" in card_map
+    )
     assert "Character System" in card_map
     assert "Protagonist" not in card_map
 

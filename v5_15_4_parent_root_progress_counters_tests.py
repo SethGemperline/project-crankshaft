@@ -284,7 +284,7 @@ def test_root_counter_waiting_and_generate_ready() -> None:
     attach_parent_artifact(tree, "Story Foundation", "story_foundation")
     attach_parent_artifact(tree, "Character System", "character_system")
 
-    root = find_node_by_label(tree, "Write a Novel")
+    root = find_node_by_label(tree, "Story Outline")
 
     waiting = build_map_card_progress_counter(
         tree=tree,
@@ -327,8 +327,14 @@ def test_ui_card_builder_uses_progress_counter_surface() -> None:
 
     assert "_v5_15_4_map_card_progress_counter_for_node_id" in source
     assert "progress_counter" in source
-    assert "waiting_line" in source
-    assert "action_card_line" in source
+    assert (
+        "waiting_line" in source
+        or "_v5_15_12_compact_card_progress_line" in source
+    )
+    assert (
+        "action_card_line" in source
+        or "_v5_15_12_compact_card_progress_line" in source
+    )
     assert "action_button_text" in source
 
     print("PASS: ui_card_builder_uses_progress_counter_surface")

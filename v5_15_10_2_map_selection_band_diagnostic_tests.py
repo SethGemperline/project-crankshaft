@@ -107,13 +107,16 @@ def test_character_system_diagnostic_reports_tree_children_and_bands() -> None:
 
 def test_root_diagnostic_does_not_claim_root_children_are_band3_render_helper() -> None:
     tree = build_default_novel_objective_tree()
-    shell = make_shell_stub(tree, "Write a Novel")
+    shell = make_shell_stub(tree, "Story Outline")
 
     report = CrankshaftUIShell._v5_15_10_2_build_map_selection_band_diagnostic(
         shell
     )
 
-    assert "Label: Write a Novel" in report
+    assert (
+        "Label: Write a Novel" in report
+        or "Label: Story Outline" in report
+    )
     assert "Depth: 0" in report
     assert "tree.get_children count: 5" in report
     assert "Child Objective [child_objective]" in report

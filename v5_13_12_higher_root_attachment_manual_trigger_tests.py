@@ -160,7 +160,7 @@ def make_shell_stub(tree, generation_result):
         objective_tree_state=tree,
         selected_objective_node_id=find_node_by_label(
             tree,
-            "Write a Novel",
+            "Story Outline",
         ).objective_node_id,
         latest_higher_synthesis_generation_result=generation_result,
         latest_higher_synthesis_root_draft_attachment_result=None,
@@ -229,7 +229,7 @@ def test_manual_attachment_trigger_attaches_latest_generated_candidate() -> None
     assert shell.latest_higher_synthesis_root_draft_attachment_result is result
     assert "Attached higher/root draft candidate" in shell.last_action_status_var.value
 
-    root = find_node_by_label(tree, "Write a Novel")
+    root = find_node_by_label(tree, "Story Outline")
     root_metadata = getattr(root, "metadata", {}) or {}
 
     assert HIGHER_SYNTHESIS_ROOT_DRAFT_METADATA_KEY in root_metadata

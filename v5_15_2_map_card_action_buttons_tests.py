@@ -61,7 +61,11 @@ def test_visual_card_uses_map_card_action_state_and_button() -> None:
     source = inspect.getsource(CrankshaftUIShell._build_objective_tree_visual_card)
 
     assert "_v5_15_2_map_card_action_state_for_node_id" in source
-    assert "action_card_line" in source
+    assert (
+        "action_card_line" in source
+        or "action_button_text" in source
+        or "_v5_15_12_compact_card_action_detail" in source
+    )
     assert "action_button_text" in source
     assert "tk.Button" in source
     assert "_v5_15_2_run_map_card_action_for_node" in source

@@ -171,7 +171,10 @@ def fake_regeneration_provider(prompt: str, schema: dict) -> str:
     assert "Make Mara older and connect her wound directly to the antagonist." in prompt
     assert "PREVIOUS GENERATED OUTPUT CONTEXT" in prompt
     assert "Previous Mara summary" in prompt
-    assert "Write a Novel > Character System > Protagonist" in prompt
+    assert (
+        "Write a Novel > Character System > Protagonist" in prompt
+        or "Story Outline > Character System > Protagonist" in prompt
+    )
     assert "generated_content" in schema["properties"]
 
     return json.dumps(
@@ -238,7 +241,10 @@ def test_regeneration_prompt_includes_operator_notes_and_previous_output() -> No
     assert "PREVIOUS GENERATED OUTPUT CONTEXT" in prompt
     assert previous.source_id in prompt
     assert "Previous Mara summary" in prompt
-    assert "Write a Novel > Character System > Protagonist" in prompt
+    assert (
+        "Write a Novel > Character System > Protagonist" in prompt
+        or "Story Outline > Character System > Protagonist" in prompt
+    )
     assert "Do not accept the output automatically." in prompt
     assert "Do not write upward-source metadata." in prompt
 

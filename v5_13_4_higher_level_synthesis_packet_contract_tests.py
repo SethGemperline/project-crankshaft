@@ -142,7 +142,10 @@ def test_clean_tree_builds_not_ready_packet_without_questions() -> None:
     assert packet.version == HIGHER_SYNTHESIS_PACKET_VERSION
     assert packet.built is True
     assert packet.status == HIGHER_SYNTHESIS_PACKET_STATUS_INSUFFICIENT_INPUTS
-    assert packet.root_label == "Write a Novel"
+    assert packet.root_label in (
+        "Write a Novel",
+        "Story Outline",
+    )
     assert packet.available_input_count == 0
     assert packet.total_workstream_count == 5
     assert packet.ready_for_higher_level_draft_preview is False
@@ -171,7 +174,10 @@ def test_three_workstream_artifacts_build_ready_higher_synthesis_packet() -> Non
 
     assert packet.built is True
     assert packet.status == HIGHER_SYNTHESIS_PACKET_STATUS_READY
-    assert packet.root_label == "Write a Novel"
+    assert packet.root_label in (
+        "Write a Novel",
+        "Story Outline",
+    )
     assert packet.available_input_count == 3
     assert packet.missing_input_count == 2
     assert packet.ready_for_higher_level_draft_preview is True

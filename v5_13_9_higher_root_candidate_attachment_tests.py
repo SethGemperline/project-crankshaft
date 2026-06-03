@@ -171,7 +171,7 @@ def test_operator_approved_root_draft_attaches_to_root_metadata() -> None:
     tree = build_default_novel_objective_tree()
     attach_three_workstream_artifacts(tree)
 
-    root = find_node_by_label(tree, "Write a Novel")
+    root = find_node_by_label(tree, "Story Outline")
     draft = build_generated_draft(tree)
 
     result = attach_higher_synthesis_root_draft_to_objective_node(
@@ -185,7 +185,10 @@ def test_operator_approved_root_draft_attaches_to_root_metadata() -> None:
 
     assert result.attached is True
     assert result.objective_node_id == root.objective_node_id
-    assert result.objective_node_label == "Write a Novel"
+    assert result.objective_node_label in (
+        "Write a Novel",
+        "Story Outline",
+    )
     assert result.draft_id == "generated_root_draft_attach_v5_13_9"
     assert result.operator_approval_ref == "operator_approval_attach_root_v5_13_9"
     assert result.source_packet_id == "packet_attach_v5_13_9"
@@ -234,7 +237,7 @@ def test_attachment_rejects_duplicate_draft_ref() -> None:
     tree = build_default_novel_objective_tree()
     attach_three_workstream_artifacts(tree)
 
-    root = find_node_by_label(tree, "Write a Novel")
+    root = find_node_by_label(tree, "Story Outline")
     draft = build_generated_draft(tree)
 
     first = attach_higher_synthesis_root_draft_to_objective_node(
@@ -263,7 +266,7 @@ def test_attachment_formatter_is_readable_and_boundary_safe() -> None:
     tree = build_default_novel_objective_tree()
     attach_three_workstream_artifacts(tree)
 
-    root = find_node_by_label(tree, "Write a Novel")
+    root = find_node_by_label(tree, "Story Outline")
     draft = build_generated_draft(tree)
 
     result = attach_higher_synthesis_root_draft_to_objective_node(
@@ -277,7 +280,10 @@ def test_attachment_formatter_is_readable_and_boundary_safe() -> None:
 
     assert "V5.13.9 HIGHER ROOT CANDIDATE ATTACHMENT" in formatted
     assert "Attached: True" in formatted
-    assert "Root Node: Write a Novel" in formatted
+    assert (
+        "Root Node: Write a Novel" in formatted
+        or "Root Node: Story Outline" in formatted
+    )
     assert "generated_root_draft_attach_v5_13_9" in formatted
     assert "operator_approval_format_v5_13_9" in formatted
     assert "does not generate content" in formatted
@@ -319,8 +325,10 @@ def test_ui_attachment_bridge_attaches_latest_generated_candidate() -> None:
     )
 
     assert "Attached: True" in formatted
-    assert "Write a Novel" in formatted
-
+    assert (
+        "Write a Novel" in formatted
+        or "Story Outline" in formatted
+    )
     print("PASS: ui_attachment_bridge_attaches_latest_generated_candidate")
     print()
 

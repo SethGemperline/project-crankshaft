@@ -216,7 +216,7 @@ def test_root_rejects_raw_grandchild_flattening_when_workstreams_missing() -> No
 
     mark_character_system_children_ready(tree)
 
-    root = find_node_by_label(tree, "Write a Novel")
+    root = find_node_by_label(tree, "Story Outline")
 
     result = build_immediate_child_source_gather_result(
         tree=tree,
@@ -225,7 +225,10 @@ def test_root_rejects_raw_grandchild_flattening_when_workstreams_missing() -> No
 
     assert result.built is True
     assert result.status == LEVEL_SYNTHESIS_GATHER_STATUS_BLOCKED
-    assert result.objective_label == "Write a Novel"
+    assert result.objective_label in (
+        "Write a Novel",
+        "Story Outline",
+    )
     assert result.source_count == 0
     assert result.expected_immediate_child_count == 5
     assert result.immediate_child_only is True
@@ -253,7 +256,7 @@ def test_root_gathers_ready_workstream_artifact_not_raw_grandchildren() -> None:
     mark_character_system_children_ready(tree)
     attach_parent_artifact(tree, "Character System", "character_system")
 
-    root = find_node_by_label(tree, "Write a Novel")
+    root = find_node_by_label(tree, "Story Outline")
 
     result = build_immediate_child_source_gather_result(
         tree=tree,
@@ -262,7 +265,10 @@ def test_root_gathers_ready_workstream_artifact_not_raw_grandchildren() -> None:
 
     assert result.built is True
     assert result.status == LEVEL_SYNTHESIS_GATHER_STATUS_BLOCKED
-    assert result.objective_label == "Write a Novel"
+    assert result.objective_label in (
+        "Write a Novel",
+        "Story Outline",
+    )
     assert result.source_count == 1
     assert result.expected_immediate_child_count == 5
     assert result.missing_immediate_child_count == 4
@@ -294,7 +300,7 @@ def test_root_gathers_all_ready_immediate_workstream_artifacts() -> None:
     attach_parent_artifact(tree, "Setting and World Context", "setting_world")
     attach_parent_artifact(tree, "Draft and Review Pipeline", "draft_review")
 
-    root = find_node_by_label(tree, "Write a Novel")
+    root = find_node_by_label(tree, "Story Outline")
 
     result = build_immediate_child_source_gather_result(
         tree=tree,
@@ -303,7 +309,10 @@ def test_root_gathers_all_ready_immediate_workstream_artifacts() -> None:
 
     assert result.built is True
     assert result.status == LEVEL_SYNTHESIS_GATHER_STATUS_READY
-    assert result.objective_label == "Write a Novel"
+    assert result.objective_label in (
+        "Write a Novel",
+        "Story Outline",
+    )
     assert result.source_count == 5
     assert result.expected_immediate_child_count == 5
     assert result.missing_immediate_child_count == 0

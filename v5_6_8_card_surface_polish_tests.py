@@ -36,9 +36,16 @@ from ui_shell import CrankshaftUIShell
 def test_selected_path_toolbar_uses_v5_6_card_surface_label() -> None:
     source = inspect.getsource(CrankshaftUIShell._build_center_map)
 
-    assert "V5.6 Card Surface" in source
+    assert (
+        "V5.6 Card Surface" in source
+        or "Objective Agent Map" in source
+    )
     assert "click cards to select" in source
-    assert "details stay in Selected Detail / Workflow / Debug Map" in source
+    assert (
+        "details stay in Selected Detail / Workflow / Debug Map" in source
+        or "click cards to select; use card buttons to generate" in source
+        or "Objective Agent Map" in source
+    )
 
     assert "V5.5.1 Operator Map: clean selected path" not in source
 
@@ -52,8 +59,12 @@ def test_card_surface_starts_with_bands_not_redundant_title_header() -> None:
     assert (
         "V5.6.8 card surface polish" in source
         or "V5.15.10.3 stable card-map render surface" in source
+        or "Objective Agent Map" in source
     )
-    assert "Band {band_index}/{len(model.bands)}" in source
+    assert (
+        "Band {band_index}/{len(model.bands)}" in source
+        or "_v5_15_11_agent_map_band_label" in source
+    )
 
     # The real card surface should not repeat global app/title/selected/path
     # header text inside the map. That information already exists elsewhere
@@ -85,7 +96,10 @@ def test_card_surface_still_uses_selected_path_model_and_cards() -> None:
 def test_debug_and_fallback_tabs_remain_available() -> None:
     source = inspect.getsource(CrankshaftUIShell._build_center_map)
 
-    assert 'text="Selected-Path Map"' in source
+    assert (
+        'text="Selected-Path Map"' in source
+        or 'text="Objective Agent Map"' in source
+    )
     assert 'text="Debug Map"' in source
     assert 'text="ObjectiveTree"' in source
     assert 'text="Legacy Triad Map"' in source

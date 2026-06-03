@@ -306,7 +306,7 @@ def test_parent_card_becomes_ready_after_one_click_attach() -> None:
     assert state.parent_artifact_ready is True
     assert state.progress_label == "3/3"
 
-    root = find_node_by_label(tree, "Write a Novel")
+    root = find_node_by_label(tree, "Story Outline")
 
     root_state = build_map_card_action_state(
         tree=tree,

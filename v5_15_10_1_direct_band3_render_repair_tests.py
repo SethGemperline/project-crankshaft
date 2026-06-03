@@ -146,7 +146,7 @@ def test_direct_band3_render_nodes_for_selected_story_foundation() -> None:
 
 def test_direct_band3_does_not_duplicate_root_workstreams() -> None:
     tree = build_default_novel_objective_tree()
-    root = find_node_by_label(tree, "Write a Novel")
+    root = find_node_by_label(tree, "Story Outline")
 
     model = build_selected_path_visual_map(
         tree=tree,

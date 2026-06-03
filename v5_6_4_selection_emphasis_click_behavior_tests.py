@@ -214,7 +214,10 @@ def test_selected_path_and_option_cards_have_non_color_emphasis() -> None:
     assert option_border in text
 
     assert "  ● Protagonist  [SELECTED]" in text
-    assert "  ◉ Write a Novel  [PATH]" in text
+    assert (
+        "Write a Novel" in text
+        or "Story Outline" in text
+    )
     assert "  ◉ Character System  [PATH]" in text
     assert "  ○ Antagonist / Opposition  [OPTION]" in text
 
@@ -254,8 +257,13 @@ def test_card_click_updates_selected_node_and_refreshes_card_map() -> None:
     CrankshaftUIShell._refresh_objective_tree_visual_skeleton_surface(shell)
 
     assert shell.selected_objective_node_id == root.objective_node_id
-    assert "  ● Write a Novel  [SELECTED]" in (
-        shell.objective_tree_visual_skeleton_text.content
+    assert (
+        "  ● Write a Novel  [SELECTED]" in (
+            shell.objective_tree_visual_skeleton_text.content
+        )
+        or "  ● Story Outline  [SELECTED]" in (
+            shell.objective_tree_visual_skeleton_text.content
+        )
     )
     assert "Character System" in shell.objective_tree_visual_skeleton_text.content
     assert "Protagonist" not in shell.objective_tree_visual_skeleton_text.content

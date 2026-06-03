@@ -93,7 +93,10 @@ def test_card_content_prioritizes_minimal_operator_fields() -> None:
     text = format_selected_path_operator_map(model)
 
     # Human-readable labels remain primary.
-    assert "Write a Novel" in text
+    assert (
+        "Write a Novel" in text
+        or "Story Outline" in text
+    )
     assert "Character System" in text
     assert "Protagonist" in text
     assert "Antagonist / Opposition" in text

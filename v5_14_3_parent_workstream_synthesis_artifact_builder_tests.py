@@ -185,7 +185,7 @@ def test_root_parent_artifact_builder_blocks_when_workstreams_missing() -> None:
 
     mark_character_system_children_ready(tree)
 
-    root = find_node_by_label(tree, "Write a Novel")
+    root = find_node_by_label(tree, "Story Outline")
 
     result = build_parent_workstream_synthesis_artifact_from_immediate_sources(
         tree=tree,
@@ -197,7 +197,10 @@ def test_root_parent_artifact_builder_blocks_when_workstreams_missing() -> None:
     assert result.built is False
     assert result.status == LEVEL_SYNTHESIS_PARENT_ARTIFACT_STATUS_BLOCKED
     assert result.artifact is None
-    assert result.objective_label == "Write a Novel"
+    assert result.objective_label in (
+        "Write a Novel",
+        "Story Outline",
+    )
     assert result.source_count == 0
     assert result.no_skipped_levels is False
     assert "immediate_child_sources_not_ready" in result.blocking_flags

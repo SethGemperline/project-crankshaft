@@ -192,7 +192,10 @@ def test_build_parent_synthesis_packet_from_character_system_child_packets() -> 
     assert packet.selected_parent_label == "Character System"
     assert packet.status == PARENT_SYNTHESIS_STATUS_DRAFT
     assert packet.recommended_synthesis_artifact_type == "Character System Package"
-    assert packet.parent_lineage == ["Write a Novel", "Character System"]
+    assert packet.parent_lineage in (
+        ["Write a Novel", "Character System"],
+        ["Story Outline", "Character System"],
+    )
     assert len(packet.child_packet_refs) == 3
     assert len(packet.child_packet_summaries) == 3
 
@@ -291,7 +294,10 @@ def test_format_parent_synthesis_packet_preview_is_operator_readable() -> None:
     assert "Selected Parent: Character System" in text
     assert "Recommended Artifact Type: Character System Package" in text
     assert "Parent Lineage:" in text
-    assert "- Write a Novel" in text
+    assert (
+        "- Write a Novel" in text
+        or "- Story Outline" in text
+    )
     assert "- Character System" in text
     assert "Child Packet Summaries:" in text
     assert "Protagonist [partial]" in text

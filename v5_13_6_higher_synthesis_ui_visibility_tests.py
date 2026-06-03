@@ -113,7 +113,7 @@ def make_shell_stub(tree):
         objective_tree_state=tree,
         selected_objective_node_id=find_node_by_label(
             tree,
-            "Write a Novel",
+            "Story Outline",
         ).objective_node_id,
         latest_higher_synthesis_readiness_report=None,
         latest_higher_synthesis_readiness_message="",

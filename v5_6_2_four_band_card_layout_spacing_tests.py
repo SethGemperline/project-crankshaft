@@ -135,7 +135,10 @@ def test_card_layout_preserves_visible_card_content_and_spacing() -> None:
     assert "Cards: 5 visible cards" in text
     assert "Cards: 3 visible cards" in text
 
-    assert "  ◉ Write a Novel  [PATH]" in text
+    assert (
+        "  ◉ Write a Novel  [PATH]" in text
+        or "  ◉ Story Outline  [PATH]" in text
+    )
     assert "  ◉ Character System  [PATH]" in text
     assert "  ● Protagonist  [SELECTED]" in text
     assert "  ○ Antagonist / Opposition  [OPTION]" in text

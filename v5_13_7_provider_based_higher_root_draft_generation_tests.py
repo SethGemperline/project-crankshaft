@@ -160,7 +160,10 @@ def test_ready_packet_builds_provider_prompt_with_three_workstreams() -> None:
 
     assert "PROJECT CRANKSHAFT V5.13.7" in prompt
     assert "Root Objective:" in prompt
-    assert "Write a Novel" in prompt
+    assert (
+        "Write a Novel" in prompt
+        or "Story Outline" in prompt
+    )
     assert "Story Foundation" in prompt
     assert "Character System" in prompt
     assert "Plot and Chapter Structure" in prompt
@@ -199,7 +202,10 @@ def test_fake_provider_generates_unattached_root_draft_candidate() -> None:
 
     assert draft.draft_id == "generated_root_draft_v5_13_7"
     assert draft.source_packet_id == "packet_provider_v5_13_7"
-    assert draft.root_label == "Write a Novel"
+    assert draft.root_label in (
+        "Write a Novel",
+        "Story Outline",
+    )
     assert draft.ready_for_operator_review is True
     assert draft.attached_to_objective_tree is False
     assert draft.question_interruption_required is False

@@ -171,7 +171,7 @@ def test_root_does_not_become_ready_from_raw_grandchild_outputs() -> None:
 
     mark_character_system_children_ready(tree)
 
-    root = find_node_by_label(tree, "Write a Novel")
+    root = find_node_by_label(tree, "Story Outline")
 
     report = build_level_synthesis_readiness_report(
         tree=tree,
@@ -179,7 +179,10 @@ def test_root_does_not_become_ready_from_raw_grandchild_outputs() -> None:
     )
 
     assert report.built is True
-    assert report.objective_label == "Write a Novel"
+    assert report.objective_label in (
+        "Write a Novel",
+        "Story Outline",
+    )
     assert report.synthesis_status == LEVEL_SYNTHESIS_STATUS_CHILDREN_MISSING
     assert report.upward_ready is False
     assert report.immediate_child_only is True

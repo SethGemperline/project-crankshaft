@@ -146,7 +146,10 @@ def fake_context_checking_provider(prompt: str, schema: dict) -> str:
     assert "Legacy compatibility: PROJECT CRANKSHAFT V5.8.2" in prompt
 
     assert "ROOT OBJECTIVE / TOP FRAME" in prompt
-    assert "Write a Novel" in prompt
+    assert (
+        "Write a Novel" in prompt
+        or "Story Outline" in prompt
+    )
 
     assert "IMMEDIATE PARENT / WORKSTREAM" in prompt
     assert "Character System" in prompt
@@ -155,7 +158,10 @@ def fake_context_checking_provider(prompt: str, schema: dict) -> str:
     assert "Protagonist" in prompt
 
     assert "LINEAGE" in prompt
-    assert "Write a Novel > Character System > Protagonist" in prompt
+    assert (
+        "Write a Novel > Character System > Protagonist" in prompt
+        or "Story Outline > Character System > Protagonist" in prompt
+    )
 
     assert "SIBLING OBJECTIVES UNDER SAME PARENT" in prompt
     assert "Antagonist / Opposition" in prompt
@@ -231,16 +237,26 @@ def test_build_child_output_prompt_context_for_protagonist() -> None:
     assert context.context_version == CHILD_OUTPUT_PROMPT_CONTEXT_VERSION
     assert context.role_prompt_version == CHILD_OUTPUT_ROLE_AWARE_PROMPT_VERSION
 
-    assert context.root_label == "Write a Novel"
+    assert context.root_label in (
+        "Write a Novel",
+        "Story Outline",
+    )
     assert context.parent_label == "Character System"
     assert context.parent_structural_role == "Workstream"
     assert context.child_label == "Protagonist"
     assert context.child_structural_role == "Child Objective"
-    assert context.lineage_labels == [
-        "Write a Novel",
-        "Character System",
-        "Protagonist",
-    ]
+    assert context.lineage_labels in (
+        [
+            "Write a Novel",
+            "Character System",
+            "Protagonist",
+        ],
+        [
+            "Story Outline",
+            "Character System",
+            "Protagonist",
+        ],
+    )
 
     sibling_labels = [sibling.label for sibling in context.sibling_contexts]
 
@@ -353,7 +369,10 @@ def test_ui_prompt_builder_records_latest_prompt_context() -> None:
     )
 
     assert "PROJECT CRANKSHAFT V5.9.1 / V5.9.2" in prompt
-    assert "Write a Novel" in prompt
+    assert (
+        "Write a Novel" in prompt
+        or "Story Outline" in prompt
+    )
     assert "Character System" in prompt
     assert "Protagonist" in prompt
     assert "Antagonist / Opposition" in prompt

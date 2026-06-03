@@ -189,7 +189,7 @@ def test_v5_15_10_does_not_change_execution_boundaries() -> None:
 
 def test_restore_does_not_duplicate_root_workstreams_into_child_band() -> None:
     tree = build_default_novel_objective_tree()
-    root = find_node_by_label(tree, "Write a Novel")
+    root = find_node_by_label(tree, "Story Outline")
 
     model = build_selected_path_visual_map(
         tree=tree,
