@@ -14412,35 +14412,26 @@ class CrankshaftUIShell:
 
     def _render_objective_tree_card_map_surface(self) -> bool:
         """
-        V5.6.8 card surface polish.
-        V5.10.1 Center Map Workflow Ownership.
+        V5.15.10.3 stable card-map render surface.
 
-        Renders the existing selected-path visual model as real Tk widgets and
-        adds the first center-map workflow ownership surface below the map.
-
-        This is the corrected V5.10 direction:
-        - center card map becomes the operator workflow surface
-        - right Workflow tab remains fallback/debug, not the main cockpit
-        - selected parent/workstream exposes child-output workflow state where
-          the ObjectiveTree objects live
+        Purpose:
+        - Render the selected ObjectiveTree path map from the visual model.
+        - Use rendered_band_nodes consistently so Band 3 child cards appear
+          when the diagnostic proves they exist.
+        - Preserve V5.15.8 legacy bottom workflow demotion.
 
         Boundary:
-        - does not mutate ObjectiveTree
-        - does not create ParentOrchestrationUnit
-        - does not create ChildWorkAssignment
-        - does not create RuntimeTask
-        - does not mutate RuntimeTopology
-        - does not execute work
-        - does not route via Judgment
-        - does not add leaf execution semantics
-        - does not implement drag/drop or reparenting
-        - does not generate/accept/write upward/build synthesis
+        - UI render/layout only.
+        - Does not mutate ObjectiveTree.
+        - Does not create RuntimeTasks.
+        - Does not mutate RuntimeTopology.
+        - Does not implement true generated leaf-task architecture.
         """
 
-        frame = getattr(self, "objective_tree_card_map_frame", None)
         canvas = getattr(self, "objective_tree_card_map_canvas", None)
+        frame = getattr(self, "objective_tree_card_map_frame", None)
 
-        if frame is None or canvas is None:
+        if canvas is None or frame is None:
             return False
 
         CrankshaftUIShell._clear_objective_tree_card_map_surface(self)
@@ -14449,6 +14440,23 @@ class CrankshaftUIShell:
 
         tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
         selected_id = getattr(self, "selected_objective_node_id", None)
+
+        if tree is None or not getattr(tree, "nodes_by_id", None):
+            tk.Label(
+                frame,
+                text="No ObjectiveTree state is available for the Objective Agent Map.",
+                bg=colors["bg"],
+                fg=colors["muted"],
+                font=("Segoe UI", 9, "italic"),
+                anchor="w",
+                padx=8,
+                pady=8,
+            ).grid(row=0, column=0, sticky="ew")
+
+            frame.update_idletasks()
+            canvas.configure(scrollregion=canvas.bbox("all"))
+
+            return True
 
         model = build_selected_path_visual_map(
             tree=tree,
