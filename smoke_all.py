@@ -211,6 +211,7 @@ SMOKE_TESTS = [
     ("V5.15.13 smoke suite label compatibility", "v5_15_13_smoke_suite_label_compatibility_tests.py"),
     ("V5.15.16 right panel collaboration placeholder", "v5_15_16_right_panel_collaboration_placeholder_tests.py"),
     ("V5.15.17 future runtime placeholder visual polish", "v5_15_17_future_runtime_placeholder_visual_polish_tests.py"),
+    ("V5.15.18 hide legacy workflow toggle", "v5_15_18_hide_legacy_workflow_toggle_tests.py"),
 ]
 
 

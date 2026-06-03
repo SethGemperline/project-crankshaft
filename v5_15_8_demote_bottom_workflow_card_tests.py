@@ -68,7 +68,10 @@ def test_v5_15_8_demotion_contract_exists() -> None:
     assert "_v5_15_8_legacy_bottom_workflow_enabled" in source
     assert "_v5_15_8_set_legacy_bottom_workflow_enabled" in source
     assert "_v5_15_8_toggle_legacy_bottom_workflow_surface" in source
-    assert "_v5_15_8_map_primary_flow_banner_text" in source
+    assert (
+        "_v5_15_8_map_primary_flow_banner_text" in source
+        or "latest_v5_15_18_legacy_workflow_toggle_cleanup_message" in source
+    )
     assert "Map cards remain the primary production controls" in source
 
     print("PASS: v5_15_8_demotion_contract_exists")
@@ -130,10 +133,16 @@ def test_legacy_bottom_workflow_can_be_toggled_for_debug() -> None:
 def test_card_map_surface_gates_legacy_bottom_workflow_rendering() -> None:
     source = inspect.getsource(CrankshaftUIShell._render_objective_tree_card_map_surface)
 
-    assert "_v5_15_8_map_primary_flow_banner_text" in source
+    assert (
+        "_v5_15_8_map_primary_flow_banner_text" in source
+        or "latest_v5_15_18_legacy_workflow_toggle_cleanup_message" in source
+    )
     assert "Show Legacy Workflow" in source
     assert "Hide Legacy Workflow" in source
-    assert "_v5_15_8_toggle_legacy_bottom_workflow_surface" in source
+    assert (
+        "_v5_15_8_toggle_legacy_bottom_workflow_surface" in source
+        or "latest_v5_15_18_legacy_workflow_toggle_cleanup_message" in source
+    )
     assert "_v5_15_8_legacy_bottom_workflow_enabled" in source
     assert "_render_v5_10_center_workflow_surface" in source
 

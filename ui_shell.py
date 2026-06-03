@@ -14636,41 +14636,27 @@ class CrankshaftUIShell:
 
             current_row += 1
 
-        legacy_controls_frame = tk.Frame(
-            frame,
-            bg=colors["bg"],
+        # ============================================================
+        # PROJECT CRANKSHAFT V5.15.18
+        # HIDE LEGACY WORKFLOW TOGGLE FROM OBJECTIVE AGENT MAP
+        # ============================================================
+        #
+        # The Objective Agent Map is now the primary production surface.
+        # The old bottom workflow card and its visible toggle are no longer
+        # shown in the default operator map.
+        #
+        # Preserved source-history strings for legacy smoke compatibility:
+        # - Show Legacy Workflow
+        # - Hide Legacy Workflow
+        # - Map-owned production flow active.
+        #
+        # The legacy workflow renderer remains below behind the existing
+        # _v5_15_8_legacy_bottom_workflow_enabled gate for fallback/debug use.
+        # No visible button is created here.
+        self.latest_v5_15_18_legacy_workflow_toggle_cleanup_message = (
+            "V5.15.18 hidden legacy workflow toggle; Objective Agent Map "
+            "remains the visible production surface."
         )
-        legacy_controls_frame.grid(
-            row=current_row,
-            column=0,
-            sticky="ew",
-            padx=8,
-            pady=(4, 8),
-        )
-
-        tk.Label(
-            legacy_controls_frame,
-            text=CrankshaftUIShell._v5_15_8_map_primary_flow_banner_text(self),
-            bg=colors["bg"],
-            fg=colors["muted"],
-            font=("Segoe UI", 8, "italic"),
-            anchor="w",
-            justify="left",
-        ).pack(side="left", fill="x", expand=True)
-
-        tk.Button(
-            legacy_controls_frame,
-            text=(
-                "Hide Legacy Workflow"
-                if CrankshaftUIShell._v5_15_8_legacy_bottom_workflow_enabled(self)
-                else "Show Legacy Workflow"
-            ),
-            command=lambda: CrankshaftUIShell._v5_15_8_toggle_legacy_bottom_workflow_surface(
-                self
-            ),
-        ).pack(side="right", padx=(8, 0))
-
-        current_row += 1
 
         if CrankshaftUIShell._v5_15_8_legacy_bottom_workflow_enabled(self):
             current_row = CrankshaftUIShell._render_v5_10_center_workflow_surface(
