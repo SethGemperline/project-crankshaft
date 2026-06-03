@@ -393,6 +393,9 @@ from map_card_actions import (
     MAP_CARD_ACTION_MODEL_VERSION,
     build_map_card_action_state,
     format_map_card_action_state,
+    MAP_CARD_PROGRESS_COUNTER_VERSION,
+    build_map_card_progress_counter,
+    format_map_card_progress_counter,
 )
 # ============================================================
 # PROJECT CRANKSHAFT V5.2.1
@@ -14158,6 +14161,34 @@ class CrankshaftUIShell:
     # - Does not add multi-triad runtime.
     # - Does not add Judgment routing/control.
 
+    # ============================================================
+    # PROJECT CRANKSHAFT V5.15.4
+    # PARENT / ROOT PROGRESS COUNTERS
+    # ============================================================
+
+    def _v5_15_4_map_card_progress_counter_for_node_id(
+        self,
+        objective_node_id: str,
+    ):
+        tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
+        node_id = str(objective_node_id or "").strip()
+
+        if (
+            tree is None
+            or not getattr(tree, "nodes_by_id", None)
+            or not node_id
+            or node_id not in tree.nodes_by_id
+        ):
+            return None
+
+        try:
+            return build_map_card_progress_counter(
+                tree=tree,
+                objective_node_id=node_id,
+            )
+        except Exception:
+            return None
+
     def _v5_15_2_map_card_action_state_for_node_id(
         self,
         objective_node_id: str,
@@ -14560,17 +14591,31 @@ class CrankshaftUIShell:
             self,
             node_id,
         )
+        progress_counter = (
+            CrankshaftUIShell._v5_15_4_map_card_progress_counter_for_node_id(
+                self,
+                node_id,
+            )
+        )
 
-        if action_state is not None and getattr(action_state, "built", False):
+        if progress_counter is not None and getattr(progress_counter, "built", False):
+            action_card_line = getattr(progress_counter, "headline", "") or ""
+            action_button_text = getattr(progress_counter, "button_text", "") or ""
+            action_enabled = bool(getattr(progress_counter, "action_enabled", False))
+            action_detail = getattr(progress_counter, "subline", "") or ""
+            waiting_line = getattr(progress_counter, "waiting_line", "") or ""
+        elif action_state is not None and getattr(action_state, "built", False):
             action_card_line = getattr(action_state, "card_line", "") or ""
             action_button_text = getattr(action_state, "button_text", "") or ""
             action_enabled = bool(getattr(action_state, "action_enabled", False))
             action_detail = getattr(action_state, "status_label", "") or ""
+            waiting_line = ""
         else:
             action_card_line = ""
             action_button_text = ""
             action_enabled = False
             action_detail = ""
+            waiting_line = ""
 
         detail_hint = (
             "shown in Selected Detail"
@@ -14633,7 +14678,11 @@ class CrankshaftUIShell:
         if action_detail:
             tk.Label(
                 card,
-                text=action_detail,
+                text=(
+                    action_detail
+                    if not waiting_line
+                    else f"{action_detail}\n{waiting_line}"
+                ),
                 bg=colors["card"],
                 fg=colors["muted"],
                 font=("Segoe UI", 7, "italic"),

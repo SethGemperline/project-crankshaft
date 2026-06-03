@@ -195,6 +195,7 @@ SMOKE_TESTS = [
     ("V5.15.1 map card action model", "v5_15_1_map_card_action_model_tests.py"),
     ("V5.15.2 map card action buttons", "v5_15_2_map_card_action_buttons_tests.py"),
     ("V5.15.3 one-click generate accept write upward", "v5_15_3_one_click_generate_accept_write_upward_tests.py"),
+    ("V5.15.4 parent root progress counters", "v5_15_4_parent_root_progress_counters_tests.py"),
 ]
 
 

@@ -632,3 +632,221 @@ def format_map_card_action_state(
     )
 
     return "\n".join(lines)
+
+# ============================================================
+# PROJECT CRANKSHAFT V5.15.4
+# PARENT / ROOT PROGRESS COUNTERS
+# ============================================================
+#
+# Purpose:
+# - Convert map-card action state into simple operator-facing progress display.
+# - Prefer plain counts such as 0/3, 2/3, 3/3, 1/5, 5/5.
+# - Hide confusing synthesis jargon from the primary map card surface.
+#
+# Boundary:
+# - Display/model only.
+# - Does not execute generation.
+# - Does not auto-accept output.
+# - Does not write upward.
+# - Does not build parent artifacts.
+# - Does not generate root drafts.
+# - Does not mutate ObjectiveTree.
+# - Does not implement true generated leaf-task systems.
+
+
+MAP_CARD_PROGRESS_COUNTER_VERSION = "v5_15_4_parent_root_progress_counters"
+
+
+@dataclass(frozen=True)
+class MapCardProgressCounter:
+    version: str
+    built: bool
+
+    objective_node_id: str
+    label: str
+    node_kind: str
+
+    progress_current: int
+    progress_total: int
+    progress_label: str
+
+    headline: str
+    subline: str
+    waiting_line: str
+
+    action_key: str
+    button_text: str
+    action_enabled: bool
+
+    ready: bool = False
+    waiting: bool = False
+    complete: bool = False
+
+    missing_child_labels: list[str] = field(default_factory=list)
+    source_refs: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def _plain_kind_label(node_kind: str) -> str:
+    if node_kind == MAP_CARD_NODE_KIND_ROOT:
+        return "workstreams"
+
+    if node_kind == MAP_CARD_NODE_KIND_PARENT_WORKSTREAM:
+        return "children"
+
+    if node_kind == MAP_CARD_NODE_KIND_CHILD_OBJECTIVE:
+        return "output"
+
+    return "items"
+
+
+def build_map_card_progress_counter(
+    *,
+    tree: Any,
+    objective_node_id: str,
+) -> MapCardProgressCounter:
+    action_state = build_map_card_action_state(
+        tree=tree,
+        objective_node_id=objective_node_id,
+    )
+
+    if not action_state.built:
+        return MapCardProgressCounter(
+            version=MAP_CARD_PROGRESS_COUNTER_VERSION,
+            built=False,
+            objective_node_id=action_state.objective_node_id,
+            label=action_state.label,
+            node_kind=action_state.node_kind,
+            progress_current=0,
+            progress_total=0,
+            progress_label="0/0",
+            headline="Unavailable",
+            subline="No progress available.",
+            waiting_line="",
+            action_key=MAP_CARD_ACTION_NONE,
+            button_text="",
+            action_enabled=False,
+            missing_child_labels=list(action_state.missing_child_labels),
+            source_refs=list(action_state.source_refs),
+        )
+
+    kind_label = _plain_kind_label(action_state.node_kind)
+    progress_label = action_state.progress_label
+
+    ready = bool(
+        action_state.action_enabled
+        and action_state.action_key
+        in {
+            MAP_CARD_ACTION_GENERATE_PARENT_SYNTHESIS,
+            MAP_CARD_ACTION_GENERATE_ROOT_DRAFT,
+            MAP_CARD_ACTION_GENERATE_NODE_OUTPUT,
+        }
+    )
+    complete = bool(
+        action_state.action_key == MAP_CARD_ACTION_READY_UPWARD
+        or action_state.parent_artifact_ready
+        or action_state.root_gate_ready
+        or action_state.node_output_ready
+    )
+    waiting = bool(
+        not ready
+        and not complete
+        and action_state.progress_total > 0
+        and action_state.progress_current < action_state.progress_total
+    )
+
+    if action_state.node_kind == MAP_CARD_NODE_KIND_ROOT:
+        if action_state.root_gate_ready:
+            headline = f"{progress_label} ready"
+            subline = "Root draft can be generated."
+        else:
+            headline = f"{progress_label} ready"
+            subline = "Waiting for workstreams."
+
+    elif action_state.node_kind == MAP_CARD_NODE_KIND_PARENT_WORKSTREAM:
+        if action_state.parent_artifact_ready:
+            headline = f"{progress_label} ready"
+            subline = "Parent ready for root."
+        elif action_state.action_key == MAP_CARD_ACTION_GENERATE_PARENT_SYNTHESIS:
+            headline = f"{progress_label} ready"
+            subline = "Parent can be generated."
+        else:
+            headline = f"{progress_label} ready"
+            subline = "Waiting for children."
+
+    elif action_state.node_kind == MAP_CARD_NODE_KIND_CHILD_OBJECTIVE:
+        if action_state.node_output_ready:
+            headline = "1/1 ready"
+            subline = "Sent upward."
+        else:
+            headline = "0/1 ready"
+            subline = "Ready to generate."
+
+    else:
+        headline = f"{progress_label} ready"
+        subline = action_state.status_label or f"Tracking {kind_label}."
+
+    if action_state.missing_child_labels:
+        waiting_line = "Waiting on: " + ", ".join(action_state.missing_child_labels)
+    else:
+        waiting_line = ""
+
+    return MapCardProgressCounter(
+        version=MAP_CARD_PROGRESS_COUNTER_VERSION,
+        built=True,
+        objective_node_id=action_state.objective_node_id,
+        label=action_state.label,
+        node_kind=action_state.node_kind,
+        progress_current=action_state.progress_current,
+        progress_total=action_state.progress_total,
+        progress_label=progress_label,
+        headline=headline,
+        subline=subline,
+        waiting_line=waiting_line,
+        action_key=action_state.action_key,
+        button_text=action_state.button_text,
+        action_enabled=action_state.action_enabled,
+        ready=ready,
+        waiting=waiting,
+        complete=complete,
+        missing_child_labels=list(action_state.missing_child_labels),
+        source_refs=list(action_state.source_refs),
+    )
+
+
+def format_map_card_progress_counter(
+    counter: MapCardProgressCounter | None,
+) -> str:
+    lines = [
+        "V5.15.4 MAP CARD PROGRESS COUNTER",
+        "=================================",
+    ]
+
+    if counter is None:
+        lines.append("No map card progress counter has been built yet.")
+        return "\n".join(lines)
+
+    lines.extend(
+        [
+            f"Version: {counter.version}",
+            f"Built: {counter.built}",
+            f"Node: {counter.label}",
+            f"Node ID: {counter.objective_node_id}",
+            f"Node Kind: {counter.node_kind}",
+            f"Progress: {counter.progress_label}",
+            f"Headline: {counter.headline}",
+            f"Subline: {counter.subline}",
+            f"Waiting: {counter.waiting_line or 'none'}",
+            f"Action: {counter.action_key}",
+            f"Button: {counter.button_text or 'none'}",
+            f"Enabled: {counter.action_enabled}",
+            f"Ready: {counter.ready}",
+            f"Complete: {counter.complete}",
+            f"Waiting State: {counter.waiting}",
+            f"Missing Children: {counter.missing_child_labels or 'none'}",
+        ]
+    )
+
+    return "\n".join(lines)
