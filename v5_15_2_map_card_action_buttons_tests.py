@@ -80,10 +80,10 @@ def test_card_action_runner_routes_current_prototype_actions() -> None:
     assert "_v5_15_3_generate_accept_write_node_output_for_card" in source
 
     assert "MAP_CARD_ACTION_GENERATE_PARENT_SYNTHESIS" in source
-    assert "_main_workflow_build_level_parent_synthesis_artifact" in source
+    assert "_v5_15_5_generate_attach_parent_artifact_for_card" in source
 
     assert "MAP_CARD_ACTION_GENERATE_ROOT_DRAFT" in source
-    assert "_v5_13_11_generate_higher_root_draft_manual_action" in source
+    assert "_v5_15_6_generate_gated_root_draft_preview_for_card" in source
 
     print("PASS: card_action_runner_routes_current_prototype_actions")
     print()

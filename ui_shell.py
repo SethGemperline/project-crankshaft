@@ -362,6 +362,7 @@ from higher_synthesis import (
     build_higher_synthesis_root_draft_preview_from_packet,
     format_higher_synthesis_packet,
     format_higher_synthesis_root_draft_preview,
+    build_higher_synthesis_root_draft_preview_from_v5_14_gate,
 )
 from higher_synthesis_generation import (
     HigherSynthesisGenerationResult,
@@ -14424,6 +14425,278 @@ class CrankshaftUIShell:
 
         return True
 
+    # ============================================================
+    # PROJECT CRANKSHAFT V5.15.5
+    # ONE-CLICK GENERATE PARENT / ATTACH UPWARD
+    # ============================================================
+    #
+    # Purpose:
+    # - Collapse the current parent/workstream sequence:
+    #     Generate Parent -> Attach Parent Artifact
+    #   into one map-card action.
+    # - Keep the action on the parent/workstream card that owns it.
+    #
+    # Boundary:
+    # - Prototype parent/workstream automation only.
+    # - Does not generate root draft automatically.
+    # - Does not implement true generated leaf-task architecture.
+    # - Does not create RuntimeTasks.
+    # - Does not mutate RuntimeTopology.
+    # - Does not route through Judgment.
+    # - Does not remove manual review/debug tools yet.
+
+    def _v5_15_5_generate_attach_parent_artifact_for_card(
+        self,
+        objective_node_id: str,
+    ) -> bool:
+        """
+        V5.15.5 one-click parent/workstream synthesis path.
+
+        Runs the current prototype parent sequence:
+        1. select parent/workstream node
+        2. build V5.14 parent/workstream synthesis artifact
+        3. attach artifact to the selected ObjectiveTree node
+        4. refresh map so root progress advances
+
+        This is not the future true leaf-task system.
+        """
+
+        node_id = str(objective_node_id or "").strip()
+
+        if not node_id:
+            CrankshaftUIShell._v5_15_2_status_message(
+                self,
+                "Generate Parent failed: missing ObjectiveTree node id.",
+            )
+            return False
+
+        tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
+
+        if (
+            tree is None
+            or not getattr(tree, "nodes_by_id", None)
+            or node_id not in tree.nodes_by_id
+        ):
+            CrankshaftUIShell._v5_15_2_status_message(
+                self,
+                "Generate Parent failed: ObjectiveTree node is not available.",
+            )
+            return False
+
+        node = tree.get_node(node_id)
+        node_label = str(getattr(node, "label", "") or node_id).strip()
+
+        selected = CrankshaftUIShell._v5_10_select_objective_node_for_primary_action(
+            self,
+            node_id,
+            message=f"V5.15.5 selected parent/workstream for generation: {node_label}",
+        )
+
+        if not selected:
+            CrankshaftUIShell._v5_15_2_status_message(
+                self,
+                f"Generate Parent failed: could not select {node_label}.",
+            )
+            return False
+
+        built = (
+            CrankshaftUIShell._main_workflow_build_level_parent_synthesis_artifact(
+                self
+            )
+        )
+
+        build_result = getattr(
+            self,
+            "latest_level_synthesis_parent_artifact_build_result",
+            None,
+        )
+        artifact = getattr(self, "latest_parent_synthesis_artifact", None)
+
+        if not built or build_result is None or artifact is None:
+            message = getattr(
+                self,
+                "latest_level_synthesis_parent_artifact_build_message",
+                f"Generate Parent failed while building artifact for {node_label}.",
+            )
+            CrankshaftUIShell._v5_15_2_refresh_map_after_card_action(self, message)
+            return False
+
+        artifact_owner_id = str(
+            getattr(artifact, "owner_objective_node_id", "") or ""
+        ).strip()
+
+        if artifact_owner_id and artifact_owner_id != node_id:
+            message = (
+                f"Generate Parent failed for {node_label}: built artifact belongs "
+                "to a different ObjectiveTree node."
+            )
+            CrankshaftUIShell._v5_15_2_refresh_map_after_card_action(self, message)
+            return False
+
+        attach_result = attach_parent_synthesis_artifact_to_objective_node(
+            tree=tree,
+            objective_node_id=node_id,
+            artifact=artifact,
+            operator_approval_ref=f"v5_15_5_auto_attach_parent_{node_id}",
+            notes=(
+                "V5.15.5 one-click parent/workstream card action: "
+                "generated and attached parent artifact from map card."
+            ),
+        )
+
+        self.latest_parent_synthesis_artifact_attachment_result = attach_result
+        self.latest_parent_synthesis_artifact_attachment_message = getattr(
+            attach_result,
+            "message",
+            f"Attached parent artifact for {node_label}.",
+        )
+
+        if not bool(getattr(attach_result, "attached", False)):
+            message = getattr(
+                attach_result,
+                "message",
+                f"Generate Parent built artifact for {node_label}, but attachment failed.",
+            )
+            CrankshaftUIShell._v5_15_2_refresh_map_after_card_action(self, message)
+            return False
+
+        message = (
+            f"Generated and attached parent artifact for {node_label}."
+        )
+
+        self.latest_level_synthesis_parent_artifact_build_message = message
+        self.latest_parent_synthesis_artifact_message = message
+        self.latest_parent_synthesis_artifact_attachment_message = message
+        self.latest_v5_15_5_one_click_parent_artifact_message = message
+
+        CrankshaftUIShell._v5_15_2_refresh_map_after_card_action(self, message)
+
+        return True
+
+    # ============================================================
+    # PROJECT CRANKSHAFT V5.15.6
+    # ROOT CARD GATED ROOT DRAFT PREVIEW
+    # ============================================================
+    #
+    # Purpose:
+    # - Make the root card's Generate Root Draft action use the corrected
+    #   V5.14.7 gated higher/root synthesis preview path.
+    # - Require the V5.14 root/higher gate implicitly through the gated builder.
+    # - Keep the action on the root ObjectiveTree card.
+    #
+    # Boundary:
+    # - Generates a root draft preview only.
+    # - Does not attach the root draft.
+    # - Does not call provider root generation.
+    # - Does not create RuntimeTasks.
+    # - Does not mutate RuntimeTopology.
+    # - Does not implement true generated leaf-task architecture.
+    # - Does not route through Judgment.
+
+    def _v5_15_6_generate_gated_root_draft_preview_for_card(
+        self,
+        objective_node_id: str,
+    ) -> bool:
+        """
+        V5.15.6 one-click root-card draft preview path.
+
+        Runs the corrected V5.14 root preview path:
+        1. select root ObjectiveTree node
+        2. require V5.14.6 root/higher gate readiness
+        3. build V5.14.7 gated higher synthesis packet
+        4. build root draft preview
+        5. store latest preview on UI state
+        6. refresh map/status
+
+        This does not attach the root draft and does not implement true leaves.
+        """
+
+        node_id = str(objective_node_id or "").strip()
+
+        if not node_id:
+            CrankshaftUIShell._v5_15_2_status_message(
+                self,
+                "Generate Root Draft failed: missing ObjectiveTree node id.",
+            )
+            return False
+
+        tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
+
+        if (
+            tree is None
+            or not getattr(tree, "nodes_by_id", None)
+            or node_id not in tree.nodes_by_id
+        ):
+            CrankshaftUIShell._v5_15_2_status_message(
+                self,
+                "Generate Root Draft failed: ObjectiveTree root node is not available.",
+            )
+            return False
+
+        node = tree.get_node(node_id)
+        node_label = str(getattr(node, "label", "") or node_id).strip()
+
+        selected = CrankshaftUIShell._v5_10_select_objective_node_for_primary_action(
+            self,
+            node_id,
+            message=f"V5.15.6 selected root for gated root draft preview: {node_label}",
+        )
+
+        if not selected:
+            CrankshaftUIShell._v5_15_2_status_message(
+                self,
+                f"Generate Root Draft failed: could not select {node_label}.",
+            )
+            return False
+
+        preview = build_higher_synthesis_root_draft_preview_from_v5_14_gate(
+            tree=tree,
+            root_node_id=node_id,
+        )
+
+        self.latest_v5_15_6_gated_root_draft_preview = preview
+        self.latest_higher_synthesis_root_draft_preview = preview
+        self.latest_higher_synthesis_root_draft_preview_message = (
+            f"Built V5.14 gated root draft preview for {node_label}."
+            if bool(getattr(preview, "built", False))
+            else f"Could not build V5.14 gated root draft preview for {node_label}."
+        )
+        self.latest_higher_synthesis_generation_message = (
+            self.latest_higher_synthesis_root_draft_preview_message
+        )
+
+        if not bool(getattr(preview, "built", False)):
+            blocking = getattr(preview, "blocking_flags", []) or []
+            message = (
+                self.latest_higher_synthesis_root_draft_preview_message
+                + (
+                    " Blocking: " + ", ".join(str(flag) for flag in blocking)
+                    if blocking
+                    else ""
+                )
+            )
+
+            CrankshaftUIShell._v5_15_2_refresh_map_after_card_action(
+                self,
+                message,
+            )
+            return False
+
+        message = (
+            f"Generated gated root draft preview for {node_label}."
+        )
+
+        self.latest_v5_15_6_gated_root_draft_preview_message = message
+        self.latest_higher_synthesis_root_draft_preview_message = message
+        self.latest_higher_synthesis_generation_message = message
+
+        CrankshaftUIShell._v5_15_2_refresh_map_after_card_action(
+            self,
+            message,
+        )
+
+        return True
+
     def _v5_15_2_run_map_card_action_for_node(
         self,
         objective_node_id: str,
@@ -14495,56 +14768,20 @@ class CrankshaftUIShell:
                 )
             
             if action_key == MAP_CARD_ACTION_GENERATE_PARENT_SYNTHESIS:
-                result = (
-                    CrankshaftUIShell._main_workflow_build_level_parent_synthesis_artifact(
-                        self
+                return (
+                    CrankshaftUIShell._v5_15_5_generate_attach_parent_artifact_for_card(
+                        self,
+                        node_id,
                     )
                 )
-
-                message = getattr(
-                    self,
-                    "latest_level_synthesis_parent_artifact_build_message",
-                    f"Generated parent/workstream synthesis for {action_state.label}.",
-                )
-
-                CrankshaftUIShell._v5_15_2_refresh_map_after_card_action(
-                    self,
-                    message,
-                )
-
-                return bool(result)
 
             if action_key == MAP_CARD_ACTION_GENERATE_ROOT_DRAFT:
-                # Keep this conservative in V5.15.2: route to the existing
-                # root draft manual trigger if present. V5.15 later can replace
-                # this with the fully gated V5.14 root-preview path.
-                generate_root = getattr(
-                    CrankshaftUIShell,
-                    "_v5_13_11_generate_higher_root_draft_manual_action",
-                    None,
-                )
-
-                if not callable(generate_root):
-                    CrankshaftUIShell._v5_15_2_status_message(
+                return (
+                    CrankshaftUIShell._v5_15_6_generate_gated_root_draft_preview_for_card(
                         self,
-                        "Generate Root Draft is not available on this UI build.",
+                        node_id,
                     )
-                    return False
-
-                result = generate_root(self)
-
-                message = getattr(
-                    self,
-                    "latest_higher_synthesis_generation_message",
-                    f"Generated root draft action attempted for {action_state.label}.",
                 )
-
-                CrankshaftUIShell._v5_15_2_refresh_map_after_card_action(
-                    self,
-                    message,
-                )
-
-                return bool(getattr(result, "generated", result))
 
             CrankshaftUIShell._v5_15_2_status_message(
                 self,
