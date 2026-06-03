@@ -386,6 +386,14 @@ from level_synthesis import (
     build_level_synthesis_display_state,
     format_level_synthesis_display_state,
 )
+from map_card_actions import (
+    MAP_CARD_ACTION_GENERATE_NODE_OUTPUT,
+    MAP_CARD_ACTION_GENERATE_PARENT_SYNTHESIS,
+    MAP_CARD_ACTION_GENERATE_ROOT_DRAFT,
+    MAP_CARD_ACTION_MODEL_VERSION,
+    build_map_card_action_state,
+    format_map_card_action_state,
+)
 # ============================================================
 # PROJECT CRANKSHAFT V5.2.1
 # MAIN UI MODE SYSTEM
@@ -14129,6 +14137,228 @@ class CrankshaftUIShell:
             return "No V5.14.5 level synthesis display state is available."
 
         return format_level_synthesis_display_state(display)
+    
+    # ============================================================
+    # PROJECT CRANKSHAFT V5.15.2
+    # MAP CARD ACTION BUTTONS / CARD-OWNED ACTION SURFACE
+    # ============================================================
+    #
+    # Purpose:
+    # - Place the next useful action directly on the ObjectiveTree card that
+    #   owns that action.
+    # - Stop forcing the operator to look at a detached bottom workflow card
+    #   for obvious node/parent/root actions.
+    #
+    # Boundary:
+    # - UI action surface and routing only.
+    # - Does not implement true generated leaf-task architecture.
+    # - Does not remove the older bottom workflow surface yet.
+    # - Does not create RuntimeTasks.
+    # - Does not mutate RuntimeTopology.
+    # - Does not add multi-triad runtime.
+    # - Does not add Judgment routing/control.
+
+    def _v5_15_2_map_card_action_state_for_node_id(
+        self,
+        objective_node_id: str,
+    ):
+        tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
+        node_id = str(objective_node_id or "").strip()
+
+        if (
+            tree is None
+            or not getattr(tree, "nodes_by_id", None)
+            or not node_id
+            or node_id not in tree.nodes_by_id
+        ):
+            return None
+
+        try:
+            return build_map_card_action_state(
+                tree=tree,
+                objective_node_id=node_id,
+            )
+        except Exception:
+            return None
+
+
+    def _v5_15_2_status_message(self, message: str) -> None:
+        cleaned = str(message or "").strip()
+
+        if not cleaned:
+            return
+
+        status_var = getattr(self, "status_var", None)
+
+        if status_var is not None and hasattr(status_var, "set"):
+            status_var.set(cleaned)
+
+        last_action_status_var = getattr(self, "last_action_status_var", None)
+
+        if (
+            last_action_status_var is not None
+            and hasattr(last_action_status_var, "set")
+        ):
+            last_action_status_var.set(cleaned)
+
+        append_line = getattr(self, "_append_drawer_line", None)
+
+        if callable(append_line):
+            append_line(cleaned)
+
+
+    def _v5_15_2_refresh_map_after_card_action(self, message: str = "") -> None:
+        if message:
+            CrankshaftUIShell._v5_15_2_status_message(self, message)
+
+        CrankshaftUIShell._safe_refresh_selected_objective_detail_panel(self)
+        CrankshaftUIShell._safe_refresh_objective_tree_workflow_state_panel(self)
+        CrankshaftUIShell._safe_refresh_objective_tree_visual_skeleton_surface(self)
+
+
+    def _v5_15_2_run_map_card_action_for_node(
+        self,
+        objective_node_id: str,
+    ) -> bool:
+        """
+        V5.15.2 card-owned action runner.
+
+        This routes a card button to the current prototype action for that
+        ObjectiveTree node.
+
+        V5.15.3 will collapse generate -> accept -> write upward automation.
+        V5.15.2 only moves the action surface onto the owning card.
+        """
+
+        node_id = str(objective_node_id or "").strip()
+
+        if not node_id:
+            CrankshaftUIShell._v5_15_2_status_message(
+                self,
+                "Map card action failed: missing ObjectiveTree node id.",
+            )
+            return False
+
+        action_state = CrankshaftUIShell._v5_15_2_map_card_action_state_for_node_id(
+            self,
+            node_id,
+        )
+
+        if action_state is None or not getattr(action_state, "built", False):
+            CrankshaftUIShell._v5_15_2_status_message(
+                self,
+                "Map card action failed: no card action state is available.",
+            )
+            return False
+
+        if not getattr(action_state, "action_enabled", False):
+            CrankshaftUIShell._v5_15_2_status_message(
+                self,
+                getattr(action_state, "detail_line", "")
+                or "Map card action is not enabled.",
+            )
+            return False
+
+        selected = CrankshaftUIShell._v5_10_select_objective_node_for_primary_action(
+            self,
+            node_id,
+            message=(
+                "V5.15.2 map card action selected node: "
+                f"{getattr(action_state, 'label', node_id)}"
+            ),
+        )
+
+        if not selected:
+            CrankshaftUIShell._v5_15_2_status_message(
+                self,
+                f"Map card action failed: could not select {action_state.label}.",
+            )
+            return False
+
+        action_key = getattr(action_state, "action_key", "")
+
+        try:
+            if action_key == MAP_CARD_ACTION_GENERATE_NODE_OUTPUT:
+                CrankshaftUIShell.generate_child_output_for_selected_objective_node(
+                    self
+                )
+
+                message = getattr(
+                    self,
+                    "latest_child_output_generation_message",
+                    f"Generated node output for {action_state.label}.",
+                )
+
+                CrankshaftUIShell._v5_15_2_refresh_map_after_card_action(
+                    self,
+                    message,
+                )
+
+                return getattr(self, "latest_child_output_source", None) is not None
+
+            if action_key == MAP_CARD_ACTION_GENERATE_PARENT_SYNTHESIS:
+                result = (
+                    CrankshaftUIShell._main_workflow_build_level_parent_synthesis_artifact(
+                        self
+                    )
+                )
+
+                message = getattr(
+                    self,
+                    "latest_level_synthesis_parent_artifact_build_message",
+                    f"Generated parent/workstream synthesis for {action_state.label}.",
+                )
+
+                CrankshaftUIShell._v5_15_2_refresh_map_after_card_action(
+                    self,
+                    message,
+                )
+
+                return bool(result)
+
+            if action_key == MAP_CARD_ACTION_GENERATE_ROOT_DRAFT:
+                # Keep this conservative in V5.15.2: route to the existing
+                # root draft manual trigger if present. V5.15 later can replace
+                # this with the fully gated V5.14 root-preview path.
+                generate_root = getattr(
+                    CrankshaftUIShell,
+                    "_v5_13_11_generate_higher_root_draft_manual_action",
+                    None,
+                )
+
+                if not callable(generate_root):
+                    CrankshaftUIShell._v5_15_2_status_message(
+                        self,
+                        "Generate Root Draft is not available on this UI build.",
+                    )
+                    return False
+
+                result = generate_root(self)
+
+                message = getattr(
+                    self,
+                    "latest_higher_synthesis_generation_message",
+                    f"Generated root draft action attempted for {action_state.label}.",
+                )
+
+                CrankshaftUIShell._v5_15_2_refresh_map_after_card_action(
+                    self,
+                    message,
+                )
+
+                return bool(getattr(result, "generated", result))
+
+            CrankshaftUIShell._v5_15_2_status_message(
+                self,
+                f"Map card action is not implemented yet: {action_key}",
+            )
+            return False
+
+        except Exception as exc:
+            message = f"Map card action failed for {action_state.label}: {exc}"
+
+            CrankshaftUIShell._v5_15_2_status_message(self, message)
+            return False
 
     def _objective_tree_card_band_purpose(self, label: str) -> str:
         purposes = {
@@ -14157,14 +14387,23 @@ class CrankshaftUIShell:
         status = str(getattr(visual_node, "status", "") or "unknown")
         child_count = int(getattr(visual_node, "child_count", 0) or 0)
         child_text = "1 child" if child_count == 1 else f"{child_count} children"
+        node_id = str(getattr(visual_node, "objective_node_id", "") or "").strip()
 
-        node_id = getattr(visual_node, "objective_node_id", "")
-        synthesis_card_line = (
-            CrankshaftUIShell._v5_14_5_level_synthesis_card_line_for_node_id(
-                self,
-                node_id,
-            )
+        action_state = CrankshaftUIShell._v5_15_2_map_card_action_state_for_node_id(
+            self,
+            node_id,
         )
+
+        if action_state is not None and getattr(action_state, "built", False):
+            action_card_line = getattr(action_state, "card_line", "") or ""
+            action_button_text = getattr(action_state, "button_text", "") or ""
+            action_enabled = bool(getattr(action_state, "action_enabled", False))
+            action_detail = getattr(action_state, "status_label", "") or ""
+        else:
+            action_card_line = ""
+            action_button_text = ""
+            action_enabled = False
+            action_detail = ""
 
         detail_hint = (
             "shown in Selected Detail"
@@ -14206,12 +14445,12 @@ class CrankshaftUIShell:
         ).grid(row=1, column=0, sticky="ew", pady=(3, 0))
 
         status_lines = [
-            f"{structural_level}",
+            structural_level,
             f"{status} · {child_text}",
         ]
 
-        if synthesis_card_line:
-            status_lines.append(synthesis_card_line)
+        if action_card_line:
+            status_lines.append(action_card_line)
 
         tk.Label(
             card,
@@ -14224,6 +14463,46 @@ class CrankshaftUIShell:
             wraplength=150,
         ).grid(row=2, column=0, sticky="ew", pady=(4, 0))
 
+        if action_detail:
+            tk.Label(
+                card,
+                text=action_detail,
+                bg=colors["card"],
+                fg=colors["muted"],
+                font=("Segoe UI", 7, "italic"),
+                anchor="center",
+                justify="center",
+                wraplength=150,
+            ).grid(row=3, column=0, sticky="ew", pady=(4, 0))
+            next_row = 4
+        else:
+            next_row = 3
+
+        if action_button_text:
+            button_state = "normal" if action_enabled else "disabled"
+
+            tk.Button(
+                card,
+                text=action_button_text,
+                state=button_state,
+                bg=colors["selected"] if action_enabled else colors["bg"],
+                fg=colors["text"],
+                activebackground=colors["selected"],
+                activeforeground=colors["text"],
+                relief="raised",
+                bd=1,
+                cursor="hand2" if action_enabled else "arrow",
+                command=(
+                    lambda objective_node_id=node_id: (
+                        CrankshaftUIShell._v5_15_2_run_map_card_action_for_node(
+                            self,
+                            objective_node_id,
+                        )
+                    )
+                ),
+            ).grid(row=next_row, column=0, sticky="ew", pady=(6, 0))
+            next_row += 1
+
         tk.Label(
             card,
             text=detail_hint,
@@ -14231,7 +14510,34 @@ class CrankshaftUIShell:
             fg=colors["muted"],
             font=("Segoe UI", 7, "italic"),
             anchor="center",
-        ).grid(row=3, column=0, sticky="ew", pady=(4, 0))
+        ).grid(row=next_row, column=0, sticky="ew", pady=(4, 0))
+
+        def _click_card(event=None, objective_node_id=node_id):
+            CrankshaftUIShell._handle_objective_tree_visual_skeleton_node_click(
+                self,
+                objective_node_id,
+            )
+
+        card.bind("<Button-1>", _click_card)
+
+        for widget in card.winfo_children():
+            if isinstance(widget, tk.Button):
+                continue
+
+            widget.bind("<Button-1>", _click_card)
+
+        CrankshaftUIShell._bind_objective_tree_card_map_mousewheel(
+            self,
+            card,
+        )
+
+        for widget in card.winfo_children():
+            CrankshaftUIShell._bind_objective_tree_card_map_mousewheel(
+                self,
+                widget,
+            )
+
+        return card
 
 
         def _click_card(event=None, objective_node_id=node_id):
