@@ -1655,7 +1655,7 @@ class CrankshaftUIShell:
 
     def _build_runtime_strip(self) -> None:
         """
-        V5.15.15 Future Automated Runtime System demotion.
+        V5.15.17 Future Automated Runtime System visual polish.
 
         The old runtime belt controls are not the current primary workflow.
         The Objective Agent Map owns the current manual production flow.
@@ -1687,17 +1687,35 @@ class CrankshaftUIShell:
             "V5.15.15 Future Automated Runtime System placeholder is shown; "
             "legacy runtime controls are hidden by default."
         )
+        self.latest_v5_15_17_runtime_placeholder_polish_message = (
+            "V5.15.17 Future Automated Runtime System placeholder has polished "
+            "play/pause/maintenance planning language."
+        )
+
+        runtime_message_frame = ttk.Frame(
+            runtime_strip,
+            style="Dark.TFrame",
+        )
+        runtime_message_frame.grid(row=0, column=0, sticky="ew", padx=(0, 12))
+        runtime_message_frame.columnconfigure(0, weight=1)
 
         ttk.Label(
-            runtime_strip,
+            runtime_message_frame,
+            text="Planned: Play / Pause / Maintenance",
+            style="Dark.TLabel",
+            font=("Segoe UI", 11, "bold"),
+        ).grid(row=0, column=0, sticky="w")
+
+        ttk.Label(
+            runtime_message_frame,
             text=(
-                "Planned automation layer: play / pause / maintenance controls "
-                "will return here after synthesis, decomposition, leaf tasks, "
-                "and node-agent orchestration are repaired."
+                "Automation returns here after synthesis, decomposition, "
+                "leaf tasks, and node-agent orchestration are repaired."
             ),
             style="Dark.TLabel",
+            font=("Segoe UI", 9),
             wraplength=980,
-        ).grid(row=0, column=0, sticky="w", padx=(0, 12))
+        ).grid(row=1, column=0, sticky="w", pady=(2, 0))
 
         ttk.Label(
             runtime_strip,

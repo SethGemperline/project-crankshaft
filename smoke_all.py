@@ -210,6 +210,7 @@ SMOKE_TESTS = [
     ("V5.15.12 objective agent map card text simplification", "v5_15_12_objective_agent_map_card_text_simplification_tests.py"),
     ("V5.15.13 smoke suite label compatibility", "v5_15_13_smoke_suite_label_compatibility_tests.py"),
     ("V5.15.16 right panel collaboration placeholder", "v5_15_16_right_panel_collaboration_placeholder_tests.py"),
+    ("V5.15.17 future runtime placeholder visual polish", "v5_15_17_future_runtime_placeholder_visual_polish_tests.py"),
 ]
 
 
