@@ -14074,12 +14074,49 @@ class CrankshaftUIShell:
 
             current_row += 1
 
-        current_row = CrankshaftUIShell._render_v5_10_center_workflow_surface(
-            self,
-            parent=frame,
-            row=current_row,
-            colors=colors,
+        legacy_controls_frame = tk.Frame(
+            frame,
+            bg=colors["bg"],
         )
+        legacy_controls_frame.grid(
+            row=current_row,
+            column=0,
+            sticky="ew",
+            padx=8,
+            pady=(4, 8),
+        )
+
+        tk.Label(
+            legacy_controls_frame,
+            text=CrankshaftUIShell._v5_15_8_map_primary_flow_banner_text(self),
+            bg=colors["bg"],
+            fg=colors["muted"],
+            font=("Segoe UI", 8, "italic"),
+            anchor="w",
+            justify="left",
+        ).pack(side="left", fill="x", expand=True)
+
+        tk.Button(
+            legacy_controls_frame,
+            text=(
+                "Hide Legacy Workflow"
+                if CrankshaftUIShell._v5_15_8_legacy_bottom_workflow_enabled(self)
+                else "Show Legacy Workflow"
+            ),
+            command=lambda: CrankshaftUIShell._v5_15_8_toggle_legacy_bottom_workflow_surface(
+                self
+            ),
+        ).pack(side="right", padx=(8, 0))
+
+        current_row += 1
+
+        if CrankshaftUIShell._v5_15_8_legacy_bottom_workflow_enabled(self):
+            current_row = CrankshaftUIShell._render_v5_10_center_workflow_surface(
+                self,
+                parent=frame,
+                row=current_row,
+                colors=colors,
+            )
 
         frame.update_idletasks()
         canvas.configure(scrollregion=canvas.bbox("all"))
@@ -14168,6 +14205,73 @@ class CrankshaftUIShell:
     # PROJECT CRANKSHAFT V5.15.4
     # PARENT / ROOT PROGRESS COUNTERS
     # ============================================================
+
+    # ============================================================
+    # PROJECT CRANKSHAFT V5.15.8
+    # DEMOTE BOTTOM WORKFLOW CARD / MAP-ONLY PRIMARY FLOW
+    # ============================================================
+    #
+    # Purpose:
+    # - Make the selected-path map cards the primary operator surface.
+    # - Hide the old detached bottom workflow card by default.
+    # - Preserve the old surface as debug/fallback instead of deleting it.
+    #
+    # Boundary:
+    # - UI layout/control-surface policy only.
+    # - Does not remove legacy workflow code.
+    # - Does not change generation, parent synthesis, or root preview plumbing.
+    # - Does not implement true generated leaf-task architecture.
+    # - Does not create RuntimeTasks.
+    # - Does not mutate RuntimeTopology.
+
+    def _v5_15_8_legacy_bottom_workflow_enabled(self) -> bool:
+        return bool(
+            getattr(
+                self,
+                "v5_15_8_show_legacy_bottom_workflow_surface",
+                False,
+            )
+        )
+
+
+    def _v5_15_8_set_legacy_bottom_workflow_enabled(
+        self,
+        enabled: bool,
+    ) -> None:
+        self.v5_15_8_show_legacy_bottom_workflow_surface = bool(enabled)
+
+        state_text = "shown" if enabled else "hidden"
+        message = (
+            f"V5.15.8 legacy bottom workflow surface is now {state_text}. "
+            "Map cards remain the primary production controls."
+        )
+
+        self.latest_v5_15_8_map_primary_flow_message = message
+        CrankshaftUIShell._v5_15_2_status_message(self, message)
+
+        CrankshaftUIShell._safe_refresh_objective_tree_visual_skeleton_surface(self)
+
+
+    def _v5_15_8_toggle_legacy_bottom_workflow_surface(self) -> None:
+        current = CrankshaftUIShell._v5_15_8_legacy_bottom_workflow_enabled(self)
+
+        CrankshaftUIShell._v5_15_8_set_legacy_bottom_workflow_enabled(
+            self,
+            not current,
+        )
+
+
+    def _v5_15_8_map_primary_flow_banner_text(self) -> str:
+        if CrankshaftUIShell._v5_15_8_legacy_bottom_workflow_enabled(self):
+            return (
+                "Map-owned production flow active. Legacy workflow debug "
+                "surface is visible."
+            )
+
+        return (
+            "Map-owned production flow active. Use buttons directly on the "
+            "ObjectiveTree cards."
+        )
 
     def _v5_15_4_map_card_progress_counter_for_node_id(
         self,

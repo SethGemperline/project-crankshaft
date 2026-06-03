@@ -93,12 +93,19 @@ def test_v5_15_2_preserves_older_bottom_workflow_surface_for_now() -> None:
     render_source = inspect.getsource(
         CrankshaftUIShell._render_objective_tree_card_map_surface
     )
+    shell_source = inspect.getsource(CrankshaftUIShell)
 
-    assert "_render_v5_10_center_workflow_surface" in render_source
+    assert "_render_v5_10_center_workflow_surface" in shell_source
+
+    # V5.15.8 preserves the old bottom workflow surface as a debug/fallback
+    # renderer, but it is no longer always shown under the map.
+    assert (
+        "_render_v5_10_center_workflow_surface" in render_source
+        or "_v5_15_8_legacy_bottom_workflow_enabled" in render_source
+    )
 
     print("PASS: v5_15_2_preserves_older_bottom_workflow_surface_for_now")
     print()
-
 
 def test_v5_15_2_does_not_claim_true_leaf_task_implementation() -> None:
     source = inspect.getsource(CrankshaftUIShell._v5_15_2_run_map_card_action_for_node)
