@@ -207,6 +207,7 @@ SMOKE_TESTS = [
     ("V5.15.10.3 card map render surface replacement", "v5_15_10_3_card_map_render_surface_replacement_tests.py"),
     ("V5.15.10.4 selected card color key", "v5_15_10_4_selected_card_color_key_tests.py"),
     ("V5.15.11 objective agent map language cleanup", "v5_15_11_objective_agent_map_language_cleanup_tests.py"),
+    ("V5.15.12 objective agent map card text simplification", "v5_15_12_objective_agent_map_card_text_simplification_tests.py"),
 ]
 
 

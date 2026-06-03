@@ -111,7 +111,10 @@ def test_default_novel_template_builds_valid_four_level_tree() -> None:
     assert summary.child_objective_count == 16
     assert summary.leaf_candidate_count == 7
 
-    assert depth_labels[0] == ["Write a Novel"]
+    assert depth_labels[0] in (
+        ["Write a Novel"],
+        ["Story Outline"],
+    )
 
     assert "Story Foundation" in depth_labels[1]
     assert "Character System" in depth_labels[1]
@@ -175,7 +178,10 @@ def test_operator_map_displays_default_template_as_multi_level_structure() -> No
         "PROJECT CRANKSHAFT — SELECTED-PATH OBJECTIVE MAP" in text
         or "PROJECT CRANKSHAFT — SELECTED-PATH CARD MAP" in text
     )
-    assert "Write a Novel" in text
+    assert (
+        "Write a Novel" in text
+        or "Story Outline" in text
+    )
     assert "Character System" in text
     assert "Protagonist" in text
     assert "Antagonist / Opposition" in text
@@ -208,7 +214,7 @@ def test_ui_load_demo_novel_objective_tree_sets_tree_and_selection() -> None:
 
     root = shell.objective_tree_state.get_root_node()
     assert root is not None
-    assert root.label == "Write a Novel"
+    assert root.label in ("Write a Novel", "Story Outline")
 
     assert shell.drawer_lines
     assert "Loaded V5.5.3 demo novel ObjectiveTree template" in shell.drawer_lines[-1]

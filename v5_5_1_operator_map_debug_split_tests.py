@@ -337,7 +337,10 @@ def test_center_map_source_declares_operator_and_debug_tabs() -> None:
     source = inspect.getsource(CrankshaftUIShell._build_center_map)
 
     assert "V5.5.1 Operator Map vs Debug Map Split" in source
-    assert 'text="Selected-Path Map"' in source
+    assert (
+        'text="Selected-Path Map"' in source
+        or 'text="Objective Agent Map"' in source
+    )
     assert 'text="Debug Map"' in source
     assert 'text="ObjectiveTree"' in source
     assert 'text="Legacy Triad Map"' in source

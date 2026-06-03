@@ -15668,6 +15668,67 @@ class CrankshaftUIShell:
 
         return f"{child_count} child objectives"
 
+    # ============================================================
+    # PROJECT CRANKSHAFT V5.15.12
+    # OBJECTIVE AGENT MAP CARD TEXT SIMPLIFICATION
+    # ============================================================
+    #
+    # Purpose:
+    # - Reduce card clutter on the Objective Agent Map.
+    # - Keep card title, simple progress line, and relevant action button.
+    # - Remove role/status/fine-print lines that are already implied by band.
+    #
+    # Boundary:
+    # - UI display only.
+    # - Does not change ObjectiveTree structure.
+    # - Does not change generation, parent synthesis, or root preview behavior.
+    # - Does not implement true generated leaf-task architecture.
+    # - Does not create RuntimeTasks.
+    # - Does not mutate RuntimeTopology.
+
+    def _v5_15_12_compact_card_title(self, visual_node) -> str:
+        return str(getattr(visual_node, "label", "") or "").strip()
+
+
+    def _v5_15_12_compact_card_progress_line(
+        self,
+        objective_node_id: str,
+    ) -> str:
+        counter = CrankshaftUIShell._v5_15_4_map_card_progress_counter_for_node_id(
+            self,
+            objective_node_id,
+        )
+
+        if counter is not None and getattr(counter, "built", False):
+            return str(getattr(counter, "headline", "") or "").strip()
+
+        state = CrankshaftUIShell._v5_15_2_map_card_action_state_for_node_id(
+            self,
+            objective_node_id,
+        )
+
+        if state is not None and getattr(state, "built", False):
+            return str(getattr(state, "progress_label", "") or "").strip()
+
+        return ""
+
+
+    def _v5_15_12_compact_card_action_detail(
+        self,
+        objective_node_id: str,
+    ) -> str:
+        """
+        V5.15.12 intentionally hides most card detail text.
+
+        The map should communicate through:
+        - band position
+        - title
+        - progress count
+        - one relevant action button
+        """
+
+        return ""
+
     def _objective_tree_card_band_purpose(
         self,
         band_label: str,
@@ -15685,16 +15746,35 @@ class CrankshaftUIShell:
         visual_node,
         colors: dict[str, str],
     ) -> tk.Frame:
-        title = str(getattr(visual_node, "label", "") or "Untitled Objective")
-        marker = self._card_map_marker_for_visual_node(visual_node)
+        """
+        V5.15.12 compact Objective Agent Map card.
 
-        structural_level = str(
-            getattr(visual_node, "structural_level", "") or "Objective"
-        )
-        status = str(getattr(visual_node, "status", "") or "unknown")
-        child_count = int(getattr(visual_node, "child_count", 0) or 0)
-        child_text = "1 child" if child_count == 1 else f"{child_count} children"
+        Visible card contract:
+        - title
+        - simple progress line
+        - one relevant action button when available
+
+        Hidden from primary card surface:
+        - structural role line
+        - proposed/active/internal status text
+        - child-count fine print
+        - waiting-on lists
+        - click-for-detail hint
+
+        Boundary:
+        - UI display only.
+        - Does not change ObjectiveTree structure.
+        - Does not change generation, parent synthesis, or root preview behavior.
+        - Does not implement true generated leaf-task architecture.
+        - Does not create RuntimeTasks.
+        - Does not mutate RuntimeTopology.
+        """
+
         node_id = str(getattr(visual_node, "objective_node_id", "") or "").strip()
+        title = CrankshaftUIShell._v5_15_12_compact_card_title(
+            self,
+            visual_node,
+        )
 
         action_state = CrankshaftUIShell._v5_15_2_map_card_action_state_for_node_id(
             self,
@@ -15707,12 +15787,13 @@ class CrankshaftUIShell:
             )
         )
 
+        action_button_text = ""
+        action_enabled = False
+
         if progress_counter is not None and getattr(progress_counter, "built", False):
-            action_card_line = getattr(progress_counter, "headline", "") or ""
             action_button_text = getattr(progress_counter, "button_text", "") or ""
             action_enabled = bool(getattr(progress_counter, "action_enabled", False))
-            action_detail = getattr(progress_counter, "subline", "") or ""
-            waiting_line = getattr(progress_counter, "waiting_line", "") or ""
+
             preview = CrankshaftUIShell._v5_15_7_latest_root_preview_for_display(
                 self
             )
@@ -15728,24 +15809,19 @@ class CrankshaftUIShell:
             ):
                 action_button_text = "Open Root Preview"
                 action_enabled = True
-                action_detail = "Root draft preview is ready to review."
+
         elif action_state is not None and getattr(action_state, "built", False):
-            action_card_line = getattr(action_state, "card_line", "") or ""
             action_button_text = getattr(action_state, "button_text", "") or ""
             action_enabled = bool(getattr(action_state, "action_enabled", False))
-            action_detail = getattr(action_state, "status_label", "") or ""
-            waiting_line = ""
-        else:
-            action_card_line = ""
-            action_button_text = ""
-            action_enabled = False
-            action_detail = ""
-            waiting_line = ""
 
-        detail_hint = (
-            "shown in Selected Detail"
-            if getattr(visual_node, "is_selected", False)
-            else "click for detail"
+        progress_line = CrankshaftUIShell._v5_15_12_compact_card_progress_line(
+            self,
+            node_id,
+        )
+
+        compact_detail = CrankshaftUIShell._v5_15_12_compact_card_action_detail(
+            self,
+            node_id,
         )
 
         card = tk.Frame(
@@ -15763,7 +15839,7 @@ class CrankshaftUIShell:
 
         tk.Label(
             card,
-            text=f"{getattr(visual_node, 'visual_token', '○')} {title}",
+            text=title,
             bg=colors["card"],
             fg=colors["text"],
             font=("Segoe UI", 9, "bold"),
@@ -15772,52 +15848,33 @@ class CrankshaftUIShell:
             justify="center",
         ).grid(row=0, column=0, sticky="ew")
 
-        tk.Label(
-            card,
-            text=f"[{marker}]",
-            bg=colors["card"],
-            fg=colors["text"],
-            font=("Segoe UI", 8, "bold"),
-            anchor="center",
-        ).grid(row=1, column=0, sticky="ew", pady=(3, 0))
+        next_row = 1
 
-        status_lines = [
-            structural_level,
-            f"{status} · {child_text}",
-        ]
-
-        if action_card_line:
-            status_lines.append(action_card_line)
-
-        tk.Label(
-            card,
-            text="\n".join(status_lines),
-            bg=colors["card"],
-            fg=colors["muted"],
-            font=("Segoe UI", 8),
-            anchor="center",
-            justify="center",
-            wraplength=150,
-        ).grid(row=2, column=0, sticky="ew", pady=(4, 0))
-
-        if action_detail:
+        if progress_line:
             tk.Label(
                 card,
-                text=(
-                    action_detail
-                    if not waiting_line
-                    else f"{action_detail}\n{waiting_line}"
-                ),
+                text=progress_line,
+                bg=colors["card"],
+                fg=colors["muted"],
+                font=("Segoe UI", 8),
+                anchor="center",
+                justify="center",
+                wraplength=150,
+            ).grid(row=next_row, column=0, sticky="ew", pady=(4, 0))
+            next_row += 1
+
+        if compact_detail:
+            tk.Label(
+                card,
+                text=compact_detail,
                 bg=colors["card"],
                 fg=colors["muted"],
                 font=("Segoe UI", 7, "italic"),
                 anchor="center",
                 justify="center",
                 wraplength=150,
-            ).grid(row=3, column=0, sticky="ew", pady=(4, 0))
-            next_row = 4
-        else:
-            next_row = 3
+            ).grid(row=next_row, column=0, sticky="ew", pady=(4, 0))
+            next_row += 1
 
         if action_button_text:
             button_state = "normal" if action_enabled else "disabled"
@@ -15848,14 +15905,35 @@ class CrankshaftUIShell:
             ).grid(row=next_row, column=0, sticky="ew", pady=(6, 0))
             next_row += 1
 
-        tk.Label(
+        def _click_card(event=None, objective_node_id=node_id):
+            CrankshaftUIShell._handle_objective_tree_visual_skeleton_node_click(
+                self,
+                objective_node_id,
+            )
+
+        card.bind("<Button-1>", _click_card)
+
+        for widget in card.winfo_children():
+            if isinstance(widget, tk.Button):
+                continue
+
+            widget.bind("<Button-1>", _click_card)
+
+        CrankshaftUIShell._bind_objective_tree_card_map_mousewheel(
+            self,
             card,
-            text=detail_hint,
-            bg=colors["card"],
-            fg=colors["muted"],
-            font=("Segoe UI", 7, "italic"),
-            anchor="center",
-        ).grid(row=next_row, column=0, sticky="ew", pady=(4, 0))
+        )
+
+        for widget in card.winfo_children():
+            CrankshaftUIShell._bind_objective_tree_card_map_mousewheel(
+                self,
+                widget,
+            )
+
+        if node_id:
+            self.objective_tree_card_map_node_widgets[node_id] = card
+
+        return card
 
         def _click_card(event=None, objective_node_id=node_id):
             CrankshaftUIShell._handle_objective_tree_visual_skeleton_node_click(
