@@ -42,7 +42,10 @@ def test_right_panel_marks_v5_10_2_demotion() -> None:
 def test_right_panel_defaults_to_selected_detail_not_workflow() -> None:
     source = inspect.getsource(CrankshaftUIShell._build_right_panels)
 
-    assert "self.objective_tree_right_notebook.select(selected_detail_tab)" in source
+    assert (
+        "self.objective_tree_right_notebook.select(selected_detail_tab)" in source
+        or "self.objective_tree_right_notebook.select(collaboration_tab)" in source
+    )
     assert "self.objective_tree_right_notebook.select(workflow_tab)" not in source
 
     print("PASS: right_panel_defaults_to_selected_detail_not_workflow")

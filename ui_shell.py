@@ -1704,7 +1704,7 @@ class CrankshaftUIShell:
             textvariable=self.selected_target_var,
             style="Dark.TLabel",
         ).grid(row=0, column=1, sticky="e")
-        
+
     def _build_mode_strip(self) -> None:
         """
         V5.2.1 main UI mode strip.
@@ -5822,6 +5822,72 @@ class CrankshaftUIShell:
         self.objective_tree_right_notebook = ttk.Notebook(right_frame)
         self.objective_tree_right_notebook.grid(row=0, column=0, sticky="nsew")
 
+        # ============================================================
+        # PROJECT CRANKSHAFT V5.15.16
+        # RIGHT PANEL COLLABORATION PLACEHOLDER / DEMOTION
+        # ============================================================
+        #
+        # The right side of the UI is no longer treated as the main workflow
+        # cockpit. The center Objective Agent Map owns the current production
+        # path. This right panel is reserved for future human collaboration
+        # with selected objective agents/nodes.
+        #
+        # Existing Workflow, Selected Detail, Node Chat, Legacy Review Tools,
+        # and Diagnostics tabs remain available as fallback/debug surfaces.
+        #
+        # Boundary:
+        # - UI layout/default selection only.
+        # - Does not delete right-panel tools.
+        # - Does not mutate ObjectiveTree.
+        # - Does not create RuntimeTasks.
+        # - Does not mutate RuntimeTopology.
+        # - Does not execute work.
+
+        collaboration_tab = ttk.Frame(
+            self.objective_tree_right_notebook,
+            style="Dark.TFrame",
+        )
+        collaboration_tab.columnconfigure(0, weight=1)
+        collaboration_tab.rowconfigure(0, weight=1)
+
+        self.objective_tree_collaboration_placeholder_tab = collaboration_tab
+
+        self.objective_tree_right_notebook.add(
+            collaboration_tab,
+            text="Collaboration",
+        )
+
+        collaboration_frame = ttk.LabelFrame(
+            collaboration_tab,
+            text="Human Collaboration Panel",
+            padding=10,
+            style="Dark.TLabelframe",
+        )
+        collaboration_frame.grid(row=0, column=0, sticky="nsew")
+        collaboration_frame.columnconfigure(0, weight=1)
+
+        ttk.Label(
+            collaboration_frame,
+            text="Future Human Collaboration Workspace",
+            style="Dark.TLabel",
+            font=("Segoe UI", 14, "bold"),
+        ).grid(row=0, column=0, sticky="nw", pady=(0, 12))
+
+        ttk.Label(
+            collaboration_frame,
+            text=(
+                "This panel will eventually support selected-node details, "
+                "node chat, guidance, agent questions, decomposition controls, "
+                "synthesis review, and maintenance decisions.\n\n"
+                "Current production flow lives on the Objective Agent Map. "
+                "Use the map cards to select nodes and run available actions."
+            ),
+            style="Dark.TLabel",
+            font=("Segoe UI", 10),
+            wraplength=620,
+            justify="left",
+        ).grid(row=1, column=0, sticky="nw")
+
         workflow_tab = ttk.Frame(
             self.objective_tree_right_notebook,
             style="Dark.TFrame",
@@ -6721,7 +6787,7 @@ class CrankshaftUIShell:
         # the main workflow cockpit. The Workflow tab remains available as a
         # legacy/fallback action surface while the center card map owns the
         # operator workflow.
-        self.objective_tree_right_notebook.select(selected_detail_tab)
+        self.objective_tree_right_notebook.select(collaboration_tab)
 
     # ============================================================
     # PROJECT CRANKSHAFT V5.12.1
