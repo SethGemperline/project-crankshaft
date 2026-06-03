@@ -2170,7 +2170,7 @@ class CrankshaftUIShell:
 
         self.objective_tree_center_notebook.add(
             visual_skeleton_tab,
-            text="Selected-Path Map",
+            text="Objective Agent Map",
         )
 
         visual_skeleton_button_frame = ttk.Frame(
@@ -2223,8 +2223,8 @@ class CrankshaftUIShell:
         ttk.Label(
             visual_skeleton_button_frame,
             text=(
-                "V5.6 Card Surface: click cards to select; "
-                "details stay in Selected Detail / Workflow / Debug Map."
+                "Objective Agent Map: click cards to select; "
+                "use card buttons to generate."
             ),
             style="Dark.TLabel",
             wraplength=520,
@@ -14498,7 +14498,10 @@ class CrankshaftUIShell:
 
             tk.Label(
                 band_frame,
-                text=f"Band {band_index}/{len(model.bands)} — {band.label}",
+                text=CrankshaftUIShell._v5_15_11_agent_map_band_label(
+                    self,
+                    band.label,
+                ),
                 bg=colors["bg"],
                 fg=colors["text"],
                 font=("Segoe UI", 10, "bold"),
@@ -14510,20 +14513,24 @@ class CrankshaftUIShell:
                 band.label,
             )
 
-            tk.Label(
-                band_frame,
-                text=purpose_text,
-                bg=colors["bg"],
-                fg=colors["muted"],
-                font=("Segoe UI", 8),
-                anchor="w",
-            ).grid(row=1, column=0, sticky="ew", pady=(2, 8))
+            cards_row = 1
+
+            if purpose_text:
+                tk.Label(
+                    band_frame,
+                    text=purpose_text,
+                    bg=colors["bg"],
+                    fg=colors["muted"],
+                    font=("Segoe UI", 8, "italic"),
+                    anchor="w",
+                ).grid(row=1, column=0, sticky="ew", pady=(2, 8))
+                cards_row = 2
 
             cards_frame = tk.Frame(
                 band_frame,
                 bg=colors["bg"],
             )
-            cards_frame.grid(row=2, column=0, sticky="ew")
+            cards_frame.grid(row=cards_row, column=0, sticky="ew")
             cards_frame.columnconfigure(0, weight=1)
 
             CrankshaftUIShell._bind_objective_tree_card_map_mousewheel(
@@ -15589,15 +15596,86 @@ class CrankshaftUIShell:
             CrankshaftUIShell._v5_15_2_status_message(self, message)
             return False
 
-    def _objective_tree_card_band_purpose(self, label: str) -> str:
-        purposes = {
-            "Root / Grandparent": "Project-level frame and selected-path anchor.",
-            "Parent / Workstream": "Major branch choices around the selected path.",
-            "Child Objective": "Coherent sub-objective options below the active branch.",
-            "Leaf / One-Shot Candidate": "Bounded candidates; display-only for now.",
-        }
+    # ============================================================
+    # PROJECT CRANKSHAFT V5.15.11
+    # OBJECTIVE AGENT MAP LANGUAGE CLEANUP
+    # ============================================================
+    #
+    # Purpose:
+    # - Simplify the primary ObjectiveTree map language.
+    # - Rename Selected-Path Map toward Objective Agent Map.
+    # - Reduce internal/developer wording on visible cards.
+    # - Keep [Future Leaf] as a clear placeholder for future leaf-task design.
+    #
+    # Boundary:
+    # - UI language/display only.
+    # - Does not change ObjectiveTree structure.
+    # - Does not change generation, parent synthesis, or root preview behavior.
+    # - Does not implement true generated leaf-task architecture.
+    # - Does not create RuntimeTasks.
+    # - Does not mutate RuntimeTopology.
 
-        return purposes.get(label, "Selected-path objective band.")
+    def _v5_15_11_agent_map_band_label(self, band_label: str) -> str:
+        clean = str(band_label or "").strip()
+
+        if clean == "Root / Grandparent":
+            return "Grandparent"
+
+        if clean == "Parent / Workstream":
+            return "Parent"
+
+        if clean == "Child Objective":
+            return "Child"
+
+        if clean == "Leaf / One-Shot Candidate":
+            return "[Future Leaf]"
+
+        return clean
+
+
+    def _v5_15_11_agent_map_band_purpose(self, band_label: str) -> str:
+        clean = str(band_label or "").strip()
+
+        if clean == "Leaf / One-Shot Candidate":
+            return (
+                "Future one-shot leaf tasks will appear here after the "
+                "delegatory node system is built."
+            )
+
+        return ""
+
+
+    def _v5_15_11_card_role_label(self, visual_node) -> str:
+        depth = int(getattr(visual_node, "depth", 0) or 0)
+
+        if depth <= 0:
+            return "Grandparent"
+
+        if depth == 1:
+            return "Parent"
+
+        if depth == 2:
+            return "Child"
+
+        return "[Future Leaf]"
+
+
+    def _v5_15_11_compact_card_status_line(self, visual_node) -> str:
+        child_count = int(getattr(visual_node, "child_count", 0) or 0)
+
+        if child_count <= 0:
+            return "Ready to generate"
+
+        return f"{child_count} child objectives"
+
+    def _objective_tree_card_band_purpose(
+        self,
+        band_label: str,
+    ) -> str:
+        return CrankshaftUIShell._v5_15_11_agent_map_band_purpose(
+            self,
+            band_label,
+        )
 
 
     def _build_objective_tree_visual_card(

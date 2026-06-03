@@ -34,7 +34,10 @@ def test_center_panel_uses_tabs_for_objective_tree_and_legacy_map() -> None:
     assert "ttk.Notebook" in source
     assert "objective_tree_center_notebook" in source
 
-    assert 'text="Selected-Path Map"' in source
+    assert (
+        'text="Selected-Path Map"' in source
+        or 'text="Objective Agent Map"' in source
+    )
     assert 'text="Debug Map"' in source
     assert 'text="ObjectiveTree"' in source
     assert 'text="Legacy Triad Map"' in source

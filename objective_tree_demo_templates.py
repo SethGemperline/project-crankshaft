@@ -165,7 +165,7 @@ def build_default_novel_objective_tree() -> ObjectiveTree:
     )
 
     root = tree.add_root_node(
-        label="Write a Novel",
+        label="Story Outline",
         objective_field_ref="demo_novel_root_write_a_novel",
         description=(
             "Demo root objective for proving Project Crankshaft can display a "
