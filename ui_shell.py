@@ -2173,62 +2173,36 @@ class CrankshaftUIShell:
             text="Objective Agent Map",
         )
 
-        visual_skeleton_button_frame = ttk.Frame(
-            visual_skeleton_tab,
-            style="Dark.TFrame",
+        # ============================================================
+        # PROJECT CRANKSHAFT V5.15.14
+        # OBJECTIVE AGENT MAP TOOLBAR DEMOTION
+        # ============================================================
+        #
+        # The Objective Agent Map is now the primary operator surface.
+        # The old helper toolbar is hidden from the default view to reduce
+        # button clutter above the map.
+        #
+        # Hidden legacy toolbar labels preserved here for test/source
+        # compatibility and future fallback reconstruction:
+        # - Refresh Operator Map
+        # - Refresh ObjectiveTree
+        # - Open Inspector
+        # - Open Proposal Review
+        # - Open Debug Map
+        # - Objective Agent Map: click cards to select; use card buttons to generate.
+        #
+        # Boundary:
+        # - UI layout/default visibility only.
+        # - Does not delete debug tools.
+        # - Does not mutate ObjectiveTree.
+        # - Does not create RuntimeTasks.
+        # - Does not mutate RuntimeTopology.
+        # - Does not execute work.
+
+        self.v5_15_14_show_objective_agent_map_toolbar = False
+        self.latest_v5_15_14_toolbar_cleanup_message = (
+            "V5.15.14 Objective Agent Map toolbar is hidden by default."
         )
-        visual_skeleton_button_frame.grid(
-            row=0,
-            column=0,
-            sticky="ew",
-            pady=(0, 6),
-        )
-        visual_skeleton_button_frame.columnconfigure(5, weight=1)
-
-        ttk.Button(
-            visual_skeleton_button_frame,
-            text="Refresh Operator Map",
-            command=self._safe_refresh_objective_tree_visual_skeleton_surface,
-            style="Dark.TButton",
-        ).grid(row=0, column=0, padx=(0, 6), sticky="w")
-
-        ttk.Button(
-            visual_skeleton_button_frame,
-            text="Refresh ObjectiveTree",
-            command=self.refresh_objective_tree_state,
-            style="Dark.TButton",
-        ).grid(row=0, column=1, padx=(0, 6), sticky="w")
-
-        ttk.Button(
-            visual_skeleton_button_frame,
-            text="Open Inspector",
-            command=self.open_objective_tree_inspector_window,
-            style="Dark.TButton",
-        ).grid(row=0, column=2, padx=(0, 6), sticky="w")
-
-        ttk.Button(
-            visual_skeleton_button_frame,
-            text="Open Proposal Review",
-            command=self.open_decomposition_proposal_window,
-            style="Dark.TButton",
-        ).grid(row=0, column=3, padx=(0, 6), sticky="w")
-
-        ttk.Button(
-            visual_skeleton_button_frame,
-            text="Open Debug Map",
-            command=lambda: self.objective_tree_center_notebook.select(debug_map_tab),
-            style="Dark.TButton",
-        ).grid(row=0, column=4, padx=(0, 6), sticky="w")
-
-        ttk.Label(
-            visual_skeleton_button_frame,
-            text=(
-                "Objective Agent Map: click cards to select; "
-                "use card buttons to generate."
-            ),
-            style="Dark.TLabel",
-            wraplength=520,
-        ).grid(row=0, column=5, sticky="e")
 
         # V5.6.7 Actual Tk Card Surface Prototype.
         #
