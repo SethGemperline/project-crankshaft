@@ -57,11 +57,13 @@ from objective_tree_inspector import (
 )
 
 from objective_tree_visual_skeleton import (
+    ObjectiveTreeVisualBand,
     build_selected_path_visual_map,
     format_leaf_concept_display_notes,
     format_selected_path_operator_map,
     format_selected_path_visual_map,
     format_visual_band_overflow_notes,
+    visual_node_from_objective_node,
 )
 
 from objective_tree_application import (
@@ -13939,6 +13941,136 @@ class CrankshaftUIShell:
 
         return row + 1
     
+    # ============================================================
+    # PROJECT CRANKSHAFT V5.15.10
+    # RESTORE SELECTED PARENT CHILD CARDS
+    # ============================================================
+    #
+    # Purpose:
+    # - Repair the live card map when a selected parent/workstream has
+    #   immediate children but the selected-path visual model leaves the
+    #   Child Objective band empty.
+    # - Keep selected parent/workstream cards usable as the map-owned primary
+    #   production surface.
+    #
+    # Boundary:
+    # - UI display/model repair only.
+    # - Does not mutate ObjectiveTree.
+    # - Does not create RuntimeTasks.
+    # - Does not mutate RuntimeTopology.
+    # - Does not implement true generated leaf-task architecture.
+
+    def _v5_15_10_restore_selected_parent_child_band(
+        self,
+        *,
+        model,
+        tree,
+        selected_id: str,
+    ):
+        """
+        V5.15.10.1 narrowed selected-parent child-card repair.
+
+        Repair rule:
+        - Only apply when the selected node is a depth-1 parent/workstream.
+        - Never apply when the selected node is the root.
+        - Never duplicate root workstreams into the Child Objective band.
+        - If the selected depth-1 workstream has children and the Child
+          Objective band is empty, fill Band 3 with that workstream's
+          immediate children.
+
+        Boundary:
+        - UI display/model repair only.
+        - Does not mutate ObjectiveTree.
+        - Does not create RuntimeTasks.
+        - Does not mutate RuntimeTopology.
+        - Does not implement true generated leaf-task architecture.
+        """
+
+        node_id = str(selected_id or "").strip()
+
+        if (
+            model is None
+            or tree is None
+            or not getattr(tree, "nodes_by_id", None)
+            or not node_id
+            or node_id not in tree.nodes_by_id
+        ):
+            return model
+
+        try:
+            selected_node = tree.get_node(node_id)
+        except Exception:
+            return model
+
+        selected_depth = int(getattr(selected_node, "depth", 0) or 0)
+
+        # Critical V5.15.10.1 fix:
+        # Root selected means its children belong in Parent / Workstream,
+        # not Child Objective. Do not duplicate root workstreams into Band 3.
+        if selected_depth != 1:
+            return model
+
+        try:
+            selected_children = list(tree.get_children(node_id))
+        except Exception:
+            selected_children = []
+
+        if not selected_children:
+            return model
+
+        bands = list(getattr(model, "bands", []) or [])
+
+        if not bands:
+            return model
+
+        child_band_index = None
+        child_band = None
+
+        for index, band in enumerate(bands):
+            if getattr(band, "label", "") == "Child Objective":
+                child_band_index = index
+                child_band = band
+                break
+
+        if child_band is None or child_band_index is None:
+            return model
+
+        # If the visual model already got this right, leave it alone.
+        existing_nodes = list(getattr(child_band, "nodes", []) or [])
+
+        if existing_nodes:
+            return model
+
+        selected_parent_id = str(
+            getattr(selected_node, "parent_objective_node_id", "") or ""
+        ).strip() or None
+
+        lineage_node_ids = list(getattr(model, "lineage_node_ids", []) or [])
+
+        visual_nodes = [
+            visual_node_from_objective_node(
+                tree=tree,
+                node=child,
+                selected_node_id=node_id,
+                lineage_node_ids=lineage_node_ids,
+                selected_node_parent_id=selected_parent_id,
+            )
+            for child in selected_children
+        ]
+
+        bands[child_band_index] = ObjectiveTreeVisualBand(
+            band_id=getattr(child_band, "band_id", "child_objective"),
+            label=getattr(child_band, "label", "Child Objective"),
+            depth=getattr(child_band, "depth", 2),
+            nodes=visual_nodes,
+            selected_node_id=getattr(child_band, "selected_node_id", node_id),
+            path_node_id=getattr(child_band, "path_node_id", None),
+            empty_message="",
+        )
+
+        model.bands[:] = bands
+
+        return model
     def _render_objective_tree_card_map_surface(self) -> bool:
         """
         V5.6.8 card surface polish.
@@ -13982,6 +14114,13 @@ class CrankshaftUIShell:
         model = build_selected_path_visual_map(
             tree=tree,
             selected_objective_node_id=selected_id,
+        )
+
+        model = CrankshaftUIShell._v5_15_10_restore_selected_parent_child_band(
+            self,
+            model=model,
+            tree=tree,
+            selected_id=selected_id,
         )
 
         current_row = 0

@@ -201,6 +201,7 @@ SMOKE_TESTS = [
     ("V5.15.7 root preview display surface", "v5_15_7_root_preview_display_surface_tests.py"),
     ("V5.15.8 demote bottom workflow card", "v5_15_8_demote_bottom_workflow_card_tests.py"),
     ("V5.15.9 map owned production flow freeze", "v5_15_9_map_owned_production_flow_freeze_tests.py"),
+    ("V5.15.10 restore selected parent child cards", "v5_15_10_restore_selected_parent_child_cards_tests.py"),
 ]
 
 
