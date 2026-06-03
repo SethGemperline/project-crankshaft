@@ -198,6 +198,7 @@ SMOKE_TESTS = [
     ("V5.15.4 parent root progress counters", "v5_15_4_parent_root_progress_counters_tests.py"),
     ("V5.15.5 one-click generate attach parent artifact", "v5_15_5_one_click_generate_attach_parent_artifact_tests.py"),
     ("V5.15.6 root card gated root draft preview", "v5_15_6_root_card_gated_root_draft_preview_tests.py"),
+    ("V5.15.7 root preview display surface", "v5_15_7_root_preview_display_surface_tests.py"),
 ]
 
 

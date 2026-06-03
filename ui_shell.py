@@ -363,6 +363,7 @@ from higher_synthesis import (
     format_higher_synthesis_packet,
     format_higher_synthesis_root_draft_preview,
     build_higher_synthesis_root_draft_preview_from_v5_14_gate,
+    format_higher_synthesis_root_draft_preview,
 )
 from higher_synthesis_generation import (
     HigherSynthesisGenerationResult,
@@ -397,6 +398,7 @@ from map_card_actions import (
     MAP_CARD_PROGRESS_COUNTER_VERSION,
     build_map_card_progress_counter,
     format_map_card_progress_counter,
+    MAP_CARD_ACTION_OPEN_ROOT_PREVIEW,
 )
 # ============================================================
 # PROJECT CRANKSHAFT V5.2.1
@@ -14697,6 +14699,166 @@ class CrankshaftUIShell:
 
         return True
 
+    # ============================================================
+    # PROJECT CRANKSHAFT V5.15.7
+    # ROOT PREVIEW DISPLAY / REVIEW SURFACE FROM MAP CARD
+    # ============================================================
+    #
+    # Purpose:
+    # - Show the latest V5.14 gated root draft preview from the map-owned
+    #   production flow.
+    # - Keep this as a readable preview/review surface, not an attachment step.
+    #
+    # Boundary:
+    # - Display/review only.
+    # - Does not attach the root draft.
+    # - Does not call provider root generation.
+    # - Does not create RuntimeTasks.
+    # - Does not mutate RuntimeTopology.
+    # - Does not implement true generated leaf-task architecture.
+    # - Does not route through Judgment.
+
+    def _v5_15_7_latest_root_preview_for_display(self):
+        preview = getattr(self, "latest_v5_15_6_gated_root_draft_preview", None)
+
+        if preview is not None:
+            return preview
+
+        return getattr(self, "latest_higher_synthesis_root_draft_preview", None)
+
+
+    def _v5_15_7_format_latest_root_preview_for_display(self) -> str:
+        preview = CrankshaftUIShell._v5_15_7_latest_root_preview_for_display(self)
+
+        if preview is None:
+            return (
+                "V5.15.7 ROOT DRAFT PREVIEW\n"
+                "===========================\n"
+                "No gated root draft preview has been generated yet."
+            )
+
+        try:
+            return format_higher_synthesis_root_draft_preview(preview)
+        except Exception:
+            lines = [
+                "V5.15.7 ROOT DRAFT PREVIEW",
+                "===========================",
+                f"Root: {getattr(preview, 'root_label', '')}",
+                f"Preview ID: {getattr(preview, 'preview_id', '')}",
+                f"Built: {getattr(preview, 'built', False)}",
+                f"Status: {getattr(preview, 'status', '')}",
+                f"Ready for Operator Review: {getattr(preview, 'ready_for_operator_review', False)}",
+                "",
+                "WORKSTREAM SECTIONS",
+                "-------------------",
+            ]
+
+            for section in list(getattr(preview, "workstream_sections", []) or []):
+                if isinstance(section, dict):
+                    label = section.get("workstream_label", "")
+                    artifact_id = section.get("latest_artifact_id", "")
+                    summary = section.get("integrated_summary", "")
+                else:
+                    label = getattr(section, "workstream_label", "")
+                    artifact_id = getattr(section, "latest_artifact_id", "")
+                    summary = getattr(section, "integrated_summary", "")
+
+                lines.extend(
+                    [
+                        f"- {label}",
+                        f"  Artifact: {artifact_id}",
+                        f"  Summary: {summary}",
+                    ]
+                )
+
+            lines.extend(
+                [
+                    "",
+                    "ROOT OUTLINE",
+                    "------------",
+                ]
+            )
+
+            for item in list(getattr(preview, "integrated_root_outline", []) or []):
+                lines.append(f"- {item}")
+
+            lines.extend(
+                [
+                    "",
+                    "CARRIED FORWARD FACTS",
+                    "---------------------",
+                ]
+            )
+
+            for fact in list(getattr(preview, "carried_forward_facts", []) or []):
+                lines.append(f"- {fact}")
+
+            return "\n".join(lines)
+
+
+    def _v5_15_7_open_root_preview_display_window(self) -> bool:
+        """
+        Open a readable display window for the latest gated root draft preview.
+
+        This is review/display only. It does not attach root output.
+        """
+
+        preview = CrankshaftUIShell._v5_15_7_latest_root_preview_for_display(self)
+
+        if preview is None:
+            message = "No gated root draft preview has been generated yet."
+            CrankshaftUIShell._v5_15_2_status_message(self, message)
+            return False
+
+        text = CrankshaftUIShell._v5_15_7_format_latest_root_preview_for_display(
+            self
+        )
+
+        window = tk.Toplevel(self.root)
+        window.title("V5.15.7 Root Draft Preview")
+        window.geometry("900x650")
+
+        frame = tk.Frame(window, bg="#111827", padx=10, pady=10)
+        frame.pack(fill="both", expand=True)
+
+        header = tk.Label(
+            frame,
+            text="Root Draft Preview",
+            bg="#111827",
+            fg="#e5e7eb",
+            font=("Segoe UI", 13, "bold"),
+            anchor="w",
+        )
+        header.pack(fill="x", pady=(0, 8))
+
+        preview_text = tk.Text(
+            frame,
+            wrap="word",
+            bg="#020617",
+            fg="#e5e7eb",
+            insertbackground="#e5e7eb",
+            font=("Consolas", 10),
+            relief="flat",
+            padx=10,
+            pady=10,
+        )
+        preview_text.pack(fill="both", expand=True)
+
+        preview_text.insert("1.0", text)
+        preview_text.configure(state="disabled")
+
+        close_button = tk.Button(
+            frame,
+            text="Close",
+            command=window.destroy,
+        )
+        close_button.pack(anchor="e", pady=(8, 0))
+
+        message = "Opened V5.15.7 root draft preview display."
+        CrankshaftUIShell._v5_15_2_status_message(self, message)
+
+        return True
+
     def _v5_15_2_run_map_card_action_for_node(
         self,
         objective_node_id: str,
@@ -14782,6 +14944,11 @@ class CrankshaftUIShell:
                         node_id,
                     )
                 )
+            
+            if action_key == MAP_CARD_ACTION_OPEN_ROOT_PREVIEW:
+                return CrankshaftUIShell._v5_15_7_open_root_preview_display_window(
+                    self
+                )
 
             CrankshaftUIShell._v5_15_2_status_message(
                 self,
@@ -14841,6 +15008,22 @@ class CrankshaftUIShell:
             action_enabled = bool(getattr(progress_counter, "action_enabled", False))
             action_detail = getattr(progress_counter, "subline", "") or ""
             waiting_line = getattr(progress_counter, "waiting_line", "") or ""
+            preview = CrankshaftUIShell._v5_15_7_latest_root_preview_for_display(
+                self
+            )
+
+            is_root_card = (
+                getattr(progress_counter, "node_kind", "") == "root_objective"
+            )
+
+            if (
+                is_root_card
+                and preview is not None
+                and bool(getattr(preview, "built", False))
+            ):
+                action_button_text = "Open Root Preview"
+                action_enabled = True
+                action_detail = "Root draft preview is ready to review."
         elif action_state is not None and getattr(action_state, "built", False):
             action_card_line = getattr(action_state, "card_line", "") or ""
             action_button_text = getattr(action_state, "button_text", "") or ""
@@ -14946,8 +15129,12 @@ class CrankshaftUIShell:
                 bd=1,
                 cursor="hand2" if action_enabled else "arrow",
                 command=(
-                    lambda objective_node_id=node_id: (
-                        CrankshaftUIShell._v5_15_2_run_map_card_action_for_node(
+                    lambda objective_node_id=node_id, button_text=action_button_text: (
+                        CrankshaftUIShell._v5_15_7_open_root_preview_display_window(
+                            self
+                        )
+                        if button_text == "Open Root Preview"
+                        else CrankshaftUIShell._v5_15_2_run_map_card_action_for_node(
                             self,
                             objective_node_id,
                         )
