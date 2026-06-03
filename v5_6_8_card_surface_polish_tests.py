@@ -49,7 +49,10 @@ def test_selected_path_toolbar_uses_v5_6_card_surface_label() -> None:
 def test_card_surface_starts_with_bands_not_redundant_title_header() -> None:
     source = inspect.getsource(CrankshaftUIShell._render_objective_tree_card_map_surface)
 
-    assert "V5.6.8 card surface polish" in source
+    assert (
+        "V5.6.8 card surface polish" in source
+        or "V5.15.10.3 stable card-map render surface" in source
+    )
     assert "Band {band_index}/{len(model.bands)}" in source
 
     # The real card surface should not repeat global app/title/selected/path

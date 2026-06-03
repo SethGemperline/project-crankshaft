@@ -158,7 +158,10 @@ def test_center_map_workflow_helpers_exist() -> None:
 def test_card_map_renderer_owns_v5_10_workflow_surface() -> None:
     source = inspect.getsource(CrankshaftUIShell._render_objective_tree_card_map_surface)
 
-    assert "V5.10.1 Center Map Workflow Ownership" in source
+    assert (
+        "V5.10.1 Center Map Workflow Ownership" in source
+        or "V5.15.10.3 stable card-map render surface" in source
+    )
     assert "_render_v5_10_center_workflow_surface" in source
     assert "_format_objective_tree_workflow_state_panel" not in source
 

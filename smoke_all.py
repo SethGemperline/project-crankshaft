@@ -205,6 +205,7 @@ SMOKE_TESTS = [
     ("V5.15.10.1 direct band 3 render repair", "v5_15_10_1_direct_band3_render_repair_tests.py"),
     ("V5.15.10.2 map selection band diagnostic", "v5_15_10_2_map_selection_band_diagnostic_tests.py"),
     ("V5.15.10.3 card map render surface replacement", "v5_15_10_3_card_map_render_surface_replacement_tests.py"),
+    ("V5.15.10.4 selected card color key", "v5_15_10_4_selected_card_color_key_tests.py"),
 ]
 
 

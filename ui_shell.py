@@ -9463,6 +9463,7 @@ class CrankshaftUIShell:
             "card": self.colors.get("surface", "#18212b"),
             "card_alt": self.colors.get("canvas_bg", "#0b121a"),
             "border": self.colors.get("muted", "#7f8b99"),
+            "selected": self.colors.get("accent", "#8fb8ff"),
             "text": self.colors.get("text", "#dce6f2"),
             "muted": self.colors.get("muted", "#9aa7b5"),
         }
@@ -14553,20 +14554,46 @@ class CrankshaftUIShell:
                 ).grid(row=0, column=0, sticky="ew")
             else:
                 for card_index, visual_node in enumerate(rendered_band_nodes):
-                    card = CrankshaftUIShell._build_objective_tree_visual_card(
-                        self,
-                        parent=cards_frame,
-                        visual_node=visual_node,
-                        colors=colors,
-                    )
-                    card.grid(
-                        row=0,
-                        column=card_index,
-                        sticky="nsew",
-                        padx=(0, 8),
-                        pady=4,
-                    )
-                    cards_frame.columnconfigure(card_index, weight=1)
+                    try:
+                        card = CrankshaftUIShell._build_objective_tree_visual_card(
+                            self,
+                            parent=cards_frame,
+                            visual_node=visual_node,
+                            colors=colors,
+                        )
+                        card.grid(
+                            row=0,
+                            column=card_index,
+                            sticky="nsew",
+                            padx=(0, 8),
+                            pady=4,
+                        )
+                        cards_frame.columnconfigure(card_index, weight=1)
+
+                    except Exception as exc:
+                        error_label = tk.Label(
+                            cards_frame,
+                            text=(
+                                "Card render failed:\n"
+                                f"{getattr(visual_node, 'label', 'unknown')}\n"
+                                f"{type(exc).__name__}: {exc}"
+                            ),
+                            bg=colors["bg"],
+                            fg="#ffb4b4",
+                            font=("Consolas", 8),
+                            anchor="w",
+                            justify="left",
+                            padx=8,
+                            pady=6,
+                        )
+                        error_label.grid(
+                            row=0,
+                            column=card_index,
+                            sticky="nsew",
+                            padx=(0, 8),
+                            pady=4,
+                        )
+                        cards_frame.columnconfigure(card_index, weight=1)
 
             current_row += 1
 
