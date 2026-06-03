@@ -1654,83 +1654,57 @@ class CrankshaftUIShell:
         ).grid(row=0, column=1, sticky="e")
 
     def _build_runtime_strip(self) -> None:
+        """
+        V5.15.15 Future Automated Runtime System demotion.
+
+        The old runtime belt controls are not the current primary workflow.
+        The Objective Agent Map owns the current manual production flow.
+
+        This strip is preserved as a future automation placeholder until
+        synthesis, decomposition, leaf tasks, and node-agent orchestration are
+        ready to be wired into a real automated run/pause/maintenance loop.
+
+        Boundary:
+        - UI layout/default visibility only.
+        - Does not delete runtime methods.
+        - Does not mutate ObjectiveTree.
+        - Does not create RuntimeTasks.
+        - Does not mutate RuntimeTopology.
+        - Does not execute work.
+        """
+
         runtime_strip = ttk.LabelFrame(
             self.root,
-            text="Runtime Belt",
+            text="Future Automated Runtime System",
             padding=8,
             style="Dark.TLabelframe",
         )
         runtime_strip.grid(row=1, column=0, sticky="ew", padx=10, pady=(0, 8))
+        runtime_strip.columnconfigure(0, weight=1)
+        runtime_strip.columnconfigure(1, weight=0)
 
-        for col in range(5):
-            runtime_strip.columnconfigure(col, weight=0)
-        runtime_strip.columnconfigure(5, weight=1)
-
-        button_frame = ttk.Frame(runtime_strip, style="Dark.TFrame")
-        button_frame.grid(row=0, column=0, columnspan=5, sticky="w")
-
-        self.run_button = ttk.Button(
-            button_frame, text="Run", command=self.run_full_cycle, style="Dark.TButton"
+        self.latest_v5_15_15_runtime_belt_cleanup_message = (
+            "V5.15.15 Future Automated Runtime System placeholder is shown; "
+            "legacy runtime controls are hidden by default."
         )
-        self.run_button.grid(row=0, column=0, padx=4, pady=2)
 
-        self.request_maintenance_button = ttk.Button(
-            button_frame,
-            text="Request Maintenance",
-            command=self.request_maintenance,
-            style="Dark.TButton",
-        )
-        self.request_maintenance_button.grid(row=0, column=1, padx=4, pady=2)
-
-        self.resume_button = ttk.Button(
-            button_frame, text="Resume", command=self.resume_system, style="Dark.TButton"
-        )
-        self.resume_button.grid(row=0, column=2, padx=4, pady=2)
-
-        self.step_button = ttk.Button(
-            button_frame, text="Step", command=self.step_once, style="Dark.TButton"
-        )
-        self.step_button.grid(row=0, column=3, padx=4, pady=2)
-
-        self.refresh_button = ttk.Button(
-            button_frame,
-            text="Refresh",
-            command=lambda: self.refresh_views("Manual refresh."),
-            style="Dark.TButton",
-        )
-        self.refresh_button.grid(row=0, column=4, padx=4, pady=2)
-
-        ttk.Button(
-            button_frame,
-            text="Objective Hierarchy",
-            command=self.open_objective_hierarchy_window,
-            style="Dark.TButton",
-        ).grid(row=0, column=5, padx=4, pady=2)
-
-        info_frame = ttk.Frame(runtime_strip, style="Dark.TFrame")
-        info_frame.grid(row=0, column=5, sticky="e")
-
-        ttk.Label(info_frame, textvariable=self.runtime_var, style="Dark.TLabel").grid(
-            row=0, column=0, padx=(12, 16), sticky="e"
-        )
-        ttk.Label(info_frame, textvariable=self.stage_var, style="Dark.TLabel").grid(
-            row=0, column=1, padx=(0, 16), sticky="e"
-        )
-        ttk.Label(info_frame, textvariable=self.cycle_var, style="Dark.TLabel").grid(
-            row=0, column=2, padx=(0, 16), sticky="e"
-        )
         ttk.Label(
-            info_frame,
+            runtime_strip,
+            text=(
+                "Planned automation layer: play / pause / maintenance controls "
+                "will return here after synthesis, decomposition, leaf tasks, "
+                "and node-agent orchestration are repaired."
+            ),
+            style="Dark.TLabel",
+            wraplength=980,
+        ).grid(row=0, column=0, sticky="w", padx=(0, 12))
+
+        ttk.Label(
+            runtime_strip,
             textvariable=self.selected_target_var,
             style="Dark.TLabel",
-        ).grid(row=0, column=3, padx=(0, 16), sticky="e")
-
-        ttk.Label(
-            info_frame,
-            textvariable=self.task_var,
-            style="Dark.TLabel",
-        ).grid(row=0, column=4, sticky="e")
-
+        ).grid(row=0, column=1, sticky="e")
+        
     def _build_mode_strip(self) -> None:
         """
         V5.2.1 main UI mode strip.
