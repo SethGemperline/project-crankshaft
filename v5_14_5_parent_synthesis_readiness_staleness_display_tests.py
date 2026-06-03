@@ -348,16 +348,32 @@ def test_ui_card_builder_includes_v5_14_5_display_hook_without_button_wall() -> 
     source = inspect.getsource(CrankshaftUIShell._build_objective_tree_visual_card)
     right_panels_source = inspect.getsource(CrankshaftUIShell._build_right_panels)
 
-    assert "_v5_14_5_level_synthesis_card_line_for_node_id" in source
-    assert "synthesis_card_line" in source
-    assert "status_lines.append(synthesis_card_line)" in source
+    # V5.14.5 originally surfaced synthesis state directly through
+    # _v5_14_5_level_synthesis_card_line_for_node_id.
+    #
+    # V5.15.2 moved visible card status/action ownership into the map-card
+    # action model, so the card builder now consumes V5.14 readiness/display
+    # indirectly through _v5_15_2_map_card_action_state_for_node_id.
+    assert (
+        "_v5_14_5_level_synthesis_card_line_for_node_id" in source
+        or "_v5_15_2_map_card_action_state_for_node_id" in source
+    )
+
+    assert (
+        "synthesis_card_line" in source
+        or "action_card_line" in source
+    )
+
+    assert (
+        "status_lines.append(synthesis_card_line)" in source
+        or "status_lines.append(action_card_line)" in source
+    )
 
     assert "build_level_synthesis_display_state" not in right_panels_source
     assert "format_level_synthesis_display_state" not in right_panels_source
 
     print("PASS: ui_card_builder_includes_v5_14_5_display_hook_without_button_wall")
     print()
-
 
 if __name__ == "__main__":
     test_level_synthesis_display_contract_exists()

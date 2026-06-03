@@ -14215,6 +14215,183 @@ class CrankshaftUIShell:
         CrankshaftUIShell._safe_refresh_objective_tree_workflow_state_panel(self)
         CrankshaftUIShell._safe_refresh_objective_tree_visual_skeleton_surface(self)
 
+    # ============================================================
+    # PROJECT CRANKSHAFT V5.15.3
+    # ONE-CLICK GENERATE / ACCEPT / WRITE-UPWARD AUTOMATION
+    # ============================================================
+    #
+    # Purpose:
+    # - Collapse the current child-node prototype sequence:
+    #     Generate -> Accept -> Write upward
+    #   into one map-card action.
+    # - Keep this attached to the node card that owns the action.
+    #
+    # Boundary:
+    # - Prototype child-node automation only.
+    # - Does not implement true generated leaf-task architecture.
+    # - Does not generate parent synthesis automatically.
+    # - Does not generate root drafts automatically.
+    # - Does not create RuntimeTasks.
+    # - Does not mutate RuntimeTopology.
+    # - Does not route through Judgment.
+    # - Does not remove manual review tools yet.
+
+    def _v5_15_3_generate_accept_write_node_output_for_card(
+        self,
+        objective_node_id: str,
+    ) -> bool:
+        """
+        V5.15.3 one-click child objective output path.
+
+        Runs the current prototype sequence:
+        1. select node
+        2. generate child output
+        3. accept generated output
+        4. write accepted output upward into ObjectiveTree metadata
+
+        This is not the future true leaf-task system.
+        """
+
+        node_id = str(objective_node_id or "").strip()
+
+        if not node_id:
+            CrankshaftUIShell._v5_15_2_status_message(
+                self,
+                "Generate failed: missing ObjectiveTree node id.",
+            )
+            return False
+
+        tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
+
+        if (
+            tree is None
+            or not getattr(tree, "nodes_by_id", None)
+            or node_id not in tree.nodes_by_id
+        ):
+            CrankshaftUIShell._v5_15_2_status_message(
+                self,
+                "Generate failed: ObjectiveTree node is not available.",
+            )
+            return False
+
+        node = tree.get_node(node_id)
+        node_label = str(getattr(node, "label", "") or node_id).strip()
+
+        selected = CrankshaftUIShell._v5_10_select_objective_node_for_primary_action(
+            self,
+            node_id,
+            message=f"V5.15.3 selected node for one-click generation: {node_label}",
+        )
+
+        if not selected:
+            CrankshaftUIShell._v5_15_2_status_message(
+                self,
+                f"Generate failed: could not select {node_label}.",
+            )
+            return False
+
+        generate_method = getattr(
+            CrankshaftUIShell,
+            "_main_workflow_generate_child_output_for_selected_node",
+            None,
+        )
+
+        if callable(generate_method):
+            generated = bool(generate_method(self))
+        else:
+            fallback_generate = getattr(
+                CrankshaftUIShell,
+                "generate_child_output_for_selected_objective_node",
+                None,
+            )
+
+            if not callable(fallback_generate):
+                CrankshaftUIShell._v5_15_2_status_message(
+                    self,
+                    "Generate failed: no child-output generation method is available.",
+                )
+                return False
+
+            fallback_generate(self)
+            generated = getattr(self, "latest_child_output_source", None) is not None
+
+        source = getattr(self, "latest_child_output_source", None)
+
+        if not generated or source is None:
+            message = getattr(
+                self,
+                "latest_child_output_generation_message",
+                f"Generate failed for {node_label}.",
+            )
+            CrankshaftUIShell._v5_15_2_refresh_map_after_card_action(self, message)
+            return False
+
+        source_child_id = str(
+            getattr(source, "child_objective_node_id", "") or ""
+        ).strip()
+
+        if source_child_id and source_child_id != node_id:
+            message = (
+                f"Generate failed for {node_label}: latest generated output "
+                "belongs to a different node."
+            )
+            CrankshaftUIShell._v5_15_2_refresh_map_after_card_action(self, message)
+            return False
+
+        accepted = (
+            CrankshaftUIShell._main_workflow_accept_child_output_for_upward_synthesis(
+                self
+            )
+        )
+
+        source = getattr(self, "latest_child_output_source", None)
+
+        if not accepted or source is None:
+            message = getattr(
+                self,
+                "latest_child_output_review_message",
+                f"Generated output for {node_label}, but acceptance failed.",
+            )
+            CrankshaftUIShell._v5_15_2_refresh_map_after_card_action(self, message)
+            return False
+
+        written = (
+            CrankshaftUIShell._main_workflow_write_accepted_child_output_upward_source(
+                self
+            )
+        )
+
+        bridge_result = getattr(
+            self,
+            "latest_child_output_upward_source_bridge_result",
+            None,
+        )
+
+        if (
+            not written
+            or bridge_result is None
+            or not bool(getattr(bridge_result, "bridged", False))
+        ):
+            message = getattr(
+                self,
+                "latest_child_output_upward_source_bridge_message",
+                f"Accepted output for {node_label}, but upward write failed.",
+            )
+            CrankshaftUIShell._v5_15_2_refresh_map_after_card_action(self, message)
+            return False
+
+        message = (
+            f"Generated, accepted, and wrote output upward for {node_label}."
+        )
+
+        self.latest_child_output_generation_message = message
+        self.latest_child_output_review_message = message
+        self.latest_child_output_upward_source_bridge_message = message
+        self.latest_v5_15_3_one_click_child_output_message = message
+
+        CrankshaftUIShell._v5_15_2_refresh_map_after_card_action(self, message)
+
+        return True
 
     def _v5_15_2_run_map_card_action_for_node(
         self,
@@ -14279,23 +14456,13 @@ class CrankshaftUIShell:
 
         try:
             if action_key == MAP_CARD_ACTION_GENERATE_NODE_OUTPUT:
-                CrankshaftUIShell.generate_child_output_for_selected_objective_node(
-                    self
+                return (
+                    CrankshaftUIShell._v5_15_3_generate_accept_write_node_output_for_card(
+                        self,
+                        node_id,
+                    )
                 )
-
-                message = getattr(
-                    self,
-                    "latest_child_output_generation_message",
-                    f"Generated node output for {action_state.label}.",
-                )
-
-                CrankshaftUIShell._v5_15_2_refresh_map_after_card_action(
-                    self,
-                    message,
-                )
-
-                return getattr(self, "latest_child_output_source", None) is not None
-
+            
             if action_key == MAP_CARD_ACTION_GENERATE_PARENT_SYNTHESIS:
                 result = (
                     CrankshaftUIShell._main_workflow_build_level_parent_synthesis_artifact(

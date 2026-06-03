@@ -77,7 +77,7 @@ def test_card_action_runner_routes_current_prototype_actions() -> None:
     )
 
     assert "MAP_CARD_ACTION_GENERATE_NODE_OUTPUT" in source
-    assert "generate_child_output_for_selected_objective_node" in source
+    assert "_v5_15_3_generate_accept_write_node_output_for_card" in source
 
     assert "MAP_CARD_ACTION_GENERATE_PARENT_SYNTHESIS" in source
     assert "_main_workflow_build_level_parent_synthesis_artifact" in source
