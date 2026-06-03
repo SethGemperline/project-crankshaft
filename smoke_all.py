@@ -203,6 +203,7 @@ SMOKE_TESTS = [
     ("V5.15.9 map owned production flow freeze", "v5_15_9_map_owned_production_flow_freeze_tests.py"),
     ("V5.15.10 restore selected parent child cards", "v5_15_10_restore_selected_parent_child_cards_tests.py"),
     ("V5.15.10.1 direct band 3 render repair", "v5_15_10_1_direct_band3_render_repair_tests.py"),
+    ("V5.15.10.2 map selection band diagnostic", "v5_15_10_2_map_selection_band_diagnostic_tests.py"),
 ]
 
 

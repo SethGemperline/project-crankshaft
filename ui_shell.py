@@ -1520,6 +1520,10 @@ class CrankshaftUIShell:
             label="Command / Report History (Developer)",
             command=self.open_command_report_history_window,
         )
+        view_menu.add_command(
+            label="V5.15.10.2 Map Band Diagnostic",
+            command=self.open_v5_15_10_2_map_band_diagnostic_window,
+        )
         view_menu.add_separator()
         view_menu.add_command(
             label="Refresh View",
@@ -6830,6 +6834,91 @@ class CrankshaftUIShell:
             style="Dark.TButton",
         ).grid(row=0, column=2, sticky="e")
 
+    def open_v5_15_10_2_map_band_diagnostic_window(self) -> None:
+        """
+        V5.15.10.2 diagnostic window for selected map band state.
+
+        Diagnostic only:
+        - reads selected ObjectiveTree node
+        - reads tree children
+        - reads selected-path visual model bands
+        - reads render-helper output
+        - does not mutate ObjectiveTree or runtime state
+        """
+
+        text = CrankshaftUIShell._v5_15_10_2_build_map_selection_band_diagnostic(
+            self
+        )
+
+        window = tk.Toplevel(self.root)
+        window.title("V5.15.10.2 Map Band Diagnostic")
+        window.geometry("950x720")
+
+        frame = ttk.Frame(
+            window,
+            padding=8,
+            style="Dark.TFrame",
+        )
+        frame.pack(fill="both", expand=True)
+        frame.rowconfigure(0, weight=1)
+        frame.columnconfigure(0, weight=1)
+
+        diagnostic_text = ScrolledText(
+            frame,
+            wrap="word",
+            height=34,
+            bg="#0f141a",
+            fg="#e6edf3",
+            insertbackground="#e6edf3",
+        )
+        diagnostic_text.grid(row=0, column=0, sticky="nsew")
+        diagnostic_text.insert("1.0", text)
+        diagnostic_text.configure(state="disabled")
+
+        button_frame = ttk.Frame(frame, style="Dark.TFrame")
+        button_frame.grid(row=1, column=0, sticky="ew", pady=(8, 0))
+        button_frame.columnconfigure(0, weight=1)
+
+        ttk.Button(
+            button_frame,
+            text="Refresh Diagnostic",
+            command=lambda: CrankshaftUIShell._v5_15_10_2_refresh_map_band_diagnostic_text(
+                self,
+                diagnostic_text,
+            ),
+            style="Dark.TButton",
+        ).grid(row=0, column=1, sticky="e")
+
+        ttk.Button(
+            button_frame,
+            text="Close",
+            command=window.destroy,
+            style="Dark.TButton",
+        ).grid(row=0, column=2, sticky="e", padx=(8, 0))
+
+        CrankshaftUIShell._v5_15_2_status_message(
+            self,
+            "Opened V5.15.10.2 map band diagnostic.",
+        )
+
+
+    def _v5_15_10_2_refresh_map_band_diagnostic_text(
+        self,
+        diagnostic_text,
+    ) -> None:
+        text = CrankshaftUIShell._v5_15_10_2_build_map_selection_band_diagnostic(
+            self
+        )
+
+        diagnostic_text.configure(state="normal")
+        diagnostic_text.delete("1.0", "end")
+        diagnostic_text.insert("1.0", text)
+        diagnostic_text.configure(state="disabled")
+
+        CrankshaftUIShell._v5_15_2_status_message(
+            self,
+            "Refreshed V5.15.10.2 map band diagnostic.",
+        )
 
     def open_command_report_history_window(self) -> None:
         """
@@ -14156,6 +14245,170 @@ class CrankshaftUIShell:
             )
             for child in children
         ]
+    
+    # ============================================================
+    # PROJECT CRANKSHAFT V5.15.10.2
+    # MAP SELECTION / BAND DIAGNOSTIC TRACE
+    # ============================================================
+    #
+    # Purpose:
+    # - Diagnose why the live card map does not show selected parent/workstream
+    #   children in Band 3.
+    # - Trace selected node, raw child ids, tree.get_children, visual model
+    #   bands, and render-helper output in one readable report.
+    #
+    # Boundary:
+    # - Diagnostic/report only.
+    # - Does not mutate ObjectiveTree.
+    # - Does not create RuntimeTasks.
+    # - Does not mutate RuntimeTopology.
+    # - Does not implement true generated leaf-task architecture.
+
+    def _v5_15_10_2_build_map_selection_band_diagnostic(
+        self,
+        selected_id: str | None = None,
+    ) -> str:
+        tree = CrankshaftUIShell._get_objective_tree_for_inspector(self)
+
+        selected_node_id = str(
+            selected_id
+            or getattr(self, "selected_objective_node_id", "")
+            or ""
+        ).strip()
+
+        lines = [
+            "V5.15.10.2 MAP SELECTION / BAND DIAGNOSTIC",
+            "==========================================",
+            "",
+        ]
+
+        if tree is None or not getattr(tree, "nodes_by_id", None):
+            lines.append("No ObjectiveTree state is available.")
+            return "\n".join(lines)
+
+        nodes_by_id = getattr(tree, "nodes_by_id", {}) or {}
+
+        lines.extend(
+            [
+                f"Tree ID: {getattr(tree, 'tree_id', 'none')}",
+                f"Tree Label: {getattr(tree, 'label', 'none')}",
+                f"Root Node ID: {getattr(tree, 'root_objective_node_id', 'none')}",
+                f"UI selected_objective_node_id: {getattr(self, 'selected_objective_node_id', None)}",
+                f"Diagnostic selected_id: {selected_node_id or 'none'}",
+                "",
+            ]
+        )
+
+        if not selected_node_id or selected_node_id not in nodes_by_id:
+            lines.append("Selected node is missing from tree.nodes_by_id.")
+            return "\n".join(lines)
+
+        selected_node = tree.get_node(selected_node_id)
+
+        raw_child_ids = list(
+            getattr(selected_node, "child_objective_node_ids", []) or []
+        )
+
+        try:
+            tree_children = list(tree.get_children(selected_node_id))
+        except Exception as exc:
+            tree_children = []
+            lines.append(f"tree.get_children(...) raised: {exc}")
+
+        tree_child_labels = [
+            str(getattr(child, "label", "") or "")
+            for child in tree_children
+        ]
+        tree_child_ids = [
+            str(getattr(child, "objective_node_id", "") or "")
+            for child in tree_children
+        ]
+
+        lines.extend(
+            [
+                "SELECTED NODE",
+                "-------------",
+                f"Label: {getattr(selected_node, 'label', '')}",
+                f"Node ID: {getattr(selected_node, 'objective_node_id', '')}",
+                f"Depth: {getattr(selected_node, 'depth', '')}",
+                f"Parent ID: {getattr(selected_node, 'parent_objective_node_id', None)}",
+                f"Raw child_objective_node_ids count: {len(raw_child_ids)}",
+                f"Raw child_objective_node_ids: {raw_child_ids or 'none'}",
+                f"tree.get_children count: {len(tree_children)}",
+                f"tree.get_children ids: {tree_child_ids or 'none'}",
+                f"tree.get_children labels: {tree_child_labels or 'none'}",
+                "",
+            ]
+        )
+
+        model = build_selected_path_visual_map(
+            tree=tree,
+            selected_objective_node_id=selected_node_id,
+        )
+
+        lines.extend(
+            [
+                "VISUAL MODEL",
+                "------------",
+                f"Model selected ID: {getattr(model, 'selected_node_id', None)}",
+                f"Model selected label: {getattr(model, 'selected_label', '')}",
+                f"Model selected depth: {getattr(model, 'selected_depth', '')}",
+                f"Lineage IDs: {getattr(model, 'lineage_node_ids', [])}",
+                f"Lineage Labels: {getattr(model, 'lineage_labels', [])}",
+                f"Direct descendant IDs: {getattr(model, 'direct_descendant_node_ids', [])}",
+                "",
+                "BANDS",
+                "-----",
+            ]
+        )
+
+        for band in list(getattr(model, "bands", []) or []):
+            band_nodes = list(getattr(band, "nodes", []) or [])
+            band_labels = [
+                str(getattr(node, "label", "") or "")
+                for node in band_nodes
+            ]
+            band_ids = [
+                str(getattr(node, "objective_node_id", "") or "")
+                for node in band_nodes
+            ]
+
+            rendered_nodes = (
+                CrankshaftUIShell._v5_15_10_1_render_nodes_for_band(
+                    self,
+                    model=model,
+                    tree=tree,
+                    selected_id=selected_node_id,
+                    band=band,
+                )
+            )
+            rendered_labels = [
+                str(getattr(node, "label", "") or "")
+                for node in list(rendered_nodes or [])
+            ]
+            rendered_ids = [
+                str(getattr(node, "objective_node_id", "") or "")
+                for node in list(rendered_nodes or [])
+            ]
+
+            lines.extend(
+                [
+                    f"{getattr(band, 'label', '')} [{getattr(band, 'band_id', '')}]",
+                    f"- depth={getattr(band, 'depth', '')}",
+                    f"- path_node_id={getattr(band, 'path_node_id', None)}",
+                    f"- selected_node_id={getattr(band, 'selected_node_id', None)}",
+                    f"- model nodes count={len(band_nodes)}",
+                    f"- model node ids={band_ids or 'none'}",
+                    f"- model labels={band_labels or 'none'}",
+                    f"- render-helper count={len(rendered_nodes or [])}",
+                    f"- render-helper ids={rendered_ids or 'none'}",
+                    f"- render-helper labels={rendered_labels or 'none'}",
+                    f"- empty_message={getattr(band, 'empty_message', '') or 'none'}",
+                    "",
+                ]
+            )
+
+        return "\n".join(lines)
 
     def _render_objective_tree_card_map_surface(self) -> bool:
         """

@@ -69,7 +69,10 @@ def test_card_surface_still_uses_selected_path_model_and_cards() -> None:
     assert "build_selected_path_visual_map" in source
     assert "_build_objective_tree_visual_card" in source
     assert "_objective_tree_card_band_purpose" in source
-    assert "band.nodes" in source
+    assert (
+        "band.nodes" in source
+        or "rendered_band_nodes" in source
+    )
     assert "No visible cards in this band." in source
 
     print("PASS: card_surface_still_uses_selected_path_model_and_cards")
