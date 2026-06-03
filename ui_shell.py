@@ -64,6 +64,7 @@ from objective_tree_visual_skeleton import (
     format_selected_path_visual_map,
     format_visual_band_overflow_notes,
     visual_node_from_objective_node,
+    BAND_CHILD_OBJECTIVE,
 )
 
 from objective_tree_application import (
@@ -14071,6 +14072,91 @@ class CrankshaftUIShell:
         model.bands[:] = bands
 
         return model
+    
+    # ============================================================
+    # PROJECT CRANKSHAFT V5.15.10.1
+    # DIRECT BAND 3 RENDER REPAIR
+    # ============================================================
+    #
+    # Purpose:
+    # - If selected parent/workstream Band 3 is empty in the live card map,
+    #   directly render that selected node's immediate children.
+    # - Avoid duplicating root workstreams into Band 3.
+    #
+    # Boundary:
+    # - UI display repair only.
+    # - Does not mutate ObjectiveTree.
+    # - Does not create RuntimeTasks.
+    # - Does not mutate RuntimeTopology.
+    # - Does not implement true generated leaf-task architecture.
+
+    def _v5_15_10_1_render_nodes_for_band(
+        self,
+        *,
+        model,
+        tree,
+        selected_id: str,
+        band,
+    ) -> list:
+        existing_nodes = list(getattr(band, "nodes", []) or [])
+
+        if existing_nodes:
+            return existing_nodes
+
+        band_id = str(getattr(band, "band_id", "") or "").strip()
+        band_label = str(getattr(band, "label", "") or "").strip()
+
+        if band_id != BAND_CHILD_OBJECTIVE and band_label != "Child Objective":
+            return existing_nodes
+
+        node_id = str(selected_id or "").strip()
+
+        if (
+            tree is None
+            or not getattr(tree, "nodes_by_id", None)
+            or not node_id
+            or node_id not in tree.nodes_by_id
+        ):
+            return existing_nodes
+
+        try:
+            selected_node = tree.get_node(node_id)
+        except Exception:
+            return existing_nodes
+
+        selected_depth = int(getattr(selected_node, "depth", 0) or 0)
+
+        # Root selected:
+        # Band 2 owns root children/workstreams.
+        # Band 3 must not duplicate those workstreams.
+        if selected_depth != 1:
+            return existing_nodes
+
+        try:
+            children = list(tree.get_children(node_id))
+        except Exception:
+            children = []
+
+        if not children:
+            return existing_nodes
+
+        selected_parent_id = str(
+            getattr(selected_node, "parent_objective_node_id", "") or ""
+        ).strip() or None
+
+        lineage_node_ids = list(getattr(model, "lineage_node_ids", []) or [])
+
+        return [
+            visual_node_from_objective_node(
+                tree=tree,
+                node=child,
+                selected_node_id=node_id,
+                lineage_node_ids=lineage_node_ids,
+                selected_node_parent_id=selected_parent_id,
+            )
+            for child in children
+        ]
+
     def _render_objective_tree_card_map_surface(self) -> bool:
         """
         V5.6.8 card surface polish.
@@ -14183,7 +14269,17 @@ class CrankshaftUIShell:
                 cards_frame,
             )
 
-            if not band.nodes:
+            rendered_band_nodes = (
+                CrankshaftUIShell._v5_15_10_1_render_nodes_for_band(
+                    self,
+                    model=model,
+                    tree=tree,
+                    selected_id=selected_id,
+                    band=band,
+                )
+            )
+
+            if not rendered_band_nodes:
                 tk.Label(
                     cards_frame,
                     text=band.empty_message or "No visible cards in this band.",
@@ -14195,7 +14291,7 @@ class CrankshaftUIShell:
                     pady=6,
                 ).grid(row=0, column=0, sticky="ew")
             else:
-                for card_index, visual_node in enumerate(band.nodes):
+                for card_index, visual_node in enumerate(rendered_band_nodes):
                     card = CrankshaftUIShell._build_objective_tree_visual_card(
                         self,
                         parent=cards_frame,
