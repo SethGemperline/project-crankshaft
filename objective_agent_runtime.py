@@ -558,8 +558,20 @@ def activate_single_objective_agent_cycle(
         state_before,
         status=OBJECTIVE_AGENT_STATUS_ACTIVE,
         readiness="running_single_cycle",
-        note="ObjectiveAgent activated for one V5.16.3 cycle.",
+        note="",
         updated_at=actual_started_at,
+    )
+
+    active_state = replace(
+        active_state,
+        metadata={
+            **dict(active_state.metadata),
+            "last_activation_note": (
+                "ObjectiveAgent activated for one V5.16.3 cycle."
+            ),
+            "last_activation_started_at": actual_started_at,
+            "preserves_prior_latest_cycle_note_for_context": True,
+        },
     )
 
     registry = update_objective_agent_state_in_registry(
