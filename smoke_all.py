@@ -222,6 +222,7 @@ SMOKE_TESTS = [
     ("V5.16.8 agent owned leaf delegation bridge", "v5_16_8_agent_owned_leaf_delegation_bridge_tests.py"),
     ("V5.16.9 child agent output packet parent bridge", "v5_16_9_child_agent_output_packet_parent_bridge_tests.py"),
     ("V5.16.10 parent agent child packet cycle", "v5_16_10_parent_agent_child_packet_cycle_tests.py"),
+    ("V5.16.11 parent agent output packet higher bridge", "v5_16_11_parent_agent_output_packet_higher_bridge_tests.py"),
 ]
 
 
