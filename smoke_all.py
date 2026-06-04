@@ -219,6 +219,7 @@ SMOKE_TESTS = [
     ("V5.16.5 agent cycle budget contract", "v5_16_5_agent_cycle_budget_contract_tests.py"),
     ("V5.16.6 objective agent leaf task contract", "v5_16_6_objective_agent_leaf_task_contract_tests.py"),
     ("V5.16.7 deterministic leaf task execution", "v5_16_7_deterministic_leaf_task_execution_tests.py"),
+    ("V5.16.8 agent owned leaf delegation bridge", "v5_16_8_agent_owned_leaf_delegation_bridge_tests.py"),
 ]
 
 
