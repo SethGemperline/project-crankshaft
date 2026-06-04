@@ -227,6 +227,7 @@ SMOKE_TESTS = [
     ("V5.16.13 end to end objective agent chain demo", "v5_16_13_end_to_end_objective_agent_chain_demo_tests.py"),
     ("V5.16.14 bounded multi step agent cycle", "v5_16_14_bounded_multi_step_agent_cycle_tests.py"),
     ("V5.16.15 objective agent foundation freeze", "v5_16_15_objective_agent_foundation_freeze_tests.py"),
+    ("V5.17.1 objective agent provider contract", "v5_17_1_objective_agent_provider_contract_tests.py"),
 ]
 
 
