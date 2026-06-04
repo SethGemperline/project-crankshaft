@@ -10,6 +10,7 @@ from objective_agent import (
     OBJECTIVE_AGENT_STATUS_BLOCKED,
     OBJECTIVE_AGENT_STATUS_READY,
     OBJECTIVE_AGENT_STOP_REASON_BLOCKED,
+    OBJECTIVE_AGENT_STOP_REASON_BUDGET_EXHAUSTED,
     OBJECTIVE_AGENT_STOP_REASON_READY,
     ObjectiveAgentCycleBudget,
     ObjectiveAgentState,
@@ -28,16 +29,23 @@ from objective_agent_registry import (
     update_objective_agent_state_in_registry,
     validate_objective_agent_registry,
 )
+from objective_agent_cycle_budget import (
+    OBJECTIVE_AGENT_CYCLE_BUDGET_VERSION,
+    normalize_objective_agent_cycle_budget,
+    spend_objective_agent_cycle_budget,
+    validate_objective_agent_cycle_budget,
+)
 
 
 # ============================================================
-# PROJECT CRANKSHAFT V5.16.3
-# SINGLE OBJECTIVE AGENT ACTIVATION CYCLE
+# PROJECT CRANKSHAFT V5.16.3 / V5.16.5
+# SINGLE OBJECTIVE AGENT ACTIVATION CYCLE + BUDGET GATE
 # ============================================================
 #
 # Purpose:
 # - Activate one ObjectiveTree node-agent for one bounded cycle.
 # - Build a local chainmail-style activation context.
+# - Enforce the V5.16.5 ObjectiveAgent cycle budget.
 # - Run a deterministic fake/provider-shaped cycle result.
 # - Save updated ObjectiveAgentState into the registry.
 # - Refresh lightweight ObjectiveTree node metadata from registry state.
@@ -552,7 +560,96 @@ def activate_single_objective_agent_cycle(
 
     actual_started_at = _clean_text(started_at) or _utc_now_iso()
     actual_completed_at = _clean_text(completed_at) or actual_started_at
-    budget = cycle_budget or ObjectiveAgentCycleBudget(max_calls=1, max_steps=1)
+
+    budget = normalize_objective_agent_cycle_budget(
+        cycle_budget,
+        default_max_calls=1,
+        default_max_steps=1,
+    )
+
+    budget_validation = validate_objective_agent_cycle_budget(budget)
+
+    budget_gate_blocking_flags = list(budget_validation.blocking_flags)
+
+    if budget_validation.calls_remaining <= 0:
+        budget_gate_blocking_flags.append("max_calls_exhausted")
+
+    if budget_validation.steps_remaining <= 0:
+        budget_gate_blocking_flags.append("max_steps_exhausted")
+
+    if not budget_validation.can_continue:
+        blocked_state = objective_agent_state_with_cycle_record(
+            state_before,
+            status_after=OBJECTIVE_AGENT_STATUS_BLOCKED,
+            stop_reason=OBJECTIVE_AGENT_STOP_REASON_BUDGET_EXHAUSTED,
+            cycle_note=(
+                "ObjectiveAgent activation blocked before provider call: "
+                "cycle budget exhausted."
+            ),
+            warning_flags=list(budget_validation.warning_flags),
+            blocking_flags=list(budget_gate_blocking_flags),
+            started_at=actual_started_at,
+            completed_at=actual_completed_at,
+        )
+
+        exhausted_budget = replace(
+            budget,
+            stop_reason=OBJECTIVE_AGENT_STOP_REASON_BUDGET_EXHAUSTED,
+        )
+
+        blocked_state = replace(
+            blocked_state,
+            cycle_budget=exhausted_budget,
+            metadata={
+                **dict(blocked_state.metadata),
+                "runtime_version": OBJECTIVE_AGENT_RUNTIME_VERSION,
+                "cycle_budget_version": OBJECTIVE_AGENT_CYCLE_BUDGET_VERSION,
+                "budget_blocked_before_provider": True,
+                "cycle_budget": exhausted_budget.to_dict(),
+            },
+        )
+
+        registry = update_objective_agent_state_in_registry(
+            registry=registry,
+            state=blocked_state,
+        )
+
+        refresh_result = refresh_objective_agent_node_metadata_from_registry(
+            tree=tree,
+            registry=registry,
+            objective_node_id=cleaned_node_id,
+            bound_at=actual_completed_at,
+        )
+
+        return registry, ObjectiveAgentActivationResult(
+            version=OBJECTIVE_AGENT_RUNTIME_VERSION,
+            activated=False,
+            tree_id=tree_id,
+            objective_node_id=cleaned_node_id,
+            objective_node_label=node_label,
+            agent_id=blocked_state.agent_id,
+            cycle_index=blocked_state.cycle_index,
+            status_before=state_before.status,
+            status_after=blocked_state.status,
+            stop_reason=OBJECTIVE_AGENT_STOP_REASON_BUDGET_EXHAUSTED,
+            provider_source="budget_gate",
+            produced_artifact_refs=[],
+            created_leaf_refs=[],
+            consumed_leaf_refs=[],
+            context_built=False,
+            registry_state_count=len(registry.states_by_node_id),
+            metadata_refreshed=refresh_result.bound,
+            cycle_note=blocked_state.latest_cycle_note,
+            local_state_summary=blocked_state.local_state_summary,
+            message=(
+                f"ObjectiveAgent {node_label} activation blocked before provider call: "
+                "cycle budget exhausted."
+            ),
+            updated_state=blocked_state,
+            context=None,
+            warning_flags=list(budget_validation.warning_flags),
+            blocking_flags=list(budget_gate_blocking_flags),
+        )
 
     active_state = objective_agent_state_with_status(
         state_before,
@@ -587,23 +684,48 @@ def activate_single_objective_agent_cycle(
 
     provider_callable = provider or deterministic_fake_objective_agent_cycle_provider
 
-    try:
-        provider_raw_result = provider_callable(context, active_state, budget)
-        provider_result = _provider_result_from_raw(
-            provider_raw_result,
-            fallback_provider_source=OBJECTIVE_AGENT_FAKE_PROVIDER_SOURCE,
-        )
-    except Exception as exc:
+    budget_use_result = spend_objective_agent_cycle_budget(
+        budget,
+        calls=1,
+        steps=1,
+        success_stop_reason=OBJECTIVE_AGENT_STOP_REASON_READY,
+    )
+    spent_budget = budget_use_result.budget_after
+
+    if not budget_use_result.allowed:
         provider_result = ObjectiveAgentCycleProviderResult(
-            provider_source="provider_exception",
+            provider_source="budget_gate",
             succeeded=False,
-            cycle_note=f"Provider failed: {exc}",
-            local_state_summary="",
+            cycle_note=(
+                "ObjectiveAgent activation blocked: cycle budget cannot cover "
+                "provider step."
+            ),
+            local_state_summary=active_state.local_state_summary,
             status_after=OBJECTIVE_AGENT_STATUS_BLOCKED,
-            stop_reason=OBJECTIVE_AGENT_STOP_REASON_BLOCKED,
-            blocking_flags=["provider_exception"],
-            raw_provider_payload=str(exc),
+            stop_reason=OBJECTIVE_AGENT_STOP_REASON_BUDGET_EXHAUSTED,
+            produced_artifact_refs=[],
+            warning_flags=list(budget_use_result.warning_flags),
+            blocking_flags=list(budget_use_result.blocking_flags),
+            raw_provider_payload=budget_use_result.to_dict(),
         )
+    else:
+        try:
+            provider_raw_result = provider_callable(context, active_state, spent_budget)
+            provider_result = _provider_result_from_raw(
+                provider_raw_result,
+                fallback_provider_source=OBJECTIVE_AGENT_FAKE_PROVIDER_SOURCE,
+            )
+        except Exception as exc:
+            provider_result = ObjectiveAgentCycleProviderResult(
+                provider_source="provider_exception",
+                succeeded=False,
+                cycle_note=f"Provider failed: {exc}",
+                local_state_summary="",
+                status_after=OBJECTIVE_AGENT_STATUS_BLOCKED,
+                stop_reason=OBJECTIVE_AGENT_STOP_REASON_BLOCKED,
+                blocking_flags=["provider_exception"],
+                raw_provider_payload=str(exc),
+            )
 
     status_after = (
         provider_result.status_after
@@ -637,12 +759,15 @@ def activate_single_objective_agent_cycle(
             provider_result.local_state_summary
             or updated_state.local_state_summary
         ),
+        cycle_budget=spent_budget,
         metadata={
             **dict(updated_state.metadata),
             "runtime_version": OBJECTIVE_AGENT_RUNTIME_VERSION,
             "provider_source": provider_result.provider_source,
             "single_cycle_activation": True,
-            "cycle_budget": budget.to_dict(),
+            "cycle_budget_version": OBJECTIVE_AGENT_CYCLE_BUDGET_VERSION,
+            "cycle_budget": spent_budget.to_dict(),
+            "budget_use_result": budget_use_result.to_dict(),
             "produced_artifact_text": provider_result.produced_artifact_text,
         },
     )
@@ -724,8 +849,22 @@ def format_objective_agent_activation_context(
         f"Prior status: {context.prior_status}",
         f"Prior cycle index: {context.prior_cycle_index}",
         f"Parent: {context.parent_label or '(none)'}",
-        f"Siblings: {', '.join(context.sibling_labels) if context.sibling_labels else '(none)'}",
-        f"Immediate children: {', '.join(context.immediate_child_labels) if context.immediate_child_labels else '(none)'}",
+        (
+            "Siblings: "
+            + (
+                ", ".join(context.sibling_labels)
+                if context.sibling_labels
+                else "(none)"
+            )
+        ),
+        (
+            "Immediate children: "
+            + (
+                ", ".join(context.immediate_child_labels)
+                if context.immediate_child_labels
+                else "(none)"
+            )
+        ),
         "",
         "Assignment:",
         context.assignment,

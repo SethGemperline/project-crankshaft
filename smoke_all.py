@@ -216,6 +216,7 @@ SMOKE_TESTS = [
     ("V5.16.2 agent registry node binding", "v5_16_2_agent_registry_node_binding_tests.py"),
     ("V5.16.3 single agent activation cycle", "v5_16_3_single_agent_activation_cycle_tests.py"),
     ("V5.16.4 sleep wake reactivation", "v5_16_4_sleep_wake_reactivation_tests.py"),
+    ("V5.16.5 agent cycle budget contract", "v5_16_5_agent_cycle_budget_contract_tests.py"),
 ]
 
 
