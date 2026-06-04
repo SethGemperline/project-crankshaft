@@ -230,6 +230,7 @@ SMOKE_TESTS = [
     ("V5.17.1 objective agent provider contract", "v5_17_1_objective_agent_provider_contract_tests.py"),
     ("V5.17.2 objective agent chainmail context", "v5_17_2_objective_agent_chainmail_context_tests.py"),
     ("V5.17.3 deterministic provider adapter harness", "v5_17_3_deterministic_provider_adapter_harness_tests.py"),
+    ("V5.17.4 objective agent behavior cycle", "v5_17_4_objective_agent_behavior_cycle_tests.py"),
 ]
 
 
