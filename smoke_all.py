@@ -232,6 +232,7 @@ SMOKE_TESTS = [
     ("V5.17.3 deterministic provider adapter harness", "v5_17_3_deterministic_provider_adapter_harness_tests.py"),
     ("V5.17.4 objective agent behavior cycle", "v5_17_4_objective_agent_behavior_cycle_tests.py"),
     ("V5.17.5 objective agent decision policy", "v5_17_5_objective_agent_decision_policy_tests.py"),
+    ("V5.17.6 agent chosen leaf request realization", "v5_17_6_agent_chosen_leaf_request_realization_tests.py"),
 ]
 
 
