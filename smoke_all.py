@@ -217,6 +217,7 @@ SMOKE_TESTS = [
     ("V5.16.3 single agent activation cycle", "v5_16_3_single_agent_activation_cycle_tests.py"),
     ("V5.16.4 sleep wake reactivation", "v5_16_4_sleep_wake_reactivation_tests.py"),
     ("V5.16.5 agent cycle budget contract", "v5_16_5_agent_cycle_budget_contract_tests.py"),
+    ("V5.16.6 objective agent leaf task contract", "v5_16_6_objective_agent_leaf_task_contract_tests.py"),
 ]
 
 
