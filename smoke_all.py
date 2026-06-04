@@ -235,6 +235,7 @@ SMOKE_TESTS = [
     ("V5.17.6 agent chosen leaf request realization", "v5_17_6_agent_chosen_leaf_request_realization_tests.py"),
     ("V5.17.7 objective agent self check", "v5_17_7_objective_agent_self_check_tests.py"),
     ("V5.17.8 objective agent policy checked cycle", "v5_17_8_objective_agent_policy_checked_cycle_tests.py"),
+    ("V5.17.9 policy checked child packet bridge", "v5_17_9_policy_checked_child_packet_bridge_tests.py"),
 ]
 
 
