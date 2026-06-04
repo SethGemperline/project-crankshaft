@@ -212,7 +212,8 @@ SMOKE_TESTS = [
     ("V5.15.16 right panel collaboration placeholder", "v5_15_16_right_panel_collaboration_placeholder_tests.py"),
     ("V5.15.17 future runtime placeholder visual polish", "v5_15_17_future_runtime_placeholder_visual_polish_tests.py"),
     ("V5.15.18 hide legacy workflow toggle", "v5_15_18_hide_legacy_workflow_toggle_tests.py"),
-("V5.16.1 objective agent state contract", "v5_16_1_objective_agent_state_contract_tests.py"),
+    ("V5.16.1 objective agent state contract", "v5_16_1_objective_agent_state_contract_tests.py"),
+    ("V5.16.2 agent registry node binding", "v5_16_2_agent_registry_node_binding_tests.py"),
 ]
 
 
