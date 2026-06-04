@@ -226,6 +226,7 @@ SMOKE_TESTS = [
     ("V5.16.12 higher root agent parent packet cycle", "v5_16_12_higher_root_agent_parent_packet_cycle_tests.py"),
     ("V5.16.13 end to end objective agent chain demo", "v5_16_13_end_to_end_objective_agent_chain_demo_tests.py"),
     ("V5.16.14 bounded multi step agent cycle", "v5_16_14_bounded_multi_step_agent_cycle_tests.py"),
+    ("V5.16.15 objective agent foundation freeze", "v5_16_15_objective_agent_foundation_freeze_tests.py"),
 ]
 
 
