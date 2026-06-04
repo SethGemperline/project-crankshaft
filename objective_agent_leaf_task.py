@@ -53,6 +53,15 @@ OBJECTIVE_AGENT_LEAF_STATUS_ACTIVE = "active"
 OBJECTIVE_AGENT_LEAF_STATUS_COMPLETE = "complete"
 OBJECTIVE_AGENT_LEAF_STATUS_CONSUMED = "consumed"
 OBJECTIVE_AGENT_LEAF_STATUS_BLOCKED = "blocked"
+OBJECTIVE_AGENT_LEAF_EXECUTION_VERSION = (
+    "v5_16_7_deterministic_leaf_task_execution"
+)
+
+OBJECTIVE_AGENT_LEAF_EXECUTOR_DETERMINISTIC = (
+    "deterministic_leaf_task_executor"
+)
+
+OBJECTIVE_AGENT_LEAF_ARTIFACT_KIND_RESULT = "leaf_task_result_artifact"
 
 _ALLOWED_LEAF_STATUSES = {
     OBJECTIVE_AGENT_LEAF_STATUS_PROPOSED,
@@ -163,6 +172,58 @@ class ObjectiveAgentLeafAttachmentResult:
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
+@dataclass(frozen=True)
+class ObjectiveAgentLeafTaskExecutionResult:
+    version: str
+    executed: bool
+
+    leaf_task_id: str
+    leaf_label: str
+
+    owner_agent_id: str
+    owner_node_id: str
+    owner_node_label: str
+
+    executor_ref: str
+    artifact_ref: str
+    artifact_kind: str
+    produced_summary: str
+    produced_content: str
+
+    status_before: str = ""
+    status_after: str = ""
+
+    executed_at: str = ""
+    message: str = ""
+
+    warning_flags: list[str] = field(default_factory=list)
+    blocking_flags: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class ObjectiveAgentLeafConsumptionResult:
+    version: str
+    consumed: bool
+
+    agent_id: str
+    node_id: str
+    node_label: str
+
+    leaf_task_id: str
+    leaf_label: str
+    artifact_ref: str
+
+    consumed_leaf_count: int = 0
+    message: str = ""
+
+    warning_flags: list[str] = field(default_factory=list)
+    blocking_flags: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
 
 def _clean_text(value: Any) -> str:
     return str(value or "").strip()
@@ -454,6 +515,291 @@ def attach_leaf_task_ref_to_agent_state(
         blocking_flags=[],
     )
 
+def deterministic_execute_objective_agent_leaf_task(
+    *,
+    leaf_task: ObjectiveAgentLeafTask,
+    executed_at: Optional[str] = None,
+) -> ObjectiveAgentLeafTaskExecutionResult:
+    """
+    Execute one leaf task with a deterministic bounded executor.
+
+    This is not a RuntimeTask and does not call a provider. It creates a
+    one-shot leaf result artifact ref and marks the leaf complete.
+    """
+
+    validation = validate_objective_agent_leaf_task(leaf_task)
+
+    if not validation.is_valid:
+        return ObjectiveAgentLeafTaskExecutionResult(
+            version=OBJECTIVE_AGENT_LEAF_EXECUTION_VERSION,
+            executed=False,
+            leaf_task_id=_clean_text(getattr(leaf_task, "leaf_task_id", "")),
+            leaf_label=_clean_text(getattr(leaf_task, "label", "")),
+            owner_agent_id=_clean_text(getattr(leaf_task, "owner_agent_id", "")),
+            owner_node_id=_clean_text(getattr(leaf_task, "owner_node_id", "")),
+            owner_node_label=_clean_text(getattr(leaf_task, "owner_node_label", "")),
+            executor_ref=OBJECTIVE_AGENT_LEAF_EXECUTOR_DETERMINISTIC,
+            artifact_ref="",
+            artifact_kind=OBJECTIVE_AGENT_LEAF_ARTIFACT_KIND_RESULT,
+            produced_summary="",
+            produced_content="",
+            status_before=_clean_text(getattr(leaf_task, "status", "")),
+            status_after=OBJECTIVE_AGENT_LEAF_STATUS_BLOCKED,
+            executed_at=_clean_text(executed_at) or _utc_now_iso(),
+            message="Leaf task execution blocked: invalid leaf task.",
+            warning_flags=list(validation.warning_flags),
+            blocking_flags=list(validation.blocking_flags),
+        )
+
+    actual_executed_at = _clean_text(executed_at) or _utc_now_iso()
+    artifact_ref = f"leaf_artifact_{leaf_task.leaf_task_id}"
+
+    if "name" in leaf_task.label.lower():
+        produced_content = (
+            "Name option set:\n"
+            "- Mara Vale — grounded, tense, resilient.\n"
+            "- Elian Cross — literary, wounded, determined.\n"
+            "- Sera Voss — sharp, guarded, pressure-ready."
+        )
+    else:
+        produced_content = (
+            f"Leaf result for {leaf_task.label}: {leaf_task.instruction}"
+        )
+
+    produced_summary = (
+        f"{leaf_task.label} produced a deterministic one-shot leaf result."
+    )
+
+    return ObjectiveAgentLeafTaskExecutionResult(
+        version=OBJECTIVE_AGENT_LEAF_EXECUTION_VERSION,
+        executed=True,
+        leaf_task_id=leaf_task.leaf_task_id,
+        leaf_label=leaf_task.label,
+        owner_agent_id=leaf_task.owner_agent_id,
+        owner_node_id=leaf_task.owner_node_id,
+        owner_node_label=leaf_task.owner_node_label,
+        executor_ref=OBJECTIVE_AGENT_LEAF_EXECUTOR_DETERMINISTIC,
+        artifact_ref=artifact_ref,
+        artifact_kind=OBJECTIVE_AGENT_LEAF_ARTIFACT_KIND_RESULT,
+        produced_summary=produced_summary,
+        produced_content=produced_content,
+        status_before=leaf_task.status,
+        status_after=OBJECTIVE_AGENT_LEAF_STATUS_COMPLETE,
+        executed_at=actual_executed_at,
+        message=(
+            f"Leaf task {leaf_task.label} executed deterministically and "
+            f"produced {artifact_ref}."
+        ),
+        warning_flags=list(validation.warning_flags),
+        blocking_flags=[],
+    )
+
+
+def apply_leaf_task_execution_result(
+    *,
+    leaf_task: ObjectiveAgentLeafTask,
+    execution_result: ObjectiveAgentLeafTaskExecutionResult,
+) -> ObjectiveAgentLeafTask:
+    """
+    Return a completed leaf task with execution result fields attached.
+
+    This updates the leaf task record only. It does not mutate ObjectiveTree.
+    """
+
+    if (
+        execution_result is None
+        or not execution_result.executed
+        or execution_result.leaf_task_id != leaf_task.leaf_task_id
+    ):
+        return replace(
+            leaf_task,
+            status=OBJECTIVE_AGENT_LEAF_STATUS_BLOCKED,
+            updated_at=_utc_now_iso(),
+            blocking_flags=[
+                *list(leaf_task.blocking_flags),
+                "missing_or_mismatched_leaf_execution_result",
+            ],
+        )
+
+    return replace(
+        leaf_task,
+        status=OBJECTIVE_AGENT_LEAF_STATUS_COMPLETE,
+        updated_at=execution_result.executed_at,
+        produced_artifact_ref=execution_result.artifact_ref,
+        produced_summary=execution_result.produced_summary,
+        metadata={
+            **dict(leaf_task.metadata),
+            "leaf_execution_version": OBJECTIVE_AGENT_LEAF_EXECUTION_VERSION,
+            "executor_ref": execution_result.executor_ref,
+            "artifact_kind": execution_result.artifact_kind,
+            "produced_content": execution_result.produced_content,
+            "executed_at": execution_result.executed_at,
+            "does_not_create_runtime_task": True,
+            "does_not_mutate_runtime_topology": True,
+        },
+    )
+
+
+def execute_and_update_objective_agent_leaf_task(
+    *,
+    registry: Optional[ObjectiveAgentLeafTaskRegistry],
+    leaf_task_id: str,
+    executed_at: Optional[str] = None,
+) -> tuple[ObjectiveAgentLeafTaskRegistry, ObjectiveAgentLeafTaskExecutionResult]:
+    """
+    Execute a registered leaf task and store the completed record back
+    into the leaf registry.
+    """
+
+    if registry is None:
+        registry = make_objective_agent_leaf_task_registry()
+
+    task = get_objective_agent_leaf_task(registry, leaf_task_id)
+
+    if task is None:
+        result = ObjectiveAgentLeafTaskExecutionResult(
+            version=OBJECTIVE_AGENT_LEAF_EXECUTION_VERSION,
+            executed=False,
+            leaf_task_id=_clean_text(leaf_task_id),
+            leaf_label="",
+            owner_agent_id="",
+            owner_node_id="",
+            owner_node_label="",
+            executor_ref=OBJECTIVE_AGENT_LEAF_EXECUTOR_DETERMINISTIC,
+            artifact_ref="",
+            artifact_kind=OBJECTIVE_AGENT_LEAF_ARTIFACT_KIND_RESULT,
+            produced_summary="",
+            produced_content="",
+            status_before="",
+            status_after=OBJECTIVE_AGENT_LEAF_STATUS_BLOCKED,
+            executed_at=_clean_text(executed_at) or _utc_now_iso(),
+            message="Leaf task execution blocked: leaf task missing from registry.",
+            blocking_flags=["missing_leaf_task"],
+        )
+        return registry, result
+
+    result = deterministic_execute_objective_agent_leaf_task(
+        leaf_task=task,
+        executed_at=executed_at,
+    )
+    updated_task = apply_leaf_task_execution_result(
+        leaf_task=task,
+        execution_result=result,
+    )
+
+    registry = register_objective_agent_leaf_task(
+        registry=registry,
+        leaf_task=updated_task,
+    )
+
+    return registry, result
+
+
+def consume_completed_leaf_task_result_into_agent_state(
+    *,
+    agent_state: ObjectiveAgentState,
+    leaf_task: ObjectiveAgentLeafTask,
+    consumed_at: Optional[str] = None,
+) -> tuple[ObjectiveAgentState, ObjectiveAgentLeafConsumptionResult]:
+    """
+    Consume a completed direct leaf task into its owning ObjectiveAgent state.
+
+    This lets the agent carry the one-shot leaf artifact forward. It does not
+    execute the leaf and does not mutate ObjectiveTree.
+    """
+
+    state_validation = validate_objective_agent_state(agent_state)
+    leaf_validation = validate_objective_agent_leaf_task(leaf_task)
+
+    warning_flags = [
+        *state_validation.warning_flags,
+        *leaf_validation.warning_flags,
+    ]
+    blocking_flags = [
+        *state_validation.blocking_flags,
+        *leaf_validation.blocking_flags,
+    ]
+
+    if leaf_task.owner_agent_id != agent_state.agent_id:
+        blocking_flags.append("leaf_owner_agent_mismatch")
+
+    if leaf_task.owner_node_id != agent_state.node_id:
+        blocking_flags.append("leaf_owner_node_mismatch")
+
+    if leaf_task.leaf_task_id not in agent_state.leaf_task_refs:
+        blocking_flags.append("leaf_task_not_attached_to_agent_state")
+
+    if leaf_task.status != OBJECTIVE_AGENT_LEAF_STATUS_COMPLETE:
+        blocking_flags.append("leaf_task_not_complete")
+
+    if not _clean_text(leaf_task.produced_artifact_ref):
+        blocking_flags.append("missing_leaf_artifact_ref")
+
+    if blocking_flags:
+        return agent_state, ObjectiveAgentLeafConsumptionResult(
+            version=OBJECTIVE_AGENT_LEAF_EXECUTION_VERSION,
+            consumed=False,
+            agent_id=agent_state.agent_id,
+            node_id=agent_state.node_id,
+            node_label=agent_state.node_label,
+            leaf_task_id=leaf_task.leaf_task_id,
+            leaf_label=leaf_task.label,
+            artifact_ref=leaf_task.produced_artifact_ref,
+            consumed_leaf_count=len(agent_state.consumed_leaf_task_refs),
+            message="Completed leaf task could not be consumed by agent state.",
+            warning_flags=warning_flags,
+            blocking_flags=blocking_flags,
+        )
+
+    consumed_refs = list(agent_state.consumed_leaf_task_refs)
+
+    if leaf_task.leaf_task_id not in consumed_refs:
+        consumed_refs.append(leaf_task.leaf_task_id)
+
+    artifact_refs = list(agent_state.owned_artifact_refs)
+
+    if leaf_task.produced_artifact_ref not in artifact_refs:
+        artifact_refs.append(leaf_task.produced_artifact_ref)
+
+    actual_consumed_at = _clean_text(consumed_at) or _utc_now_iso()
+
+    updated_state = replace(
+        agent_state,
+        consumed_leaf_task_refs=consumed_refs,
+        owned_artifact_refs=artifact_refs,
+        latest_agent_artifact_ref=leaf_task.produced_artifact_ref,
+        local_state_summary=(
+            f"{agent_state.node_label} consumed leaf task "
+            f"{leaf_task.label}: {leaf_task.produced_summary}"
+        ),
+        updated_at=actual_consumed_at,
+        metadata={
+            **dict(agent_state.metadata),
+            "leaf_execution_version": OBJECTIVE_AGENT_LEAF_EXECUTION_VERSION,
+            "latest_consumed_leaf_task_ref": leaf_task.leaf_task_id,
+            "latest_consumed_leaf_artifact_ref": leaf_task.produced_artifact_ref,
+            "consumed_leaf_task_count": len(consumed_refs),
+            "leaf_result_consumed_at": actual_consumed_at,
+        },
+    )
+
+    return updated_state, ObjectiveAgentLeafConsumptionResult(
+        version=OBJECTIVE_AGENT_LEAF_EXECUTION_VERSION,
+        consumed=True,
+        agent_id=updated_state.agent_id,
+        node_id=updated_state.node_id,
+        node_label=updated_state.node_label,
+        leaf_task_id=leaf_task.leaf_task_id,
+        leaf_label=leaf_task.label,
+        artifact_ref=leaf_task.produced_artifact_ref,
+        consumed_leaf_count=len(updated_state.consumed_leaf_task_refs),
+        message=(
+            f"{updated_state.node_label} consumed completed leaf task "
+            f"{leaf_task.label}."
+        ),
+        warning_flags=warning_flags,
+        blocking_flags=[],
+    )
 
 def validate_objective_agent_leaf_task_registry(
     registry: ObjectiveAgentLeafTaskRegistry,
@@ -555,6 +901,40 @@ def format_objective_agent_leaf_task(task: ObjectiveAgentLeafTask) -> str:
 
     return "\n".join(lines).strip()
 
+def format_objective_agent_leaf_execution_result(
+    result: ObjectiveAgentLeafTaskExecutionResult,
+) -> str:
+    lines = [
+        "OBJECTIVE AGENT LEAF EXECUTION RESULT",
+        "=====================================",
+        f"Version: {result.version}",
+        f"Executed: {result.executed}",
+        f"Leaf task: {result.leaf_label} [{result.leaf_task_id}]",
+        f"Owner: {result.owner_node_label} [{result.owner_agent_id}]",
+        f"Executor: {result.executor_ref}",
+        f"Status: {result.status_before} -> {result.status_after}",
+        f"Artifact ref: {result.artifact_ref}",
+        f"Artifact kind: {result.artifact_kind}",
+    ]
+
+    if result.message:
+        lines.extend(["", "Message:", result.message])
+
+    if result.produced_summary:
+        lines.extend(["", "Produced summary:", result.produced_summary])
+
+    if result.produced_content:
+        lines.extend(["", "Produced content:", result.produced_content])
+
+    if result.warning_flags:
+        lines.extend(["", "Warnings:"])
+        lines.extend(f"- {flag}" for flag in result.warning_flags)
+
+    if result.blocking_flags:
+        lines.extend(["", "Blocking flags:"])
+        lines.extend(f"- {flag}" for flag in result.blocking_flags)
+
+    return "\n".join(lines).strip()
 
 def format_objective_agent_leaf_task_registry_summary(
     registry: ObjectiveAgentLeafTaskRegistry,
