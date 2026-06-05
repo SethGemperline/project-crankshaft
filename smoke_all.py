@@ -259,6 +259,7 @@ SMOKE_TESTS = [
     ("V5.21.3 child question intake answer readiness", "v5_21_3_child_question_intake_answer_readiness_tests.py"),
     ("V5.21.4 child downhill question answer packet", "v5_21_4_child_downhill_question_answer_packet_tests.py"),
     ("V5.21.5 parent downhill answer consumption", "v5_21_5_parent_downhill_answer_consumption_tests.py"),
+    ("V5.21.6 downhill uphill clarification freeze", "v5_21_6_downhill_uphill_clarification_freeze_tests.py"),
 ]
 
 
