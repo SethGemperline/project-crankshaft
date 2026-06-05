@@ -249,6 +249,7 @@ SMOKE_TESTS = [
     ("V5.19.4 any node upward packet bridge", "v5_19_4_any_node_upward_packet_bridge_tests.py"),
     ("V5.19.5 multi role node transition validation", "v5_19_5_multi_role_node_transition_validation_tests.py"),
     ("V5.19.6 generic hierarchy behavior freeze", "v5_19_6_generic_hierarchy_behavior_freeze_tests.py"),
+    ("V5.20.1 workstream packet readiness", "v5_20_1_workstream_packet_readiness_tests.py"),
 ]
 
 
