@@ -264,6 +264,7 @@ SMOKE_TESTS = [
     ("V5.22.2 downhill question propagation plan", "v5_22_2_downhill_question_propagation_plan_tests.py"),
     ("V5.22.3 question response leaf need plan", "v5_22_3_question_response_leaf_need_plan_tests.py"),
     ("V5.22.4 mixed question handling plan", "v5_22_4_mixed_question_handling_plan_tests.py"),
+    ("V5.22.5 recursive clarification foundation freeze", "v5_22_5_recursive_clarification_foundation_freeze_tests.py"),
 ]
 
 
