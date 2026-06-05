@@ -253,6 +253,7 @@ SMOKE_TESTS = [
     ("V5.20.2 higher root workstream consumption contract", "v5_20_2_higher_root_workstream_consumption_contract_tests.py"),
     ("V5.20.3 higher root workstream consumption cycle", "v5_20_3_higher_root_workstream_consumption_cycle_tests.py"),
     ("V5.20.4 higher root output artifact", "v5_20_4_higher_root_output_artifact_tests.py"),
+    ("V5.20.5 multi level uphill flow freeze", "v5_20_5_multi_level_uphill_flow_freeze_tests.py"),
 ]
 
 
