@@ -261,6 +261,7 @@ SMOKE_TESTS = [
     ("V5.21.5 parent downhill answer consumption", "v5_21_5_parent_downhill_answer_consumption_tests.py"),
     ("V5.21.6 downhill uphill clarification freeze", "v5_21_6_downhill_uphill_clarification_freeze_tests.py"),
     ("V5.22.1 question response strategy contract", "v5_22_1_question_response_strategy_contract_tests.py"),
+    ("V5.22.2 downhill question propagation plan", "v5_22_2_downhill_question_propagation_plan_tests.py"),
 ]
 
 
