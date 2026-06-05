@@ -268,6 +268,7 @@ SMOKE_TESTS = [
     ("V5.23.1 bidirectional growth workflow contract", "v5_23_1_bidirectional_growth_workflow_contract_tests.py"),
     ("V5.23.2 plan inspector report layer", "v5_23_2_plan_inspector_report_layer_tests.py"),
     ("V5.23.3 planned child question route preview", "v5_23_3_planned_child_question_route_preview_tests.py"),
+    ("V5.23.4 execute planned child question routing", "v5_23_4_execute_planned_child_question_routing_tests.py"),
 ]
 
 
