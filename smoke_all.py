@@ -241,6 +241,7 @@ SMOKE_TESTS = [
     ("V5.18.2 immediate child packet readiness", "v5_18_2_immediate_child_packet_readiness_tests.py"),
     ("V5.18.3 parent child packet consumption contract", "v5_18_3_parent_child_packet_consumption_contract_tests.py"),
     ("V5.18.4 parent agent consumption cycle", "v5_18_4_parent_agent_consumption_cycle_tests.py"),
+    ("V5.18.5 parent workstream packet bridge", "v5_18_5_parent_workstream_packet_bridge_tests.py"),
 ]
 
 
