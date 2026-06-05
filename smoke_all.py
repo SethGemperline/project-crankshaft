@@ -243,6 +243,7 @@ SMOKE_TESTS = [
     ("V5.18.4 parent agent consumption cycle", "v5_18_4_parent_agent_consumption_cycle_tests.py"),
     ("V5.18.5 parent workstream packet bridge", "v5_18_5_parent_workstream_packet_bridge_tests.py"),
     ("V5.18.6 local family flow freeze", "v5_18_6_local_family_flow_freeze_tests.py"),
+    ("V5.19.1 generic node family role resolver", "v5_19_1_generic_node_family_role_resolver_tests.py"),
 ]
 
 
