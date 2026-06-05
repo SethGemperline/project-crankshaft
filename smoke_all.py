@@ -257,6 +257,7 @@ SMOKE_TESTS = [
     ("V5.21.1 downhill question contract", "v5_21_1_downhill_question_contract_tests.py"),
     ("V5.21.2 downhill question router", "v5_21_2_downhill_question_router_tests.py"),
     ("V5.21.3 child question intake answer readiness", "v5_21_3_child_question_intake_answer_readiness_tests.py"),
+    ("V5.21.4 child downhill question answer packet", "v5_21_4_child_downhill_question_answer_packet_tests.py"),
 ]
 
 
