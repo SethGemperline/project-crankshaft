@@ -272,6 +272,7 @@ SMOKE_TESTS = [
     ("V5.23.5 planned leaf need preview", "v5_23_5_planned_leaf_need_preview_tests.py"),
     ("V5.23.6 realize planned leaf needs", "v5_23_6_realize_planned_leaf_needs_tests.py"),
     ("V5.23.7 leaf execution result capture", "v5_23_7_leaf_execution_result_capture_tests.py"),
+    ("V5.23.8 agent consumes leaf result", "v5_23_8_agent_consumes_leaf_result_tests.py"),
 ]
 
 
