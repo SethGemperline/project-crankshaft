@@ -270,6 +270,7 @@ SMOKE_TESTS = [
     ("V5.23.3 planned child question route preview", "v5_23_3_planned_child_question_route_preview_tests.py"),
     ("V5.23.4 execute planned child question routing", "v5_23_4_execute_planned_child_question_routing_tests.py"),
     ("V5.23.5 planned leaf need preview", "v5_23_5_planned_leaf_need_preview_tests.py"),
+    ("V5.23.6 realize planned leaf needs", "v5_23_6_realize_planned_leaf_needs_tests.py"),
 ]
 
 
