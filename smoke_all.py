@@ -247,6 +247,7 @@ SMOKE_TESTS = [
     ("V5.19.2 any node child readiness scanner", "v5_19_2_any_node_child_readiness_scanner_tests.py"),
     ("V5.19.3 any node parent consumption cycle", "v5_19_3_any_node_parent_consumption_cycle_tests.py"),
     ("V5.19.4 any node upward packet bridge", "v5_19_4_any_node_upward_packet_bridge_tests.py"),
+    ("V5.19.5 multi role node transition validation", "v5_19_5_multi_role_node_transition_validation_tests.py"),
 ]
 
 
