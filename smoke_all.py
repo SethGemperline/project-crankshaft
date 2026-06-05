@@ -251,6 +251,7 @@ SMOKE_TESTS = [
     ("V5.19.6 generic hierarchy behavior freeze", "v5_19_6_generic_hierarchy_behavior_freeze_tests.py"),
     ("V5.20.1 workstream packet readiness", "v5_20_1_workstream_packet_readiness_tests.py"),
     ("V5.20.2 higher root workstream consumption contract", "v5_20_2_higher_root_workstream_consumption_contract_tests.py"),
+    ("V5.20.3 higher root workstream consumption cycle", "v5_20_3_higher_root_workstream_consumption_cycle_tests.py"),
 ]
 
 
