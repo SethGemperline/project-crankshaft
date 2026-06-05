@@ -256,6 +256,7 @@ SMOKE_TESTS = [
     ("V5.20.5 multi level uphill flow freeze", "v5_20_5_multi_level_uphill_flow_freeze_tests.py"),
     ("V5.21.1 downhill question contract", "v5_21_1_downhill_question_contract_tests.py"),
     ("V5.21.2 downhill question router", "v5_21_2_downhill_question_router_tests.py"),
+    ("V5.21.3 child question intake answer readiness", "v5_21_3_child_question_intake_answer_readiness_tests.py"),
 ]
 
 
