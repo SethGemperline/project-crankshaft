@@ -266,6 +266,7 @@ SMOKE_TESTS = [
     ("V5.22.4 mixed question handling plan", "v5_22_4_mixed_question_handling_plan_tests.py"),
     ("V5.22.5 recursive clarification foundation freeze", "v5_22_5_recursive_clarification_foundation_freeze_tests.py"),
     ("V5.23.1 bidirectional growth workflow contract", "v5_23_1_bidirectional_growth_workflow_contract_tests.py"),
+    ("V5.23.2 plan inspector report layer", "v5_23_2_plan_inspector_report_layer_tests.py"),
 ]
 
 
