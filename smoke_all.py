@@ -237,6 +237,8 @@ SMOKE_TESTS = [
     ("V5.17.8 objective agent policy checked cycle", "v5_17_8_objective_agent_policy_checked_cycle_tests.py"),
     ("V5.17.9 policy checked child packet bridge", "v5_17_9_policy_checked_child_packet_bridge_tests.py"),
     ("V5.17.10 objective agent behavior intelligence freeze", "v5_17_10_objective_agent_behavior_intelligence_freeze_tests.py"),
+    ("V5.18.1 multi child trusted packet runner", "v5_18_1_multi_child_trusted_packet_runner_tests.py"),
+    ("V5.18.2 immediate child packet readiness", "v5_18_2_immediate_child_packet_readiness_tests.py"),
 ]
 
 
