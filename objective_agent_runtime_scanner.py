@@ -1,0 +1,1285 @@
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+from typing import Any, Optional
+
+from objective_agent_runtime_step import (
+    OBJECTIVE_AGENT_RUNTIME_STEP_STATUS_ELIGIBLE,
+    OBJECTIVE_AGENT_RUNTIME_STEP_STATUS_PAUSE_ONLY,
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ANSWER_CHILD_QUESTION,
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ANSWER_UPHILL,
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_COMPLETE_CHILD_QUESTION_PREREQUISITE,
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_CHILD_ANSWER,
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_LEAF_RESULT,
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_UPHILL_ANSWER,
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_EXECUTE_LEAF,
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_PAUSE_REPORT,
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_REALIZE_LEAF_NEED,
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ROLL_PREREQUISITE_READINESS,
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ROUTE_CHILD_QUESTION,
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_SURFACE_MISSING_OWNER,
+    OBJECTIVE_AGENT_RUNTIME_STEP_VERSION,
+    OBJECTIVE_AGENT_RUNTIME_STOP_BEHAVIOR_PAUSE_AFTER_STEP,
+    ObjectiveAgentRuntimeStep,
+    make_objective_agent_runtime_step,
+    make_runtime_step_boundary,
+    make_runtime_step_expected_mutation,
+    make_runtime_step_ref,
+    validate_objective_agent_runtime_step,
+)
+
+
+# ============================================================
+# PROJECT CRANKSHAFT V5.25.2
+# RUNTIME ELIGIBILITY SCANNER
+# ============================================================
+#
+# What this module does:
+# - Scans known ObjectiveAgent runtime artifacts.
+# - Produces eligible RuntimeStep candidates.
+# - Uses the V5.25.1 RuntimeStep contract.
+# - Does not choose the next step.
+# - Does not execute any step.
+#
+# Boundary:
+# - Scanner/report only.
+# - Does not plan/prioritize a single next step.
+# - Does not execute any step.
+# - Does not loop.
+# - Does not route child questions.
+# - Does not answer child questions.
+# - Does not consume child answers.
+# - Does not create, execute, or consume leaf work.
+# - Does not complete prerequisites.
+# - Does not roll prerequisite readiness.
+# - Does not build or consume uphill answers.
+# - Does not create RuntimeTasks.
+# - Does not mutate RuntimeTopology.
+# - Does not mutate ObjectiveTree structure.
+# - Does not recursively execute.
+# - Does not call live Ollama/provider.
+# - Does not route or control Artificial Judgment.
+
+
+OBJECTIVE_AGENT_RUNTIME_SCANNER_VERSION = "v5_25_2_runtime_eligibility_scanner"
+
+OBJECTIVE_AGENT_RUNTIME_SCAN_STATUS_CANDIDATES_FOUND = "runtime_candidates_found"
+OBJECTIVE_AGENT_RUNTIME_SCAN_STATUS_NO_ELIGIBLE_STEPS = "runtime_no_eligible_steps"
+OBJECTIVE_AGENT_RUNTIME_SCAN_STATUS_BLOCKED = "runtime_scan_blocked"
+
+OBJECTIVE_AGENT_RUNTIME_SCAN_KIND = "objective_agent_runtime_eligibility_scan"
+
+
+@dataclass(frozen=True)
+class ObjectiveAgentRuntimeEligibilityScanReport:
+    version: str
+    scanned: bool
+
+    scan_id: str
+    scan_kind: str
+    status: str
+
+    candidate_step_count: int = 0
+    eligible_step_count: int = 0
+    blocked_step_count: int = 0
+    pause_step_count: int = 0
+
+    candidate_step_types: list[str] = field(default_factory=list)
+    eligible_steps: list[ObjectiveAgentRuntimeStep] = field(default_factory=list)
+
+    inspected_artifact_kinds: list[str] = field(default_factory=list)
+
+    # V5.25.2 boundary: scanner/report only.
+    scans_runtime_state: bool = True
+    chooses_next_step: bool = False
+    executes_step: bool = False
+    runs_loop: bool = False
+
+    routes_child_questions: bool = False
+    answers_child_questions: bool = False
+    consumes_child_answers: bool = False
+    completes_child_question_prerequisites: bool = False
+
+    realizes_leaf_needs: bool = False
+    executes_leaf_tasks: bool = False
+    consumes_leaf_results: bool = False
+
+    rolls_prerequisite_readiness: bool = False
+    builds_uphill_answers: bool = False
+    consumes_uphill_answers: bool = False
+
+    creates_runtime_tasks: bool = False
+    mutates_runtime_topology: bool = False
+    mutates_objective_tree_structure: bool = False
+    recursive_execution_started: bool = False
+    calls_live_provider: bool = False
+    judgment_control_enabled: bool = False
+
+    message: str = ""
+    warning_flags: list[str] = field(default_factory=list)
+    blocking_flags: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        payload = asdict(self)
+
+        payload["eligible_steps"] = [
+            step.to_dict()
+            for step in self.eligible_steps
+        ]
+
+        return payload
+
+
+def _clean_text(value: Any) -> str:
+    return str(value or "").strip()
+
+
+def _bool_attr(obj: Any, name: str, default: bool = False) -> bool:
+    if obj is None:
+        return default
+
+    return bool(getattr(obj, name, default))
+
+
+def _text_attr(obj: Any, name: str, default: str = "") -> str:
+    if obj is None:
+        return default
+
+    return _clean_text(getattr(obj, name, default))
+
+
+def _int_attr(obj: Any, name: str, default: int = 0) -> int:
+    if obj is None:
+        return default
+
+    try:
+        return int(getattr(obj, name, default) or 0)
+    except (TypeError, ValueError):
+        return default
+
+
+def _list_attr(obj: Any, name: str) -> list[Any]:
+    if obj is None:
+        return []
+
+    value = getattr(obj, name, [])
+
+    if value is None:
+        return []
+
+    return list(value)
+
+
+def _artifact_present(obj: Any) -> bool:
+    return obj is not None
+
+
+def _workflow_ref(workflow: Any) -> list:
+    workflow_id = _text_attr(workflow, "workflow_id")
+
+    if not workflow_id:
+        return []
+
+    return [
+        make_runtime_step_ref(
+            ref_type="workflow",
+            ref_id=workflow_id,
+            label=_text_attr(workflow, "source_node_label"),
+            role="workflow",
+            metadata={
+                "workflow_status": _text_attr(workflow, "status"),
+                "ready_to_answer_uphill": _bool_attr(
+                    workflow,
+                    "ready_to_answer_uphill",
+                ),
+            },
+        )
+    ]
+
+
+def _agent_ref(
+    *,
+    node_id: str,
+    label: str,
+    role: str,
+) -> list:
+    cleaned_node_id = _clean_text(node_id)
+
+    if not cleaned_node_id:
+        return []
+
+    return [
+        make_runtime_step_ref(
+            ref_type="objective_agent",
+            ref_id=cleaned_node_id,
+            label=label,
+            role=role,
+        )
+    ]
+
+
+def _append_if_valid(
+    *,
+    steps: list[ObjectiveAgentRuntimeStep],
+    step: ObjectiveAgentRuntimeStep,
+    warning_flags: list[str],
+    blocking_flags: list[str],
+) -> None:
+    validation = validate_objective_agent_runtime_step(step)
+
+    if validation.is_valid:
+        steps.append(step)
+        warning_flags.extend(validation.warning_flags)
+        return
+
+    blocking_flags.extend(validation.blocking_flags)
+
+
+def _make_pause_step(
+    *,
+    scan_id: str,
+    reason: str,
+    blocking_flags: Optional[list[str]] = None,
+) -> ObjectiveAgentRuntimeStep:
+    return make_objective_agent_runtime_step(
+        step_id=f"{scan_id}_pause_report",
+        step_type=OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_PAUSE_REPORT,
+        status=OBJECTIVE_AGENT_RUNTIME_STEP_STATUS_PAUSE_ONLY,
+        title="Pause runtime",
+        rationale=reason,
+        expected_mutation=make_runtime_step_expected_mutation(
+            mutation_kind="none",
+            mutation_summary="Report scanner pause state without mutation.",
+        ),
+        boundary=make_runtime_step_boundary(),
+        eligible=False,
+        eligibility_reason=reason,
+        priority=0,
+        stop_behavior=OBJECTIVE_AGENT_RUNTIME_STOP_BEHAVIOR_PAUSE_AFTER_STEP,
+        pause_after_step=True,
+        scanner_id=scan_id,
+        blocking_flags=list(blocking_flags or []),
+    )
+
+
+def _scan_route_child_question_candidate(
+    *,
+    scan_id: str,
+    child_question_plan: Any,
+    child_route_execution_result: Any,
+    workflow: Any,
+) -> Optional[ObjectiveAgentRuntimeStep]:
+    if not _artifact_present(child_question_plan):
+        return None
+
+    planned_count = _int_attr(child_question_plan, "planned_question_count")
+
+    if planned_count <= 0:
+        return None
+
+    if _bool_attr(child_route_execution_result, "executed"):
+        return None
+
+    plan_id = _text_attr(child_question_plan, "plan_id")
+    source_node_id = _text_attr(child_question_plan, "target_node_id") or _text_attr(
+        child_question_plan,
+        "source_node_id",
+    )
+    source_label = _text_attr(child_question_plan, "target_node_label") or _text_attr(
+        child_question_plan,
+        "source_node_label",
+    )
+
+    return make_objective_agent_runtime_step(
+        step_id=f"{scan_id}_route_child_question",
+        step_type=OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ROUTE_CHILD_QUESTION,
+        status=OBJECTIVE_AGENT_RUNTIME_STEP_STATUS_ELIGIBLE,
+        title="Route planned child questions",
+        rationale=(
+            f"{planned_count} planned child question(s) exist and have not "
+            "been routed yet."
+        ),
+        source_refs=[
+            make_runtime_step_ref(
+                ref_type="child_question_plan",
+                ref_id=plan_id,
+                label="Planned child-question route plan",
+            )
+        ],
+        target_refs=_agent_ref(
+            node_id=source_node_id,
+            label=source_label,
+            role="asking_node",
+        ),
+        workflow_refs=_workflow_ref(workflow),
+        expected_mutation=make_runtime_step_expected_mutation(
+            mutation_kind="route_child_question",
+            mutation_summary="Route planned child questions one layer down.",
+            expected_registry_change="child agent states receive pending routed questions",
+            expected_node_metadata_change="child node metadata refreshed",
+            expected_result_ref="child_question_route_execution_result",
+            expected_completion_signal="routed_prerequisite_refs",
+        ),
+        boundary=make_runtime_step_boundary(
+            may_mutate_agent_registry=True,
+            may_mutate_node_metadata=True,
+        ),
+        eligible=True,
+        eligibility_reason="Planned child questions are pending route execution.",
+        priority=100,
+        scanner_id=scan_id,
+    )
+
+
+def _scan_realize_leaf_need_candidate(
+    *,
+    scan_id: str,
+    leaf_need_plan: Any,
+    leaf_realization_result: Any,
+    workflow: Any,
+) -> Optional[ObjectiveAgentRuntimeStep]:
+    if not _artifact_present(leaf_need_plan):
+        return None
+
+    planned_count = (
+        _int_attr(leaf_need_plan, "planned_leaf_need_count")
+        or _int_attr(leaf_need_plan, "leaf_need_count")
+        or _int_attr(leaf_need_plan, "planned_need_count")
+    )
+
+    if planned_count <= 0:
+        return None
+
+    if _bool_attr(leaf_realization_result, "realized"):
+        return None
+
+    plan_id = _text_attr(leaf_need_plan, "plan_id")
+    owner_node_id = _text_attr(leaf_need_plan, "target_node_id") or _text_attr(
+        leaf_need_plan,
+        "owner_node_id",
+    )
+    owner_label = _text_attr(leaf_need_plan, "target_node_label") or _text_attr(
+        leaf_need_plan,
+        "owner_node_label",
+    )
+
+    return make_objective_agent_runtime_step(
+        step_id=f"{scan_id}_realize_leaf_need",
+        step_type=OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_REALIZE_LEAF_NEED,
+        status=OBJECTIVE_AGENT_RUNTIME_STEP_STATUS_ELIGIBLE,
+        title="Realize planned leaf need",
+        rationale=(
+            f"{planned_count} planned leaf need(s) exist and have not been "
+            "realized into leaf task records yet."
+        ),
+        source_refs=[
+            make_runtime_step_ref(
+                ref_type="leaf_need_plan",
+                ref_id=plan_id,
+                label="Planned leaf need",
+            )
+        ],
+        target_refs=_agent_ref(
+            node_id=owner_node_id,
+            label=owner_label,
+            role="leaf_owner",
+        ),
+        workflow_refs=_workflow_ref(workflow),
+        expected_mutation=make_runtime_step_expected_mutation(
+            mutation_kind="realize_leaf_need",
+            mutation_summary="Create pending leaf task records from planned leaf needs.",
+            expected_registry_change="owner agent receives leaf task refs",
+            expected_leaf_registry_change="pending leaf tasks created",
+            expected_node_metadata_change="owner node metadata refreshed",
+            expected_result_ref="leaf_need_realization_result",
+            expected_completion_signal="created_leaf_task_ids",
+        ),
+        boundary=make_runtime_step_boundary(
+            may_mutate_agent_registry=True,
+            may_mutate_leaf_registry=True,
+            may_mutate_node_metadata=True,
+        ),
+        eligible=True,
+        eligibility_reason="Planned leaf needs are pending realization.",
+        priority=95,
+        scanner_id=scan_id,
+    )
+
+
+def _scan_answer_child_question_candidate(
+    *,
+    scan_id: str,
+    answer_context_report: Any,
+    child_answer_result: Any,
+    workflow: Any,
+) -> Optional[ObjectiveAgentRuntimeStep]:
+    if not _artifact_present(answer_context_report):
+        return None
+
+    if not _bool_attr(answer_context_report, "built"):
+        return None
+
+    ready_count = _int_attr(answer_context_report, "ready_answer_context_count")
+    context_count = _int_attr(answer_context_report, "answer_context_count")
+
+    if context_count <= 0 or ready_count != context_count:
+        return None
+
+    if _bool_attr(child_answer_result, "built"):
+        return None
+
+    return make_objective_agent_runtime_step(
+        step_id=f"{scan_id}_answer_child_question",
+        step_type=OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ANSWER_CHILD_QUESTION,
+        status=OBJECTIVE_AGENT_RUNTIME_STEP_STATUS_ELIGIBLE,
+        title="Build child answer packets",
+        rationale=(
+            f"{ready_count} pending child-question answer context(s) are ready "
+            "for child answer packet build."
+        ),
+        source_refs=[
+            make_runtime_step_ref(
+                ref_type="answer_context_report",
+                ref_id=_text_attr(answer_context_report, "report_id"),
+                label="Pending child-question answer contexts",
+            )
+        ],
+        target_refs=_agent_ref(
+            node_id=_text_attr(answer_context_report, "asking_node_id"),
+            label=_text_attr(answer_context_report, "asking_node_label"),
+            role="asking_node",
+        ),
+        workflow_refs=_workflow_ref(workflow),
+        expected_mutation=make_runtime_step_expected_mutation(
+            mutation_kind="answer_child_question",
+            mutation_summary="Build child answer packets for ready routed child-question contexts.",
+            expected_registry_change="child agent states store answer packets",
+            expected_node_metadata_change="child node metadata refreshed",
+            expected_result_ref="child_answer_packet_runtime_result",
+            expected_completion_signal="answer_packet_ids",
+        ),
+        boundary=make_runtime_step_boundary(
+            may_mutate_agent_registry=True,
+            may_mutate_node_metadata=True,
+        ),
+        eligible=True,
+        eligibility_reason="All pending child-question answer contexts are ready.",
+        priority=90,
+        scanner_id=scan_id,
+    )
+
+
+def _scan_consume_child_answer_candidate(
+    *,
+    scan_id: str,
+    child_answer_result: Any,
+    child_answer_consumption_result: Any,
+    workflow: Any,
+) -> Optional[ObjectiveAgentRuntimeStep]:
+    if not _artifact_present(child_answer_result):
+        return None
+
+    if not _bool_attr(child_answer_result, "built"):
+        return None
+
+    built_count = _int_attr(child_answer_result, "built_answer_count")
+
+    if built_count <= 0:
+        return None
+
+    if _bool_attr(child_answer_consumption_result, "consumed"):
+        return None
+
+    return make_objective_agent_runtime_step(
+        step_id=f"{scan_id}_consume_child_answer",
+        step_type=OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_CHILD_ANSWER,
+        status=OBJECTIVE_AGENT_RUNTIME_STEP_STATUS_ELIGIBLE,
+        title="Consume child answer packets",
+        rationale=(
+            f"{built_count} child answer packet(s) are built and have not "
+            "been consumed by the asking node yet."
+        ),
+        source_refs=[
+            make_runtime_step_ref(
+                ref_type="child_answer_runtime_result",
+                ref_id=_text_attr(child_answer_result, "result_id"),
+                label="Built child answer packets",
+            )
+        ],
+        target_refs=_agent_ref(
+            node_id=_text_attr(child_answer_result, "asking_node_id"),
+            label=_text_attr(child_answer_result, "asking_node_label"),
+            role="asking_node",
+        ),
+        workflow_refs=_workflow_ref(workflow),
+        expected_mutation=make_runtime_step_expected_mutation(
+            mutation_kind="consume_child_answer",
+            mutation_summary="Consume child answer packets at the asking node.",
+            expected_registry_change="asking node and child states update",
+            expected_node_metadata_change="asking and child node metadata refreshed",
+            expected_result_ref="child_answer_consumption_runtime_result",
+            expected_completion_signal="prerequisite_ids_ready_for_completion",
+        ),
+        boundary=make_runtime_step_boundary(
+            may_mutate_agent_registry=True,
+            may_mutate_node_metadata=True,
+        ),
+        eligible=True,
+        eligibility_reason="Built child answer packets are pending asking-node consumption.",
+        priority=80,
+        scanner_id=scan_id,
+    )
+
+
+def _scan_complete_child_question_prerequisite_candidate(
+    *,
+    scan_id: str,
+    child_answer_consumption_result: Any,
+    child_question_completion_result: Any,
+    workflow: Any,
+) -> Optional[ObjectiveAgentRuntimeStep]:
+    if not _artifact_present(child_answer_consumption_result):
+        return None
+
+    if not _bool_attr(child_answer_consumption_result, "consumed"):
+        return None
+
+    ready_ids = _list_attr(
+        child_answer_consumption_result,
+        "prerequisite_ids_ready_for_completion",
+    )
+
+    if not ready_ids:
+        return None
+
+    if _bool_attr(child_question_completion_result, "completed"):
+        return None
+
+    return make_objective_agent_runtime_step(
+        step_id=f"{scan_id}_complete_child_question_prerequisite",
+        step_type=OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_COMPLETE_CHILD_QUESTION_PREREQUISITE,
+        status=OBJECTIVE_AGENT_RUNTIME_STEP_STATUS_ELIGIBLE,
+        title="Complete child-question prerequisites",
+        rationale=(
+            f"{len(ready_ids)} consumed child answer prerequisite id(s) are "
+            "ready for workflow completion rollup."
+        ),
+        source_refs=[
+            make_runtime_step_ref(
+                ref_type="child_answer_consumption_result",
+                ref_id=_text_attr(child_answer_consumption_result, "result_id"),
+                label="Consumed child answers",
+            )
+        ],
+        prerequisite_refs=[
+            make_runtime_step_ref(
+                ref_type="prerequisite",
+                ref_id=str(prereq_id),
+                label="Child-question prerequisite ready for completion",
+            )
+            for prereq_id in ready_ids
+        ],
+        workflow_refs=_workflow_ref(workflow),
+        expected_mutation=make_runtime_step_expected_mutation(
+            mutation_kind="complete_child_question_prerequisite",
+            mutation_summary="Mark child-question prerequisites complete after asking-node answer consumption.",
+            expected_workflow_change="child-question refs complete; readiness rebuilt",
+            expected_result_ref="child_question_prerequisite_completion_result",
+            expected_completion_signal="ready_to_answer_uphill_after",
+        ),
+        boundary=make_runtime_step_boundary(
+            may_mutate_workflow=True,
+        ),
+        eligible=True,
+        eligibility_reason="Consumed child answers are ready to complete child-question prerequisites.",
+        priority=70,
+        scanner_id=scan_id,
+    )
+
+
+def _scan_execute_leaf_candidate(
+    *,
+    scan_id: str,
+    pending_leaf_task_ids: list[str],
+    leaf_execution_result: Any,
+    workflow: Any,
+) -> Optional[ObjectiveAgentRuntimeStep]:
+    if not pending_leaf_task_ids:
+        return None
+
+    if _bool_attr(leaf_execution_result, "executed"):
+        return None
+
+    return make_objective_agent_runtime_step(
+        step_id=f"{scan_id}_execute_leaf",
+        step_type=OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_EXECUTE_LEAF,
+        status=OBJECTIVE_AGENT_RUNTIME_STEP_STATUS_ELIGIBLE,
+        title="Execute pending leaf task",
+        rationale=f"{len(pending_leaf_task_ids)} pending leaf task(s) are executable.",
+        source_refs=[
+            make_runtime_step_ref(
+                ref_type="leaf_task",
+                ref_id=leaf_task_id,
+                label="Pending leaf task",
+            )
+            for leaf_task_id in pending_leaf_task_ids
+        ],
+        workflow_refs=_workflow_ref(workflow),
+        expected_mutation=make_runtime_step_expected_mutation(
+            mutation_kind="execute_leaf",
+            mutation_summary="Execute pending leaf tasks deterministically.",
+            expected_leaf_registry_change="leaf task status pending -> complete",
+            expected_result_ref="leaf_execution_result",
+            expected_completion_signal="executed_leaf_task_ids",
+        ),
+        boundary=make_runtime_step_boundary(
+            may_mutate_leaf_registry=True,
+            may_mutate_node_metadata=True,
+        ),
+        eligible=True,
+        eligibility_reason="Pending leaf tasks are available for execution.",
+        priority=65,
+        scanner_id=scan_id,
+    )
+
+
+def _scan_consume_leaf_result_candidate(
+    *,
+    scan_id: str,
+    completed_leaf_task_ids: list[str],
+    leaf_consumption_result: Any,
+    workflow: Any,
+) -> Optional[ObjectiveAgentRuntimeStep]:
+    if not completed_leaf_task_ids:
+        return None
+
+    if _bool_attr(leaf_consumption_result, "consumed"):
+        return None
+
+    return make_objective_agent_runtime_step(
+        step_id=f"{scan_id}_consume_leaf_result",
+        step_type=OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_LEAF_RESULT,
+        status=OBJECTIVE_AGENT_RUNTIME_STEP_STATUS_ELIGIBLE,
+        title="Consume completed leaf result",
+        rationale=f"{len(completed_leaf_task_ids)} completed leaf result(s) need owner consumption.",
+        source_refs=[
+            make_runtime_step_ref(
+                ref_type="leaf_task",
+                ref_id=leaf_task_id,
+                label="Completed leaf task",
+            )
+            for leaf_task_id in completed_leaf_task_ids
+        ],
+        workflow_refs=_workflow_ref(workflow),
+        expected_mutation=make_runtime_step_expected_mutation(
+            mutation_kind="consume_leaf_result",
+            mutation_summary="Consume completed leaf result into owning agent state.",
+            expected_registry_change="owner agent consumes leaf result artifact",
+            expected_leaf_registry_change="leaf task status complete -> consumed",
+            expected_node_metadata_change="owner node metadata refreshed",
+            expected_result_ref="leaf_result_consumption_result",
+            expected_completion_signal="consumed_leaf_task_ids",
+        ),
+        boundary=make_runtime_step_boundary(
+            may_mutate_agent_registry=True,
+            may_mutate_leaf_registry=True,
+            may_mutate_node_metadata=True,
+        ),
+        eligible=True,
+        eligibility_reason="Completed leaf results are pending owner consumption.",
+        priority=60,
+        scanner_id=scan_id,
+    )
+
+
+def _scan_roll_prerequisite_readiness_candidate(
+    *,
+    scan_id: str,
+    workflow: Any,
+    readiness_result: Any,
+) -> Optional[ObjectiveAgentRuntimeStep]:
+    if not _artifact_present(workflow):
+        return None
+
+    if _bool_attr(workflow, "ready_to_answer_uphill"):
+        return None
+
+    if _bool_attr(readiness_result, "rolled_up"):
+        return None
+
+    complete_count = _int_attr(workflow, "complete_prerequisite_count")
+    required_count = _int_attr(workflow, "required_prerequisite_count")
+
+    if required_count <= 0:
+        return None
+
+    if complete_count < required_count:
+        return None
+
+    return make_objective_agent_runtime_step(
+        step_id=f"{scan_id}_roll_prerequisite_readiness",
+        step_type=OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ROLL_PREREQUISITE_READINESS,
+        status=OBJECTIVE_AGENT_RUNTIME_STEP_STATUS_ELIGIBLE,
+        title="Roll prerequisite readiness",
+        rationale="All required prerequisites appear complete and workflow readiness has not been rolled up yet.",
+        workflow_refs=_workflow_ref(workflow),
+        expected_mutation=make_runtime_step_expected_mutation(
+            mutation_kind="roll_prerequisite_readiness",
+            mutation_summary="Rebuild workflow readiness from completed prerequisite refs.",
+            expected_workflow_change="workflow status may become ready_to_answer_uphill",
+            expected_result_ref="prerequisite_readiness_rollup_result",
+            expected_completion_signal="ready_to_answer_uphill_after",
+        ),
+        boundary=make_runtime_step_boundary(
+            may_mutate_workflow=True,
+        ),
+        eligible=True,
+        eligibility_reason="Workflow prerequisites are complete but readiness is not rolled up.",
+        priority=50,
+        scanner_id=scan_id,
+    )
+
+
+def _scan_answer_uphill_candidate(
+    *,
+    scan_id: str,
+    workflow: Any,
+    ready_answer_result: Any,
+) -> Optional[ObjectiveAgentRuntimeStep]:
+    if not _artifact_present(workflow):
+        return None
+
+    if not _bool_attr(workflow, "ready_to_answer_uphill"):
+        return None
+
+    if _bool_attr(ready_answer_result, "built"):
+        return None
+
+    return make_objective_agent_runtime_step(
+        step_id=f"{scan_id}_answer_uphill",
+        step_type=OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ANSWER_UPHILL,
+        status=OBJECTIVE_AGENT_RUNTIME_STEP_STATUS_ELIGIBLE,
+        title="Build ready uphill answer",
+        rationale="Workflow is ready_to_answer_uphill and no ready uphill answer has been built yet.",
+        target_refs=_agent_ref(
+            node_id=_text_attr(workflow, "source_node_id"),
+            label=_text_attr(workflow, "source_node_label"),
+            role="answering_agent",
+        ),
+        workflow_refs=_workflow_ref(workflow),
+        expected_mutation=make_runtime_step_expected_mutation(
+            mutation_kind="answer_uphill",
+            mutation_summary="Build uphill answer packet for the original parent question.",
+            expected_registry_change="answering agent state stores answer packet",
+            expected_node_metadata_change="answering node metadata refreshed",
+            expected_result_ref="ready_uphill_answer_result",
+            expected_completion_signal="answer_packet_id",
+        ),
+        boundary=make_runtime_step_boundary(
+            may_mutate_agent_registry=True,
+            may_mutate_node_metadata=True,
+        ),
+        eligible=True,
+        eligibility_reason="Workflow is ready and awaiting uphill answer build.",
+        priority=40,
+        scanner_id=scan_id,
+    )
+
+
+def _scan_consume_uphill_answer_candidate(
+    *,
+    scan_id: str,
+    ready_answer_result: Any,
+    ready_answer_consumption_result: Any,
+    workflow: Any,
+) -> Optional[ObjectiveAgentRuntimeStep]:
+    if not _artifact_present(ready_answer_result):
+        return None
+
+    if not _bool_attr(ready_answer_result, "built"):
+        return None
+
+    if _bool_attr(ready_answer_consumption_result, "consumed"):
+        return None
+
+    return make_objective_agent_runtime_step(
+        step_id=f"{scan_id}_consume_uphill_answer",
+        step_type=OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_UPHILL_ANSWER,
+        status=OBJECTIVE_AGENT_RUNTIME_STEP_STATUS_ELIGIBLE,
+        title="Consume ready uphill answer",
+        rationale="A ready uphill answer packet exists and has not been consumed by the parent/source node.",
+        source_refs=[
+            make_runtime_step_ref(
+                ref_type="ready_uphill_answer_result",
+                ref_id=_text_attr(ready_answer_result, "answer_id"),
+                label="Ready uphill answer",
+            )
+        ],
+        workflow_refs=_workflow_ref(workflow),
+        expected_mutation=make_runtime_step_expected_mutation(
+            mutation_kind="consume_uphill_answer",
+            mutation_summary="Parent/source node consumes the ready uphill answer packet.",
+            expected_registry_change="parent and child answer states update",
+            expected_node_metadata_change="parent and child node metadata refreshed",
+            expected_result_ref="ready_uphill_answer_consumption_result",
+            expected_completion_signal="consumed",
+        ),
+        boundary=make_runtime_step_boundary(
+            may_mutate_agent_registry=True,
+            may_mutate_node_metadata=True,
+        ),
+        eligible=True,
+        eligibility_reason="Ready uphill answer is awaiting parent/source consumption.",
+        priority=30,
+        scanner_id=scan_id,
+    )
+
+
+def _scan_missing_owner_candidate(
+    *,
+    scan_id: str,
+    missing_owner_records: list[Any],
+) -> Optional[ObjectiveAgentRuntimeStep]:
+    if not missing_owner_records:
+        return None
+
+    return make_objective_agent_runtime_step(
+        step_id=f"{scan_id}_surface_missing_owner",
+        step_type=OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_SURFACE_MISSING_OWNER,
+        status=OBJECTIVE_AGENT_RUNTIME_STEP_STATUS_ELIGIBLE,
+        title="Surface missing owner proposal",
+        rationale=(
+            f"{len(missing_owner_records)} missing-owner/unroutable state(s) "
+            "need safe reporting."
+        ),
+        source_refs=[
+            make_runtime_step_ref(
+                ref_type="missing_owner_record",
+                ref_id=_text_attr(record, "record_id", f"missing_owner_{index}"),
+                label=_text_attr(record, "label", "Missing owner"),
+            )
+            for index, record in enumerate(missing_owner_records)
+        ],
+        expected_mutation=make_runtime_step_expected_mutation(
+            mutation_kind="surface_missing_owner",
+            mutation_summary="Report missing child-agent owner proposal without applying tree growth.",
+            expected_result_ref="missing_owner_report",
+            expected_completion_signal="operator_review_required",
+        ),
+        boundary=make_runtime_step_boundary(),
+        eligible=True,
+        eligibility_reason="Missing-owner records exist and must be surfaced safely.",
+        priority=20,
+        scanner_id=scan_id,
+    )
+
+
+def scan_runtime_eligible_steps(
+    *,
+    scan_id: str = "runtime_eligibility_scan",
+    workflow: Any = None,
+    child_question_plan: Any = None,
+    child_route_execution_result: Any = None,
+    leaf_need_plan: Any = None,
+    leaf_realization_result: Any = None,
+    pending_leaf_task_ids: Optional[list[str]] = None,
+    leaf_execution_result: Any = None,
+    completed_leaf_task_ids: Optional[list[str]] = None,
+    leaf_consumption_result: Any = None,
+    answer_context_report: Any = None,
+    child_answer_result: Any = None,
+    child_answer_consumption_result: Any = None,
+    child_question_completion_result: Any = None,
+    readiness_result: Any = None,
+    ready_answer_result: Any = None,
+    ready_answer_consumption_result: Any = None,
+    missing_owner_records: Optional[list[Any]] = None,
+) -> ObjectiveAgentRuntimeEligibilityScanReport:
+    """
+    Scan known runtime artifacts and produce eligible RuntimeStep candidates.
+
+    This does not choose one candidate and does not execute anything.
+    """
+
+    cleaned_scan_id = _clean_text(scan_id) or "runtime_eligibility_scan"
+
+    inspected: list[str] = []
+    warning_flags: list[str] = []
+    blocking_flags: list[str] = []
+    candidate_steps: list[ObjectiveAgentRuntimeStep] = []
+
+    artifact_map = {
+        "workflow": workflow,
+        "child_question_plan": child_question_plan,
+        "child_route_execution_result": child_route_execution_result,
+        "leaf_need_plan": leaf_need_plan,
+        "leaf_realization_result": leaf_realization_result,
+        "leaf_execution_result": leaf_execution_result,
+        "leaf_consumption_result": leaf_consumption_result,
+        "answer_context_report": answer_context_report,
+        "child_answer_result": child_answer_result,
+        "child_answer_consumption_result": child_answer_consumption_result,
+        "child_question_completion_result": child_question_completion_result,
+        "readiness_result": readiness_result,
+        "ready_answer_result": ready_answer_result,
+        "ready_answer_consumption_result": ready_answer_consumption_result,
+    }
+
+    inspected.extend(
+        name
+        for name, value in artifact_map.items()
+        if value is not None
+    )
+
+    if pending_leaf_task_ids:
+        inspected.append("pending_leaf_task_ids")
+
+    if completed_leaf_task_ids:
+        inspected.append("completed_leaf_task_ids")
+
+    if missing_owner_records:
+        inspected.append("missing_owner_records")
+
+    scanners = [
+        _scan_route_child_question_candidate(
+            scan_id=cleaned_scan_id,
+            child_question_plan=child_question_plan,
+            child_route_execution_result=child_route_execution_result,
+            workflow=workflow,
+        ),
+        _scan_realize_leaf_need_candidate(
+            scan_id=cleaned_scan_id,
+            leaf_need_plan=leaf_need_plan,
+            leaf_realization_result=leaf_realization_result,
+            workflow=workflow,
+        ),
+        _scan_answer_child_question_candidate(
+            scan_id=cleaned_scan_id,
+            answer_context_report=answer_context_report,
+            child_answer_result=child_answer_result,
+            workflow=workflow,
+        ),
+        _scan_consume_child_answer_candidate(
+            scan_id=cleaned_scan_id,
+            child_answer_result=child_answer_result,
+            child_answer_consumption_result=child_answer_consumption_result,
+            workflow=workflow,
+        ),
+        _scan_complete_child_question_prerequisite_candidate(
+            scan_id=cleaned_scan_id,
+            child_answer_consumption_result=child_answer_consumption_result,
+            child_question_completion_result=child_question_completion_result,
+            workflow=workflow,
+        ),
+        _scan_execute_leaf_candidate(
+            scan_id=cleaned_scan_id,
+            pending_leaf_task_ids=list(pending_leaf_task_ids or []),
+            leaf_execution_result=leaf_execution_result,
+            workflow=workflow,
+        ),
+        _scan_consume_leaf_result_candidate(
+            scan_id=cleaned_scan_id,
+            completed_leaf_task_ids=list(completed_leaf_task_ids or []),
+            leaf_consumption_result=leaf_consumption_result,
+            workflow=workflow,
+        ),
+        _scan_roll_prerequisite_readiness_candidate(
+            scan_id=cleaned_scan_id,
+            workflow=workflow,
+            readiness_result=readiness_result,
+        ),
+        _scan_answer_uphill_candidate(
+            scan_id=cleaned_scan_id,
+            workflow=workflow,
+            ready_answer_result=ready_answer_result,
+        ),
+        _scan_consume_uphill_answer_candidate(
+            scan_id=cleaned_scan_id,
+            ready_answer_result=ready_answer_result,
+            ready_answer_consumption_result=ready_answer_consumption_result,
+            workflow=workflow,
+        ),
+        _scan_missing_owner_candidate(
+            scan_id=cleaned_scan_id,
+            missing_owner_records=list(missing_owner_records or []),
+        ),
+    ]
+
+    for step in scanners:
+        if step is None:
+            continue
+
+        _append_if_valid(
+            steps=candidate_steps,
+            step=step,
+            warning_flags=warning_flags,
+            blocking_flags=blocking_flags,
+        )
+
+    if not candidate_steps:
+        pause_step = _make_pause_step(
+            scan_id=cleaned_scan_id,
+            reason="No eligible runtime step was found.",
+            blocking_flags=["no_eligible_runtime_step"],
+        )
+        candidate_steps.append(pause_step)
+
+    eligible_count = len(
+        [
+            step
+            for step in candidate_steps
+            if step.eligible
+        ]
+    )
+    pause_count = len(
+        [
+            step
+            for step in candidate_steps
+            if step.step_type == OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_PAUSE_REPORT
+        ]
+    )
+    blocked_count = len(
+        [
+            step
+            for step in candidate_steps
+            if step.blocking_flags
+        ]
+    )
+
+    status = (
+        OBJECTIVE_AGENT_RUNTIME_SCAN_STATUS_CANDIDATES_FOUND
+        if eligible_count > 0
+        else OBJECTIVE_AGENT_RUNTIME_SCAN_STATUS_NO_ELIGIBLE_STEPS
+    )
+
+    if blocking_flags:
+        status = OBJECTIVE_AGENT_RUNTIME_SCAN_STATUS_BLOCKED
+
+    return ObjectiveAgentRuntimeEligibilityScanReport(
+        version=OBJECTIVE_AGENT_RUNTIME_SCANNER_VERSION,
+        scanned=True,
+        scan_id=cleaned_scan_id,
+        scan_kind=OBJECTIVE_AGENT_RUNTIME_SCAN_KIND,
+        status=status,
+        candidate_step_count=len(candidate_steps),
+        eligible_step_count=eligible_count,
+        blocked_step_count=blocked_count,
+        pause_step_count=pause_count,
+        candidate_step_types=[
+            step.step_type
+            for step in candidate_steps
+        ],
+        eligible_steps=candidate_steps,
+        inspected_artifact_kinds=inspected,
+        scans_runtime_state=True,
+        chooses_next_step=False,
+        executes_step=False,
+        runs_loop=False,
+        routes_child_questions=False,
+        answers_child_questions=False,
+        consumes_child_answers=False,
+        completes_child_question_prerequisites=False,
+        realizes_leaf_needs=False,
+        executes_leaf_tasks=False,
+        consumes_leaf_results=False,
+        rolls_prerequisite_readiness=False,
+        builds_uphill_answers=False,
+        consumes_uphill_answers=False,
+        creates_runtime_tasks=False,
+        mutates_runtime_topology=False,
+        mutates_objective_tree_structure=False,
+        recursive_execution_started=False,
+        calls_live_provider=False,
+        judgment_control_enabled=False,
+        message=(
+            f"Found {eligible_count} eligible runtime step candidate(s)."
+            if eligible_count > 0
+            else "No eligible runtime step found; pause report candidate created."
+        ),
+        warning_flags=warning_flags,
+        blocking_flags=blocking_flags,
+    )
+
+
+def validate_runtime_eligibility_scan_report(
+    report: Optional[ObjectiveAgentRuntimeEligibilityScanReport],
+) -> list[str]:
+    blockers: list[str] = []
+
+    if report is None:
+        return ["missing_runtime_eligibility_scan_report"]
+
+    if report.version != OBJECTIVE_AGENT_RUNTIME_SCANNER_VERSION:
+        blockers.append("invalid_runtime_scanner_version")
+
+    if not report.scanned:
+        blockers.append("runtime_scan_not_marked_scanned")
+
+    if not _clean_text(report.scan_id):
+        blockers.append("missing_scan_id")
+
+    if report.scan_kind != OBJECTIVE_AGENT_RUNTIME_SCAN_KIND:
+        blockers.append("invalid_runtime_scan_kind")
+
+    if report.candidate_step_count != len(report.eligible_steps):
+        blockers.append("candidate_step_count_mismatch")
+
+    for step in report.eligible_steps:
+        step_validation = validate_objective_agent_runtime_step(step)
+
+        if not step_validation.is_valid:
+            blockers.extend(
+                [
+                    f"invalid_step:{step.step_id}:{flag}"
+                    for flag in step_validation.blocking_flags
+                ]
+            )
+
+    if report.chooses_next_step:
+        blockers.append("v5_25_2_scanner_may_not_choose_next_step")
+
+    if report.executes_step:
+        blockers.append("v5_25_2_scanner_may_not_execute_step")
+
+    if report.runs_loop:
+        blockers.append("v5_25_2_scanner_may_not_run_loop")
+
+    if report.creates_runtime_tasks:
+        blockers.append("v5_25_2_scanner_may_not_create_runtime_tasks")
+
+    if report.mutates_runtime_topology:
+        blockers.append("v5_25_2_scanner_may_not_mutate_runtime_topology")
+
+    if report.mutates_objective_tree_structure:
+        blockers.append("v5_25_2_scanner_may_not_mutate_objective_tree_structure")
+
+    if report.recursive_execution_started:
+        blockers.append("v5_25_2_scanner_may_not_start_recursive_execution")
+
+    if report.calls_live_provider:
+        blockers.append("v5_25_2_scanner_may_not_call_live_provider")
+
+    if report.judgment_control_enabled:
+        blockers.append("v5_25_2_scanner_may_not_route_or_control_judgment")
+
+    return blockers
+
+
+def format_runtime_eligibility_scan_report(
+    report: ObjectiveAgentRuntimeEligibilityScanReport,
+) -> str:
+    validation_blockers = validate_runtime_eligibility_scan_report(report)
+
+    lines = [
+        "OBJECTIVE AGENT RUNTIME ELIGIBILITY SCAN",
+        "========================================",
+        f"Version: {report.version}",
+        f"Scanned: {report.scanned}",
+        f"Status: {report.status}",
+        f"Scan id: {report.scan_id}",
+        f"Candidate steps: {report.candidate_step_count}",
+        f"Eligible steps: {report.eligible_step_count}",
+        f"Blocked steps: {report.blocked_step_count}",
+        f"Pause steps: {report.pause_step_count}",
+        "",
+        "Inspected artifact kinds:",
+    ]
+
+    if report.inspected_artifact_kinds:
+        lines.extend(f"- {kind}" for kind in report.inspected_artifact_kinds)
+    else:
+        lines.append("- none")
+
+    lines.extend(
+        [
+            "",
+            "Candidate step types:",
+        ]
+    )
+
+    if report.candidate_step_types:
+        lines.extend(f"- {step_type}" for step_type in report.candidate_step_types)
+    else:
+        lines.append("- none")
+
+    lines.extend(
+        [
+            "",
+            "Execution boundary:",
+            f"- Scans runtime state: {report.scans_runtime_state}",
+            f"- Chooses next step: {report.chooses_next_step}",
+            f"- Executes step: {report.executes_step}",
+            f"- Runs loop: {report.runs_loop}",
+            f"- Routes child questions: {report.routes_child_questions}",
+            f"- Answers child questions: {report.answers_child_questions}",
+            f"- Consumes child answers: {report.consumes_child_answers}",
+            f"- Completes child-question prerequisites: {report.completes_child_question_prerequisites}",
+            f"- Realizes leaf needs: {report.realizes_leaf_needs}",
+            f"- Executes leaf tasks: {report.executes_leaf_tasks}",
+            f"- Consumes leaf results: {report.consumes_leaf_results}",
+            f"- Rolls prerequisite readiness: {report.rolls_prerequisite_readiness}",
+            f"- Builds uphill answers: {report.builds_uphill_answers}",
+            f"- Consumes uphill answers: {report.consumes_uphill_answers}",
+            f"- Creates RuntimeTasks: {report.creates_runtime_tasks}",
+            f"- Mutates RuntimeTopology: {report.mutates_runtime_topology}",
+            f"- Mutates ObjectiveTree structure: {report.mutates_objective_tree_structure}",
+            f"- Recursive execution started: {report.recursive_execution_started}",
+        ]
+    )
+
+    if report.eligible_steps:
+        lines.extend(["", "Candidate steps:"])
+
+        for step in report.eligible_steps:
+            lines.append(
+                f"- [{step.step_type}] {step.title} "
+                f"(eligible={step.eligible}, priority={step.priority})"
+            )
+            lines.append(f"  Reason: {step.eligibility_reason}")
+
+            if step.blocking_flags:
+                lines.append(
+                    "  Blocking flags: "
+                    + ", ".join(step.blocking_flags)
+                )
+
+    if report.message:
+        lines.extend(["", "Message:", report.message])
+
+    if validation_blockers:
+        lines.extend(["", "Validation blockers:"])
+        lines.extend(f"- {flag}" for flag in validation_blockers)
+
+    if report.blocking_flags:
+        lines.extend(["", "Blocking flags:"])
+        lines.extend(f"- {flag}" for flag in report.blocking_flags)
+
+    if report.warning_flags:
+        lines.extend(["", "Warning flags:"])
+        lines.extend(f"- {flag}" for flag in report.warning_flags)
+
+    return "\n".join(lines).strip()
+
+
+def objective_agent_runtime_scanner_boundary_summary() -> list[str]:
+    return [
+        "V5.25.2 scans known runtime artifacts and returns eligible RuntimeStep candidates.",
+        "It uses the V5.25.1 RuntimeStep contract.",
+        "It can identify candidate steps for child-question routing, child answering, child answer consumption, child-question prerequisite completion, leaf realization, leaf execution, leaf result consumption, readiness rollup, uphill answer, uphill answer consumption, missing-owner reporting, and pause reporting.",
+        "It does not choose the next step.",
+        "It does not execute any step.",
+        "It does not run a loop.",
+        "It does not route child questions.",
+        "It does not answer child questions.",
+        "It does not consume child answers.",
+        "It does not complete prerequisites.",
+        "It does not create, execute, or consume leaf work.",
+        "It does not roll prerequisite readiness.",
+        "It does not build or consume uphill answers.",
+        "It does not create RuntimeTasks.",
+        "It does not mutate RuntimeTopology.",
+        "It does not mutate ObjectiveTree structure.",
+        "It does not start recursive execution.",
+        "No live AI/provider call.",
+        "No Artificial Judgment routing/control.",
+    ]
