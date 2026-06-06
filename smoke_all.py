@@ -292,6 +292,7 @@ SMOKE_TESTS = [
     ("V5.25.7 fixed-tree runtime one-step proof", "v5_25_7_fixed_tree_runtime_one_step_proof_tests.py"),
     ("V5.25.8 runtime one-step freeze", "v5_25_8_runtime_one_step_freeze_tests.py"),
     ("V5.26.1 runtime loop contract", "v5_26_1_runtime_loop_contract_tests.py"),
+    ("V5.26.2 runtime loop stop evaluator", "v5_26_2_runtime_loop_stop_evaluator_tests.py"),
 ]
 
 
