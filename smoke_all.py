@@ -289,6 +289,7 @@ SMOKE_TESTS = [
     ("V5.25.4 runtime step executor", "v5_25_4_runtime_step_executor_tests.py"),
     ("V5.25.5 runtime step trace report", "v5_25_5_runtime_step_trace_report_tests.py"),
     ("V5.25.6 runtime one-step driver", "v5_25_6_runtime_one_step_driver_tests.py"),
+    ("V5.25.7 fixed-tree runtime one-step proof", "v5_25_7_fixed_tree_runtime_one_step_proof_tests.py"),
 ]
 
 
