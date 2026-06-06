@@ -298,6 +298,7 @@ SMOKE_TESTS = [
     ("V5.26.5 fixed-tree runtime bounded loop proof", "v5_26_5_fixed_tree_runtime_bounded_loop_proof_tests.py"),
     ("V5.26.6 runtime bounded loop freeze", "v5_26_6_runtime_bounded_loop_freeze_tests.py"),
     ("V5.27.1 runtime handler registry", "v5_27_1_runtime_handler_registry_tests.py"),
+    ("V5.27.2 child answer context runtime handler", "v5_27_2_child_answer_context_runtime_handler_tests.py"),
 ]
 
 
