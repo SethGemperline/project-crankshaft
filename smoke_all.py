@@ -284,7 +284,8 @@ SMOKE_TESTS = [
     ("V5.24.5 child question prerequisite completion rollup", "v5_24_5_child_question_prerequisite_completion_rollup_tests.py"),
     ("V5.24.6 child question completion freeze", "v5_24_6_child_question_completion_freeze_tests.py"),
     ("V5.25.1 runtime step contract", "v5_25_1_runtime_step_contract_tests.py"),
-    ("V5.25.2 runtime eligibility scanner", "v5_25_2_runtime_eligibility_scanner_tests.py"), 
+    ("V5.25.2 runtime eligibility scanner", "v5_25_2_runtime_eligibility_scanner_tests.py"),
+    ("V5.25.3 runtime step planner", "v5_25_3_runtime_step_planner_tests.py"), 
 ]
 
 
