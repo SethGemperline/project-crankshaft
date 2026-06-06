@@ -279,6 +279,7 @@ SMOKE_TESTS = [
     ("V5.23.12 bidirectional growth workflow freeze", "v5_23_12_bidirectional_growth_workflow_freeze_tests.py"),
     ("V5.24.1 child question completion contract", "v5_24_1_child_question_completion_contract_tests.py"),
     ("V5.24.2 pending child question answer context", "v5_24_2_pending_child_question_answer_context_tests.py"),
+    ("V5.24.3 child answers routed question", "v5_24_3_child_answers_routed_question_tests.py"),
 ]
 
 
