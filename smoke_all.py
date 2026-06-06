@@ -275,6 +275,7 @@ SMOKE_TESTS = [
     ("V5.23.8 agent consumes leaf result", "v5_23_8_agent_consumes_leaf_result_tests.py"),
     ("V5.23.9 prerequisite readiness rollup", "v5_23_9_prerequisite_readiness_rollup_tests.py"),
     ("V5.23.10 ready workflow uphill answer", "v5_23_10_ready_workflow_uphill_answer_tests.py"),
+    ("V5.23.11 parent consumes ready uphill answer", "v5_23_11_parent_consumes_ready_uphill_answer_tests.py"),
 ]
 
 
