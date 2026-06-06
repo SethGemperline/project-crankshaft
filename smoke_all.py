@@ -277,6 +277,7 @@ SMOKE_TESTS = [
     ("V5.23.10 ready workflow uphill answer", "v5_23_10_ready_workflow_uphill_answer_tests.py"),
     ("V5.23.11 parent consumes ready uphill answer", "v5_23_11_parent_consumes_ready_uphill_answer_tests.py"),
     ("V5.23.12 bidirectional growth workflow freeze", "v5_23_12_bidirectional_growth_workflow_freeze_tests.py"),
+    ("V5.24.1 child question completion contract", "v5_24_1_child_question_completion_contract_tests.py"),
 ]
 
 
