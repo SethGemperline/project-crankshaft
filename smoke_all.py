@@ -296,6 +296,7 @@ SMOKE_TESTS = [
     ("V5.26.3 runtime bounded loop runner", "v5_26_3_runtime_bounded_loop_runner_tests.py"),
     ("V5.26.4 runtime loop history report", "v5_26_4_runtime_loop_history_report_tests.py"),
     ("V5.26.5 fixed-tree runtime bounded loop proof", "v5_26_5_fixed_tree_runtime_bounded_loop_proof_tests.py"),
+    ("V5.26.6 runtime bounded loop freeze", "v5_26_6_runtime_bounded_loop_freeze_tests.py"),
 ]
 
 
