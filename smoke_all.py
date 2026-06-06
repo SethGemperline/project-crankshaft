@@ -294,6 +294,7 @@ SMOKE_TESTS = [
     ("V5.26.1 runtime loop contract", "v5_26_1_runtime_loop_contract_tests.py"),
     ("V5.26.2 runtime loop stop evaluator", "v5_26_2_runtime_loop_stop_evaluator_tests.py"),
     ("V5.26.3 runtime bounded loop runner", "v5_26_3_runtime_bounded_loop_runner_tests.py"),
+    ("V5.26.4 runtime loop history report", "v5_26_4_runtime_loop_history_report_tests.py"),
 ]
 
 
