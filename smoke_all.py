@@ -346,6 +346,7 @@ SMOKE_TESTS = [
     ("V5.34.5 child-answer packet non-consumption proof", "v5_34_5_child_answer_packet_non_consumption_proof_tests.py"),
     ("V5.34.6 child-answer packet trace matrix", "v5_34_6_child_answer_packet_trace_matrix_tests.py"),
     ("V5.34.7 child-answer packet boundary freeze", "v5_34_7_child_answer_packet_boundary_freeze_tests.py"),
+    ("V5.35.1 provider child-answer consumption contract", "v5_35_1_provider_child_answer_consumption_contract_tests.py"),
 ]
 
 
