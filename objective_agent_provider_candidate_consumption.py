@@ -666,3 +666,153 @@ def validate_provider_candidate_consumption_contract(
         warning_flags=warning_flags,
         blocking_flags=blocking_flags,
     )
+
+# ============================================================
+# PROJECT CRANKSHAFT V5.33.3
+# PROVIDER CANDIDATE CONSUMPTION HANDLER
+# ============================================================
+#
+# What this section does:
+# - Reads runtime-visible provider candidate material from a holder.
+# - Normalizes it into an answer-shaped artifact using the V5.33.2 model.
+# - Stores the artifact in a safe holder key.
+# - Returns an executor-compatible handler result.
+#
+# Boundary:
+# - Handler only.
+# - Creates answer-shaped artifact only.
+# - Does not create child-answer packets.
+# - Does not consume child answers.
+# - Does not complete child-question prerequisites.
+# - Does not roll prerequisite readiness.
+# - Does not build or consume uphill answers.
+# - Does not mark workflow ready.
+# - Does not mutate ObjectiveAgent registry/state.
+# - Does not mutate workflow or node metadata.
+# - Does not mutate ObjectiveTree structure.
+# - Does not create RuntimeTasks.
+# - Does not mutate RuntimeTopology.
+# - Does not recursively execute.
+# - Does not call live Ollama/provider.
+# - Does not route or control Artificial Judgment.
+# - Does not enable organic growth.
+
+
+from objective_agent_answer_shaped_artifact import (
+    build_answer_shaped_artifact,
+    validate_answer_shaped_artifact,
+)
+from objective_agent_provider_candidate_runtime_visibility_handler import (
+    DEFAULT_PROVIDER_CANDIDATE_VISIBLE_MATERIAL_HOLDER_KEY,
+)
+from objective_agent_runtime_executor import (
+    ObjectiveAgentRuntimeStepHandler,
+    make_runtime_step_handler_result,
+)
+
+
+OBJECTIVE_AGENT_PROVIDER_CANDIDATE_CONSUMPTION_HANDLER_VERSION = (
+    "v5_33_3_provider_candidate_consumption_handler"
+)
+
+OBJECTIVE_AGENT_PROVIDER_CANDIDATE_CONSUMPTION_HANDLER_ID = (
+    "v5_33_3_provider_candidate_consumption_handler"
+)
+
+
+def make_provider_candidate_consumption_handler(
+    *,
+    holder: dict[str, Any],
+    handler_id: str = OBJECTIVE_AGENT_PROVIDER_CANDIDATE_CONSUMPTION_HANDLER_ID,
+    visible_material_holder_key: str = DEFAULT_PROVIDER_CANDIDATE_VISIBLE_MATERIAL_HOLDER_KEY,
+    answer_shaped_artifact_holder_key: str = (
+        DEFAULT_PROVIDER_CANDIDATE_ANSWER_SHAPED_ARTIFACT_HOLDER_KEY
+    ),
+) -> ObjectiveAgentRuntimeStepHandler:
+    def _handler(step):
+        visible_material = holder.get(visible_material_holder_key)
+
+        if visible_material is None:
+            return make_runtime_step_handler_result(
+                handler_id=handler_id,
+                succeeded=False,
+                result_ref="",
+                result_summary=(
+                    "Runtime-visible provider candidate material missing from holder."
+                ),
+                mutated_agent_registry=False,
+                mutated_workflow=False,
+                mutated_node_metadata=False,
+                created_runtime_tasks=False,
+                mutated_runtime_topology=False,
+                mutated_objective_tree_structure=False,
+                started_recursive_execution=False,
+                called_live_provider=False,
+                routed_or_controlled_judgment=False,
+                blocking_flags=[
+                    "missing_runtime_visible_provider_candidate_material",
+                ],
+                metadata={
+                    "visible_material_holder_key": visible_material_holder_key,
+                    "answer_shaped_artifact_holder_key": answer_shaped_artifact_holder_key,
+                    "handler_version": OBJECTIVE_AGENT_PROVIDER_CANDIDATE_CONSUMPTION_HANDLER_VERSION,
+                },
+            )
+
+        artifact = build_answer_shaped_artifact(
+            artifact_id=(
+                "answer_shaped_artifact_"
+                f"{getattr(visible_material, 'visible_material_id', 'unknown')}"
+            ),
+            visible_material=visible_material,
+            metadata={
+                "runtime_step_id": getattr(step, "step_id", ""),
+                "runtime_step_type": getattr(step, "step_type", ""),
+                "handler_id": handler_id,
+                "handler_version": OBJECTIVE_AGENT_PROVIDER_CANDIDATE_CONSUMPTION_HANDLER_VERSION,
+                "visible_material_holder_key": visible_material_holder_key,
+                "answer_shaped_artifact_holder_key": answer_shaped_artifact_holder_key,
+            },
+        )
+
+        holder[answer_shaped_artifact_holder_key] = artifact
+
+        validation = validate_answer_shaped_artifact(artifact)
+
+        return make_runtime_step_handler_result(
+            handler_id=handler_id,
+            succeeded=validation.is_valid,
+            result_ref=artifact.artifact_id,
+            result_summary=artifact.message,
+            mutated_agent_registry=False,
+            mutated_workflow=False,
+            mutated_node_metadata=False,
+            created_runtime_tasks=False,
+            mutated_runtime_topology=False,
+            mutated_objective_tree_structure=False,
+            started_recursive_execution=False,
+            called_live_provider=False,
+            routed_or_controlled_judgment=False,
+            warning_flags=validation.warning_flags,
+            blocking_flags=validation.blocking_flags,
+            metadata={
+                "visible_material_holder_key": visible_material_holder_key,
+                "answer_shaped_artifact_holder_key": answer_shaped_artifact_holder_key,
+                "artifact_status": artifact.status,
+                "artifact_schema_status": artifact.schema_status,
+                "artifact_trust_level": artifact.trust_level,
+                "provider_output_remains_untrusted_until_later_consumption": (
+                    artifact.provider_output_remains_untrusted_until_later_consumption
+                ),
+                "creates_child_answer_packet": artifact.creates_child_answer_packet,
+                "consumes_child_answers": artifact.consumes_child_answers,
+                "completes_child_question_prerequisites": (
+                    artifact.completes_child_question_prerequisites
+                ),
+                "rolls_prerequisite_readiness": artifact.rolls_prerequisite_readiness,
+                "marks_workflow_ready": artifact.marks_workflow_ready,
+                "handler_version": OBJECTIVE_AGENT_PROVIDER_CANDIDATE_CONSUMPTION_HANDLER_VERSION,
+            },
+        )
+
+    return _handler
