@@ -315,6 +315,7 @@ SMOKE_TESTS = [
     ("V5.29.4 provider prompt snapshot contract", "v5_29_4_provider_prompt_snapshot_contract_tests.py"),
     ("V5.29.5 provider budget trace contract", "v5_29_5_provider_budget_trace_contract_tests.py"),
     ("V5.29.6 provider readiness boundary freeze", "v5_29_6_provider_readiness_boundary_freeze_tests.py"),
+    ("V5.30.1 provider probe contract", "v5_30_1_provider_probe_contract_tests.py"),
 ]
 
 
