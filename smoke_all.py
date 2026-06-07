@@ -312,6 +312,7 @@ SMOKE_TESTS = [
     ("V5.29.1 provider result envelope contract", "v5_29_1_provider_result_envelope_contract_tests.py"),
     ("V5.29.2 provider mode disabled default", "v5_29_2_provider_mode_disabled_default_tests.py"),
     ("V5.29.3 provider error timeout mapping", "v5_29_3_provider_error_timeout_mapping_tests.py"),
+    ("V5.29.4 provider prompt snapshot contract", "v5_29_4_provider_prompt_snapshot_contract_tests.py"),
 ]
 
 
