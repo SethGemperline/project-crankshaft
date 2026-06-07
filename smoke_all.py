@@ -332,6 +332,7 @@ SMOKE_TESTS = [
     ("V5.32.3 provider candidate visibility executor proof", "v5_32_3_provider_candidate_visibility_executor_proof_tests.py"),
     ("V5.32.4 provider candidate visibility executor trace matrix", "v5_32_4_provider_candidate_visibility_executor_trace_matrix_tests.py"),
     ("V5.32.5 provider candidate visibility boundary freeze", "v5_32_5_provider_candidate_visibility_boundary_freeze_tests.py"),
+        ("V5.33.1 provider candidate consumption contract", "v5_33_1_provider_candidate_consumption_contract_tests.py"),
 
 ]
 
