@@ -319,6 +319,7 @@ SMOKE_TESTS = [
     ("V5.30.2 deterministic provider probe fixture", "v5_30_2_deterministic_provider_probe_fixture_tests.py"),
     ("V5.30.3 disabled provider probe safety", "v5_30_3_disabled_provider_probe_safety_tests.py"),
     ("V5.30.4 Ollama provider probe adapter", "v5_30_4_ollama_provider_probe_adapter_tests.py"),
+    ("V5.30.5 provider probe trace matrix", "v5_30_5_provider_probe_trace_matrix_tests.py"),
 
 ]
 
