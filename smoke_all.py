@@ -305,6 +305,8 @@ SMOKE_TESTS = [
     ("V5.27.6 child-answer runtime chain proof", "v5_27_6_child_answer_chain_runtime_proof_tests.py"),
     ("V5.27.7 child-answer chain freeze", "v5_27_7_child_answer_chain_freeze_tests.py"),
     ("V5.28.1 ready uphill answer runtime handler", "v5_28_1_ready_uphill_answer_runtime_handler_tests.py"),
+    ("V5.28.2 ready uphill answer consumption runtime handler", "v5_28_2_ready_uphill_answer_consumption_runtime_handler_tests.py"),
+    ("V5.28.3 uphill runtime chain proof", "v5_28_3_uphill_runtime_chain_proof_tests.py"),
 ]
 
 
