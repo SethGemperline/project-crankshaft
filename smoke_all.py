@@ -308,6 +308,7 @@ SMOKE_TESTS = [
     ("V5.28.2 ready uphill answer consumption runtime handler", "v5_28_2_ready_uphill_answer_consumption_runtime_handler_tests.py"),
     ("V5.28.3 uphill runtime chain proof", "v5_28_3_uphill_runtime_chain_proof_tests.py"),
     ("V5.28.4 full down/up breath proof", "v5_28_4_full_down_up_breath_proof_tests.py"),
+    ("V5.28.5 down-up breath freeze", "v5_28_5_down_up_breath_freeze_tests.py"),
 ]
 
 
