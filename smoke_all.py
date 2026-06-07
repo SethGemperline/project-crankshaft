@@ -342,6 +342,7 @@ SMOKE_TESTS = [
     ("V5.34.1 answer artifact child-answer packet contract", "v5_34_1_answer_artifact_child_answer_packet_contract_tests.py"),
     ("V5.34.2 question prerequisite ref binding", "v5_34_2_question_prerequisite_ref_binding_tests.py"),
     ("V5.34.3 child-answer packet builder handler", "v5_34_3_child_answer_packet_builder_handler_tests.py"),
+    ("V5.34.4 packet shape validation", "v5_34_4_packet_shape_validation_tests.py"),
 ]
 
 
