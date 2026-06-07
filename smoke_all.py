@@ -302,6 +302,7 @@ SMOKE_TESTS = [
     ("V5.27.3 child answer packet runtime handler", "v5_27_3_child_answer_packet_runtime_handler_tests.py"),
     ("V5.27.4 child answer consumption runtime handler", "v5_27_4_child_answer_consumption_runtime_handler_tests.py"),
     ("V5.27.5 child-question prerequisite completion runtime handler", "v5_27_5_child_question_prerequisite_completion_runtime_handler_tests.py"),
+    ("V5.27.6 child-answer runtime chain proof", "v5_27_6_child_answer_chain_runtime_proof_tests.py"),
 ]
 
 
