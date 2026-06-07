@@ -356,6 +356,8 @@ SMOKE_TESTS = [
     ("V5.36.1 provider prerequisite readiness rollup contract", "v5_36_1_provider_prerequisite_readiness_rollup_contract_tests.py"),
     ("V5.36.2 provider prerequisite readiness rollup handler", "v5_36_2_provider_prerequisite_readiness_rollup_handler_tests.py"),
     ("V5.36.3 provider prerequisite readiness rollup registry adapter", "v5_36_3_provider_prerequisite_readiness_rollup_registry_adapter_tests.py"),
+    ("V5.35.4 provider child-answer consumption handler", "v5_35_4_provider_child_answer_consumption_handler_tests.py"),
+    ("V5.36.5 provider prerequisite readiness non-uphill proof", "v5_36_5_provider_prerequisite_readiness_non_uphill_proof_tests.py"),
 ]
 
 
