@@ -1,0 +1,496 @@
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+from typing import Any, Optional
+
+from objective_agent_provider_candidate_consumption import (
+    DEFAULT_PROVIDER_CANDIDATE_ANSWER_SHAPED_ARTIFACT_HOLDER_KEY,
+    OBJECTIVE_AGENT_PROVIDER_CANDIDATE_CONSUMPTION_HANDLER_ID,
+    OBJECTIVE_AGENT_PROVIDER_CANDIDATE_CONSUMPTION_HANDLER_VERSION,
+    make_provider_candidate_consumption_handler,
+)
+from objective_agent_provider_candidate_runtime_visibility_handler import (
+    DEFAULT_PROVIDER_CANDIDATE_VISIBLE_MATERIAL_HOLDER_KEY,
+)
+from objective_agent_runtime_handler_registry import (
+    OBJECTIVE_AGENT_RUNTIME_HANDLER_REGISTRY_STATUS_READY,
+    ObjectiveAgentRuntimeHandlerRegistry,
+    export_executor_step_handler_map,
+    get_runtime_step_handler,
+    make_runtime_handler_registry,
+    register_runtime_step_handler_direct,
+    validate_runtime_handler_registry,
+)
+from objective_agent_runtime_step import (
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ANSWER_CHILD_QUESTION,
+)
+
+
+# ============================================================
+# PROJECT CRANKSHAFT V5.33.4
+# PROVIDER CANDIDATE CONSUMPTION REGISTRY ADAPTER
+# ============================================================
+#
+# What this module does:
+# - Registers the V5.33.3 provider candidate consumption handler in the
+#   existing runtime handler registry.
+# - Exports an executor-compatible handler map.
+# - Proves the handler is callable through registry lookup and handler-map export.
+#
+# Boundary:
+# - Registry adapter only.
+# - Does not execute runtime steps.
+# - Does not run a runtime loop.
+# - Does not create child-answer packets.
+# - Does not consume child answers.
+# - Does not complete child-question prerequisites.
+# - Does not roll prerequisite readiness.
+# - Does not build or consume uphill answers.
+# - Does not mark workflow ready.
+# - Does not mutate ObjectiveAgent registry/state.
+# - Does not mutate workflow or node metadata.
+# - Does not mutate ObjectiveTree structure.
+# - Does not create RuntimeTasks.
+# - Does not mutate RuntimeTopology.
+# - Does not recursively execute.
+# - Does not call live Ollama/provider.
+# - Does not route or control Artificial Judgment.
+# - Does not enable organic growth.
+
+
+OBJECTIVE_AGENT_PROVIDER_CANDIDATE_CONSUMPTION_REGISTRY_ADAPTER_VERSION = (
+    "v5_33_4_provider_candidate_consumption_registry_adapter"
+)
+
+OBJECTIVE_AGENT_PROVIDER_CANDIDATE_CONSUMPTION_REGISTRY_ADAPTER_KIND = (
+    "objective_agent_provider_candidate_consumption_registry_adapter"
+)
+
+OBJECTIVE_AGENT_PROVIDER_CANDIDATE_CONSUMPTION_REGISTRY_ADAPTER_STATUS_READY = (
+    "provider_candidate_consumption_registry_adapter_ready"
+)
+OBJECTIVE_AGENT_PROVIDER_CANDIDATE_CONSUMPTION_REGISTRY_ADAPTER_STATUS_BLOCKED = (
+    "provider_candidate_consumption_registry_adapter_blocked"
+)
+
+
+@dataclass(frozen=True)
+class ObjectiveAgentProviderCandidateConsumptionRegistryAdapterReport:
+    version: str
+    built: bool
+
+    report_id: str
+    report_kind: str
+    status: str
+
+    registry_id: str = ""
+    registry_status: str = ""
+    registry_valid: bool = False
+
+    registered_step_type: str = ""
+    registered_handler_id: str = ""
+    expected_result_ref: str = ""
+
+    handler_registered: bool = False
+    handler_callable: bool = False
+    lookup_handler_callable: bool = False
+    exported_handler_map_count: int = 0
+    exported_handler_map_contains_step: bool = False
+    exported_handler_callable: bool = False
+
+    visible_material_holder_key: str = ""
+    answer_shaped_artifact_holder_key: str = ""
+
+    # V5.33.4 intended behavior.
+    registers_consumption_handler: bool = True
+    exports_executor_handler_map: bool = True
+    uses_existing_runtime_handler_registry: bool = True
+    requires_explicit_handler: bool = True
+    registry_adapter_only: bool = True
+
+    # Registration permission flags.
+    may_mutate_agent_registry: bool = False
+    may_mutate_leaf_registry: bool = False
+    may_mutate_workflow: bool = False
+    may_mutate_node_metadata: bool = False
+    may_create_runtime_tasks: bool = False
+    may_mutate_runtime_topology: bool = False
+    may_mutate_objective_tree_structure: bool = False
+    may_start_recursive_execution: bool = False
+    may_call_live_provider: bool = False
+    may_route_or_control_judgment: bool = False
+    may_enable_organic_growth: bool = False
+
+    # Protected boundaries.
+    executes_runtime_step: bool = False
+    runs_runtime_loop: bool = False
+    creates_child_answer_packet: bool = False
+    consumes_child_answers: bool = False
+    completes_child_question_prerequisites: bool = False
+    rolls_prerequisite_readiness: bool = False
+    builds_uphill_answers: bool = False
+    consumes_uphill_answers: bool = False
+    marks_workflow_ready: bool = False
+
+    mutates_agent_registry: bool = False
+    mutates_workflow: bool = False
+    mutates_node_metadata: bool = False
+    creates_runtime_tasks: bool = False
+    mutates_runtime_topology: bool = False
+    mutates_objective_tree_structure: bool = False
+    recursive_execution_started: bool = False
+    calls_live_provider: bool = False
+    routes_or_controls_judgment: bool = False
+    organic_growth_enabled: bool = False
+
+    message: str = ""
+    warning_flags: list[str] = field(default_factory=list)
+    blocking_flags: list[str] = field(default_factory=list)
+
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class ObjectiveAgentProviderCandidateConsumptionRegistryAdapterValidation:
+    version: str
+    is_valid: bool
+
+    report_id: str = ""
+    registry_id: str = ""
+
+    warning_flags: list[str] = field(default_factory=list)
+    blocking_flags: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def _clean_text(value: Any) -> str:
+    return str(value or "").strip()
+
+
+def make_provider_candidate_consumption_handler_registry(
+    *,
+    holder: dict[str, Any],
+    registry_id: str = "v5_33_4_provider_candidate_consumption_handler_registry",
+    step_type: str = OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ANSWER_CHILD_QUESTION,
+    handler_id: str = OBJECTIVE_AGENT_PROVIDER_CANDIDATE_CONSUMPTION_HANDLER_ID,
+    visible_material_holder_key: str = DEFAULT_PROVIDER_CANDIDATE_VISIBLE_MATERIAL_HOLDER_KEY,
+    answer_shaped_artifact_holder_key: str = (
+        DEFAULT_PROVIDER_CANDIDATE_ANSWER_SHAPED_ARTIFACT_HOLDER_KEY
+    ),
+) -> ObjectiveAgentRuntimeHandlerRegistry:
+    registry = make_runtime_handler_registry(
+        registry_id=registry_id,
+        required_step_types=[step_type],
+    )
+
+    handler = make_provider_candidate_consumption_handler(
+        holder=holder,
+        handler_id=handler_id,
+        visible_material_holder_key=visible_material_holder_key,
+        answer_shaped_artifact_holder_key=answer_shaped_artifact_holder_key,
+    )
+
+    return register_runtime_step_handler_direct(
+        registry=registry,
+        step_type=step_type,
+        handler_id=handler_id,
+        handler=handler,
+        description=(
+            "V5.33.4 registry adapter for V5.33.3 provider candidate "
+            "consumption handler. Builds answer-shaped artifact only; no "
+            "child-answer packet, prerequisite completion, or readiness rollup."
+        ),
+        expected_result_ref=answer_shaped_artifact_holder_key,
+        enabled=True,
+        may_mutate_agent_registry=False,
+        may_mutate_leaf_registry=False,
+        may_mutate_workflow=False,
+        may_mutate_node_metadata=False,
+        metadata={
+            "provider_candidate_consumption_handler_version": (
+                OBJECTIVE_AGENT_PROVIDER_CANDIDATE_CONSUMPTION_HANDLER_VERSION
+            ),
+            "visible_material_holder_key": visible_material_holder_key,
+            "answer_shaped_artifact_holder_key": answer_shaped_artifact_holder_key,
+            "registry_adapter_version": (
+                OBJECTIVE_AGENT_PROVIDER_CANDIDATE_CONSUMPTION_REGISTRY_ADAPTER_VERSION
+            ),
+            "creates_child_answer_packet": False,
+            "consumes_child_answers": False,
+            "completes_child_question_prerequisites": False,
+            "rolls_prerequisite_readiness": False,
+            "marks_workflow_ready": False,
+        },
+    )
+
+
+def build_provider_candidate_consumption_registry_adapter_report(
+    *,
+    report_id: str = "v5_33_4_provider_candidate_consumption_registry_adapter_report",
+    holder: Optional[dict[str, Any]] = None,
+    registry_id: str = "v5_33_4_provider_candidate_consumption_handler_registry",
+    step_type: str = OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ANSWER_CHILD_QUESTION,
+    handler_id: str = OBJECTIVE_AGENT_PROVIDER_CANDIDATE_CONSUMPTION_HANDLER_ID,
+    visible_material_holder_key: str = DEFAULT_PROVIDER_CANDIDATE_VISIBLE_MATERIAL_HOLDER_KEY,
+    answer_shaped_artifact_holder_key: str = (
+        DEFAULT_PROVIDER_CANDIDATE_ANSWER_SHAPED_ARTIFACT_HOLDER_KEY
+    ),
+) -> ObjectiveAgentProviderCandidateConsumptionRegistryAdapterReport:
+    runtime_holder = holder if holder is not None else {}
+
+    registry = make_provider_candidate_consumption_handler_registry(
+        holder=runtime_holder,
+        registry_id=registry_id,
+        step_type=step_type,
+        handler_id=handler_id,
+        visible_material_holder_key=visible_material_holder_key,
+        answer_shaped_artifact_holder_key=answer_shaped_artifact_holder_key,
+    )
+
+    registry_blockers = validate_runtime_handler_registry(registry)
+    registration = registry.registrations_by_step_type.get(step_type)
+    lookup_handler = get_runtime_step_handler(
+        registry=registry,
+        step_type=step_type,
+    )
+    handler_map = export_executor_step_handler_map(registry=registry)
+
+    warning_flags: list[str] = []
+    blocking_flags: list[str] = []
+
+    if not _clean_text(report_id):
+        blocking_flags.append("missing_provider_candidate_consumption_registry_report_id")
+
+    blocking_flags.extend(
+        f"runtime_handler_registry:{flag}"
+        for flag in registry_blockers
+    )
+
+    if registration is None:
+        blocking_flags.append("provider_candidate_consumption_registration_missing")
+
+    if step_type not in handler_map:
+        blocking_flags.append("provider_candidate_consumption_handler_not_exported")
+
+    if lookup_handler is None or not callable(lookup_handler):
+        blocking_flags.append("provider_candidate_consumption_lookup_handler_not_callable")
+
+    exported_handler = handler_map.get(step_type)
+
+    if exported_handler is None or not callable(exported_handler):
+        blocking_flags.append("provider_candidate_consumption_exported_handler_not_callable")
+
+    built = not blocking_flags
+
+    return ObjectiveAgentProviderCandidateConsumptionRegistryAdapterReport(
+        version=OBJECTIVE_AGENT_PROVIDER_CANDIDATE_CONSUMPTION_REGISTRY_ADAPTER_VERSION,
+        built=built,
+        report_id=_clean_text(report_id) or "provider_candidate_consumption_registry_adapter_report",
+        report_kind=OBJECTIVE_AGENT_PROVIDER_CANDIDATE_CONSUMPTION_REGISTRY_ADAPTER_KIND,
+        status=(
+            OBJECTIVE_AGENT_PROVIDER_CANDIDATE_CONSUMPTION_REGISTRY_ADAPTER_STATUS_READY
+            if built
+            else OBJECTIVE_AGENT_PROVIDER_CANDIDATE_CONSUMPTION_REGISTRY_ADAPTER_STATUS_BLOCKED
+        ),
+        registry_id=registry.registry_id,
+        registry_status=registry.status,
+        registry_valid=not registry_blockers,
+        registered_step_type=step_type,
+        registered_handler_id=(
+            _clean_text(getattr(registration, "handler_id", ""))
+            if registration is not None
+            else ""
+        ),
+        expected_result_ref=(
+            _clean_text(getattr(registration, "expected_result_ref", ""))
+            if registration is not None
+            else ""
+        ),
+        handler_registered=registration is not None,
+        handler_callable=bool(
+            registration is not None and callable(getattr(registration, "handler", None))
+        ),
+        lookup_handler_callable=callable(lookup_handler),
+        exported_handler_map_count=len(handler_map),
+        exported_handler_map_contains_step=step_type in handler_map,
+        exported_handler_callable=callable(exported_handler),
+        visible_material_holder_key=visible_material_holder_key,
+        answer_shaped_artifact_holder_key=answer_shaped_artifact_holder_key,
+        registers_consumption_handler=True,
+        exports_executor_handler_map=True,
+        uses_existing_runtime_handler_registry=True,
+        requires_explicit_handler=True,
+        registry_adapter_only=True,
+        may_mutate_agent_registry=False,
+        may_mutate_leaf_registry=False,
+        may_mutate_workflow=False,
+        may_mutate_node_metadata=False,
+        may_create_runtime_tasks=False,
+        may_mutate_runtime_topology=False,
+        may_mutate_objective_tree_structure=False,
+        may_start_recursive_execution=False,
+        may_call_live_provider=False,
+        may_route_or_control_judgment=False,
+        may_enable_organic_growth=False,
+        executes_runtime_step=False,
+        runs_runtime_loop=False,
+        creates_child_answer_packet=False,
+        consumes_child_answers=False,
+        completes_child_question_prerequisites=False,
+        rolls_prerequisite_readiness=False,
+        builds_uphill_answers=False,
+        consumes_uphill_answers=False,
+        marks_workflow_ready=False,
+        mutates_agent_registry=False,
+        mutates_workflow=False,
+        mutates_node_metadata=False,
+        creates_runtime_tasks=False,
+        mutates_runtime_topology=False,
+        mutates_objective_tree_structure=False,
+        recursive_execution_started=False,
+        calls_live_provider=False,
+        routes_or_controls_judgment=False,
+        organic_growth_enabled=False,
+        message=(
+            "Provider candidate consumption handler registry adapter is ready."
+            if built
+            else "Provider candidate consumption handler registry adapter was blocked."
+        ),
+        warning_flags=warning_flags,
+        blocking_flags=blocking_flags,
+        metadata={
+            "provider_candidate_consumption_handler_version": (
+                OBJECTIVE_AGENT_PROVIDER_CANDIDATE_CONSUMPTION_HANDLER_VERSION
+            ),
+            "registry_adapter_version": (
+                OBJECTIVE_AGENT_PROVIDER_CANDIDATE_CONSUMPTION_REGISTRY_ADAPTER_VERSION
+            ),
+        },
+    )
+
+
+def validate_provider_candidate_consumption_registry_adapter_report(
+    report: Optional[ObjectiveAgentProviderCandidateConsumptionRegistryAdapterReport],
+) -> ObjectiveAgentProviderCandidateConsumptionRegistryAdapterValidation:
+    warning_flags: list[str] = []
+    blocking_flags: list[str] = []
+
+    if report is None:
+        return ObjectiveAgentProviderCandidateConsumptionRegistryAdapterValidation(
+            version=OBJECTIVE_AGENT_PROVIDER_CANDIDATE_CONSUMPTION_REGISTRY_ADAPTER_VERSION,
+            is_valid=False,
+            blocking_flags=["missing_provider_candidate_consumption_registry_adapter_report"],
+        )
+
+    if report.version != OBJECTIVE_AGENT_PROVIDER_CANDIDATE_CONSUMPTION_REGISTRY_ADAPTER_VERSION:
+        blocking_flags.append("invalid_provider_candidate_consumption_registry_adapter_version")
+
+    if not _clean_text(report.report_id):
+        blocking_flags.append("missing_provider_candidate_consumption_registry_adapter_report_id")
+
+    if report.report_kind != OBJECTIVE_AGENT_PROVIDER_CANDIDATE_CONSUMPTION_REGISTRY_ADAPTER_KIND:
+        blocking_flags.append("invalid_provider_candidate_consumption_registry_adapter_kind")
+
+    if report.built:
+        if report.status != OBJECTIVE_AGENT_PROVIDER_CANDIDATE_CONSUMPTION_REGISTRY_ADAPTER_STATUS_READY:
+            blocking_flags.append("built_consumption_registry_adapter_must_have_ready_status")
+
+        if not report.registry_valid:
+            blocking_flags.append("built_consumption_registry_adapter_requires_valid_registry")
+
+        if report.registry_status != OBJECTIVE_AGENT_RUNTIME_HANDLER_REGISTRY_STATUS_READY:
+            blocking_flags.append("built_consumption_registry_adapter_requires_ready_registry")
+
+        if not report.handler_registered:
+            blocking_flags.append("built_consumption_registry_adapter_requires_registered_handler")
+
+        if not report.handler_callable:
+            blocking_flags.append("built_consumption_registry_adapter_requires_callable_handler")
+
+        if not report.lookup_handler_callable:
+            blocking_flags.append("built_consumption_registry_adapter_requires_callable_lookup_handler")
+
+        if not report.exported_handler_map_contains_step:
+            blocking_flags.append("built_consumption_registry_adapter_requires_exported_step")
+
+        if not report.exported_handler_callable:
+            blocking_flags.append("built_consumption_registry_adapter_requires_callable_exported_handler")
+
+    if not report.built:
+        if report.status != OBJECTIVE_AGENT_PROVIDER_CANDIDATE_CONSUMPTION_REGISTRY_ADAPTER_STATUS_BLOCKED:
+            blocking_flags.append("blocked_consumption_registry_adapter_must_have_blocked_status")
+
+    if report.registered_handler_id != OBJECTIVE_AGENT_PROVIDER_CANDIDATE_CONSUMPTION_HANDLER_ID:
+        blocking_flags.append("unexpected_provider_candidate_consumption_handler_id")
+
+    if not _clean_text(report.visible_material_holder_key):
+        blocking_flags.append("missing_visible_material_holder_key")
+
+    if not _clean_text(report.answer_shaped_artifact_holder_key):
+        blocking_flags.append("missing_answer_shaped_artifact_holder_key")
+
+    required_true_flags = {
+        "registers_consumption_handler": report.registers_consumption_handler,
+        "exports_executor_handler_map": report.exports_executor_handler_map,
+        "uses_existing_runtime_handler_registry": report.uses_existing_runtime_handler_registry,
+        "requires_explicit_handler": report.requires_explicit_handler,
+        "registry_adapter_only": report.registry_adapter_only,
+    }
+
+    for flag_name, flag_value in required_true_flags.items():
+        if flag_value is not True:
+            blocking_flags.append(f"consumption_registry_adapter_requires_{flag_name}")
+
+    forbidden_true_flags = {
+        "may_mutate_agent_registry": report.may_mutate_agent_registry,
+        "may_mutate_leaf_registry": report.may_mutate_leaf_registry,
+        "may_mutate_workflow": report.may_mutate_workflow,
+        "may_mutate_node_metadata": report.may_mutate_node_metadata,
+        "may_create_runtime_tasks": report.may_create_runtime_tasks,
+        "may_mutate_runtime_topology": report.may_mutate_runtime_topology,
+        "may_mutate_objective_tree_structure": report.may_mutate_objective_tree_structure,
+        "may_start_recursive_execution": report.may_start_recursive_execution,
+        "may_call_live_provider": report.may_call_live_provider,
+        "may_route_or_control_judgment": report.may_route_or_control_judgment,
+        "may_enable_organic_growth": report.may_enable_organic_growth,
+        "executes_runtime_step": report.executes_runtime_step,
+        "runs_runtime_loop": report.runs_runtime_loop,
+        "creates_child_answer_packet": report.creates_child_answer_packet,
+        "consumes_child_answers": report.consumes_child_answers,
+        "completes_child_question_prerequisites": report.completes_child_question_prerequisites,
+        "rolls_prerequisite_readiness": report.rolls_prerequisite_readiness,
+        "builds_uphill_answers": report.builds_uphill_answers,
+        "consumes_uphill_answers": report.consumes_uphill_answers,
+        "marks_workflow_ready": report.marks_workflow_ready,
+        "mutates_agent_registry": report.mutates_agent_registry,
+        "mutates_workflow": report.mutates_workflow,
+        "mutates_node_metadata": report.mutates_node_metadata,
+        "creates_runtime_tasks": report.creates_runtime_tasks,
+        "mutates_runtime_topology": report.mutates_runtime_topology,
+        "mutates_objective_tree_structure": report.mutates_objective_tree_structure,
+        "recursive_execution_started": report.recursive_execution_started,
+        "calls_live_provider": report.calls_live_provider,
+        "routes_or_controls_judgment": report.routes_or_controls_judgment,
+        "organic_growth_enabled": report.organic_growth_enabled,
+    }
+
+    for flag_name, flag_value in forbidden_true_flags.items():
+        if flag_value is True:
+            blocking_flags.append(f"consumption_registry_adapter_may_not_{flag_name}")
+
+    blocking_flags.extend(report.blocking_flags)
+    warning_flags.extend(report.warning_flags)
+
+    return ObjectiveAgentProviderCandidateConsumptionRegistryAdapterValidation(
+        version=OBJECTIVE_AGENT_PROVIDER_CANDIDATE_CONSUMPTION_REGISTRY_ADAPTER_VERSION,
+        is_valid=not blocking_flags,
+        report_id=report.report_id,
+        registry_id=report.registry_id,
+        warning_flags=warning_flags,
+        blocking_flags=blocking_flags,
+    )

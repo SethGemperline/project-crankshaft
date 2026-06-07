@@ -334,7 +334,8 @@ SMOKE_TESTS = [
     ("V5.32.5 provider candidate visibility boundary freeze", "v5_32_5_provider_candidate_visibility_boundary_freeze_tests.py"),
     ("V5.33.1 provider candidate consumption contract", "v5_33_1_provider_candidate_consumption_contract_tests.py"),
     ("V5.33.2 answer-shaped artifact model", "v5_33_2_answer_shaped_artifact_model_tests.py"),
-        ("V5.33.3 provider candidate consumption handler", "v5_33_3_provider_candidate_consumption_handler_tests.py"),
+    ("V5.33.3 provider candidate consumption handler", "v5_33_3_provider_candidate_consumption_handler_tests.py"),
+    ("V5.33.4 provider candidate consumption registry adapter", "v5_33_4_provider_candidate_consumption_registry_adapter_tests.py"),
 ]
 
 
