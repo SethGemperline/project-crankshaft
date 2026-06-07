@@ -324,6 +324,7 @@ SMOKE_TESTS = [
     ("V5.31.1 provider output candidate material", "v5_31_1_provider_output_candidate_material_tests.py"),
     ("V5.31.2 provider candidate review gate", "v5_31_2_provider_candidate_review_gate_tests.py"),
     ("V5.31.3 provider candidate runtime intake", "v5_31_3_provider_candidate_runtime_intake_tests.py"),
+    ("V5.31.4 provider candidate intake non-consumption proof", "v5_31_4_provider_candidate_intake_non_consumption_proof_tests.py"),
 
 ]
 
