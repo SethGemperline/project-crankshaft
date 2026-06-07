@@ -326,6 +326,7 @@ SMOKE_TESTS = [
     ("V5.31.3 provider candidate runtime intake", "v5_31_3_provider_candidate_runtime_intake_tests.py"),
     ("V5.31.4 provider candidate intake non-consumption proof", "v5_31_4_provider_candidate_intake_non_consumption_proof_tests.py"),
     ("V5.31.5 provider candidate intake trace matrix", "v5_31_5_provider_candidate_intake_trace_matrix_tests.py"),
+    ("V5.31.6 provider candidate intake boundary freeze", "v5_31_6_provider_candidate_intake_boundary_freeze_tests.py"),
 
 ]
 
