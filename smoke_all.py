@@ -344,6 +344,7 @@ SMOKE_TESTS = [
     ("V5.34.3 child-answer packet builder handler", "v5_34_3_child_answer_packet_builder_handler_tests.py"),
     ("V5.34.4 packet shape validation", "v5_34_4_packet_shape_validation_tests.py"),
     ("V5.34.5 child-answer packet non-consumption proof", "v5_34_5_child_answer_packet_non_consumption_proof_tests.py"),
+    ("V5.34.6 child-answer packet trace matrix", "v5_34_6_child_answer_packet_trace_matrix_tests.py"),
 ]
 
 
