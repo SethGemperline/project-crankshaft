@@ -336,6 +336,7 @@ SMOKE_TESTS = [
     ("V5.33.2 answer-shaped artifact model", "v5_33_2_answer_shaped_artifact_model_tests.py"),
     ("V5.33.3 provider candidate consumption handler", "v5_33_3_provider_candidate_consumption_handler_tests.py"),
     ("V5.33.4 provider candidate consumption registry adapter", "v5_33_4_provider_candidate_consumption_registry_adapter_tests.py"),
+    ("V5.33.5 provider candidate consumption non-completion proof", "v5_33_5_provider_candidate_consumption_non_completion_proof_tests.py"),
 ]
 
 
