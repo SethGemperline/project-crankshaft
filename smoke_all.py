@@ -310,6 +310,8 @@ SMOKE_TESTS = [
     ("V5.28.4 full down/up breath proof", "v5_28_4_full_down_up_breath_proof_tests.py"),
     ("V5.28.5 down-up breath freeze", "v5_28_5_down_up_breath_freeze_tests.py"),
     ("V5.29.1 provider result envelope contract", "v5_29_1_provider_result_envelope_contract_tests.py"),
+    ("V5.29.2 provider mode disabled default", "v5_29_2_provider_mode_disabled_default_tests.py"),
+    ("V5.29.3 provider error timeout mapping", "v5_29_3_provider_error_timeout_mapping_tests.py"),
 ]
 
 
