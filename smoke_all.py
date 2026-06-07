@@ -350,6 +350,7 @@ SMOKE_TESTS = [
     ("V5.35.2 specific prerequisite completion binding", "v5_35_2_specific_prerequisite_completion_binding_tests.py"),
     ("V5.35.3 provider child-answer consumption guard", "v5_35_3_provider_child_answer_consumption_guard_tests.py"),
     ("V5.35.4 provider child-answer consumption handler", "v5_35_4_provider_child_answer_consumption_handler_tests.py"),
+    ("V5.35.5 provider prerequisite completion handler", "v5_35_5_provider_prerequisite_completion_handler_tests.py"),
 ]
 
 
