@@ -339,6 +339,8 @@ SMOKE_TESTS = [
     ("V5.33.5 provider candidate consumption non-completion proof", "v5_33_5_provider_candidate_consumption_non_completion_proof_tests.py"),
     ("V5.33.6 provider candidate consumption trace matrix", "v5_33_6_provider_candidate_consumption_trace_matrix_tests.py"),
     ("V5.33.6b provider candidate rejection record", "v5_33_6b_provider_candidate_rejection_record_tests.py"),
+    ("V5.34.1 answer artifact child-answer packet contract", "v5_34_1_answer_artifact_child_answer_packet_contract_tests.py"),
+    ("V5.34.2 question prerequisite ref binding", "v5_34_2_question_prerequisite_ref_binding_tests.py"),
 ]
 
 
