@@ -352,6 +352,7 @@ SMOKE_TESTS = [
     ("V5.35.4 provider child-answer consumption handler", "v5_35_4_provider_child_answer_consumption_handler_tests.py"),
     ("V5.35.5 provider prerequisite completion handler", "v5_35_5_provider_prerequisite_completion_handler_tests.py"),
     ("V5.35.6 provider consumption completion trace matrix", "v5_35_6_provider_consumption_completion_trace_matrix_tests.py"),
+    ("V5.35.7 provider consumption completion boundary freeze", "v5_35_7_provider_consumption_completion_boundary_freeze_tests.py"),
 ]
 
 
