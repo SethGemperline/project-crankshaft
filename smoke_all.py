@@ -321,6 +321,7 @@ SMOKE_TESTS = [
     ("V5.30.4 Ollama provider probe adapter", "v5_30_4_ollama_provider_probe_adapter_tests.py"),
     ("V5.30.5 provider probe trace matrix", "v5_30_5_provider_probe_trace_matrix_tests.py"),
     ("V5.30.6 provider probe boundary freeze", "v5_30_6_provider_probe_boundary_freeze_tests.py"),
+    ("V5.31.1 provider output candidate material", "v5_31_1_provider_output_candidate_material_tests.py"),
 
 ]
 
