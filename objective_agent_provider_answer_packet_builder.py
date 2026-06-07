@@ -487,3 +487,323 @@ def validate_provider_answer_packet_contract(
         warning_flags=warning_flags,
         blocking_flags=blocking_flags,
     )
+
+# ============================================================
+# PROJECT CRANKSHAFT V5.34.3
+# PROVIDER-DERIVED CHILD-ANSWER PACKET BUILDER HANDLER
+# ============================================================
+#
+# What this section does:
+# - Reads a V5.34.2 provider answer ref binding from a holder.
+# - Builds a formal ObjectiveAgentDownhillAnswerPacket from the bound
+#   provider-derived answer artifact.
+# - Stores the child-answer packet in a safe holder key.
+# - Returns an executor-compatible handler result.
+#
+# Boundary:
+# - Packet builder only.
+# - Creates child-answer packet only.
+# - Does not consume child answers.
+# - Does not complete child-question prerequisites.
+# - Does not roll prerequisite readiness.
+# - Does not build or consume uphill answers.
+# - Does not mark workflow ready.
+# - Does not mutate ObjectiveAgent registry/state.
+# - Does not mutate workflow or node metadata.
+# - Does not mutate ObjectiveTree structure.
+# - Does not create RuntimeTasks.
+# - Does not mutate RuntimeTopology.
+# - Does not recursively execute.
+# - Does not call live Ollama/provider.
+# - Does not route or control Artificial Judgment.
+# - Does not enable organic growth.
+
+
+from dataclasses import replace
+from datetime import datetime, timezone
+
+from objective_agent_downhill_answer import (
+    OBJECTIVE_AGENT_DOWNHILL_ANSWER_PACKET_KIND,
+    OBJECTIVE_AGENT_DOWNHILL_ANSWER_STATUS_BUILT,
+    OBJECTIVE_AGENT_DOWNHILL_ANSWER_VERSION,
+    ObjectiveAgentDownhillAnswerPacket,
+)
+from objective_agent_provider_answer_ref_binding import (
+    OBJECTIVE_AGENT_PROVIDER_ANSWER_REF_BINDING_STATUS_BOUND,
+    OBJECTIVE_AGENT_PROVIDER_ANSWER_REF_BINDING_VERSION,
+    ObjectiveAgentProviderAnswerRefBinding,
+    validate_provider_answer_ref_binding,
+)
+from objective_agent_runtime_executor import (
+    ObjectiveAgentRuntimeStepHandler,
+    make_runtime_step_handler_result,
+)
+
+
+OBJECTIVE_AGENT_PROVIDER_CHILD_ANSWER_PACKET_BUILDER_HANDLER_VERSION = (
+    "v5_34_3_provider_child_answer_packet_builder_handler"
+)
+
+OBJECTIVE_AGENT_PROVIDER_CHILD_ANSWER_PACKET_BUILDER_HANDLER_ID = (
+    "v5_34_3_provider_child_answer_packet_builder_handler"
+)
+
+DEFAULT_PROVIDER_ANSWER_REF_BINDING_HOLDER_KEY = "provider_answer_ref_binding"
+DEFAULT_PROVIDER_CHILD_ANSWER_PACKET_HOLDER_KEY = (
+    "provider_derived_child_answer_packet"
+)
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def build_provider_derived_child_answer_packet_from_binding(
+    *,
+    binding: ObjectiveAgentProviderAnswerRefBinding,
+    answer_packet_id: str = "",
+    tree_id: str = "",
+    created_at: str = "",
+) -> ObjectiveAgentDownhillAnswerPacket:
+    actual_answer_packet_id = (
+        _clean_text(answer_packet_id)
+        or f"provider_child_answer_packet_{binding.binding_id}"
+    )
+
+    actual_tree_id = (
+        _clean_text(tree_id)
+        or _clean_text(binding.metadata.get("tree_id", ""))
+        or "provider_derived_tree"
+    )
+
+    actual_created_at = _clean_text(created_at) or _utc_now_iso()
+
+    return ObjectiveAgentDownhillAnswerPacket(
+        version=OBJECTIVE_AGENT_DOWNHILL_ANSWER_VERSION,
+        answer_packet_id=actual_answer_packet_id,
+        packet_kind=OBJECTIVE_AGENT_DOWNHILL_ANSWER_PACKET_KIND,
+        status=OBJECTIVE_AGENT_DOWNHILL_ANSWER_STATUS_BUILT,
+        tree_id=actual_tree_id,
+        question_id=binding.question_id,
+        question_kind="provider_derived_downhill_question",
+        question_text=binding.question_text,
+        source_node_id=binding.source_node_id,
+        source_node_label=binding.source_node_label,
+        target_node_id=binding.target_node_id,
+        target_node_label=binding.target_node_label,
+        answer_text=binding.answer_text,
+        answer_summary=binding.answer_summary,
+        source_question_direction=binding.source_question_direction or "downhill",
+        answer_direction=binding.answer_direction or "uphill",
+        child_local_state_summary=(
+            "Provider-derived answer-shaped artifact packetized through V5.34.3."
+        ),
+        child_latest_artifact_ref=binding.source_artifact_id,
+        confidence=0.8,
+        created_at=actual_created_at,
+        warning_flags=list(binding.warning_flags),
+        blocking_flags=[],
+    )
+
+
+def validate_provider_derived_child_answer_packet(
+    packet: ObjectiveAgentDownhillAnswerPacket | None,
+) -> list[str]:
+    blockers: list[str] = []
+
+    if packet is None:
+        return ["missing_provider_derived_child_answer_packet"]
+
+    if packet.version != OBJECTIVE_AGENT_DOWNHILL_ANSWER_VERSION:
+        blockers.append("invalid_provider_derived_child_answer_packet_version")
+
+    if packet.packet_kind != OBJECTIVE_AGENT_DOWNHILL_ANSWER_PACKET_KIND:
+        blockers.append("invalid_provider_derived_child_answer_packet_kind")
+
+    if packet.status != OBJECTIVE_AGENT_DOWNHILL_ANSWER_STATUS_BUILT:
+        blockers.append("provider_derived_child_answer_packet_not_built")
+
+    required_fields = {
+        "answer_packet_id": packet.answer_packet_id,
+        "tree_id": packet.tree_id,
+        "question_id": packet.question_id,
+        "question_text": packet.question_text,
+        "source_node_id": packet.source_node_id,
+        "target_node_id": packet.target_node_id,
+        "answer_text": packet.answer_text,
+        "answer_summary": packet.answer_summary,
+    }
+
+    for field_name, field_value in required_fields.items():
+        if not _clean_text(field_value):
+            blockers.append(f"missing_{field_name}")
+
+    if packet.source_question_direction != "downhill":
+        blockers.append("provider_derived_packet_source_question_direction_not_downhill")
+
+    if packet.answer_direction != "uphill":
+        blockers.append("provider_derived_packet_answer_direction_not_uphill")
+
+    blockers.extend(list(packet.blocking_flags))
+
+    return blockers
+
+
+def make_provider_child_answer_packet_builder_handler(
+    *,
+    holder: dict[str, Any],
+    handler_id: str = OBJECTIVE_AGENT_PROVIDER_CHILD_ANSWER_PACKET_BUILDER_HANDLER_ID,
+    binding_holder_key: str = DEFAULT_PROVIDER_ANSWER_REF_BINDING_HOLDER_KEY,
+    child_answer_packet_holder_key: str = (
+        DEFAULT_PROVIDER_CHILD_ANSWER_PACKET_HOLDER_KEY
+    ),
+) -> ObjectiveAgentRuntimeStepHandler:
+    def _handler(step):
+        binding = holder.get(binding_holder_key)
+
+        binding_validation = validate_provider_answer_ref_binding(binding)
+
+        if not binding_validation.is_valid:
+            return make_runtime_step_handler_result(
+                handler_id=handler_id,
+                succeeded=False,
+                result_ref="",
+                result_summary=(
+                    "Provider answer ref binding missing or invalid; child-answer "
+                    "packet was not built."
+                ),
+                mutated_agent_registry=False,
+                mutated_workflow=False,
+                mutated_node_metadata=False,
+                created_runtime_tasks=False,
+                mutated_runtime_topology=False,
+                mutated_objective_tree_structure=False,
+                started_recursive_execution=False,
+                called_live_provider=False,
+                routed_or_controlled_judgment=False,
+                warning_flags=list(binding_validation.warning_flags),
+                blocking_flags=list(binding_validation.blocking_flags),
+                metadata={
+                    "handler_version": (
+                        OBJECTIVE_AGENT_PROVIDER_CHILD_ANSWER_PACKET_BUILDER_HANDLER_VERSION
+                    ),
+                    "binding_holder_key": binding_holder_key,
+                    "child_answer_packet_holder_key": child_answer_packet_holder_key,
+                    "creates_child_answer_packet": False,
+                    "consumes_child_answers": False,
+                    "completes_child_question_prerequisites": False,
+                    "rolls_prerequisite_readiness": False,
+                    "marks_workflow_ready": False,
+                },
+            )
+
+        if binding.version != OBJECTIVE_AGENT_PROVIDER_ANSWER_REF_BINDING_VERSION:
+            return make_runtime_step_handler_result(
+                handler_id=handler_id,
+                succeeded=False,
+                result_ref="",
+                result_summary="Provider answer ref binding version is invalid.",
+                mutated_agent_registry=False,
+                mutated_workflow=False,
+                mutated_node_metadata=False,
+                created_runtime_tasks=False,
+                mutated_runtime_topology=False,
+                mutated_objective_tree_structure=False,
+                started_recursive_execution=False,
+                called_live_provider=False,
+                routed_or_controlled_judgment=False,
+                blocking_flags=["provider_child_answer_packet_builder_requires_v5_34_2_binding"],
+                metadata={
+                    "handler_version": (
+                        OBJECTIVE_AGENT_PROVIDER_CHILD_ANSWER_PACKET_BUILDER_HANDLER_VERSION
+                    ),
+                    "creates_child_answer_packet": False,
+                    "consumes_child_answers": False,
+                    "completes_child_question_prerequisites": False,
+                    "rolls_prerequisite_readiness": False,
+                    "marks_workflow_ready": False,
+                },
+            )
+
+        if binding.status != OBJECTIVE_AGENT_PROVIDER_ANSWER_REF_BINDING_STATUS_BOUND:
+            return make_runtime_step_handler_result(
+                handler_id=handler_id,
+                succeeded=False,
+                result_ref="",
+                result_summary="Provider answer ref binding is not bound.",
+                mutated_agent_registry=False,
+                mutated_workflow=False,
+                mutated_node_metadata=False,
+                created_runtime_tasks=False,
+                mutated_runtime_topology=False,
+                mutated_objective_tree_structure=False,
+                started_recursive_execution=False,
+                called_live_provider=False,
+                routed_or_controlled_judgment=False,
+                blocking_flags=["provider_child_answer_packet_builder_requires_bound_binding"],
+                metadata={
+                    "handler_version": (
+                        OBJECTIVE_AGENT_PROVIDER_CHILD_ANSWER_PACKET_BUILDER_HANDLER_VERSION
+                    ),
+                    "creates_child_answer_packet": False,
+                    "consumes_child_answers": False,
+                    "completes_child_question_prerequisites": False,
+                    "rolls_prerequisite_readiness": False,
+                    "marks_workflow_ready": False,
+                },
+            )
+
+        packet = build_provider_derived_child_answer_packet_from_binding(
+            binding=binding,
+            answer_packet_id=f"provider_child_answer_packet_{binding.binding_id}",
+            tree_id=_clean_text(binding.metadata.get("tree_id", "")),
+            created_at=getattr(step, "created_at", "") or _utc_now_iso(),
+        )
+
+        holder[child_answer_packet_holder_key] = packet
+
+        packet_blockers = validate_provider_derived_child_answer_packet(packet)
+
+        return make_runtime_step_handler_result(
+            handler_id=handler_id,
+            succeeded=not packet_blockers,
+            result_ref=packet.answer_packet_id,
+            result_summary=(
+                "Provider-derived child-answer packet was built but not consumed."
+            ),
+            mutated_agent_registry=False,
+            mutated_workflow=False,
+            mutated_node_metadata=False,
+            created_runtime_tasks=False,
+            mutated_runtime_topology=False,
+            mutated_objective_tree_structure=False,
+            started_recursive_execution=False,
+            called_live_provider=False,
+            routed_or_controlled_judgment=False,
+            warning_flags=list(packet.warning_flags),
+            blocking_flags=packet_blockers,
+            metadata={
+                "handler_version": (
+                    OBJECTIVE_AGENT_PROVIDER_CHILD_ANSWER_PACKET_BUILDER_HANDLER_VERSION
+                ),
+                "binding_holder_key": binding_holder_key,
+                "child_answer_packet_holder_key": child_answer_packet_holder_key,
+                "binding_id": binding.binding_id,
+                "source_artifact_id": binding.source_artifact_id,
+                "question_id": binding.question_id,
+                "question_ref": binding.question_ref,
+                "prerequisite_ref": binding.prerequisite_ref,
+                "answer_packet_id": packet.answer_packet_id,
+                "packet_status": packet.status,
+                "creates_child_answer_packet": True,
+                "consumes_child_answers": False,
+                "completes_child_question_prerequisites": False,
+                "rolls_prerequisite_readiness": False,
+                "marks_workflow_ready": False,
+                "builds_uphill_answers": False,
+                "consumes_uphill_answers": False,
+                "packet_creation_is_not_consumption": True,
+            },
+        )
+
+    return _handler
