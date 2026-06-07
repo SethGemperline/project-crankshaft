@@ -354,6 +354,7 @@ SMOKE_TESTS = [
     ("V5.35.6 provider consumption completion trace matrix", "v5_35_6_provider_consumption_completion_trace_matrix_tests.py"),
     ("V5.35.7 provider consumption completion boundary freeze", "v5_35_7_provider_consumption_completion_boundary_freeze_tests.py"),
     ("V5.36.1 provider prerequisite readiness rollup contract", "v5_36_1_provider_prerequisite_readiness_rollup_contract_tests.py"),
+    ("V5.36.2 provider prerequisite readiness rollup handler", "v5_36_2_provider_prerequisite_readiness_rollup_handler_tests.py"),
 ]
 
 
