@@ -317,6 +317,7 @@ SMOKE_TESTS = [
     ("V5.29.6 provider readiness boundary freeze", "v5_29_6_provider_readiness_boundary_freeze_tests.py"),
     ("V5.30.1 provider probe contract", "v5_30_1_provider_probe_contract_tests.py"),
     ("V5.30.2 deterministic provider probe fixture", "v5_30_2_deterministic_provider_probe_fixture_tests.py"),
+    ("V5.30.3 disabled provider probe safety", "v5_30_3_disabled_provider_probe_safety_tests.py"),
 
 ]
 
