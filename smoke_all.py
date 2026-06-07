@@ -309,6 +309,7 @@ SMOKE_TESTS = [
     ("V5.28.3 uphill runtime chain proof", "v5_28_3_uphill_runtime_chain_proof_tests.py"),
     ("V5.28.4 full down/up breath proof", "v5_28_4_full_down_up_breath_proof_tests.py"),
     ("V5.28.5 down-up breath freeze", "v5_28_5_down_up_breath_freeze_tests.py"),
+    ("V5.29.1 provider result envelope contract", "v5_29_1_provider_result_envelope_contract_tests.py"),
 ]
 
 
