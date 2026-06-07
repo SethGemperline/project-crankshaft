@@ -330,6 +330,7 @@ SMOKE_TESTS = [
     ("V5.32.1 provider candidate runtime visibility handler", "v5_32_1_provider_candidate_runtime_visibility_handler_tests.py"),
     ("V5.32.2 provider candidate visibility registry adapter", "v5_32_2_provider_candidate_visibility_registry_adapter_tests.py"),
     ("V5.32.3 provider candidate visibility executor proof", "v5_32_3_provider_candidate_visibility_executor_proof_tests.py"),
+    ("V5.32.4 provider candidate visibility executor trace matrix", "v5_32_4_provider_candidate_visibility_executor_trace_matrix_tests.py"),
 
 ]
 
