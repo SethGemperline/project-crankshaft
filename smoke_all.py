@@ -382,6 +382,7 @@ SMOKE_TESTS = [
     ("V5.39.3 phase1 partial-completion audit checkpoint", "v5_39_3_phase1_partial_completion_audit_checkpoint_tests.py"),
     ("V5.39.4 phase1 AJ trace schema checkpoint", "v5_39_4_phase1_aj_trace_schema_checkpoint_tests.py"),
     ("V5.39.5 phase1 smoke provider isolation checkpoint", "v5_39_5_phase1_smoke_provider_isolation_checkpoint_tests.py"),
+    ("V5.39.6 phase1 multi-child parent consumption checkpoint", "v5_39_6_phase1_multi_child_parent_consumption_checkpoint_tests.py"),
 ]
 
 
