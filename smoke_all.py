@@ -384,6 +384,7 @@ SMOKE_TESTS = [
     ("V5.39.5 phase1 smoke provider isolation checkpoint", "v5_39_5_phase1_smoke_provider_isolation_checkpoint_tests.py"),
     ("V5.39.6 phase1 multi-child parent consumption checkpoint", "v5_39_6_phase1_multi_child_parent_consumption_checkpoint_tests.py"),
     ("V5.39.7 phase1 signoff boundary freeze", "v5_39_7_phase1_signoff_boundary_freeze_tests.py"),
+    ("V5.39.8 phase1 architecture handoff freeze", "v5_39_8_phase1_architecture_handoff_freeze_tests.py"),
 ]
 
 
