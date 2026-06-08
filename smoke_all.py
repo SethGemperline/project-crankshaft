@@ -362,6 +362,8 @@ SMOKE_TESTS = [
     ("V5.36.7 provider prerequisite readiness boundary freeze", "v5_36_7_provider_prerequisite_readiness_boundary_freeze_tests.py"),
     ("V5.37.1 uphill answer readiness contract", "v5_37_1_uphill_answer_readiness_contract_tests.py"),
     ("V5.37.2 uphill answer build status enum", "v5_37_2_uphill_answer_build_status_enum_tests.py"),
+    ("V5.37.3 uphill answer build contract", "v5_37_3_uphill_answer_build_contract_tests.py"),
+    ("V5.37.4 uphill answer build handler", "v5_37_4_uphill_answer_build_handler_tests.py"),
 ]
 
 
