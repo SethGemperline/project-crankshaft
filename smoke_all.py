@@ -360,6 +360,7 @@ SMOKE_TESTS = [
     ("V5.36.5 provider prerequisite readiness non-uphill proof", "v5_36_5_provider_prerequisite_readiness_non_uphill_proof_tests.py"),
     ("V5.36.6 provider prerequisite readiness trace matrix", "v5_36_6_provider_prerequisite_readiness_trace_matrix_tests.py"),
     ("V5.36.7 provider prerequisite readiness boundary freeze", "v5_36_7_provider_prerequisite_readiness_boundary_freeze_tests.py"),
+    ("V5.37.1 uphill answer readiness contract", "v5_37_1_uphill_answer_readiness_contract_tests.py"),
 ]
 
 
