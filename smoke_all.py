@@ -364,6 +364,7 @@ SMOKE_TESTS = [
     ("V5.37.2 uphill answer build status enum", "v5_37_2_uphill_answer_build_status_enum_tests.py"),
     ("V5.37.3 uphill answer build contract", "v5_37_3_uphill_answer_build_contract_tests.py"),
     ("V5.37.4 uphill answer build handler", "v5_37_4_uphill_answer_build_handler_tests.py"),
+    ("V5.37.5 uphill answer build registry adapter", "v5_37_5_uphill_answer_build_registry_adapter_tests.py"),
 ]
 
 
