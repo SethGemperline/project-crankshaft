@@ -379,6 +379,7 @@ SMOKE_TESTS = [
     ("V5.38.8 uphill answer consumption boundary freeze", "v5_38_8_uphill_answer_consumption_boundary_freeze_tests.py"),
     ("V5.39.1 phase1 backbone integration checkpoint", "v5_39_1_phase1_backbone_integration_checkpoint_tests.py"),
     ("V5.39.2 phase1 stage trace audit checkpoint", "v5_39_2_phase1_stage_trace_audit_checkpoint_tests.py"),
+    ("V5.39.3 phase1 partial-completion audit checkpoint", "v5_39_3_phase1_partial_completion_audit_checkpoint_tests.py"),
 ]
 
 
