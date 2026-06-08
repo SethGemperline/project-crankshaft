@@ -376,6 +376,7 @@ SMOKE_TESTS = [
     ("V5.38.5 uphill answer consumption executor proof", "v5_38_5_uphill_answer_consumption_executor_proof_tests.py"),
     ("V5.38.6 uphill answer consumption non-completion proof", "v5_38_6_uphill_answer_consumption_non_completion_proof_tests.py"),
     ("V5.38.7 uphill answer consumption trace matrix", "v5_38_7_uphill_answer_consumption_trace_matrix_tests.py"),
+    ("V5.38.8 uphill answer consumption boundary freeze", "v5_38_8_uphill_answer_consumption_boundary_freeze_tests.py"),
 ]
 
 
