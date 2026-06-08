@@ -373,6 +373,7 @@ SMOKE_TESTS = [
     ("V5.38.2 uphill answer consumption contract", "v5_38_2_uphill_answer_consumption_contract_tests.py"),
     ("V5.38.3 uphill answer consumption handler", "v5_38_3_uphill_answer_consumption_handler_tests.py"),
     ("V5.38.4 uphill answer consumption registry adapter", "v5_38_4_uphill_answer_consumption_registry_adapter_tests.py"),
+    ("V5.38.5 uphill answer consumption executor proof", "v5_38_5_uphill_answer_consumption_executor_proof_tests.py"),
 ]
 
 
