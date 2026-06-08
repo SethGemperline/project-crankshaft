@@ -367,6 +367,7 @@ SMOKE_TESTS = [
     ("V5.37.5 uphill answer build registry adapter", "v5_37_5_uphill_answer_build_registry_adapter_tests.py"),
     ("V5.37.6 uphill answer build executor proof", "v5_37_6_uphill_answer_build_executor_proof_tests.py"),
     ("V5.37.7 uphill answer build non-consumption proof", "v5_37_7_uphill_answer_build_non_consumption_proof_tests.py"),
+    ("V5.37.8 uphill answer build trace matrix", "v5_37_8_uphill_answer_build_trace_matrix_tests.py"),
 ]
 
 
