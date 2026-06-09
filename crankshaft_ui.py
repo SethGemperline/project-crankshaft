@@ -3,6 +3,7 @@ from __future__ import annotations
 import sys
 from dataclasses import asdict, dataclass, field
 from typing import Any, Optional
+from crankshaft_ui_map_panel import CrankshaftObjectiveAgentMapPanel
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
@@ -209,7 +210,7 @@ class CrankshaftMainWindow(QMainWindow):
         self.resize(1200, 760)
 
         self.top_bar = CrankshaftTopBar()
-        self.map_panel = CrankshaftMapPlaceholderPanel()
+        self.map_panel = CrankshaftObjectiveAgentMapPanel()
         self.diagnostic_panel = CrankshaftDiagnosticPlaceholderPanel()
 
         self.content_splitter = QSplitter(Qt.Orientation.Horizontal)

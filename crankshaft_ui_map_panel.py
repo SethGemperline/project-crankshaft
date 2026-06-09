@@ -1,0 +1,569 @@
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+from typing import Any, Optional
+
+from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtGui import QColor, QBrush
+from PyQt6.QtWidgets import (
+    QFrame,
+    QLabel,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from objective_tree_demo_templates import build_default_novel_objective_tree
+
+
+# ============================================================
+# PROJECT CRANKSHAFT V5.41.3
+# OBJECTIVE AGENT MAP PANEL
+# ============================================================
+#
+# What this module does:
+# - Provides the left Objective Agent Map panel for the PyQt6 shell.
+# - Reads real ObjectiveTree node data.
+# - Displays the hierarchy in a QTreeWidget.
+# - Shows node label, agent/status badge, and current backbone stage text.
+# - Emits a node_selected signal when the operator selects a node.
+#
+# Boundary:
+# - Map panel only.
+# - No runtime bridge calls.
+# - No Step/Play/Pause wiring.
+# - No diagnostic-panel ownership.
+# - No live provider calls.
+# - No RuntimeTopology mutation.
+# - No ObjectiveTree structural mutation.
+# - No RuntimeTask creation.
+# - No AJ integration.
+# - No organic growth.
+
+
+CRANKSHAFT_UI_MAP_PANEL_VERSION = "v5_41_3_objective_agent_map_panel"
+
+
+AGENT_STATUS_DORMANT = "dormant"
+AGENT_STATUS_ACTIVE = "active"
+AGENT_STATUS_READY = "ready"
+AGENT_STATUS_BLOCKED = "blocked"
+AGENT_STATUS_ERROR = "error"
+AGENT_STATUS_NO_AGENT = "no_agent"
+
+
+STATUS_BADGE_LABELS = {
+    AGENT_STATUS_DORMANT: "dormant",
+    AGENT_STATUS_ACTIVE: "active",
+    AGENT_STATUS_READY: "ready",
+    AGENT_STATUS_BLOCKED: "blocked",
+    AGENT_STATUS_ERROR: "error",
+    AGENT_STATUS_NO_AGENT: "(no agent)",
+}
+
+
+STATUS_BADGE_COLORS = {
+    AGENT_STATUS_DORMANT: "#888888",
+    AGENT_STATUS_ACTIVE: "#4A7BB7",
+    AGENT_STATUS_READY: "#2ECC71",
+    AGENT_STATUS_BLOCKED: "#F39C12",
+    AGENT_STATUS_ERROR: "#E74C3C",
+    AGENT_STATUS_NO_AGENT: "#444444",
+}
+
+
+@dataclass(frozen=True)
+class CrankshaftMapNodeRecord:
+    node_id: str
+    label: str
+    depth: int
+    parent_node_id: str
+    child_count: int
+
+    objective_status: str
+    agent_status: str
+    current_backbone_stage: str
+
+    has_agent_state: bool
+    agent_id: str = ""
+    role: str = ""
+
+    warning_flags: list[str] = field(default_factory=list)
+    blocking_flags: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class CrankshaftMapPanelReport:
+    version: str
+    built: bool
+
+    tree_id: str
+    tree_label: str
+    root_node_id: str
+
+    node_count: int
+    rendered_node_count: int
+    selected_node_id: str = ""
+
+    uses_real_objective_tree_data: bool = True
+    hierarchy_rendered: bool = True
+    status_badges_rendered: bool = True
+    node_selection_signal_available: bool = True
+
+    runtime_bridge_connected: bool = False
+    diagnostic_panel_connected: bool = False
+    run_controls_connected: bool = False
+
+    # Protected boundaries.
+    calls_live_provider: bool = False
+    mutates_runtime_topology: bool = False
+    mutates_objective_tree_structure: bool = False
+    creates_runtime_tasks: bool = False
+    routes_or_controls_judgment: bool = False
+    organic_growth_enabled: bool = False
+
+    node_records: list[CrankshaftMapNodeRecord] = field(default_factory=list)
+    warning_flags: list[str] = field(default_factory=list)
+    blocking_flags: list[str] = field(default_factory=list)
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def _clean_text(value: Any) -> str:
+    return str(value or "").strip()
+
+
+def _tree_nodes_by_id(tree: Any) -> dict[str, Any]:
+    nodes = getattr(tree, "nodes_by_id", {}) or {}
+
+    if isinstance(nodes, dict):
+        return nodes
+
+    return {}
+
+
+def _tree_id(tree: Any) -> str:
+    return _clean_text(getattr(tree, "tree_id", ""))
+
+
+def _tree_label(tree: Any) -> str:
+    return _clean_text(getattr(tree, "label", ""))
+
+
+def _root_node_id(tree: Any) -> str:
+    return _clean_text(getattr(tree, "root_objective_node_id", ""))
+
+
+def _node_id(node: Any) -> str:
+    return _clean_text(getattr(node, "objective_node_id", ""))
+
+
+def _node_label(node: Any) -> str:
+    return _clean_text(getattr(node, "label", ""))
+
+
+def _node_depth(node: Any) -> int:
+    try:
+        return max(0, int(getattr(node, "depth", 0)))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _node_status(node: Any) -> str:
+    return _clean_text(getattr(node, "status", "")) or "unknown"
+
+
+def _node_parent_id(node: Any) -> str:
+    return _clean_text(getattr(node, "parent_objective_node_id", ""))
+
+
+def _node_child_ids(node: Any) -> list[str]:
+    return [
+        _clean_text(child_id)
+        for child_id in list(getattr(node, "child_objective_node_ids", []) or [])
+        if _clean_text(child_id)
+    ]
+
+
+def _registry_state_for_node(registry: Any, node_id: str) -> Any:
+    states_by_node_id = getattr(registry, "states_by_node_id", {}) or {}
+
+    if not isinstance(states_by_node_id, dict):
+        return None
+
+    return states_by_node_id.get(node_id)
+
+
+def _agent_status_for_node(registry: Any, node_id: str) -> str:
+    state = _registry_state_for_node(registry, node_id)
+
+    if state is None:
+        return AGENT_STATUS_NO_AGENT
+
+    status = _clean_text(getattr(state, "status", "")).lower()
+
+    if status in STATUS_BADGE_COLORS:
+        return status
+
+    if status:
+        return status
+
+    return AGENT_STATUS_DORMANT
+
+
+def _agent_id_for_node(registry: Any, node_id: str) -> str:
+    state = _registry_state_for_node(registry, node_id)
+
+    if state is None:
+        return ""
+
+    return _clean_text(getattr(state, "agent_id", ""))
+
+
+def _agent_role_for_node(registry: Any, node_id: str) -> str:
+    state = _registry_state_for_node(registry, node_id)
+
+    if state is None:
+        return ""
+
+    return _clean_text(getattr(state, "role", ""))
+
+
+def _current_backbone_stage_for_node(latest_trace_by_node_id: Any, node_id: str) -> str:
+    if not isinstance(latest_trace_by_node_id, dict):
+        return "not started"
+
+    trace = latest_trace_by_node_id.get(node_id)
+
+    if trace is None:
+        return "not started"
+
+    stage = _clean_text(getattr(trace, "current_stage_name", ""))
+
+    if stage:
+        return stage
+
+    step_type = _clean_text(getattr(trace, "selected_step_type", ""))
+
+    if step_type:
+        return step_type
+
+    return "not started"
+
+
+def _status_brush(agent_status: str) -> QBrush:
+    color = STATUS_BADGE_COLORS.get(agent_status, STATUS_BADGE_COLORS[AGENT_STATUS_NO_AGENT])
+    return QBrush(QColor(color))
+
+
+def _status_label(agent_status: str) -> str:
+    return STATUS_BADGE_LABELS.get(agent_status, agent_status or "(unknown)")
+
+
+def build_map_node_records(
+    *,
+    tree: Any,
+    registry: Any = None,
+    latest_trace_by_node_id: Optional[dict[str, Any]] = None,
+) -> list[CrankshaftMapNodeRecord]:
+    records: list[CrankshaftMapNodeRecord] = []
+
+    for node in _tree_nodes_by_id(tree).values():
+        node_id = _node_id(node)
+        agent_status = _agent_status_for_node(registry, node_id)
+
+        records.append(
+            CrankshaftMapNodeRecord(
+                node_id=node_id,
+                label=_node_label(node),
+                depth=_node_depth(node),
+                parent_node_id=_node_parent_id(node),
+                child_count=len(_node_child_ids(node)),
+                objective_status=_node_status(node),
+                agent_status=agent_status,
+                current_backbone_stage=_current_backbone_stage_for_node(
+                    latest_trace_by_node_id,
+                    node_id,
+                ),
+                has_agent_state=_registry_state_for_node(registry, node_id) is not None,
+                agent_id=_agent_id_for_node(registry, node_id),
+                role=_agent_role_for_node(registry, node_id),
+            )
+        )
+
+    return records
+
+
+class CrankshaftObjectiveAgentMapPanel(QFrame):
+    node_selected = pyqtSignal(str)
+
+    def __init__(
+        self,
+        *,
+        tree: Any = None,
+        registry: Any = None,
+        latest_trace_by_node_id: Optional[dict[str, Any]] = None,
+        parent: Optional[QWidget] = None,
+    ) -> None:
+        super().__init__(parent)
+
+        self.setObjectName("crankshaft_map_panel")
+        self.setMinimumWidth(320)
+
+        self.tree = tree or build_default_novel_objective_tree()
+        self.registry = registry
+        self.latest_trace_by_node_id = dict(latest_trace_by_node_id or {})
+        self.selected_node_id = ""
+
+        layout = QVBoxLayout()
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(8)
+
+        self.heading_label = QLabel("Objective Agent Map")
+        self.heading_label.setObjectName("crankshaft_map_heading_label")
+
+        self.summary_label = QLabel("")
+        self.summary_label.setObjectName("crankshaft_map_summary_label")
+
+        self.tree_widget = QTreeWidget()
+        self.tree_widget.setObjectName("crankshaft_objective_agent_tree")
+        self.tree_widget.setColumnCount(3)
+        self.tree_widget.setHeaderLabels(["Node", "Agent", "Stage"])
+        self.tree_widget.itemSelectionChanged.connect(self._emit_selected_node)
+
+        layout.addWidget(self.heading_label)
+        layout.addWidget(self.summary_label)
+        layout.addWidget(self.tree_widget)
+
+        self.setLayout(layout)
+
+        self.refresh_from_sources()
+
+    def refresh_from_sources(
+        self,
+        *,
+        tree: Any = None,
+        registry: Any = None,
+        latest_trace_by_node_id: Optional[dict[str, Any]] = None,
+    ) -> None:
+        if tree is not None:
+            self.tree = tree
+
+        if registry is not None:
+            self.registry = registry
+
+        if latest_trace_by_node_id is not None:
+            self.latest_trace_by_node_id = dict(latest_trace_by_node_id)
+
+        self._render_tree()
+
+    def _render_tree(self) -> None:
+        self.tree_widget.clear()
+
+        nodes = _tree_nodes_by_id(self.tree)
+        records_by_node_id = {
+            record.node_id: record
+            for record in build_map_node_records(
+                tree=self.tree,
+                registry=self.registry,
+                latest_trace_by_node_id=self.latest_trace_by_node_id,
+            )
+        }
+
+        items_by_node_id: dict[str, QTreeWidgetItem] = {}
+
+        sorted_nodes = sorted(
+            nodes.values(),
+            key=lambda node: (_node_depth(node), _node_label(node), _node_id(node)),
+        )
+
+        for node in sorted_nodes:
+            node_id = _node_id(node)
+            record = records_by_node_id[node_id]
+
+            item = QTreeWidgetItem(
+                [
+                    record.label,
+                    _status_label(record.agent_status),
+                    record.current_backbone_stage,
+                ]
+            )
+            item.setData(0, Qt.ItemDataRole.UserRole, node_id)
+            item.setToolTip(0, f"{record.label}\n{node_id}")
+            item.setToolTip(1, f"Agent status: {_status_label(record.agent_status)}")
+            item.setToolTip(2, f"Current backbone stage: {record.current_backbone_stage}")
+            item.setBackground(1, _status_brush(record.agent_status))
+
+            items_by_node_id[node_id] = item
+
+            parent_id = record.parent_node_id
+
+            if parent_id and parent_id in items_by_node_id:
+                items_by_node_id[parent_id].addChild(item)
+            else:
+                self.tree_widget.addTopLevelItem(item)
+
+        self.tree_widget.expandAll()
+        self.tree_widget.resizeColumnToContents(0)
+        self.tree_widget.resizeColumnToContents(1)
+
+        self.summary_label.setText(
+            f"Tree: {_tree_label(self.tree) or 'Untitled'} | "
+            f"Nodes: {len(nodes)} | "
+            f"Selected: {self.selected_node_id or 'none'}"
+        )
+
+    def _emit_selected_node(self) -> None:
+        selected_items = self.tree_widget.selectedItems()
+
+        if not selected_items:
+            return
+
+        node_id = _clean_text(
+            selected_items[0].data(0, Qt.ItemDataRole.UserRole)
+        )
+
+        if not node_id:
+            return
+
+        self.selected_node_id = node_id
+        self.summary_label.setText(
+            f"Tree: {_tree_label(self.tree) or 'Untitled'} | "
+            f"Nodes: {len(_tree_nodes_by_id(self.tree))} | "
+            f"Selected: {node_id}"
+        )
+        self.node_selected.emit(node_id)
+
+    def inspect_panel(self) -> CrankshaftMapPanelReport:
+        node_records = build_map_node_records(
+            tree=self.tree,
+            registry=self.registry,
+            latest_trace_by_node_id=self.latest_trace_by_node_id,
+        )
+
+        tree_id = _tree_id(self.tree)
+        root_node_id = _root_node_id(self.tree)
+        nodes = _tree_nodes_by_id(self.tree)
+
+        blocking_flags: list[str] = []
+
+        if not tree_id:
+            blocking_flags.append("missing_tree_id")
+
+        if not root_node_id:
+            blocking_flags.append("missing_root_node_id")
+
+        if not nodes:
+            blocking_flags.append("missing_objective_tree_nodes")
+
+        if self.tree_widget.topLevelItemCount() <= 0:
+            blocking_flags.append("map_tree_rendered_no_top_level_items")
+
+        rendered_node_count = self._count_rendered_items()
+
+        if rendered_node_count != len(nodes):
+            blocking_flags.append("rendered_node_count_does_not_match_tree_node_count")
+
+        return CrankshaftMapPanelReport(
+            version=CRANKSHAFT_UI_MAP_PANEL_VERSION,
+            built=not blocking_flags,
+            tree_id=tree_id,
+            tree_label=_tree_label(self.tree),
+            root_node_id=root_node_id,
+            node_count=len(nodes),
+            rendered_node_count=rendered_node_count,
+            selected_node_id=self.selected_node_id,
+            uses_real_objective_tree_data=True,
+            hierarchy_rendered=True,
+            status_badges_rendered=True,
+            node_selection_signal_available=True,
+            runtime_bridge_connected=False,
+            diagnostic_panel_connected=False,
+            run_controls_connected=False,
+            calls_live_provider=False,
+            mutates_runtime_topology=False,
+            mutates_objective_tree_structure=False,
+            creates_runtime_tasks=False,
+            routes_or_controls_judgment=False,
+            organic_growth_enabled=False,
+            node_records=node_records,
+            blocking_flags=blocking_flags,
+            metadata={
+                "v5_41_slice": "V5.41.3",
+                "next_milestone": "V5.41.4 Node Diagnostic Panel",
+            },
+        )
+
+    def _count_rendered_items(self) -> int:
+        def count_item(item: QTreeWidgetItem) -> int:
+            total = 1
+
+            for index in range(item.childCount()):
+                total += count_item(item.child(index))
+
+            return total
+
+        total = 0
+
+        for index in range(self.tree_widget.topLevelItemCount()):
+            total += count_item(self.tree_widget.topLevelItem(index))
+
+        return total
+
+
+def validate_crankshaft_map_panel_report(
+    report: Optional[CrankshaftMapPanelReport],
+) -> list[str]:
+    blockers: list[str] = []
+
+    if report is None:
+        return ["missing_crankshaft_map_panel_report"]
+
+    if report.version != CRANKSHAFT_UI_MAP_PANEL_VERSION:
+        blockers.append("invalid_crankshaft_map_panel_version")
+
+    if not report.built:
+        blockers.append("crankshaft_map_panel_not_built")
+
+    required_true_flags = {
+        "uses_real_objective_tree_data": report.uses_real_objective_tree_data,
+        "hierarchy_rendered": report.hierarchy_rendered,
+        "status_badges_rendered": report.status_badges_rendered,
+        "node_selection_signal_available": report.node_selection_signal_available,
+    }
+
+    for flag_name, flag_value in required_true_flags.items():
+        if flag_value is not True:
+            blockers.append(f"crankshaft_map_panel_requires_{flag_name}")
+
+    forbidden_true_flags = {
+        "runtime_bridge_connected": report.runtime_bridge_connected,
+        "diagnostic_panel_connected": report.diagnostic_panel_connected,
+        "run_controls_connected": report.run_controls_connected,
+        "calls_live_provider": report.calls_live_provider,
+        "mutates_runtime_topology": report.mutates_runtime_topology,
+        "mutates_objective_tree_structure": report.mutates_objective_tree_structure,
+        "creates_runtime_tasks": report.creates_runtime_tasks,
+        "routes_or_controls_judgment": report.routes_or_controls_judgment,
+        "organic_growth_enabled": report.organic_growth_enabled,
+    }
+
+    for flag_name, flag_value in forbidden_true_flags.items():
+        if flag_value is True:
+            blockers.append(f"crankshaft_map_panel_may_not_{flag_name}")
+
+    if report.node_count <= 0:
+        blockers.append("crankshaft_map_panel_requires_nodes")
+
+    if report.rendered_node_count != report.node_count:
+        blockers.append("crankshaft_map_panel_rendered_node_count_mismatch")
+
+    blockers.extend(report.blocking_flags)
+
+    return blockers
