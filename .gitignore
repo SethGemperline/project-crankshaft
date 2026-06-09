@@ -1,9 +1,0 @@
-__pycache__/
-*.pyc
-.venv/
-venv/
-.env
-
-# Generated runtime task artifacts
-runtime_task_outputs/
-runtime_task_outputs_archive/
