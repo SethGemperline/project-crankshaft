@@ -111,7 +111,8 @@ def test_v5_40_1_stub_handlers_expose_expected_mutation_flags():
         _make_step(OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_PAUSE_REPORT)
     )
 
-    assert route_result.mutated_workflow is True
+    assert route_result.mutated_agent_registry is True
+    assert route_result.mutated_workflow is False
     assert route_result.mutated_node_metadata is True
 
     assert answer_result.mutated_agent_registry is True

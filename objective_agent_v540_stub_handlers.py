@@ -270,7 +270,7 @@ def handle_v540_route_child_question_stub(
         result_summary=(
             "Deterministic stub routed one planned child question one layer down."
         ),
-        mutated_workflow=True,
+        mutated_agent_registry=True,
         mutated_node_metadata=True,
     )
 
@@ -447,6 +447,7 @@ def make_v540_stub_handler_definition(
     mutation_flags = {
         "mutates_agent_registry": cleaned_step_type
         in {
+            OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ROUTE_CHILD_QUESTION,
             OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ANSWER_CHILD_QUESTION,
             OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_CHILD_ANSWER,
             OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ANSWER_UPHILL,
@@ -458,12 +459,11 @@ def make_v540_stub_handler_definition(
             OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_EXECUTE_LEAF,
             OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_LEAF_RESULT,
         },
-        "mutates_workflow": cleaned_step_type
-        in {
-            OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ROUTE_CHILD_QUESTION,
-            OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_COMPLETE_CHILD_QUESTION_PREREQUISITE,
-            OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ROLL_PREREQUISITE_READINESS,
-        },
+            "mutates_workflow": cleaned_step_type
+            in {
+                OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_COMPLETE_CHILD_QUESTION_PREREQUISITE,
+                OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ROLL_PREREQUISITE_READINESS,
+            },
         "mutates_node_metadata": cleaned_step_type
         in {
             OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ROUTE_CHILD_QUESTION,

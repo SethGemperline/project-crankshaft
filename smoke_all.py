@@ -183,6 +183,7 @@ SMOKE_TESTS = [
     ("V5.40.2 handler registry population", "v5_40_2_handler_registry_population_tests.py"),
     ("V5.40.3 full backbone chain stub flow", "v5_40_3_backbone_chain_stub_flow_tests.py"),
     ("V5.40.4 smoke_all integration and signoff", "v5_40_4_smoke_all_integration_and_signoff_tests.py"),
+    ("V5.41.1 runtime bridge", "v5_41_1_runtime_bridge_tests.py"),
 ]
 
 
