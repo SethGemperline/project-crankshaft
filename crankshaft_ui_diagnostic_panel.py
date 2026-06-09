@@ -12,7 +12,11 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-
+from crankshaft_trace_registry import (
+    CrankshaftTraceRegistry,
+    get_latest_result_ref,
+    get_latest_trace,
+)
 
 # ============================================================
 # PROJECT CRANKSHAFT V5.41.4
@@ -203,7 +207,17 @@ def _workflow_pending_prerequisite_count(workflow: Any) -> int:
         return 0
 
 
-def _latest_trace_for_node(latest_trace_by_node_id: Any, node_id: str) -> Any:
+def _latest_trace_for_node(
+    latest_trace_by_node_id: Any,
+    node_id: str,
+    trace_registry: Any = None,
+) -> Any:
+    if trace_registry is not None:
+        trace = get_latest_trace(trace_registry, node_id)
+
+        if trace is not None:
+            return trace
+
     if not isinstance(latest_trace_by_node_id, dict):
         return None
 
@@ -250,7 +264,17 @@ def _trace_record_label(trace: Any) -> str:
     return " | ".join(parts)
 
 
-def _trace_result_ref(trace: Any) -> str:
+def _trace_result_ref(
+    trace: Any,
+    node_id: str = "",
+    trace_registry: Any = None,
+) -> str:
+    if trace_registry is not None and _clean_text(node_id):
+        result_ref = get_latest_result_ref(trace_registry, node_id)
+
+        if result_ref:
+            return result_ref
+
     if trace is None:
         return ""
 
@@ -292,6 +316,7 @@ def build_node_diagnostic_snapshot(
     registry: Any = None,
     workflow: Any = None,
     latest_trace_by_node_id: Optional[dict[str, Any]] = None,
+    trace_registry: Optional[CrankshaftTraceRegistry] = None,
     latest_parent_consumption_by_node_id: Optional[dict[str, Any]] = None,
 ) -> Optional[CrankshaftNodeDiagnosticSnapshot]:
     cleaned_node_id = _clean_text(node_id)
@@ -302,7 +327,11 @@ def build_node_diagnostic_snapshot(
 
     node = nodes[cleaned_node_id]
     state = _registry_state_for_node(registry, cleaned_node_id)
-    trace = _latest_trace_for_node(latest_trace_by_node_id, cleaned_node_id)
+    trace = _latest_trace_for_node(
+        latest_trace_by_node_id,
+        cleaned_node_id,
+        trace_registry=trace_registry,
+    )
 
     source_fields_present: list[str] = ["objective_tree_node"]
 
@@ -336,7 +365,11 @@ def build_node_diagnostic_snapshot(
         readiness=_readiness_text(state),
         has_agent_state=state is not None,
         current_stage=_trace_current_stage(trace),
-        last_result_ref=_trace_result_ref(trace) or "none",
+        last_result_ref=_trace_result_ref(
+            trace,
+            node_id=cleaned_node_id,
+            trace_registry=trace_registry,
+        ) or "none",
         last_trace_record=_trace_record_label(trace),
         pending_prerequisite_count=_workflow_pending_prerequisite_count(workflow),
         blocking_flags=_trace_blocking_flags(trace),
@@ -353,6 +386,7 @@ class CrankshaftNodeDiagnosticPanel(QFrame):
         registry: Any = None,
         workflow: Any = None,
         latest_trace_by_node_id: Optional[dict[str, Any]] = None,
+        trace_registry: Optional[CrankshaftTraceRegistry] = None,
         latest_parent_consumption_by_node_id: Optional[dict[str, Any]] = None,
         parent: Optional[QWidget] = None,
     ) -> None:
@@ -364,6 +398,7 @@ class CrankshaftNodeDiagnosticPanel(QFrame):
         self.registry = registry
         self.workflow = workflow
         self.latest_trace_by_node_id = dict(latest_trace_by_node_id or {})
+        self.trace_registry = trace_registry
         self.latest_parent_consumption_by_node_id = dict(
             latest_parent_consumption_by_node_id or {}
         )
@@ -435,13 +470,14 @@ class CrankshaftNodeDiagnosticPanel(QFrame):
         self.setLayout(outer_layout)
         self.clear_selection()
 
-    def set_sources(
+    def refresh_from_sources(
         self,
         *,
         tree: Any = None,
         registry: Any = None,
         workflow: Any = None,
         latest_trace_by_node_id: Optional[dict[str, Any]] = None,
+        trace_registry: Optional[CrankshaftTraceRegistry] = None,
         latest_parent_consumption_by_node_id: Optional[dict[str, Any]] = None,
     ) -> None:
         if tree is not None:
@@ -456,6 +492,9 @@ class CrankshaftNodeDiagnosticPanel(QFrame):
         if latest_trace_by_node_id is not None:
             self.latest_trace_by_node_id = dict(latest_trace_by_node_id)
 
+        if trace_registry is not None:
+            self.trace_registry = trace_registry
+
         if latest_parent_consumption_by_node_id is not None:
             self.latest_parent_consumption_by_node_id = dict(
                 latest_parent_consumption_by_node_id
@@ -463,6 +502,25 @@ class CrankshaftNodeDiagnosticPanel(QFrame):
 
         if self.selected_node_id:
             self.select_node(self.selected_node_id)
+
+    def set_sources(
+        self,
+        *,
+        tree: Any = None,
+        registry: Any = None,
+        workflow: Any = None,
+        latest_trace_by_node_id: Optional[dict[str, Any]] = None,
+        trace_registry: Optional[CrankshaftTraceRegistry] = None,
+        latest_parent_consumption_by_node_id: Optional[dict[str, Any]] = None,
+    ) -> None:
+        self.refresh_from_sources(
+            tree=tree,
+            registry=registry,
+            workflow=workflow,
+            latest_trace_by_node_id=latest_trace_by_node_id,
+            trace_registry=trace_registry,
+            latest_parent_consumption_by_node_id=latest_parent_consumption_by_node_id,
+        )
 
     def clear_selection(self) -> None:
         self.selected_node_id = ""
@@ -482,6 +540,7 @@ class CrankshaftNodeDiagnosticPanel(QFrame):
             registry=self.registry,
             workflow=self.workflow,
             latest_trace_by_node_id=self.latest_trace_by_node_id,
+            trace_registry=self.trace_registry,
             latest_parent_consumption_by_node_id=(
                 self.latest_parent_consumption_by_node_id
             ),

@@ -13,6 +13,10 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from crankshaft_trace_registry import (
+    CrankshaftTraceRegistry,
+    get_latest_trace,
+)
 
 from objective_tree_demo_templates import build_default_novel_objective_tree
 
@@ -235,11 +239,18 @@ def _agent_role_for_node(registry: Any, node_id: str) -> str:
     return _clean_text(getattr(state, "role", ""))
 
 
-def _current_backbone_stage_for_node(latest_trace_by_node_id: Any, node_id: str) -> str:
-    if not isinstance(latest_trace_by_node_id, dict):
-        return "not started"
+def _current_backbone_stage_for_node(
+    latest_trace_by_node_id: Any,
+    node_id: str,
+    trace_registry: Any = None,
+) -> str:
+    trace = None
 
-    trace = latest_trace_by_node_id.get(node_id)
+    if trace_registry is not None:
+        trace = get_latest_trace(trace_registry, node_id)
+
+    if trace is None and isinstance(latest_trace_by_node_id, dict):
+        trace = latest_trace_by_node_id.get(node_id)
 
     if trace is None:
         return "not started"
@@ -250,6 +261,11 @@ def _current_backbone_stage_for_node(latest_trace_by_node_id: Any, node_id: str)
         return stage
 
     step_type = _clean_text(getattr(trace, "selected_step_type", ""))
+
+    if step_type:
+        return step_type
+
+    step_type = _clean_text(getattr(trace, "step_type", ""))
 
     if step_type:
         return step_type
@@ -271,6 +287,7 @@ def build_map_node_records(
     tree: Any,
     registry: Any = None,
     latest_trace_by_node_id: Optional[dict[str, Any]] = None,
+    trace_registry: Optional[CrankshaftTraceRegistry] = None,
 ) -> list[CrankshaftMapNodeRecord]:
     records: list[CrankshaftMapNodeRecord] = []
 
@@ -290,6 +307,7 @@ def build_map_node_records(
                 current_backbone_stage=_current_backbone_stage_for_node(
                     latest_trace_by_node_id,
                     node_id,
+                    trace_registry=trace_registry,
                 ),
                 has_agent_state=_registry_state_for_node(registry, node_id) is not None,
                 agent_id=_agent_id_for_node(registry, node_id),
@@ -309,6 +327,7 @@ class CrankshaftObjectiveAgentMapPanel(QFrame):
         tree: Any = None,
         registry: Any = None,
         latest_trace_by_node_id: Optional[dict[str, Any]] = None,
+        trace_registry: Optional[CrankshaftTraceRegistry] = None,
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(parent)
@@ -319,6 +338,7 @@ class CrankshaftObjectiveAgentMapPanel(QFrame):
         self.tree = tree or build_default_novel_objective_tree()
         self.registry = registry
         self.latest_trace_by_node_id = dict(latest_trace_by_node_id or {})
+        self.trace_registry = trace_registry
         self.selected_node_id = ""
 
         layout = QVBoxLayout()
@@ -351,6 +371,7 @@ class CrankshaftObjectiveAgentMapPanel(QFrame):
         tree: Any = None,
         registry: Any = None,
         latest_trace_by_node_id: Optional[dict[str, Any]] = None,
+        trace_registry: Optional[CrankshaftTraceRegistry] = None,
     ) -> None:
         if tree is not None:
             self.tree = tree
@@ -360,6 +381,9 @@ class CrankshaftObjectiveAgentMapPanel(QFrame):
 
         if latest_trace_by_node_id is not None:
             self.latest_trace_by_node_id = dict(latest_trace_by_node_id)
+
+        if trace_registry is not None:
+            self.trace_registry = trace_registry
 
         self._render_tree()
 
@@ -373,6 +397,7 @@ class CrankshaftObjectiveAgentMapPanel(QFrame):
                 tree=self.tree,
                 registry=self.registry,
                 latest_trace_by_node_id=self.latest_trace_by_node_id,
+                trace_registry=self.trace_registry,
             )
         }
 
@@ -445,6 +470,7 @@ class CrankshaftObjectiveAgentMapPanel(QFrame):
             tree=self.tree,
             registry=self.registry,
             latest_trace_by_node_id=self.latest_trace_by_node_id,
+            trace_registry=self.trace_registry,
         )
 
         tree_id = _tree_id(self.tree)

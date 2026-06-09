@@ -10,6 +10,7 @@ from crankshaft_ui_run_controls import CrankshaftRunControlsBar
 from objective_agent_prerequisite_runtime import build_bidirectional_growth_workflow_unit
 from objective_agent_registry import make_objective_agent_registry
 from crankshaft_ui_status_bar import CrankshaftStatusBar
+from crankshaft_trace_registry import make_crankshaft_trace_registry
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
@@ -62,10 +63,10 @@ CRANKSHAFT_UI_WINDOW_TITLE = "Project Crankshaft — V5.41.6 Thin Visibility"
 class CrankshaftUiDemoChildQuestionPlan:
     plan_id: str = "v5_41_5_ui_child_question_plan"
     planned_question_count: int = 1
-    target_node_id: str = "v5_41_5_ui_target_node"
-    target_node_label: str = "V5.41.5 UI Target Node"
-    source_node_id: str = "v5_41_5_ui_source_node"
-    source_node_label: str = "V5.41.5 UI Source Node"
+    target_node_id: str = ""
+    target_node_label: str = ""
+    source_node_id: str = ""
+    source_node_label: str = ""
 
 @dataclass(frozen=True)
 class CrankshaftUiShellReport:
@@ -225,8 +226,9 @@ class CrankshaftMainWindow(QMainWindow):
 
         self.runtime_registry = make_objective_agent_registry()
         self.runtime_workflow = self._build_ui_demo_workflow()
-        self.runtime_child_question_plan = CrankshaftUiDemoChildQuestionPlan()
+        self.runtime_child_question_plan = None
         self.latest_bridge_result = None
+        self.trace_registry = make_crankshaft_trace_registry()
         self.latest_trace_by_node_id = {}
         self.latest_parent_consumption_by_node_id = {}
 
@@ -238,12 +240,15 @@ class CrankshaftMainWindow(QMainWindow):
         self.map_panel = CrankshaftObjectiveAgentMapPanel(
             registry=self.runtime_registry,
             latest_trace_by_node_id=self.latest_trace_by_node_id,
+            trace_registry=self.trace_registry,
         )
+        self.runtime_child_question_plan = self._build_ui_demo_child_question_plan()
         self.diagnostic_panel = CrankshaftNodeDiagnosticPanel(
             tree=self.map_panel.tree,
             registry=self.runtime_registry,
             workflow=self.runtime_workflow,
             latest_trace_by_node_id=self.latest_trace_by_node_id,
+            trace_registry=self.trace_registry,
             latest_parent_consumption_by_node_id=self.latest_parent_consumption_by_node_id,
         )
         self.map_panel.node_selected.connect(self.handle_map_node_selected)
@@ -382,6 +387,45 @@ class CrankshaftMainWindow(QMainWindow):
             workflow_id="v5_41_5_ui_workflow",
             created_at="2026-06-09T00:00:00+00:00",
         )
+    
+    def _build_ui_demo_child_question_plan(self) -> CrankshaftUiDemoChildQuestionPlan:
+        tree = self.map_panel.tree
+        root_id = getattr(tree, "root_objective_node_id", "") or ""
+        root_node = tree.nodes_by_id.get(root_id)
+
+        child_node = None
+
+        if root_node is not None:
+            for child_id in list(getattr(root_node, "child_objective_node_ids", []) or []):
+                if child_id in tree.nodes_by_id:
+                    child_node = tree.nodes_by_id[child_id]
+                    break
+
+        if child_node is None:
+            child_node = root_node
+
+        source_node_id = getattr(root_node, "objective_node_id", "") if root_node else ""
+        source_node_label = getattr(root_node, "label", "") if root_node else ""
+
+        target_node_id = (
+            getattr(child_node, "objective_node_id", "")
+            if child_node is not None
+            else source_node_id
+        )
+        target_node_label = (
+            getattr(child_node, "label", "")
+            if child_node is not None
+            else source_node_label
+        )
+
+        return CrankshaftUiDemoChildQuestionPlan(
+            plan_id="v5_42_4_ui_tree_owned_child_question_plan",
+            planned_question_count=1,
+            source_node_id=source_node_id,
+            source_node_label=source_node_label,
+            target_node_id=target_node_id,
+            target_node_label=target_node_label,
+        )
 
     def _current_runtime_display_node_id(self) -> str:
         selected_node_id = getattr(self.map_panel, "selected_node_id", "") or ""
@@ -394,13 +438,14 @@ class CrankshaftMainWindow(QMainWindow):
     def handle_refresh_requested(self) -> None:
         self.map_panel.refresh_from_sources(
             registry=self.runtime_registry,
-            latest_trace_by_node_id=self.latest_trace_by_node_id,
+            trace_registry=self.trace_registry,
         )
-        self.diagnostic_panel.set_sources(
+        self.diagnostic_panel.refresh_from_sources(
             tree=self.map_panel.tree,
             registry=self.runtime_registry,
             workflow=self.runtime_workflow,
             latest_trace_by_node_id=self.latest_trace_by_node_id,
+            trace_registry=self.trace_registry,
             latest_parent_consumption_by_node_id=self.latest_parent_consumption_by_node_id,
         )
 
@@ -416,9 +461,13 @@ class CrankshaftMainWindow(QMainWindow):
             registry=self.runtime_registry,
             workflow=self.runtime_workflow,
             child_question_plan=self.runtime_child_question_plan,
+            trace_registry=self.trace_registry,
         )
 
         self.latest_bridge_result = result
+
+        if result.updated_trace_registry is not None:
+            self.trace_registry = result.updated_trace_registry
 
         if result.updated_registry is not None:
             self.runtime_registry = result.updated_registry
