@@ -5,7 +5,10 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Optional
 from crankshaft_ui_map_panel import CrankshaftObjectiveAgentMapPanel
 from crankshaft_ui_diagnostic_panel import CrankshaftNodeDiagnosticPanel
-from crankshaft_runtime_bridge import run_crankshaft_one_step
+from crankshaft_runtime_bridge import (
+    build_crankshaft_handler_registry,
+    run_crankshaft_one_step,
+)
 from crankshaft_ui_run_controls import CrankshaftRunControlsBar
 from objective_agent_prerequisite_runtime import build_bidirectional_growth_workflow_unit
 from objective_agent_registry import make_objective_agent_registry
@@ -13,6 +16,7 @@ from crankshaft_ui_status_bar import CrankshaftStatusBar
 from crankshaft_trace_registry import make_crankshaft_trace_registry
 
 from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QAction
 from PyQt6.QtWidgets import (
     QApplication,
     QFrame,
@@ -229,6 +233,9 @@ class CrankshaftMainWindow(QMainWindow):
         self.runtime_child_question_plan = None
         self.latest_bridge_result = None
         self.trace_registry = make_crankshaft_trace_registry()
+        self.handler_registry = None
+        self.handler_registry_blocking_flags = []
+        self.rebuild_handler_registry()
         self.latest_trace_by_node_id = {}
         self.latest_parent_consumption_by_node_id = {}
 
@@ -278,6 +285,7 @@ class CrankshaftMainWindow(QMainWindow):
         self.setStatusBar(self.status_bar)
 
         self.apply_dark_shell_theme()
+        self._build_registry_lifecycle_menu()
 
     def apply_dark_shell_theme(self) -> None:
         self.setStyleSheet(
@@ -367,6 +375,36 @@ class CrankshaftMainWindow(QMainWindow):
             }
             """
         )
+
+    def rebuild_handler_registry(self) -> None:
+        self.handler_registry, self.handler_registry_blocking_flags = (
+            build_crankshaft_handler_registry()
+        )
+
+    def _build_registry_lifecycle_menu(self) -> None:
+        registry_menu = self.menuBar().addMenu("Registry")
+
+        self.rebuild_registry_action = QAction("Rebuild Handler Registry", self)
+        self.rebuild_registry_action.setObjectName(
+            "crankshaft_rebuild_handler_registry_action"
+        )
+        self.rebuild_registry_action.triggered.connect(
+            self.handle_rebuild_registry_requested
+        )
+
+        registry_menu.addAction(self.rebuild_registry_action)
+
+    def handle_rebuild_registry_requested(self) -> None:
+        self.rebuild_handler_registry()
+
+        if self.handler_registry_blocking_flags:
+            self.status_bar.show_blocked(
+                "Registry rebuild blocked — "
+                + ", ".join(self.handler_registry_blocking_flags)
+            )
+            return
+
+        self.status_bar.show_ready("Handler registry rebuilt and ready.")
 
     def handle_map_node_selected(self, node_id: str) -> None:
         self.diagnostic_panel.select_node(node_id)
@@ -462,6 +500,7 @@ class CrankshaftMainWindow(QMainWindow):
             workflow=self.runtime_workflow,
             child_question_plan=self.runtime_child_question_plan,
             trace_registry=self.trace_registry,
+            handler_registry=self.handler_registry,
         )
 
         self.latest_bridge_result = result

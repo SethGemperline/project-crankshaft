@@ -14,6 +14,7 @@ from crankshaft_trace_registry import (
 )
 from objective_agent_registry import ObjectiveAgentRegistry
 from objective_agent_runtime_handler_registry import (
+    ObjectiveAgentRuntimeHandlerRegistry,
     export_executor_step_handler_map,
     validate_runtime_handler_registry,
 )
@@ -84,6 +85,7 @@ class CrankshaftRuntimeBridgeResult:
     source_registry_version: str = ""
     source_registry_status: str = ""
     source_registry_valid: bool = False
+    registry_was_provided: bool = False
 
     handler_map_count: int = 0
     required_one_step_budget: bool = False
@@ -209,6 +211,52 @@ def bootstrap_crankshaft_workflow(
         bootstrap_id=bootstrap_id,
     )
 
+def build_crankshaft_handler_registry() -> tuple[
+    Optional[ObjectiveAgentRuntimeHandlerRegistry],
+    list[str],
+]:
+    """
+    Build and validate the Project Crankshaft runtime handler registry once.
+
+    V5.42.5 registry lifecycle rule:
+    callers may construct the handler registry once, store it, and pass it into
+    run_crankshaft_one_step() repeatedly instead of forcing the bridge to rebuild
+    the registry on every step.
+    """
+
+    blocking_flags: list[str] = []
+
+    registry_report = build_v540_handler_registry_population_report()
+    registry_report_blockers = validate_v540_handler_registry_population_report(
+        registry_report
+    )
+
+    if registry_report_blockers:
+        blocking_flags.extend(
+            f"v540_registry_report:{flag}"
+            for flag in registry_report_blockers
+        )
+
+    handler_registry = make_v540_stub_handler_registry()
+    handler_registry_blockers = validate_runtime_handler_registry(handler_registry)
+
+    if handler_registry_blockers:
+        blocking_flags.extend(
+            f"runtime_handler_registry:{flag}"
+            for flag in handler_registry_blockers
+        )
+
+    if registry_report.version != OBJECTIVE_AGENT_V540_HANDLER_REGISTRY_VERSION:
+        blocking_flags.append("crankshaft_handler_registry_requires_v5_40_2_registry")
+
+    if registry_report.status != OBJECTIVE_AGENT_V540_HANDLER_REGISTRY_STATUS_READY:
+        blocking_flags.append("crankshaft_handler_registry_requires_ready_v540_registry")
+
+    if blocking_flags:
+        return None, blocking_flags
+
+    return handler_registry, []
+
 def _infer_trace_owner_node_id(
     *,
     one_step_result: Any,
@@ -290,6 +338,7 @@ def run_crankshaft_one_step(
     registry: ObjectiveAgentRegistry,
     workflow: Any,
     trace_registry: Optional[CrankshaftTraceRegistry] = None,
+    handler_registry: Optional[ObjectiveAgentRuntimeHandlerRegistry] = None,
     bridge_id: str = "v5_41_1_crankshaft_one_step",
     child_question_plan: Any = None,
     child_route_execution_result: Any = None,
@@ -316,6 +365,8 @@ def run_crankshaft_one_step(
 
     cleaned_bridge_id = _clean_text(bridge_id) or "v5_41_1_crankshaft_one_step"
 
+    registry_was_provided = handler_registry is not None
+
     registry_report = build_v540_handler_registry_population_report()
     registry_report_blockers = validate_v540_handler_registry_population_report(
         registry_report
@@ -327,8 +378,19 @@ def run_crankshaft_one_step(
             for flag in registry_report_blockers
         )
 
-    handler_registry = make_v540_stub_handler_registry()
-    handler_registry_blockers = validate_runtime_handler_registry(handler_registry)
+    if handler_registry is None:
+        handler_registry, handler_registry_build_blockers = (
+            build_crankshaft_handler_registry()
+        )
+
+        if handler_registry_build_blockers:
+            blocking_flags.extend(handler_registry_build_blockers)
+
+    handler_registry_blockers = (
+        validate_runtime_handler_registry(handler_registry)
+        if handler_registry is not None
+        else ["missing_runtime_handler_registry"]
+    )
 
     if handler_registry_blockers:
         blocking_flags.extend(
@@ -336,7 +398,11 @@ def run_crankshaft_one_step(
             for flag in handler_registry_blockers
         )
 
-    handler_map = export_executor_step_handler_map(registry=handler_registry)
+    handler_map = (
+        export_executor_step_handler_map(registry=handler_registry)
+        if handler_registry is not None
+        else {}
+    )
 
     if not handler_map:
         blocking_flags.append("crankshaft_runtime_bridge_missing_handler_map")
@@ -510,6 +576,7 @@ def run_crankshaft_one_step(
             and not registry_report_blockers
             and not handler_registry_blockers
         ),
+        registry_was_provided=registry_was_provided,
         handler_map_count=len(handler_map),
         required_one_step_budget=True,
         loop_report_valid=loop_report_valid,
