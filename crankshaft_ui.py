@@ -9,6 +9,7 @@ from crankshaft_runtime_bridge import run_crankshaft_one_step
 from crankshaft_ui_run_controls import CrankshaftRunControlsBar
 from objective_agent_prerequisite_runtime import build_bidirectional_growth_workflow_unit
 from objective_agent_registry import make_objective_agent_registry
+from crankshaft_ui_status_bar import CrankshaftStatusBar
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
@@ -55,7 +56,7 @@ from PyQt6.QtWidgets import (
 
 
 CRANKSHAFT_UI_VERSION = "v5_41_2_pyqt6_application_shell"
-CRANKSHAFT_UI_WINDOW_TITLE = "Project Crankshaft — V5.41 Thin Visibility"
+CRANKSHAFT_UI_WINDOW_TITLE = "Project Crankshaft — V5.41.6 Thin Visibility"
 
 @dataclass(frozen=True)
 class CrankshaftUiDemoChildQuestionPlan:
@@ -267,9 +268,8 @@ class CrankshaftMainWindow(QMainWindow):
         central.setLayout(central_layout)
         self.setCentralWidget(central)
 
-        self.status_bar = QStatusBar()
-        self.status_bar.setObjectName("crankshaft_bottom_status_bar")
-        self.status_bar.showMessage("System: V5.41.5 run controls connected — ready for Step.")
+        self.status_bar = CrankshaftStatusBar()
+        self.status_bar.show_ready("V5.41.6 status bar connected — ready for Step.")
         self.setStatusBar(self.status_bar)
 
         self.apply_dark_shell_theme()
@@ -341,12 +341,31 @@ class CrankshaftMainWindow(QMainWindow):
                 color: #C9CCD1;
                 border-top: 1px solid #3A3D42;
             }
+
+            QStatusBar QLabel {
+                background-color: #1F2023;
+                color: #C9CCD1;
+                padding-left: 8px;
+                padding-right: 8px;
+            }
+
+            QLabel#crankshaft_status_system_label {
+                font-weight: 700;
+            }
+
+            QLabel#crankshaft_status_action_label {
+                color: #E8EAED;
+            }
+
+            QLabel#crankshaft_status_timestamp_label {
+                color: #AEB4BC;
+            }
             """
         )
 
     def handle_map_node_selected(self, node_id: str) -> None:
         self.diagnostic_panel.select_node(node_id)
-        self.status_bar.showMessage(f"Selected node: {node_id}")
+        self.status_bar.show_ready(f"Selected node: {node_id}")
 
     def _build_ui_demo_workflow(self):
         return build_bidirectional_growth_workflow_unit(
@@ -389,7 +408,7 @@ class CrankshaftMainWindow(QMainWindow):
             self.diagnostic_panel.select_node(self.map_panel.selected_node_id)
 
         self.top_bar.set_agent_count(len(self.runtime_registry.states_by_node_id))
-        self.status_bar.showMessage("Refresh complete — UI re-read current runtime sources.")
+        self.status_bar.show_ready("Refresh complete — UI re-read current runtime sources.")
 
     def handle_step_requested(self) -> None:
         result = run_crankshaft_one_step(
@@ -437,16 +456,19 @@ class CrankshaftMainWindow(QMainWindow):
             action = f"{action} | blockers={', '.join(result.blocking_flags)}"
             self.top_bar.stop_play_without_signal()
 
-        self.status_bar.showMessage(action)
+        if result.blocking_flags:
+            self.status_bar.show_blocked(action)
+        else:
+            self.status_bar.show_ready(action)
 
         if result.final_stop_reason in {"pause_report", "blocked", "missing_handler"}:
             self.top_bar.stop_play_without_signal()
 
     def handle_play_requested(self) -> None:
-        self.status_bar.showMessage("Play started — stepping every 1.5 seconds.")
+        self.status_bar.show_running("Play started — stepping every 1.5 seconds.")
 
     def handle_pause_requested(self) -> None:
-        self.status_bar.showMessage("Paused by operator.")
+        self.status_bar.show_paused("Paused by operator.")
 
 def build_crankshaft_main_window() -> CrankshaftMainWindow:
     return CrankshaftMainWindow()
