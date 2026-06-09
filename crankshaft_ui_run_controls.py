@@ -1,0 +1,307 @@
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+from typing import Any, Optional
+
+from PyQt6.QtCore import QElapsedTimer, QTimer, pyqtSignal
+from PyQt6.QtWidgets import (
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QSizePolicy,
+    QWidget,
+)
+
+
+# ============================================================
+# PROJECT CRANKSHAFT V5.41.5
+# RUN CONTROLS WIRING WIDGET
+# ============================================================
+#
+# What this module does:
+# - Provides the top run-control bar widget.
+# - Exposes Play / Pause / Step / Refresh signals.
+# - Owns the Play timer and runtime clock.
+# - Does not call the runtime bridge directly.
+#
+# Boundary:
+# - UI controls only.
+# - No backend runtime execution inside this widget.
+# - No provider calls.
+# - No RuntimeTopology mutation.
+# - No ObjectiveTree structural mutation.
+# - No RuntimeTask creation.
+# - No AJ integration.
+# - No organic growth.
+
+
+CRANKSHAFT_UI_RUN_CONTROLS_VERSION = "v5_41_5_run_controls_wiring"
+
+CRANKSHAFT_PLAY_INTERVAL_MS = 1500
+
+
+@dataclass(frozen=True)
+class CrankshaftRunControlsReport:
+    version: str
+    built: bool
+
+    play_button_present: bool
+    pause_button_present: bool
+    step_button_present: bool
+    refresh_button_present: bool
+    runtime_clock_present: bool
+    agent_count_present: bool
+
+    buttons_enabled: bool
+    play_timer_available: bool
+    play_timer_running: bool
+    interval_ms: int
+
+    emits_step_signal: bool = True
+    emits_refresh_signal: bool = True
+    emits_play_signal: bool = True
+    emits_pause_signal: bool = True
+
+    # Protected boundaries.
+    calls_runtime_bridge_directly: bool = False
+    calls_live_provider: bool = False
+    mutates_runtime_topology: bool = False
+    mutates_objective_tree_structure: bool = False
+    creates_runtime_tasks: bool = False
+    routes_or_controls_judgment: bool = False
+    organic_growth_enabled: bool = False
+
+    warning_flags: list[str] = field(default_factory=list)
+    blocking_flags: list[str] = field(default_factory=list)
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+class CrankshaftRunControlsBar(QFrame):
+    play_requested = pyqtSignal()
+    pause_requested = pyqtSignal()
+    step_requested = pyqtSignal()
+    refresh_requested = pyqtSignal()
+
+    def __init__(
+        self,
+        *,
+        interval_ms: int = CRANKSHAFT_PLAY_INTERVAL_MS,
+        parent: Optional[QWidget] = None,
+    ) -> None:
+        super().__init__(parent)
+
+        self.setObjectName("crankshaft_top_bar")
+        self.setFixedHeight(56)
+
+        self.interval_ms = int(interval_ms)
+        self.elapsed_timer = QElapsedTimer()
+
+        self.play_timer = QTimer(self)
+        self.play_timer.setInterval(self.interval_ms)
+        self.play_timer.timeout.connect(self.step_requested.emit)
+
+        layout = QHBoxLayout()
+        layout.setContentsMargins(12, 8, 12, 8)
+        layout.setSpacing(10)
+
+        self.title_label = QLabel("Project Crankshaft")
+        self.title_label.setObjectName("crankshaft_title_label")
+        self.title_label.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Preferred,
+        )
+
+        self.play_button = QPushButton("Play")
+        self.play_button.setObjectName("crankshaft_play_button")
+        self.play_button.clicked.connect(self.start_play)
+
+        self.pause_button = QPushButton("Pause")
+        self.pause_button.setObjectName("crankshaft_pause_button")
+        self.pause_button.clicked.connect(self.pause_play)
+
+        self.step_button = QPushButton("Step")
+        self.step_button.setObjectName("crankshaft_step_button")
+        self.step_button.clicked.connect(self.step_requested.emit)
+
+        self.refresh_button = QPushButton("Refresh")
+        self.refresh_button.setObjectName("crankshaft_refresh_button")
+        self.refresh_button.clicked.connect(self.refresh_requested.emit)
+
+        self.clock_label = QLabel("Runtime: 00:00")
+        self.clock_label.setObjectName("crankshaft_runtime_clock_label")
+
+        self.agent_count_label = QLabel("Agents: 0")
+        self.agent_count_label.setObjectName("crankshaft_agent_count_label")
+
+        self.clock_timer = QTimer(self)
+        self.clock_timer.setInterval(1000)
+        self.clock_timer.timeout.connect(self.refresh_runtime_clock)
+
+        layout.addWidget(self.title_label)
+        layout.addWidget(self.play_button)
+        layout.addWidget(self.pause_button)
+        layout.addWidget(self.step_button)
+        layout.addWidget(self.refresh_button)
+        layout.addWidget(self.clock_label)
+        layout.addWidget(self.agent_count_label)
+
+        self.setLayout(layout)
+
+        self.set_controls_enabled(True)
+        self.pause_button.setEnabled(False)
+
+    def set_controls_enabled(self, enabled: bool) -> None:
+        self.play_button.setEnabled(bool(enabled))
+        self.step_button.setEnabled(bool(enabled))
+        self.refresh_button.setEnabled(bool(enabled))
+
+        if not enabled:
+            self.pause_button.setEnabled(False)
+
+    def set_agent_count(self, count: int) -> None:
+        self.agent_count_label.setText(f"Agents: {max(0, int(count))}")
+
+    def start_play(self) -> None:
+        if not self.elapsed_timer.isValid():
+            self.elapsed_timer.start()
+
+        self.play_timer.start()
+        self.clock_timer.start()
+
+        self.play_button.setEnabled(False)
+        self.pause_button.setEnabled(True)
+        self.step_button.setEnabled(False)
+
+        self.play_requested.emit()
+
+    def pause_play(self) -> None:
+        self.play_timer.stop()
+        self.pause_button.setEnabled(False)
+        self.play_button.setEnabled(True)
+        self.step_button.setEnabled(True)
+
+        self.pause_requested.emit()
+
+    def stop_play_without_signal(self) -> None:
+        self.play_timer.stop()
+        self.pause_button.setEnabled(False)
+        self.play_button.setEnabled(True)
+        self.step_button.setEnabled(True)
+
+    def refresh_runtime_clock(self) -> None:
+        if not self.elapsed_timer.isValid():
+            self.clock_label.setText("Runtime: 00:00")
+            return
+
+        elapsed_seconds = int(self.elapsed_timer.elapsed() / 1000)
+        minutes = elapsed_seconds // 60
+        seconds = elapsed_seconds % 60
+
+        self.clock_label.setText(f"Runtime: {minutes:02d}:{seconds:02d}")
+
+    def inspect_controls(self) -> CrankshaftRunControlsReport:
+        blocking_flags: list[str] = []
+
+        if self.play_button is None:
+            blocking_flags.append("missing_play_button")
+
+        if self.pause_button is None:
+            blocking_flags.append("missing_pause_button")
+
+        if self.step_button is None:
+            blocking_flags.append("missing_step_button")
+
+        if self.refresh_button is None:
+            blocking_flags.append("missing_refresh_button")
+
+        if self.clock_label is None:
+            blocking_flags.append("missing_runtime_clock")
+
+        if self.agent_count_label is None:
+            blocking_flags.append("missing_agent_count")
+
+        return CrankshaftRunControlsReport(
+            version=CRANKSHAFT_UI_RUN_CONTROLS_VERSION,
+            built=not blocking_flags,
+            play_button_present=self.play_button is not None,
+            pause_button_present=self.pause_button is not None,
+            step_button_present=self.step_button is not None,
+            refresh_button_present=self.refresh_button is not None,
+            runtime_clock_present=self.clock_label is not None,
+            agent_count_present=self.agent_count_label is not None,
+            buttons_enabled=self.step_button.isEnabled(),
+            play_timer_available=self.play_timer is not None,
+            play_timer_running=self.play_timer.isActive(),
+            interval_ms=self.interval_ms,
+            emits_step_signal=True,
+            emits_refresh_signal=True,
+            emits_play_signal=True,
+            emits_pause_signal=True,
+            calls_runtime_bridge_directly=False,
+            calls_live_provider=False,
+            mutates_runtime_topology=False,
+            mutates_objective_tree_structure=False,
+            creates_runtime_tasks=False,
+            routes_or_controls_judgment=False,
+            organic_growth_enabled=False,
+            blocking_flags=blocking_flags,
+            metadata={
+                "v5_41_slice": "V5.41.5",
+                "next_milestone": "V5.41.6 Status Bar and Polish",
+            },
+        )
+
+
+def validate_crankshaft_run_controls_report(
+    report: Optional[CrankshaftRunControlsReport],
+) -> list[str]:
+    blockers: list[str] = []
+
+    if report is None:
+        return ["missing_crankshaft_run_controls_report"]
+
+    if report.version != CRANKSHAFT_UI_RUN_CONTROLS_VERSION:
+        blockers.append("invalid_crankshaft_run_controls_version")
+
+    if not report.built:
+        blockers.append("crankshaft_run_controls_not_built")
+
+    required_true_flags = {
+        "play_button_present": report.play_button_present,
+        "pause_button_present": report.pause_button_present,
+        "step_button_present": report.step_button_present,
+        "refresh_button_present": report.refresh_button_present,
+        "runtime_clock_present": report.runtime_clock_present,
+        "agent_count_present": report.agent_count_present,
+        "play_timer_available": report.play_timer_available,
+        "emits_step_signal": report.emits_step_signal,
+        "emits_refresh_signal": report.emits_refresh_signal,
+        "emits_play_signal": report.emits_play_signal,
+        "emits_pause_signal": report.emits_pause_signal,
+    }
+
+    for flag_name, flag_value in required_true_flags.items():
+        if flag_value is not True:
+            blockers.append(f"crankshaft_run_controls_requires_{flag_name}")
+
+    forbidden_true_flags = {
+        "calls_runtime_bridge_directly": report.calls_runtime_bridge_directly,
+        "calls_live_provider": report.calls_live_provider,
+        "mutates_runtime_topology": report.mutates_runtime_topology,
+        "mutates_objective_tree_structure": report.mutates_objective_tree_structure,
+        "creates_runtime_tasks": report.creates_runtime_tasks,
+        "routes_or_controls_judgment": report.routes_or_controls_judgment,
+        "organic_growth_enabled": report.organic_growth_enabled,
+    }
+
+    for flag_name, flag_value in forbidden_true_flags.items():
+        if flag_value is True:
+            blockers.append(f"crankshaft_run_controls_may_not_{flag_name}")
+
+    blockers.extend(report.blocking_flags)
+
+    return blockers

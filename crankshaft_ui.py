@@ -5,6 +5,10 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Optional
 from crankshaft_ui_map_panel import CrankshaftObjectiveAgentMapPanel
 from crankshaft_ui_diagnostic_panel import CrankshaftNodeDiagnosticPanel
+from crankshaft_runtime_bridge import run_crankshaft_one_step
+from crankshaft_ui_run_controls import CrankshaftRunControlsBar
+from objective_agent_prerequisite_runtime import build_bidirectional_growth_workflow_unit
+from objective_agent_registry import make_objective_agent_registry
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
@@ -53,6 +57,14 @@ from PyQt6.QtWidgets import (
 CRANKSHAFT_UI_VERSION = "v5_41_2_pyqt6_application_shell"
 CRANKSHAFT_UI_WINDOW_TITLE = "Project Crankshaft — V5.41 Thin Visibility"
 
+@dataclass(frozen=True)
+class CrankshaftUiDemoChildQuestionPlan:
+    plan_id: str = "v5_41_5_ui_child_question_plan"
+    planned_question_count: int = 1
+    target_node_id: str = "v5_41_5_ui_target_node"
+    target_node_label: str = "V5.41.5 UI Target Node"
+    source_node_id: str = "v5_41_5_ui_source_node"
+    source_node_label: str = "V5.41.5 UI Source Node"
 
 @dataclass(frozen=True)
 class CrankshaftUiShellReport:
@@ -210,13 +222,31 @@ class CrankshaftMainWindow(QMainWindow):
         self.setWindowTitle(CRANKSHAFT_UI_WINDOW_TITLE)
         self.resize(1200, 760)
 
-        self.top_bar = CrankshaftTopBar()
-        self.map_panel = CrankshaftObjectiveAgentMapPanel()
+        self.runtime_registry = make_objective_agent_registry()
+        self.runtime_workflow = self._build_ui_demo_workflow()
+        self.runtime_child_question_plan = CrankshaftUiDemoChildQuestionPlan()
+        self.latest_bridge_result = None
+        self.latest_trace_by_node_id = {}
+        self.latest_parent_consumption_by_node_id = {}
+
+        self.top_bar = CrankshaftRunControlsBar()
+        self.top_bar.step_requested.connect(self.handle_step_requested)
+        self.top_bar.refresh_requested.connect(self.handle_refresh_requested)
+        self.top_bar.play_requested.connect(self.handle_play_requested)
+        self.top_bar.pause_requested.connect(self.handle_pause_requested)
+        self.map_panel = CrankshaftObjectiveAgentMapPanel(
+            registry=self.runtime_registry,
+            latest_trace_by_node_id=self.latest_trace_by_node_id,
+        )
         self.diagnostic_panel = CrankshaftNodeDiagnosticPanel(
             tree=self.map_panel.tree,
-            registry=self.map_panel.registry,
+            registry=self.runtime_registry,
+            workflow=self.runtime_workflow,
+            latest_trace_by_node_id=self.latest_trace_by_node_id,
+            latest_parent_consumption_by_node_id=self.latest_parent_consumption_by_node_id,
         )
         self.map_panel.node_selected.connect(self.handle_map_node_selected)
+        self.top_bar.set_agent_count(len(self.runtime_registry.states_by_node_id))
 
         self.content_splitter = QSplitter(Qt.Orientation.Horizontal)
         self.content_splitter.setObjectName("crankshaft_content_splitter")
@@ -239,7 +269,7 @@ class CrankshaftMainWindow(QMainWindow):
 
         self.status_bar = QStatusBar()
         self.status_bar.setObjectName("crankshaft_bottom_status_bar")
-        self.status_bar.showMessage("System: V5.41.2 shell loaded — no runtime connected.")
+        self.status_bar.showMessage("System: V5.41.5 run controls connected — ready for Step.")
         self.setStatusBar(self.status_bar)
 
         self.apply_dark_shell_theme()
@@ -317,6 +347,106 @@ class CrankshaftMainWindow(QMainWindow):
     def handle_map_node_selected(self, node_id: str) -> None:
         self.diagnostic_panel.select_node(node_id)
         self.status_bar.showMessage(f"Selected node: {node_id}")
+
+    def _build_ui_demo_workflow(self):
+        return build_bidirectional_growth_workflow_unit(
+            tree_id="v5_41_5_ui_tree",
+            source_node_id="v5_41_5_ui_source_node",
+            source_node_label="V5.41.5 UI Source Node",
+            source_agent_id="objective_agent_v5_41_5_ui_source",
+            parent_question_id="v5_41_5_ui_parent_question",
+            parent_source_node_id="v5_41_5_ui_parent_node",
+            parent_source_node_label="V5.41.5 UI Parent Node",
+            parent_question_text="Exercise the V5.41.5 run controls.",
+            strategy_decision="route_child_question",
+            prerequisite_refs=[],
+            workflow_id="v5_41_5_ui_workflow",
+            created_at="2026-06-09T00:00:00+00:00",
+        )
+
+    def _current_runtime_display_node_id(self) -> str:
+        selected_node_id = getattr(self.map_panel, "selected_node_id", "") or ""
+
+        if selected_node_id:
+            return selected_node_id
+
+        return getattr(self.map_panel.tree, "root_objective_node_id", "") or ""
+
+    def handle_refresh_requested(self) -> None:
+        self.map_panel.refresh_from_sources(
+            registry=self.runtime_registry,
+            latest_trace_by_node_id=self.latest_trace_by_node_id,
+        )
+        self.diagnostic_panel.set_sources(
+            tree=self.map_panel.tree,
+            registry=self.runtime_registry,
+            workflow=self.runtime_workflow,
+            latest_trace_by_node_id=self.latest_trace_by_node_id,
+            latest_parent_consumption_by_node_id=self.latest_parent_consumption_by_node_id,
+        )
+
+        if self.map_panel.selected_node_id:
+            self.diagnostic_panel.select_node(self.map_panel.selected_node_id)
+
+        self.top_bar.set_agent_count(len(self.runtime_registry.states_by_node_id))
+        self.status_bar.showMessage("Refresh complete — UI re-read current runtime sources.")
+
+    def handle_step_requested(self) -> None:
+        result = run_crankshaft_one_step(
+            tree=self.map_panel.tree,
+            registry=self.runtime_registry,
+            workflow=self.runtime_workflow,
+            child_question_plan=self.runtime_child_question_plan,
+        )
+
+        self.latest_bridge_result = result
+
+        if result.updated_registry is not None:
+            self.runtime_registry = result.updated_registry
+
+        one_step_result = (
+            result.loop_run_report.one_step_results[-1]
+            if result.loop_run_report is not None
+            and result.loop_run_report.one_step_results
+            else None
+        )
+
+        trace_report = (
+            getattr(one_step_result, "trace_report", None)
+            if one_step_result is not None
+            else None
+        )
+
+        display_node_id = self._current_runtime_display_node_id()
+
+        if trace_report is not None and display_node_id:
+            self.latest_trace_by_node_id[display_node_id] = trace_report
+
+        self.handle_refresh_requested()
+
+        if result.loop_run_report is not None:
+            stop_reason = result.final_stop_reason or "unknown"
+            action = (
+                f"Step complete — {result.selected_step_type or 'no step'} "
+                f"-> {result.last_result_ref or 'no result'} | stop={stop_reason}"
+            )
+        else:
+            action = "Step blocked — no loop run report."
+
+        if result.blocking_flags:
+            action = f"{action} | blockers={', '.join(result.blocking_flags)}"
+            self.top_bar.stop_play_without_signal()
+
+        self.status_bar.showMessage(action)
+
+        if result.final_stop_reason in {"pause_report", "blocked", "missing_handler"}:
+            self.top_bar.stop_play_without_signal()
+
+    def handle_play_requested(self) -> None:
+        self.status_bar.showMessage("Play started — stepping every 1.5 seconds.")
+
+    def handle_pause_requested(self) -> None:
+        self.status_bar.showMessage("Paused by operator.")
 
 def build_crankshaft_main_window() -> CrankshaftMainWindow:
     return CrankshaftMainWindow()
