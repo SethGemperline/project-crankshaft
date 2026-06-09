@@ -4,6 +4,7 @@ import sys
 from dataclasses import asdict, dataclass, field
 from typing import Any, Optional
 from crankshaft_ui_map_panel import CrankshaftObjectiveAgentMapPanel
+from crankshaft_ui_diagnostic_panel import CrankshaftNodeDiagnosticPanel
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
@@ -211,7 +212,11 @@ class CrankshaftMainWindow(QMainWindow):
 
         self.top_bar = CrankshaftTopBar()
         self.map_panel = CrankshaftObjectiveAgentMapPanel()
-        self.diagnostic_panel = CrankshaftDiagnosticPlaceholderPanel()
+        self.diagnostic_panel = CrankshaftNodeDiagnosticPanel(
+            tree=self.map_panel.tree,
+            registry=self.map_panel.registry,
+        )
+        self.map_panel.node_selected.connect(self.handle_map_node_selected)
 
         self.content_splitter = QSplitter(Qt.Orientation.Horizontal)
         self.content_splitter.setObjectName("crankshaft_content_splitter")
@@ -258,6 +263,19 @@ class CrankshaftMainWindow(QMainWindow):
                 border: 1px solid #3A3D42;
             }
 
+            QScrollArea#crankshaft_diagnostic_scroll_area,
+            QWidget#crankshaft_diagnostic_form_widget {
+                background-color: #25272B;
+                color: #E8EAED;
+                border: none;
+            }
+
+            QScrollArea#crankshaft_diagnostic_scroll_area QLabel,
+            QWidget#crankshaft_diagnostic_form_widget QLabel {
+                background-color: #25272B;
+                color: #E8EAED;
+            }
+
             QLabel {
                 color: #E8EAED;
                 font-size: 13px;
@@ -296,6 +314,9 @@ class CrankshaftMainWindow(QMainWindow):
             """
         )
 
+    def handle_map_node_selected(self, node_id: str) -> None:
+        self.diagnostic_panel.select_node(node_id)
+        self.status_bar.showMessage(f"Selected node: {node_id}")
 
 def build_crankshaft_main_window() -> CrankshaftMainWindow:
     return CrankshaftMainWindow()
