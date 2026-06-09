@@ -190,6 +190,7 @@ SMOKE_TESTS = [
     ("V5.42.3 trace ownership registry", "v5_42_3_trace_ownership_registry_tests.py"),
     ("V5.42.4 trace registry UI wiring", "v5_42_4_trace_registry_ui_wiring_tests.py"),
     ("V5.42.5 registry lifecycle", "v5_42_5_registry_lifecycle_tests.py"),
+    ("V5.42.6 smoke integration and signoff", "v5_42_6_smoke_integration_and_signoff_tests.py"),
 ]
 
 
