@@ -6,6 +6,12 @@ from typing import Any, Optional
 from crankshaft_workflow_bootstrap import (
     bootstrap_crankshaft_workflow as _bootstrap_crankshaft_workflow,
 )
+from crankshaft_trace_registry import (
+    CrankshaftTraceRegistry,
+    make_canonical_trace_record_from_step_result,
+    make_crankshaft_trace_registry,
+    update_trace_registry_after_step,
+)
 from objective_agent_registry import ObjectiveAgentRegistry
 from objective_agent_runtime_handler_registry import (
     export_executor_step_handler_map,
@@ -73,6 +79,7 @@ class CrankshaftRuntimeBridgeResult:
 
     updated_registry: Optional[ObjectiveAgentRegistry] = None
     loop_run_report: Optional[ObjectiveAgentRuntimeLoopRunReport] = None
+    updated_trace_registry: Optional[CrankshaftTraceRegistry] = None
 
     source_registry_version: str = ""
     source_registry_status: str = ""
@@ -117,6 +124,9 @@ class CrankshaftRuntimeBridgeResult:
 
         if self.loop_run_report is not None:
             payload["loop_run_report"] = self.loop_run_report.to_dict()
+
+        if self.updated_trace_registry is not None:
+            payload["updated_trace_registry"] = self.updated_trace_registry.to_dict()
 
         return payload
 
@@ -199,11 +209,87 @@ def bootstrap_crankshaft_workflow(
         bootstrap_id=bootstrap_id,
     )
 
+def _infer_trace_owner_node_id(
+    *,
+    one_step_result: Any,
+    workflow: Any = None,
+    child_question_plan: Any = None,
+) -> str:
+    """
+    Infer the ObjectiveAgent node_id that owns the latest runtime step trace.
+
+    V5.42.3 bridge rule:
+    prefer the actual executed/planned step target refs when available;
+    fall back to the known workflow/plan node ids used by bootstrap.
+    """
+
+    def _ref_id_from_refs(refs: Any) -> str:
+        try:
+            ref_list = list(refs or [])
+        except TypeError:
+            return ""
+
+        for ref in ref_list:
+            ref_id = _clean_text(getattr(ref, "ref_id", ""))
+            if ref_id:
+                return ref_id
+
+            if isinstance(ref, dict):
+                ref_id = _clean_text(ref.get("ref_id", ""))
+                if ref_id:
+                    return ref_id
+
+        return ""
+
+    def _node_from_step(step: Any) -> str:
+        if step is None:
+            return ""
+
+        return (
+            _ref_id_from_refs(getattr(step, "target_refs", []))
+            or _ref_id_from_refs(getattr(step, "source_refs", []))
+        )
+
+    direct_fields = [
+        "node_id",
+        "objective_node_id",
+        "agent_node_id",
+        "source_node_id",
+        "target_node_id",
+    ]
+
+    for field_name in direct_fields:
+        value = _clean_text(getattr(one_step_result, field_name, ""))
+        if value:
+            return value
+
+    execution_result = getattr(one_step_result, "execution_result", None)
+    executed_step = getattr(one_step_result, "executed_step", None)
+    selected_step = getattr(one_step_result, "selected_step", None)
+
+    for candidate in [
+        executed_step,
+        selected_step,
+        getattr(execution_result, "executed_step", None),
+        getattr(execution_result, "selected_step", None),
+        one_step_result,
+    ]:
+        node_id = _node_from_step(candidate)
+        if node_id:
+            return node_id
+
+    return (
+        _clean_text(getattr(child_question_plan, "target_node_id", ""))
+        or _clean_text(getattr(child_question_plan, "source_node_id", ""))
+        or _clean_text(getattr(workflow, "source_node_id", ""))
+    )
+
 def run_crankshaft_one_step(
     *,
     tree: Any,
     registry: ObjectiveAgentRegistry,
     workflow: Any,
+    trace_registry: Optional[CrankshaftTraceRegistry] = None,
     bridge_id: str = "v5_41_1_crankshaft_one_step",
     child_question_plan: Any = None,
     child_route_execution_result: Any = None,
@@ -224,6 +310,9 @@ def run_crankshaft_one_step(
 ) -> CrankshaftRuntimeBridgeResult:
     warning_flags: list[str] = []
     blocking_flags: list[str] = []
+
+    if trace_registry is None:
+        trace_registry = make_crankshaft_trace_registry()
 
     cleaned_bridge_id = _clean_text(bridge_id) or "v5_41_1_crankshaft_one_step"
 
@@ -343,6 +432,39 @@ def run_crankshaft_one_step(
         else ""
     )
 
+    trace_update_result = None
+
+    if one_step_result is not None and last_result_ref:
+        trace_owner_node_id = _infer_trace_owner_node_id(
+            one_step_result=one_step_result,
+            workflow=workflow,
+            child_question_plan=child_question_plan,
+        )
+
+        canonical_trace_record = make_canonical_trace_record_from_step_result(
+            step_result=one_step_result,
+            node_id=trace_owner_node_id,
+        )
+        trace_update_result = update_trace_registry_after_step(
+            registry=trace_registry,
+            trace_record=canonical_trace_record,
+            node_id=trace_owner_node_id,
+            result_ref=last_result_ref,
+        )
+        trace_registry = trace_update_result.updated_registry
+
+        if trace_update_result.warning_flags:
+            warning_flags.extend(
+                f"trace_registry:{flag}"
+                for flag in trace_update_result.warning_flags
+            )
+
+        if trace_update_result.blocking_flags:
+            blocking_flags.extend(
+                f"trace_registry:{flag}"
+                for flag in trace_update_result.blocking_flags
+            )
+
     actual_loop_ran = bool(loop_run_report is not None and loop_run_report.ran)
 
     if not loop_report_valid:
@@ -380,6 +502,7 @@ def run_crankshaft_one_step(
         ),
         updated_registry=registry,
         loop_run_report=loop_run_report,
+        updated_trace_registry=trace_registry,
         source_registry_version=registry_report.version,
         source_registry_status=registry_report.status,
         source_registry_valid=bool(
@@ -454,8 +577,11 @@ def validate_crankshaft_runtime_bridge_result(
             f"loop_run:{flag}"
             for flag in validate_runtime_loop_run_report(result.loop_run_report)
         )
+    if result.updated_trace_registry is None:
+        blockers.append("crankshaft_runtime_bridge_missing_updated_trace_registry")
 
     required_true_flags = {
+        "updated_trace_registry": result.updated_trace_registry is not None,
         "source_registry_valid": result.source_registry_valid,
         "required_one_step_budget": result.required_one_step_budget,
         "loop_report_valid": result.loop_report_valid,
