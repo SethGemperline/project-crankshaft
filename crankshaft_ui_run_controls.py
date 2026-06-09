@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from typing import Any, Optional
 
-from PyQt6.QtCore import QElapsedTimer, QTimer, pyqtSignal
+from PyQt6.QtCore import QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -15,15 +15,27 @@ from PyQt6.QtWidgets import (
 
 
 # ============================================================
-# PROJECT CRANKSHAFT V5.41.5
-# RUN CONTROLS WIRING WIDGET
+# PROJECT CRANKSHAFT V5.42.x
+# RUN CONTROLS CLARITY PATCH
 # ============================================================
 #
 # What this module does:
 # - Provides the top run-control bar widget.
 # - Exposes Play / Pause / Step / Refresh signals.
-# - Owns the Play timer and runtime clock.
+# - Owns the Play timer that emits repeated Step requests.
+# - Shows run-control state, not a fake wall-clock/session timer.
 # - Does not call the runtime bridge directly.
+#
+# V5.42.x correction:
+# - Remove the misleading always-running visible timer.
+# - Preserve the existing clock label object name for test compatibility.
+# - Use that label as a runtime state indicator:
+#       State: idle
+#       State: playing
+#       State: paused
+#       State: stepping
+# - Leave real timeline / replay / runtime-position semantics for a later
+#   architecture slice.
 #
 # Boundary:
 # - UI controls only.
@@ -63,6 +75,8 @@ class CrankshaftRunControlsReport:
     emits_play_signal: bool = True
     emits_pause_signal: bool = True
 
+    shows_run_state_not_fake_timer: bool = True
+
     # Protected boundaries.
     calls_runtime_bridge_directly: bool = False
     calls_live_provider: bool = False
@@ -98,7 +112,6 @@ class CrankshaftRunControlsBar(QFrame):
         self.setFixedHeight(56)
 
         self.interval_ms = int(interval_ms)
-        self.elapsed_timer = QElapsedTimer()
 
         self.play_timer = QTimer(self)
         self.play_timer.setInterval(self.interval_ms)
@@ -125,21 +138,19 @@ class CrankshaftRunControlsBar(QFrame):
 
         self.step_button = QPushButton("Step")
         self.step_button.setObjectName("crankshaft_step_button")
-        self.step_button.clicked.connect(self.step_requested.emit)
+        self.step_button.clicked.connect(self._request_single_step)
 
         self.refresh_button = QPushButton("Refresh")
         self.refresh_button.setObjectName("crankshaft_refresh_button")
         self.refresh_button.clicked.connect(self.refresh_requested.emit)
 
-        self.clock_label = QLabel("Runtime: 00:00")
+        # Keep objectName stable for existing tests.
+        # Visible text is no longer a fake timer.
+        self.clock_label = QLabel("State: idle")
         self.clock_label.setObjectName("crankshaft_runtime_clock_label")
 
         self.agent_count_label = QLabel("Agents: 0")
         self.agent_count_label.setObjectName("crankshaft_agent_count_label")
-
-        self.clock_timer = QTimer(self)
-        self.clock_timer.setInterval(1000)
-        self.clock_timer.timeout.connect(self.refresh_runtime_clock)
 
         layout.addWidget(self.title_label)
         layout.addWidget(self.play_button)
@@ -153,6 +164,7 @@ class CrankshaftRunControlsBar(QFrame):
 
         self.set_controls_enabled(True)
         self.pause_button.setEnabled(False)
+        self.set_run_state("idle")
 
     def set_controls_enabled(self, enabled: bool) -> None:
         self.play_button.setEnabled(bool(enabled))
@@ -165,43 +177,73 @@ class CrankshaftRunControlsBar(QFrame):
     def set_agent_count(self, count: int) -> None:
         self.agent_count_label.setText(f"Agents: {max(0, int(count))}")
 
+    def set_step_available(self, available: bool) -> None:
+        self.step_button.setEnabled(bool(available))
+
+    def set_run_state(self, state: str) -> None:
+        cleaned_state = str(state or "idle").strip().lower()
+
+        allowed_states = {
+            "idle",
+            "playing",
+            "paused",
+            "stepping",
+            "blocked",
+            "ready",
+        }
+
+        if cleaned_state not in allowed_states:
+            cleaned_state = "idle"
+
+        self.clock_label.setText(f"State: {cleaned_state}")
+
+    def _request_single_step(self) -> None:
+        self.set_run_state("stepping")
+        self.step_requested.emit()
+
     def start_play(self) -> None:
-        if not self.elapsed_timer.isValid():
-            self.elapsed_timer.start()
+        if self.play_timer.isActive():
+            return
 
         self.play_timer.start()
-        self.clock_timer.start()
 
         self.play_button.setEnabled(False)
         self.pause_button.setEnabled(True)
         self.step_button.setEnabled(False)
+        self.set_run_state("playing")
 
         self.play_requested.emit()
 
     def pause_play(self) -> None:
         self.play_timer.stop()
+
         self.pause_button.setEnabled(False)
         self.play_button.setEnabled(True)
         self.step_button.setEnabled(True)
+        self.set_run_state("paused")
 
         self.pause_requested.emit()
 
     def stop_play_without_signal(self) -> None:
         self.play_timer.stop()
+
         self.pause_button.setEnabled(False)
         self.play_button.setEnabled(True)
         self.step_button.setEnabled(True)
+        self.set_run_state("idle")
 
     def refresh_runtime_clock(self) -> None:
-        if not self.elapsed_timer.isValid():
-            self.clock_label.setText("Runtime: 00:00")
-            return
+        """
+        Backward-compatible method name.
 
-        elapsed_seconds = int(self.elapsed_timer.elapsed() / 1000)
-        minutes = elapsed_seconds // 60
-        seconds = elapsed_seconds % 60
+        This no longer refreshes a fake timer. It refreshes the visible run state
+        from the play timer state.
+        """
 
-        self.clock_label.setText(f"Runtime: {minutes:02d}:{seconds:02d}")
+        if self.play_timer.isActive():
+            self.set_run_state("playing")
+        else:
+            self.set_run_state("idle")
 
     def inspect_controls(self) -> CrankshaftRunControlsReport:
         blocking_flags: list[str] = []
@@ -241,6 +283,7 @@ class CrankshaftRunControlsBar(QFrame):
             emits_refresh_signal=True,
             emits_play_signal=True,
             emits_pause_signal=True,
+            shows_run_state_not_fake_timer=True,
             calls_runtime_bridge_directly=False,
             calls_live_provider=False,
             mutates_runtime_topology=False,
@@ -251,7 +294,10 @@ class CrankshaftRunControlsBar(QFrame):
             blocking_flags=blocking_flags,
             metadata={
                 "v5_41_slice": "V5.41.5",
-                "next_milestone": "V5.41.6 Status Bar and Polish",
+                "v5_42_patch": "replace_fake_timer_with_run_state_label",
+                "visible_runtime_label": self.clock_label.text(),
+                "real_timeline_deferred": True,
+                "next_milestone": "V5.43 visibility expansion",
             },
         )
 

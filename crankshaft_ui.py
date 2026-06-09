@@ -6,6 +6,7 @@ from typing import Any, Optional
 from crankshaft_ui_map_panel import CrankshaftObjectiveAgentMapPanel
 from crankshaft_ui_diagnostic_panel import CrankshaftNodeDiagnosticPanel
 from crankshaft_runtime_bridge import (
+    bootstrap_crankshaft_workflow,
     build_crankshaft_handler_registry,
     run_crankshaft_one_step,
 )
@@ -231,9 +232,11 @@ class CrankshaftMainWindow(QMainWindow):
 
         self.runtime_registry = make_objective_agent_registry()
         self.runtime_tree = build_default_novel_objective_tree()
-        self.runtime_workflow = self._build_ui_demo_workflow()
+        self.runtime_workflow = None
         self.runtime_child_question_plan = None
+        self.latest_bootstrap_result = None
         self.latest_bridge_result = None
+        self.one_step_runtime_call_completed = False
         self.trace_registry = make_crankshaft_trace_registry()
         self.handler_registry = None
         self.handler_registry_blocking_flags = []
@@ -252,7 +255,7 @@ class CrankshaftMainWindow(QMainWindow):
             latest_trace_by_node_id=self.latest_trace_by_node_id,
             trace_registry=self.trace_registry,
         )
-        self.runtime_child_question_plan = self._build_ui_demo_child_question_plan()
+        self.bootstrap_runtime_sources()
         self.diagnostic_panel = CrankshaftNodeDiagnosticPanel(
             tree=self.map_panel.tree,
             registry=self.runtime_registry,
@@ -284,7 +287,9 @@ class CrankshaftMainWindow(QMainWindow):
         self.setCentralWidget(central)
 
         self.status_bar = CrankshaftStatusBar()
-        self.status_bar.show_ready("V5.41.6 status bar connected — ready for Step.")
+        self.status_bar.show_ready(
+            "Bootstrapped 2 agents — ready for one-step runtime call."
+        )
         self.setStatusBar(self.status_bar)
 
         self.apply_dark_shell_theme()
@@ -409,6 +414,29 @@ class CrankshaftMainWindow(QMainWindow):
 
         self.status_bar.show_ready("Handler registry rebuilt and ready.")
 
+    def bootstrap_runtime_sources(self) -> None:
+        bootstrap_result = bootstrap_crankshaft_workflow(
+            tree=self.map_panel.tree,
+            registry=self.runtime_registry,
+        )
+
+        self.latest_bootstrap_result = bootstrap_result
+
+        if bootstrap_result.updated_registry is not None:
+            self.runtime_registry = bootstrap_result.updated_registry
+
+        if bootstrap_result.workflow is not None:
+            self.runtime_workflow = bootstrap_result.workflow
+
+        if bootstrap_result.child_question_plan is not None:
+            self.runtime_child_question_plan = bootstrap_result.child_question_plan
+
+        self.map_panel.refresh_from_sources(
+            registry=self.runtime_registry,
+            trace_registry=self.trace_registry,
+        )
+        self.top_bar.set_agent_count(len(self.runtime_registry.states_by_node_id))
+
     def handle_map_node_selected(self, node_id: str) -> None:
         self.diagnostic_panel.select_node(node_id)
         self.status_bar.show_ready(f"Selected node: {node_id}")
@@ -497,6 +525,16 @@ class CrankshaftMainWindow(QMainWindow):
         self.status_bar.show_ready("Refresh complete — UI re-read current runtime sources.")
 
     def handle_step_requested(self) -> None:
+        if self.one_step_runtime_call_completed:
+            self.status_bar.show_paused(
+                "One-step runtime call already completed — next-step carryforward is not wired yet."
+            )
+            self.top_bar.stop_play_without_signal()
+            return
+        
+        if self.runtime_workflow is None or self.runtime_child_question_plan is None:
+            self.bootstrap_runtime_sources()
+
         result = run_crankshaft_one_step(
             tree=self.map_panel.tree,
             registry=self.runtime_registry,
@@ -507,6 +545,14 @@ class CrankshaftMainWindow(QMainWindow):
         )
 
         self.latest_bridge_result = result
+
+        if result.blocking_flags:
+            self.top_bar.set_run_state("blocked")
+        else:
+            self.top_bar.set_run_state("ready")
+
+        if result.ran and not result.blocking_flags:
+            self.one_step_runtime_call_completed = True
 
         if result.updated_trace_registry is not None:
             self.trace_registry = result.updated_trace_registry
@@ -537,7 +583,7 @@ class CrankshaftMainWindow(QMainWindow):
         if result.loop_run_report is not None:
             stop_reason = result.final_stop_reason or "unknown"
             action = (
-                f"Step complete — {result.selected_step_type or 'no step'} "
+                f"One-step complete — {result.selected_step_type or 'no step'} "
                 f"-> {result.last_result_ref or 'no result'} | stop={stop_reason}"
             )
         else:
@@ -556,10 +602,16 @@ class CrankshaftMainWindow(QMainWindow):
             self.top_bar.stop_play_without_signal()
 
     def handle_play_requested(self) -> None:
-        self.status_bar.show_running("Play started — stepping every 1.5 seconds.")
+        self.top_bar.set_run_state("playing")
+        self.status_bar.show_running(
+            "Play requested — repeated Step signals will fire until paused or blocked."
+        )
 
     def handle_pause_requested(self) -> None:
-        self.status_bar.show_paused("Paused by operator.")
+        self.top_bar.set_run_state("paused")
+        self.status_bar.show_paused(
+            "Paused by operator — repeated Step signals stopped."
+        )
 
 def build_crankshaft_main_window() -> CrankshaftMainWindow:
     return CrankshaftMainWindow()
