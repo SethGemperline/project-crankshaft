@@ -186,6 +186,7 @@ SMOKE_TESTS = [
     ("V5.41.1 runtime bridge", "v5_41_1_runtime_bridge_tests.py"),
     ("V5.41.7 smoke integration", "v5_41_7_smoke_integration_tests.py"),
     ("V5.42.1 workflow bootstrap", "v5_42_1_workflow_bootstrap_tests.py"),
+    ("V5.42.2 bootstrap bridge integration", "v5_42_2_bootstrap_bridge_integration_tests.py"),
 ]
 
 

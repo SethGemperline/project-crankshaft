@@ -3,6 +3,9 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from typing import Any, Optional
 
+from crankshaft_workflow_bootstrap import (
+    bootstrap_crankshaft_workflow as _bootstrap_crankshaft_workflow,
+)
 from objective_agent_registry import ObjectiveAgentRegistry
 from objective_agent_runtime_handler_registry import (
     export_executor_step_handler_map,
@@ -165,6 +168,36 @@ def _default_step_input_provider(
 
     return provider
 
+def bootstrap_crankshaft_workflow(
+    *,
+    tree: Any,
+    registry: Optional[ObjectiveAgentRegistry] = None,
+    bootstrap_id: str = "v5_42_2_bridge_workflow_bootstrap",
+):
+    """
+    Bridge-level bootstrap entrypoint.
+
+    V5.42.2 exposes the V5.42.1 workflow bootstrap through the runtime bridge
+    so UI/runtime callers can initialize a fresh ObjectiveTree + registry before
+    calling run_crankshaft_one_step().
+
+    Boundary:
+    - Backend bridge wrapper only.
+    - No PyQt6 imports.
+    - No UI components.
+    - No live provider calls.
+    - No ObjectiveTree structural mutation.
+    - No RuntimeTopology mutation.
+    - No RuntimeTask creation.
+    - No Judgment routing/control.
+    - No organic growth.
+    """
+
+    return _bootstrap_crankshaft_workflow(
+        tree=tree,
+        registry=registry,
+        bootstrap_id=bootstrap_id,
+    )
 
 def run_crankshaft_one_step(
     *,
