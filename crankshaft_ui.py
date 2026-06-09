@@ -14,6 +14,7 @@ from objective_agent_prerequisite_runtime import build_bidirectional_growth_work
 from objective_agent_registry import make_objective_agent_registry
 from crankshaft_ui_status_bar import CrankshaftStatusBar
 from crankshaft_trace_registry import make_crankshaft_trace_registry
+from objective_tree_demo_templates import build_default_novel_objective_tree
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QAction
@@ -229,6 +230,7 @@ class CrankshaftMainWindow(QMainWindow):
         self.resize(1200, 760)
 
         self.runtime_registry = make_objective_agent_registry()
+        self.runtime_tree = build_default_novel_objective_tree()
         self.runtime_workflow = self._build_ui_demo_workflow()
         self.runtime_child_question_plan = None
         self.latest_bridge_result = None
@@ -245,6 +247,7 @@ class CrankshaftMainWindow(QMainWindow):
         self.top_bar.play_requested.connect(self.handle_play_requested)
         self.top_bar.pause_requested.connect(self.handle_pause_requested)
         self.map_panel = CrankshaftObjectiveAgentMapPanel(
+            tree=self.runtime_tree,
             registry=self.runtime_registry,
             latest_trace_by_node_id=self.latest_trace_by_node_id,
             trace_registry=self.trace_registry,

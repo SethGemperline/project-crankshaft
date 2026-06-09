@@ -257,6 +257,36 @@ def build_crankshaft_handler_registry() -> tuple[
 
     return handler_registry, []
 
+def _normalize_handler_registry_argument(
+    handler_registry: Any,
+) -> tuple[Optional[ObjectiveAgentRuntimeHandlerRegistry], list[str]]:
+    """
+    Normalize the optional handler_registry argument.
+
+    V5.42.x patch:
+    build_crankshaft_handler_registry() returns (registry, blockers).
+    run_crankshaft_one_step() should receive only the registry object, but this
+    guard prevents a tuple from leaking into validate_runtime_handler_registry().
+    """
+
+    if handler_registry is None:
+        return None, []
+
+    if isinstance(handler_registry, tuple):
+        try:
+            unpacked_registry, unpacked_blockers = handler_registry
+        except ValueError:
+            return None, ["handler_registry_tuple_unpack_failed"]
+
+        blockers = list(unpacked_blockers or [])
+
+        if unpacked_registry is None:
+            blockers.append("handler_registry_tuple_missing_registry")
+
+        return unpacked_registry, blockers
+
+    return handler_registry, []
+
 def _infer_trace_owner_node_id(
     *,
     one_step_result: Any,
@@ -366,6 +396,16 @@ def run_crankshaft_one_step(
     cleaned_bridge_id = _clean_text(bridge_id) or "v5_41_1_crankshaft_one_step"
 
     registry_was_provided = handler_registry is not None
+
+    handler_registry, handler_registry_argument_blockers = (
+        _normalize_handler_registry_argument(handler_registry)
+    )
+
+    if handler_registry_argument_blockers:
+        blocking_flags.extend(
+            f"handler_registry_argument:{flag}"
+            for flag in handler_registry_argument_blockers
+        )
 
     registry_report = build_v540_handler_registry_population_report()
     registry_report_blockers = validate_v540_handler_registry_population_report(
