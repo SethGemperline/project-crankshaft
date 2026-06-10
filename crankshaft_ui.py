@@ -82,6 +82,7 @@ from PyQt6.QtWidgets import (
 
 CRANKSHAFT_UI_VERSION = "v5_41_2_pyqt6_application_shell"
 CRANKSHAFT_UI_WINDOW_TITLE = "Project Crankshaft — V5.41.6 Thin Visibility"
+CRANKSHAFT_UI_LIVE_PROVIDER_TIMEOUT_SECONDS = 60.0
 
 
 @dataclass(frozen=True)
@@ -451,6 +452,12 @@ class CrankshaftMainWindow(QMainWindow):
         registry_menu.addSeparator()
         registry_menu.addAction(self.toggle_live_provider_action)
 
+    def _live_provider_runtime_config(self):
+        return replace_ollama_config(
+            self.ollama_config,
+            timeout_seconds=CRANKSHAFT_UI_LIVE_PROVIDER_TIMEOUT_SECONDS,
+        )
+
     def _provider_status_check_config(self):
         return replace_ollama_config(
             self.ollama_config,
@@ -553,7 +560,9 @@ class CrankshaftMainWindow(QMainWindow):
             )
             return
 
-        self.ollama_config = enable_ollama_provider(self.ollama_config)
+        self.ollama_config = enable_ollama_provider(
+            self._live_provider_runtime_config()
+        )
         self.top_bar.set_live_provider_mode(True)
         self.rebuild_handler_registry()
         self._sync_live_provider_toggle_text()
