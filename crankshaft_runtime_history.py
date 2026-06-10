@@ -142,6 +142,81 @@ def _trace_report_from_one_step_result(one_step_result: Any) -> Any:
 
     return getattr(one_step_result, "trace_report", None)
 
+def _metadata_from_source(source: Any) -> dict[str, Any]:
+    if source is None:
+        return {}
+
+    metadata = getattr(source, "metadata", {}) or {}
+
+    if isinstance(source, dict):
+        metadata = source.get("metadata", {}) or {}
+
+    if isinstance(metadata, dict):
+        return dict(metadata)
+
+    return {}
+
+
+def _handler_result_from_one_step_result(one_step_result: Any) -> Any:
+    if one_step_result is None:
+        return None
+
+    direct_handler_result = getattr(one_step_result, "handler_result", None)
+
+    if direct_handler_result is not None:
+        return direct_handler_result
+
+    execution_result = getattr(one_step_result, "execution_result", None)
+
+    if execution_result is not None:
+        handler_result = getattr(execution_result, "handler_result", None)
+
+        if handler_result is not None:
+            return handler_result
+
+    return None
+
+
+def _live_call_metadata_from_bridge_result(
+    *,
+    bridge_result: Any,
+    one_step_result: Any,
+) -> dict[str, Any]:
+    """
+    Copy read-only V5.45 live-call metadata into the UI/session history entry.
+
+    This does not execute, trust, mutate, or reinterpret provider output. It only
+    preserves existing handler metadata so the diagnostic panel can display the
+    prompt/raw/parsed live call record after a Step.
+    """
+
+    trace_report = _trace_report_from_one_step_result(one_step_result)
+    execution_result = getattr(one_step_result, "execution_result", None)
+    handler_result = _handler_result_from_one_step_result(one_step_result)
+
+    for candidate in [
+        handler_result,
+        execution_result,
+        one_step_result,
+        trace_report,
+        bridge_result,
+    ]:
+        metadata = _metadata_from_source(candidate)
+
+        if not metadata:
+            continue
+
+        if (
+            _clean_text(metadata.get("v5_45_decision_point"))
+            or isinstance(metadata.get("prompt_record"), dict)
+            or isinstance(metadata.get("provider_result"), dict)
+            or isinstance(metadata.get("provider_bridge_result"), dict)
+            or isinstance(metadata.get("parsed_output"), dict)
+        ):
+            return metadata
+
+    return {}
+
 
 def _node_from_refs(refs: Any) -> str:
     try:
@@ -249,6 +324,19 @@ def make_runtime_history_entry_from_bridge_result(
         fallback_node_id=fallback_node_id,
     )
 
+    live_call_metadata = _live_call_metadata_from_bridge_result(
+        bridge_result=bridge_result,
+        one_step_result=one_step_result,
+    )
+
+    history_metadata = {
+        "v5_43_slice": "V5.43.2",
+        "v5_46_slice": "V5.46.3",
+        "ui_only_runtime_history": True,
+        "live_call_metadata_copied_for_diagnostic_display": bool(live_call_metadata),
+    }
+    history_metadata.update(live_call_metadata)
+
     return CrankshaftRuntimeHistoryEntry(
         version=CRANKSHAFT_RUNTIME_HISTORY_VERSION,
         entry_kind=CRANKSHAFT_RUNTIME_HISTORY_KIND,
@@ -274,10 +362,7 @@ def make_runtime_history_entry_from_bridge_result(
         routes_or_controls_judgment=False,
         organic_growth_enabled=False,
         persists_history=False,
-        metadata={
-            "v5_43_slice": "V5.43.2",
-            "ui_only_runtime_history": True,
-        },
+        metadata=history_metadata,
     )
 
 
