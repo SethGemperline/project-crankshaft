@@ -26,8 +26,8 @@ from crankshaft_runtime_history import (
 
 
 # ============================================================
-# PROJECT CRANKSHAFT V5.41.4 / V5.43.2 / V5.45.7
-# NODE DIAGNOSTIC PANEL + RUNTIME HISTORY LIST + LIVE CALL SECTION
+# PROJECT CRANKSHAFT V5.41.4 / V5.43.2 / V5.45.7 / V5.46.1
+# NODE DIAGNOSTIC PANEL + RUNTIME HISTORY LIST + READABLE LIVE CALL SECTION
 # ============================================================
 #
 # What this module does:
@@ -54,7 +54,7 @@ from crankshaft_runtime_history import (
 
 
 CRANKSHAFT_UI_DIAGNOSTIC_PANEL_VERSION = (
-    "v5_45_7_node_diagnostic_panel_live_call_section"
+    "v5_46_1_node_diagnostic_panel_readable_live_call_section"
 )
 
 
@@ -113,6 +113,10 @@ class CrankshaftDiagnosticPanelReport:
     live_call_fields_rendered: bool = True
     reads_live_call_metadata_when_available: bool = True
 
+    diagnostic_text_wrapping_enabled: bool = True
+    live_call_raw_response_truncates_long_text: bool = True
+    live_call_empty_placeholder_visible: bool = True
+
     runtime_bridge_connected: bool = False
     run_controls_connected: bool = False
 
@@ -141,6 +145,78 @@ class CrankshaftDiagnosticPanelReport:
 
 def _clean_text(value: Any) -> str:
     return str(value or "").strip()
+
+LIVE_CALL_EMPTY_PLACEHOLDER = "No live call recorded for this node."
+LIVE_CALL_RAW_RESPONSE_MAX_CHARS = 500
+
+
+def _has_live_call_value(value: Any) -> bool:
+    cleaned = _clean_text(value)
+
+    return bool(cleaned and cleaned not in {"none", "—", LIVE_CALL_EMPTY_PLACEHOLDER})
+
+
+def _truncate_live_raw_response(value: Any) -> str:
+    cleaned = _clean_text(value)
+
+    if not cleaned or cleaned == "none":
+        return LIVE_CALL_EMPTY_PLACEHOLDER
+
+    if len(cleaned) <= LIVE_CALL_RAW_RESPONSE_MAX_CHARS:
+        return cleaned
+
+    return (
+        cleaned[:LIVE_CALL_RAW_RESPONSE_MAX_CHARS]
+        + "\n[truncated after 500 characters]"
+    )
+
+
+def _soft_wrap_long_tokens(value: Any) -> str:
+    """
+    Make long diagnostic strings easier for QLabel word wrapping.
+
+    This is display-only. It does not mutate stored runtime metadata.
+    """
+
+    cleaned = _clean_text(value)
+
+    if not cleaned:
+        return "—"
+
+    return (
+        cleaned.replace(",", ", ")
+        .replace("|", " | ")
+        .replace(";", "; ")
+        .replace("/", "/ ")
+        .replace("\\", "\\ ")
+        .replace("_", "_\u200b")
+    )
+
+
+def _format_diagnostic_display_value(field_key: str, value: Any) -> str:
+    if field_key == "live_call_raw_response":
+        return _soft_wrap_long_tokens(_truncate_live_raw_response(value))
+
+    if field_key in {
+        "live_call_decision_point",
+        "live_call_status",
+        "source_fields_present",
+    }:
+        if field_key.startswith("live_call_") and not _has_live_call_value(value):
+            return LIVE_CALL_EMPTY_PLACEHOLDER
+
+        return _clean_text(value)
+
+    if field_key.startswith("live_call_"):
+        if not _has_live_call_value(value):
+            return LIVE_CALL_EMPTY_PLACEHOLDER
+
+        return _soft_wrap_long_tokens(value)
+
+    if field_key == "blocking_flags":
+        return _soft_wrap_long_tokens(value)
+
+    return _soft_wrap_long_tokens(value)
 
 def _dict_value(payload: Any, key: str, default: Any = "") -> Any:
     if not isinstance(payload, dict):
@@ -600,11 +676,11 @@ class CrankshaftNodeDiagnosticPanel(QFrame):
             ("blocking_flags", "Blocking Flags"),
             ("last_parent_consumption_ref", "Last Parent Consumption Ref"),
             ("source_fields_present", "Source Fields Present"),
-            ("live_call_decision_point", "Live Call Decision Point"),
-            ("live_call_status", "Live Call Status"),
-            ("live_call_prompt", "Live Call Prompt"),
-            ("live_call_raw_response", "Live Call Raw Response"),
-            ("live_call_parsed_output", "Live Call Parsed Output"),
+            ("live_call_decision_point", "Last Live Call — Decision Point"),
+            ("live_call_status", "Last Live Call — Status"),
+            ("live_call_prompt", "Last Live Call — Prompt"),
+            ("live_call_raw_response", "Last Live Call — Raw Response"),
+            ("live_call_parsed_output", "Last Live Call — Parsed Output"),
         ]
 
         for field_key, field_label in fields:
@@ -614,6 +690,7 @@ class CrankshaftNodeDiagnosticPanel(QFrame):
                 Qt.TextInteractionFlag.TextSelectableByMouse
             )
             label.setWordWrap(True)
+            label.setMinimumWidth(120)
 
             self.value_labels[field_key] = label
             self.form_layout.addRow(QLabel(field_label), label)
@@ -709,8 +786,11 @@ class CrankshaftNodeDiagnosticPanel(QFrame):
         self.selected_history_entry = None
         self.selected_label.setText("Selected: none")
 
-        for label in self.value_labels.values():
-            label.setText("—")
+        for field_key, label in self.value_labels.items():
+            if field_key.startswith("live_call_"):
+                label.setText(LIVE_CALL_EMPTY_PLACEHOLDER)
+            else:
+                label.setText("—")
 
     def select_node(self, node_id: str) -> None:
         cleaned_node_id = _clean_text(node_id)
@@ -768,6 +848,14 @@ class CrankshaftNodeDiagnosticPanel(QFrame):
         self.current_snapshot = None
         self._show_history_entry(entry)
 
+    def _set_value_label(self, field_key: str, value: Any) -> None:
+        label = self.value_labels.get(field_key)
+
+        if label is None:
+            return
+
+        label.setText(_format_diagnostic_display_value(field_key, value))
+
     def _show_history_entry(self, entry: CrankshaftRuntimeHistoryEntry) -> None:
         blocking_flags = list(getattr(entry, "blocking_flags", []) or [])
         warning_flags = list(getattr(entry, "warning_flags", []) or [])
@@ -820,7 +908,7 @@ class CrankshaftNodeDiagnosticPanel(QFrame):
         }
 
         for field_key, value in values.items():
-            self.value_labels[field_key].setText(value)
+            self._set_value_label(field_key, value)
 
     def _show_missing_node(self, node_id: str) -> None:
         for field_key, label in self.value_labels.items():
@@ -829,7 +917,7 @@ class CrankshaftNodeDiagnosticPanel(QFrame):
             elif field_key == "blocking_flags":
                 label.setText("selected node not found")
             elif field_key.startswith("live_call_"):
-                label.setText("none")
+                label.setText(LIVE_CALL_EMPTY_PLACEHOLDER)
             else:
                 label.setText("—")
 
@@ -864,7 +952,7 @@ class CrankshaftNodeDiagnosticPanel(QFrame):
         }
 
         for field_key, value in values.items():
-            self.value_labels[field_key].setText(value)
+            self._set_value_label(field_key, value)
 
     def inspect_panel(self) -> CrankshaftDiagnosticPanelReport:
         blocking_flags: list[str] = []
@@ -889,6 +977,11 @@ class CrankshaftNodeDiagnosticPanel(QFrame):
         live_call_fields_rendered = all(
             field_key in self.value_labels
             for field_key in live_call_fields
+        )
+
+        diagnostic_text_wrapping_enabled = all(
+            label.wordWrap()
+            for label in self.value_labels.values()
         )
 
         if not fields_rendered:
@@ -920,6 +1013,9 @@ class CrankshaftNodeDiagnosticPanel(QFrame):
             live_call_section_present=live_call_fields_rendered,
             live_call_fields_rendered=live_call_fields_rendered,
             reads_live_call_metadata_when_available=True,
+            diagnostic_text_wrapping_enabled=diagnostic_text_wrapping_enabled,
+            live_call_raw_response_truncates_long_text=True,
+            live_call_empty_placeholder_visible=True,
             runtime_bridge_connected=False,
             run_controls_connected=False,
             calls_live_provider=False,
@@ -931,13 +1027,16 @@ class CrankshaftNodeDiagnosticPanel(QFrame):
             persists_runtime_history=False,
             snapshot=self.current_snapshot,
             blocking_flags=blocking_flags,
-            metadata={
-                "v5_41_slice": "V5.41.4",
-                "v5_43_slice": "V5.43.2",
-                "v5_45_slice": "V5.45.7",
-                "live_call_section_read_only": True,
-                "next_milestone": "V5.45.8 Smoke Integration and Signoff",
-            },
+                metadata={
+                    "v5_41_slice": "V5.41.4",
+                    "v5_43_slice": "V5.43.2",
+                    "v5_45_slice": "V5.45.7",
+                    "v5_46_slice": "V5.46.1",
+                    "live_call_section_read_only": True,
+                    "diagnostic_text_wrapping_enabled": diagnostic_text_wrapping_enabled,
+                    "live_call_raw_response_max_chars": LIVE_CALL_RAW_RESPONSE_MAX_CHARS,
+                    "next_milestone": "V5.46.2 Play Timer Live Mode",
+                },
         )
 
 
@@ -970,6 +1069,13 @@ def validate_crankshaft_diagnostic_panel_report(
         "live_call_fields_rendered": report.live_call_fields_rendered,
         "reads_live_call_metadata_when_available": (
             report.reads_live_call_metadata_when_available
+        ),
+        "diagnostic_text_wrapping_enabled": report.diagnostic_text_wrapping_enabled,
+        "live_call_raw_response_truncates_long_text": (
+            report.live_call_raw_response_truncates_long_text
+        ),
+        "live_call_empty_placeholder_visible": (
+            report.live_call_empty_placeholder_visible
         ),
     }
 
