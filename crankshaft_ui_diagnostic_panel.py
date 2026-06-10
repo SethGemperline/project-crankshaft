@@ -8,6 +8,8 @@ from PyQt6.QtWidgets import (
     QFrame,
     QFormLayout,
     QLabel,
+    QListWidget,
+    QListWidgetItem,
     QScrollArea,
     QVBoxLayout,
     QWidget,
@@ -17,10 +19,15 @@ from crankshaft_trace_registry import (
     get_latest_result_ref,
     get_latest_trace,
 )
+from crankshaft_runtime_history import (
+    CrankshaftRuntimeHistoryEntry,
+    CrankshaftRuntimeHistoryState,
+)
+
 
 # ============================================================
-# PROJECT CRANKSHAFT V5.41.4
-# NODE DIAGNOSTIC PANEL
+# PROJECT CRANKSHAFT V5.41.4 / V5.43.2
+# NODE DIAGNOSTIC PANEL + RUNTIME HISTORY LIST
 # ============================================================
 #
 # What this module does:
@@ -28,13 +35,15 @@ from crankshaft_trace_registry import (
 # - Reads real ObjectiveTree node data for the selected node.
 # - Reads ObjectiveAgentState fields when a registry state exists.
 # - Reads workflow/trace/result fields when supplied.
-# - Updates when the map panel emits node_selected(node_id).
+# - Shows a session-only runtime history list.
+# - Clicking a runtime history entry shows its step detail in the diagnostic fields.
 #
-# Boundary:
-# - Diagnostic panel only.
+# V5.43.2 runtime history boundary:
+# - UI/session history only.
 # - Read-only.
 # - No runtime bridge calls.
-# - No Step/Play/Pause wiring.
+# - No Step/Play/Pause ownership.
+# - No persistent history storage.
 # - No live provider calls.
 # - No parent/root completion logic.
 # - No RuntimeTopology mutation.
@@ -88,6 +97,10 @@ class CrankshaftDiagnosticPanelReport:
     reads_runtime_trace_when_available: bool = True
     read_only: bool = True
 
+    runtime_history_present: bool = True
+    runtime_history_entry_count: int = 0
+    runtime_history_session_only: bool = True
+
     runtime_bridge_connected: bool = False
     run_controls_connected: bool = False
 
@@ -98,6 +111,7 @@ class CrankshaftDiagnosticPanelReport:
     creates_runtime_tasks: bool = False
     routes_or_controls_judgment: bool = False
     organic_growth_enabled: bool = False
+    persists_runtime_history: bool = False
 
     snapshot: Optional[CrankshaftNodeDiagnosticSnapshot] = None
     warning_flags: list[str] = field(default_factory=list)
@@ -293,7 +307,10 @@ def _trace_blocking_flags(trace: Any) -> list[str]:
         return []
 
 
-def _last_parent_consumption_ref(latest_parent_consumption_by_node_id: Any, node_id: str) -> str:
+def _last_parent_consumption_ref(
+    latest_parent_consumption_by_node_id: Any,
+    node_id: str,
+) -> str:
     if not isinstance(latest_parent_consumption_by_node_id, dict):
         return ""
 
@@ -307,6 +324,10 @@ def _last_parent_consumption_ref(latest_parent_consumption_by_node_id: Any, node
         or _clean_text(getattr(record, "consumption_record_id", ""))
         or _clean_text(getattr(record, "record_id", ""))
     )
+
+
+def _history_entry_display_text(entry: CrankshaftRuntimeHistoryEntry) -> str:
+    return entry.to_display_text()
 
 
 def build_node_diagnostic_snapshot(
@@ -388,6 +409,7 @@ class CrankshaftNodeDiagnosticPanel(QFrame):
         latest_trace_by_node_id: Optional[dict[str, Any]] = None,
         trace_registry: Optional[CrankshaftTraceRegistry] = None,
         latest_parent_consumption_by_node_id: Optional[dict[str, Any]] = None,
+        runtime_history_state: Optional[CrankshaftRuntimeHistoryState] = None,
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(parent)
@@ -402,8 +424,10 @@ class CrankshaftNodeDiagnosticPanel(QFrame):
         self.latest_parent_consumption_by_node_id = dict(
             latest_parent_consumption_by_node_id or {}
         )
+        self.runtime_history_state = runtime_history_state
         self.selected_node_id = ""
         self.current_snapshot: Optional[CrankshaftNodeDiagnosticSnapshot] = None
+        self.selected_history_entry: Optional[CrankshaftRuntimeHistoryEntry] = None
 
         outer_layout = QVBoxLayout()
         outer_layout.setContentsMargins(12, 12, 12, 12)
@@ -415,6 +439,16 @@ class CrankshaftNodeDiagnosticPanel(QFrame):
         self.selected_label = QLabel("Selected: none")
         self.selected_label.setObjectName("crankshaft_diagnostic_selected_label")
         self.selected_label.setWordWrap(True)
+
+        self.history_heading_label = QLabel("Runtime History")
+        self.history_heading_label.setObjectName(
+            "crankshaft_runtime_history_heading_label"
+        )
+
+        self.history_list = QListWidget()
+        self.history_list.setObjectName("crankshaft_runtime_history_list")
+        self.history_list.setMaximumHeight(150)
+        self.history_list.itemClicked.connect(self._handle_history_item_clicked)
 
         self.scroll_area = QScrollArea()
         self.scroll_area.setObjectName("crankshaft_diagnostic_scroll_area")
@@ -465,9 +499,12 @@ class CrankshaftNodeDiagnosticPanel(QFrame):
 
         outer_layout.addWidget(self.heading_label)
         outer_layout.addWidget(self.selected_label)
+        outer_layout.addWidget(self.history_heading_label)
+        outer_layout.addWidget(self.history_list)
         outer_layout.addWidget(self.scroll_area)
 
         self.setLayout(outer_layout)
+        self._render_runtime_history()
         self.clear_selection()
 
     def refresh_from_sources(
@@ -479,6 +516,7 @@ class CrankshaftNodeDiagnosticPanel(QFrame):
         latest_trace_by_node_id: Optional[dict[str, Any]] = None,
         trace_registry: Optional[CrankshaftTraceRegistry] = None,
         latest_parent_consumption_by_node_id: Optional[dict[str, Any]] = None,
+        runtime_history_state: Optional[CrankshaftRuntimeHistoryState] = None,
     ) -> None:
         if tree is not None:
             self.tree = tree
@@ -500,6 +538,11 @@ class CrankshaftNodeDiagnosticPanel(QFrame):
                 latest_parent_consumption_by_node_id
             )
 
+        if runtime_history_state is not None:
+            self.runtime_history_state = runtime_history_state
+
+        self._render_runtime_history()
+
         if self.selected_node_id:
             self.select_node(self.selected_node_id)
 
@@ -512,6 +555,7 @@ class CrankshaftNodeDiagnosticPanel(QFrame):
         latest_trace_by_node_id: Optional[dict[str, Any]] = None,
         trace_registry: Optional[CrankshaftTraceRegistry] = None,
         latest_parent_consumption_by_node_id: Optional[dict[str, Any]] = None,
+        runtime_history_state: Optional[CrankshaftRuntimeHistoryState] = None,
     ) -> None:
         self.refresh_from_sources(
             tree=tree,
@@ -520,11 +564,25 @@ class CrankshaftNodeDiagnosticPanel(QFrame):
             latest_trace_by_node_id=latest_trace_by_node_id,
             trace_registry=trace_registry,
             latest_parent_consumption_by_node_id=latest_parent_consumption_by_node_id,
+            runtime_history_state=runtime_history_state,
         )
+
+    def set_runtime_history_state(
+        self,
+        runtime_history_state: Optional[CrankshaftRuntimeHistoryState],
+    ) -> None:
+        self.runtime_history_state = runtime_history_state
+        self._render_runtime_history()
+
+    def clear_runtime_history(self) -> None:
+        self.runtime_history_state = None
+        self.selected_history_entry = None
+        self._render_runtime_history()
 
     def clear_selection(self) -> None:
         self.selected_node_id = ""
         self.current_snapshot = None
+        self.selected_history_entry = None
         self.selected_label.setText("Selected: none")
 
         for label in self.value_labels.values():
@@ -533,6 +591,7 @@ class CrankshaftNodeDiagnosticPanel(QFrame):
     def select_node(self, node_id: str) -> None:
         cleaned_node_id = _clean_text(node_id)
         self.selected_node_id = cleaned_node_id
+        self.selected_history_entry = None
 
         snapshot = build_node_diagnostic_snapshot(
             tree=self.tree,
@@ -557,6 +616,77 @@ class CrankshaftNodeDiagnosticPanel(QFrame):
             f"Selected: {snapshot.node_label} ({snapshot.node_id})"
         )
         self._show_snapshot(snapshot)
+
+    def _render_runtime_history(self) -> None:
+        self.history_list.clear()
+
+        entries = list(getattr(self.runtime_history_state, "entries", []) or [])
+
+        if not entries:
+            empty_item = QListWidgetItem("No runtime history yet.")
+            empty_item.setData(Qt.ItemDataRole.UserRole, None)
+            self.history_list.addItem(empty_item)
+            return
+
+        for entry in entries:
+            item = QListWidgetItem(_history_entry_display_text(entry))
+            item.setData(Qt.ItemDataRole.UserRole, entry)
+            self.history_list.addItem(item)
+
+    def _handle_history_item_clicked(self, item: QListWidgetItem) -> None:
+        entry = item.data(Qt.ItemDataRole.UserRole)
+
+        if entry is None:
+            return
+
+        self.selected_history_entry = entry
+        self.selected_node_id = _clean_text(getattr(entry, "node_id", ""))
+        self.current_snapshot = None
+        self._show_history_entry(entry)
+
+    def _show_history_entry(self, entry: CrankshaftRuntimeHistoryEntry) -> None:
+        blocking_flags = list(getattr(entry, "blocking_flags", []) or [])
+        warning_flags = list(getattr(entry, "warning_flags", []) or [])
+
+        flag_text_parts = []
+
+        if blocking_flags:
+            flag_text_parts.append("blockers=" + ", ".join(blocking_flags))
+
+        if warning_flags:
+            flag_text_parts.append("warnings=" + ", ".join(warning_flags))
+
+        self.selected_label.setText(
+            f"History: #{entry.step_number} {entry.step_type or 'no step'}"
+        )
+
+        values = {
+            "node_id": entry.node_id or "none",
+            "node_label": "runtime history entry",
+            "parent_node_id": "—",
+            "depth": "—",
+            "objective_status": "—",
+            "child_count": "—",
+            "agent_id": "—",
+            "agent_status": "—",
+            "agent_role": "—",
+            "readiness": "—",
+            "current_stage": entry.step_type or "no step",
+            "last_result_ref": entry.result_ref or "none",
+            "last_trace_record": (
+                entry.trace_record_id
+                or entry.result_summary
+                or entry.timestamp
+                or "available history entry"
+            ),
+            "pending_prerequisite_count": "—",
+            "blocking_flags": " | ".join(flag_text_parts) if flag_text_parts else "none",
+            "last_parent_consumption_ref": "none",
+            "source_fields_present": "runtime_history_entry",
+        }
+
+        for field_key, value in values.items():
+            self.value_labels[field_key].setText(value)
 
     def _show_missing_node(self, node_id: str) -> None:
         for field_key, label in self.value_labels.items():
@@ -603,13 +733,20 @@ class CrankshaftNodeDiagnosticPanel(QFrame):
 
         selected_node_found = self.current_snapshot is not None
 
-        if self.selected_node_id and not selected_node_found:
+        if self.selected_node_id and not selected_node_found and self.selected_history_entry is None:
             blocking_flags.append("selected_node_not_found")
 
         fields_rendered = bool(self.value_labels)
 
         if not fields_rendered:
             blocking_flags.append("diagnostic_fields_not_rendered")
+
+        runtime_history_entry_count = len(
+            list(getattr(self.runtime_history_state, "entries", []) or [])
+        )
+
+        if self.history_list is None:
+            blocking_flags.append("missing_runtime_history_list")
 
         return CrankshaftDiagnosticPanelReport(
             version=CRANKSHAFT_UI_DIAGNOSTIC_PANEL_VERSION,
@@ -621,6 +758,9 @@ class CrankshaftNodeDiagnosticPanel(QFrame):
             reads_registry_when_available=True,
             reads_runtime_trace_when_available=True,
             read_only=True,
+            runtime_history_present=self.history_list is not None,
+            runtime_history_entry_count=runtime_history_entry_count,
+            runtime_history_session_only=True,
             runtime_bridge_connected=False,
             run_controls_connected=False,
             calls_live_provider=False,
@@ -629,11 +769,13 @@ class CrankshaftNodeDiagnosticPanel(QFrame):
             creates_runtime_tasks=False,
             routes_or_controls_judgment=False,
             organic_growth_enabled=False,
+            persists_runtime_history=False,
             snapshot=self.current_snapshot,
             blocking_flags=blocking_flags,
             metadata={
                 "v5_41_slice": "V5.41.4",
-                "next_milestone": "V5.41.5 Run Controls Wiring",
+                "v5_43_slice": "V5.43.2",
+                "next_milestone": "V5.43.3 Map Panel Stage and Blocking Improvements",
             },
         )
 
@@ -653,20 +795,23 @@ def validate_crankshaft_diagnostic_panel_report(
         blockers.append("crankshaft_diagnostic_panel_not_built")
 
     if report.selected_node_id and not report.selected_node_found:
-        blockers.append("crankshaft_diagnostic_selected_node_not_found")
+        if report.snapshot is not None:
+            blockers.append("crankshaft_diagnostic_selected_node_snapshot_mismatch")
 
     required_true_flags = {
         "fields_rendered": report.fields_rendered,
         "reads_registry_when_available": report.reads_registry_when_available,
         "reads_runtime_trace_when_available": report.reads_runtime_trace_when_available,
         "read_only": report.read_only,
+        "runtime_history_present": report.runtime_history_present,
+        "runtime_history_session_only": report.runtime_history_session_only,
     }
 
     for flag_name, flag_value in required_true_flags.items():
         if flag_value is not True:
             blockers.append(f"crankshaft_diagnostic_panel_requires_{flag_name}")
 
-    if report.selected_node_id:
+    if report.selected_node_id and report.snapshot is not None:
         if report.reads_real_objective_tree_node is not True:
             blockers.append(
                 "crankshaft_diagnostic_panel_requires_real_objective_tree_node"
@@ -681,6 +826,7 @@ def validate_crankshaft_diagnostic_panel_report(
         "creates_runtime_tasks": report.creates_runtime_tasks,
         "routes_or_controls_judgment": report.routes_or_controls_judgment,
         "organic_growth_enabled": report.organic_growth_enabled,
+        "persists_runtime_history": report.persists_runtime_history,
     }
 
     for flag_name, flag_value in forbidden_true_flags.items():

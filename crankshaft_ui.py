@@ -15,6 +15,11 @@ from crankshaft_step_carryforward import (
     make_initial_step_carryforward_state,
     update_step_carryforward_after_bridge_result,
 )
+from crankshaft_runtime_history import (
+    append_runtime_history_from_bridge_result,
+    clear_runtime_history_state,
+    make_initial_runtime_history_state,
+)
 from crankshaft_ui_run_controls import CrankshaftRunControlsBar
 from objective_agent_prerequisite_runtime import build_bidirectional_growth_workflow_unit
 from objective_agent_registry import make_objective_agent_registry
@@ -237,6 +242,7 @@ class CrankshaftMainWindow(QMainWindow):
         self.latest_bootstrap_result = None
         self.latest_bridge_result = None
         self.step_carryforward_state = make_initial_step_carryforward_state()
+        self.runtime_history_state = make_initial_runtime_history_state()
         self.trace_registry = make_crankshaft_trace_registry()
         self.handler_registry = None
         self.handler_registry_blocking_flags = []
@@ -266,6 +272,7 @@ class CrankshaftMainWindow(QMainWindow):
             latest_trace_by_node_id=self.latest_trace_by_node_id,
             trace_registry=self.trace_registry,
             latest_parent_consumption_by_node_id=self.latest_parent_consumption_by_node_id,
+            runtime_history_state=self.runtime_history_state,
         )
 
         self.map_panel.node_selected.connect(self.handle_map_node_selected)
@@ -292,7 +299,7 @@ class CrankshaftMainWindow(QMainWindow):
 
         self.status_bar = CrankshaftStatusBar()
         self.status_bar.show_ready(
-            "Bootstrapped 2 agents — ready for step carryforward."
+            "Bootstrapped 2 agents — ready for step carryforward and runtime history."
         )
         self.setStatusBar(self.status_bar)
 
@@ -438,6 +445,7 @@ class CrankshaftMainWindow(QMainWindow):
         self.step_carryforward_state = make_initial_step_carryforward_state(
             workflow=self.runtime_workflow,
         )
+        self.runtime_history_state = clear_runtime_history_state()
 
         self.map_panel.refresh_from_sources(
             registry=self.runtime_registry,
@@ -525,6 +533,7 @@ class CrankshaftMainWindow(QMainWindow):
             latest_trace_by_node_id=self.latest_trace_by_node_id,
             trace_registry=self.trace_registry,
             latest_parent_consumption_by_node_id=self.latest_parent_consumption_by_node_id,
+            runtime_history_state=self.runtime_history_state,
         )
 
         if self.map_panel.selected_node_id:
@@ -590,14 +599,22 @@ class CrankshaftMainWindow(QMainWindow):
         if trace_report is not None and display_node_id:
             self.latest_trace_by_node_id[display_node_id] = trace_report
 
-        self.handle_refresh_requested()
-
         selected_step_type = result.selected_step_type or "no step"
         stop_reason = result.final_stop_reason or "unknown"
         pause_report_reached = (
             selected_step_type == "pause_report"
             or stop_reason == "pause_report"
         )
+
+        if result.loop_run_report is not None and not pause_report_reached:
+            self.runtime_history_state = append_runtime_history_from_bridge_result(
+                state=self.runtime_history_state,
+                bridge_result=result,
+                step_number=self.step_carryforward_state.step_count,
+                fallback_node_id=display_node_id,
+            )
+
+        self.handle_refresh_requested()
 
         if pause_report_reached:
             action = (

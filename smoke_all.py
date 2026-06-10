@@ -192,6 +192,7 @@ SMOKE_TESTS = [
     ("V5.42.5 registry lifecycle", "v5_42_5_registry_lifecycle_tests.py"),
     ("V5.42.6 smoke integration and signoff", "v5_42_6_smoke_integration_and_signoff_tests.py"),
     ("V5.43.1 step carryforward", "v5_43_1_step_carryforward_tests.py"),
+    ("V5.43.2 runtime history list", "v5_43_2_runtime_history_list_tests.py"),
 ]
 
 
