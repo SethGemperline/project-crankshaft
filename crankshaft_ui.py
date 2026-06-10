@@ -273,6 +273,9 @@ class CrankshaftMainWindow(QMainWindow):
         self.latest_ollama_check_result = None
 
         self.top_bar = CrankshaftRunControlsBar()
+        self.top_bar.set_live_provider_mode(
+            bool(getattr(self.ollama_config, "enabled", False))
+        )
         self.top_bar.step_requested.connect(self.handle_step_requested)
         self.top_bar.refresh_requested.connect(self.handle_refresh_requested)
         self.top_bar.play_requested.connect(self.handle_play_requested)
@@ -533,6 +536,7 @@ class CrankshaftMainWindow(QMainWindow):
     def handle_toggle_live_provider_requested(self) -> None:
         if self.ollama_config.enabled:
             self.ollama_config = disable_ollama_provider(self.ollama_config)
+            self.top_bar.set_live_provider_mode(False)
             self.rebuild_handler_registry()
             self._sync_live_provider_toggle_text()
             self.refresh_provider_status_indicator(show_action=False)
@@ -550,6 +554,7 @@ class CrankshaftMainWindow(QMainWindow):
             return
 
         self.ollama_config = enable_ollama_provider(self.ollama_config)
+        self.top_bar.set_live_provider_mode(True)
         self.rebuild_handler_registry()
         self._sync_live_provider_toggle_text()
         self.refresh_provider_status_indicator(show_action=False)
@@ -572,7 +577,8 @@ class CrankshaftMainWindow(QMainWindow):
             return
 
         self.status_bar.show_blocked(
-            "Live provider enabled, but Ollama is not ready. Check local Ollama/model status."
+            "Live provider enabled with 60s Play interval, but Ollama is not ready. "
+            "Check local Ollama/model status."
         )
 
     def handle_rebuild_registry_requested(self) -> None:

@@ -15,8 +15,8 @@ from PyQt6.QtWidgets import (
 
 
 # ============================================================
-# PROJECT CRANKSHAFT V5.42.x / V5.43.4 / V5.43.5
-# RUN CONTROLS CLARITY PATCH + STEP COUNTER + PLAY SEMANTICS
+# PROJECT CRANKSHAFT V5.42.x / V5.43.4 / V5.43.5 / V5.46.2
+# RUN CONTROLS CLARITY PATCH + STEP COUNTER + LIVE PLAY SEMANTICS
 # ============================================================
 #
 # What this module does:
@@ -52,6 +52,7 @@ from PyQt6.QtWidgets import (
 CRANKSHAFT_UI_RUN_CONTROLS_VERSION = "v5_41_5_run_controls_wiring"
 
 CRANKSHAFT_PLAY_INTERVAL_MS = 1500
+CRANKSHAFT_LIVE_PROVIDER_PLAY_INTERVAL_MS = 60000
 
 
 @dataclass(frozen=True)
@@ -72,6 +73,10 @@ class CrankshaftRunControlsReport:
     play_timer_available: bool
     play_timer_running: bool
     interval_ms: int
+
+    live_provider_mode_enabled: bool
+    live_provider_interval_ms: int
+    adaptive_live_provider_interval_enabled: bool
 
     emits_step_signal: bool = True
     emits_refresh_signal: bool = True
@@ -116,7 +121,10 @@ class CrankshaftRunControlsBar(QFrame):
         self.setObjectName("crankshaft_top_bar")
         self.setFixedHeight(56)
 
-        self.interval_ms = int(interval_ms)
+        self.default_interval_ms = int(interval_ms)
+        self.live_provider_interval_ms = CRANKSHAFT_LIVE_PROVIDER_PLAY_INTERVAL_MS
+        self.live_provider_mode_enabled = False
+        self.interval_ms = self.default_interval_ms
         self.step_count = 0
 
         self.play_timer = QTimer(self)
@@ -175,6 +183,24 @@ class CrankshaftRunControlsBar(QFrame):
         self.set_controls_enabled(True)
         self.pause_button.setEnabled(False)
         self.set_run_state("idle")
+
+    def set_live_provider_mode(self, enabled: bool) -> None:
+        """
+        V5.46.2 adaptive Play interval.
+
+        Stub/runtime mode keeps the fast 1.5 second cadence.
+        Live provider mode slows Play to 60 seconds so qwen3 calls have time
+        to complete before the next timer tick.
+        """
+
+        self.live_provider_mode_enabled = bool(enabled)
+
+        if self.live_provider_mode_enabled:
+            self.interval_ms = self.live_provider_interval_ms
+        else:
+            self.interval_ms = self.default_interval_ms
+
+        self.play_timer.setInterval(self.interval_ms)
 
     def set_controls_enabled(self, enabled: bool) -> None:
         self.play_button.setEnabled(bool(enabled))
@@ -312,6 +338,9 @@ class CrankshaftRunControlsBar(QFrame):
             play_timer_available=self.play_timer is not None,
             play_timer_running=self.play_timer.isActive(),
             interval_ms=self.interval_ms,
+            live_provider_mode_enabled=self.live_provider_mode_enabled,
+            live_provider_interval_ms=self.live_provider_interval_ms,
+            adaptive_live_provider_interval_enabled=True,
             emits_step_signal=True,
             emits_refresh_signal=True,
             emits_play_signal=True,
@@ -336,6 +365,8 @@ class CrankshaftRunControlsBar(QFrame):
                 "play_semantics": "play_timer_emits_repeated_step_requests",
                 "real_timeline_deferred": True,
                 "next_milestone": "V5.43 visibility expansion",
+                "v5_46_slice": "V5.46.2",
+                "adaptive_live_provider_interval_ms": self.live_provider_interval_ms,
             },
         )
 

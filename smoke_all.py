@@ -214,6 +214,7 @@ SMOKE_TESTS = [
     ("V5.45.9 live runtime wiring", "v5_45_9_live_runtime_wiring_tests.py"),
     ("V5.45.10 live provider loop permission gate", "v5_45_10_live_provider_loop_permission_gate_tests.py"),
     ("V5.46.1 diagnostic panel polish", "v5_46_1_diagnostic_panel_polish_tests.py"),
+    ("V5.46.2 play timer live mode", "v5_46_2_play_timer_live_mode_tests.py"),
 ]
 
 
