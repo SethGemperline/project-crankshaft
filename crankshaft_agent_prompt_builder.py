@@ -1,0 +1,628 @@
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+from typing import Any, Optional
+
+
+# ============================================================
+# PROJECT CRANKSHAFT V5.45.1
+# LIVE AGENT PROMPT BUILDER
+# ============================================================
+#
+# Purpose:
+# - Build reproducible, inspectable prompts for the four V5.45 live
+#   ObjectiveAgent decision points.
+# - Pull objective labels and structural context from ObjectiveTree nodes.
+# - Return both prompt text and a CrankshaftPromptRecord describing what
+#   was sent to the provider bridge.
+#
+# Boundary:
+# - Prompt construction only.
+# - No Ollama calls.
+# - No provider bridge calls.
+# - No output parsing.
+# - No live agent handler.
+# - No ObjectiveTree structural mutation.
+# - No RuntimeTopology mutation.
+# - No RuntimeTask creation.
+# - No trusted-state mutation.
+# - No AJ integration.
+# - No organic growth.
+
+
+CRANKSHAFT_AGENT_PROMPT_BUILDER_VERSION = "v5_45_1_agent_prompt_builder"
+CRANKSHAFT_PROMPT_RECORD_KIND = "crankshaft_prompt_record"
+
+CRANKSHAFT_PROMPT_TYPE_LEAF_EXECUTION = "leaf_execution"
+CRANKSHAFT_PROMPT_TYPE_OBJECTIVE_INTERPRETATION = "objective_interpretation"
+CRANKSHAFT_PROMPT_TYPE_CHILD_PROPOSAL = "child_proposal"
+CRANKSHAFT_PROMPT_TYPE_ANSWER_SYNTHESIS = "answer_synthesis"
+
+CRANKSHAFT_PROMPT_SECTION_INTERPRETATION = "INTERPRETATION"
+CRANKSHAFT_PROMPT_SECTION_PROPOSAL = "PROPOSAL"
+CRANKSHAFT_PROMPT_SECTION_SYNTHESIS = "SYNTHESIS"
+CRANKSHAFT_PROMPT_SECTION_FULL_TEXT = "FULL_TEXT"
+
+NO_PARENT_OBJECTIVE_LABEL = "root"
+
+
+@dataclass(frozen=True)
+class CrankshaftPromptBuildResult:
+    version: str
+    result_kind: str
+    built: bool
+
+    prompt_text: str
+    prompt_record: "CrankshaftPromptRecord"
+
+    warning_flags: list[str] = field(default_factory=list)
+    blocking_flags: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class CrankshaftPromptRecord:
+    version: str
+    record_kind: str
+    prompt_type: str
+
+    node_id: str
+    node_label: str
+    node_depth: int
+
+    parent_node_id: str
+    parent_node_label: str
+
+    objective_label: str
+    task_description: str
+    parent_context: str
+    objective_interpretation: str
+
+    child_node_labels: list[str]
+    child_result_summaries: list[str]
+
+    expected_output_section: str
+    structured_output_required: bool
+    thinking_mode_disabled: bool
+
+    prompt_text: str
+
+    source_node_description: str = ""
+    warning_flags: list[str] = field(default_factory=list)
+    blocking_flags: list[str] = field(default_factory=list)
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    # Protected boundaries.
+    calls_provider_bridge: bool = False
+    calls_live_provider: bool = False
+    parses_provider_output: bool = False
+    mutates_trusted_state: bool = False
+    mutates_runtime_topology: bool = False
+    mutates_objective_tree_structure: bool = False
+    creates_runtime_tasks: bool = False
+    routes_or_controls_judgment: bool = False
+    organic_growth_enabled: bool = False
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def _clean_text(value: Any) -> str:
+    return str(value or "").strip()
+
+
+def _safe_int(value: Any, fallback: int = 0) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return int(fallback)
+
+
+def _node_id(node: Any) -> str:
+    return _clean_text(getattr(node, "objective_node_id", ""))
+
+
+def _node_label(node: Any) -> str:
+    return _clean_text(getattr(node, "label", "")) or _node_id(node) or "Unnamed Objective"
+
+
+def _node_description(node: Any) -> str:
+    return _clean_text(getattr(node, "description", ""))
+
+
+def _node_depth(node: Any) -> int:
+    return _safe_int(getattr(node, "depth", 0), fallback=0)
+
+
+def _parent_node_id(node: Any, parent_node: Any = None) -> str:
+    explicit_parent_id = _clean_text(getattr(node, "parent_objective_node_id", ""))
+
+    if explicit_parent_id:
+        return explicit_parent_id
+
+    return _node_id(parent_node) if parent_node is not None else ""
+
+
+def _parent_node_label(parent_node: Any = None) -> str:
+    if parent_node is None:
+        return NO_PARENT_OBJECTIVE_LABEL
+
+    return _node_label(parent_node) or NO_PARENT_OBJECTIVE_LABEL
+
+
+def _child_label_lines(child_nodes: list[Any]) -> list[str]:
+    lines: list[str] = []
+
+    for index, child_node in enumerate(list(child_nodes or []), start=1):
+        label = _node_label(child_node)
+        description = _node_description(child_node)
+        depth = _node_depth(child_node)
+
+        if description:
+            lines.append(f"{index}. {label} — {description} (depth {depth})")
+        else:
+            lines.append(f"{index}. {label} (depth {depth})")
+
+    return lines
+
+
+def _child_result_lines(child_results: list[Any]) -> list[str]:
+    lines: list[str] = []
+
+    for index, result in enumerate(list(child_results or []), start=1):
+        if isinstance(result, dict):
+            label = _clean_text(
+                result.get("node_label")
+                or result.get("label")
+                or result.get("source_node_label")
+                or f"Child result {index}"
+            )
+            text = _clean_text(
+                result.get("summary")
+                or result.get("text")
+                or result.get("output")
+                or result.get("result")
+            )
+        else:
+            label = f"Child result {index}"
+            text = _clean_text(result)
+
+        if text:
+            lines.append(f"{index}. {label}: {text}")
+        else:
+            lines.append(f"{index}. {label}: [empty result summary]")
+
+    return lines
+
+
+def _record(
+    *,
+    prompt_type: str,
+    node: Any,
+    parent_node: Any = None,
+    task_description: str = "",
+    parent_context: str = "",
+    objective_interpretation: str = "",
+    child_nodes: Optional[list[Any]] = None,
+    child_results: Optional[list[Any]] = None,
+    expected_output_section: str,
+    structured_output_required: bool,
+    thinking_mode_disabled: bool,
+    prompt_text: str,
+    warning_flags: Optional[list[str]] = None,
+    blocking_flags: Optional[list[str]] = None,
+    metadata: Optional[dict[str, Any]] = None,
+) -> CrankshaftPromptRecord:
+    child_nodes = list(child_nodes or [])
+    child_results = list(child_results or [])
+
+    return CrankshaftPromptRecord(
+        version=CRANKSHAFT_AGENT_PROMPT_BUILDER_VERSION,
+        record_kind=CRANKSHAFT_PROMPT_RECORD_KIND,
+        prompt_type=prompt_type,
+        node_id=_node_id(node),
+        node_label=_node_label(node),
+        node_depth=_node_depth(node),
+        parent_node_id=_parent_node_id(node, parent_node),
+        parent_node_label=_parent_node_label(parent_node),
+        objective_label=_node_label(node),
+        task_description=_clean_text(task_description),
+        parent_context=_clean_text(parent_context),
+        objective_interpretation=_clean_text(objective_interpretation),
+        child_node_labels=[_node_label(child_node) for child_node in child_nodes],
+        child_result_summaries=_child_result_lines(child_results),
+        expected_output_section=expected_output_section,
+        structured_output_required=bool(structured_output_required),
+        thinking_mode_disabled=bool(thinking_mode_disabled),
+        prompt_text=prompt_text,
+        source_node_description=_node_description(node),
+        warning_flags=list(warning_flags or []),
+        blocking_flags=list(blocking_flags or []),
+        metadata={
+            "created_by": CRANKSHAFT_AGENT_PROMPT_BUILDER_VERSION,
+            "uses_exact_objective_tree_label": True,
+            "provider_call_deferred": True,
+            "parser_deferred_to_v5_45_2": True,
+            "live_handler_deferred_to_v5_45_3": True,
+            **dict(metadata or {}),
+        },
+        calls_provider_bridge=False,
+        calls_live_provider=False,
+        parses_provider_output=False,
+        mutates_trusted_state=False,
+        mutates_runtime_topology=False,
+        mutates_objective_tree_structure=False,
+        creates_runtime_tasks=False,
+        routes_or_controls_judgment=False,
+        organic_growth_enabled=False,
+    )
+
+
+def _result(
+    *,
+    prompt_text: str,
+    prompt_record: CrankshaftPromptRecord,
+    warning_flags: Optional[list[str]] = None,
+    blocking_flags: Optional[list[str]] = None,
+) -> CrankshaftPromptBuildResult:
+    actual_blocking_flags = list(blocking_flags or [])
+
+    return CrankshaftPromptBuildResult(
+        version=CRANKSHAFT_AGENT_PROMPT_BUILDER_VERSION,
+        result_kind="crankshaft_prompt_build_result",
+        built=not actual_blocking_flags,
+        prompt_text=prompt_text,
+        prompt_record=prompt_record,
+        warning_flags=list(warning_flags or []),
+        blocking_flags=actual_blocking_flags,
+    )
+
+
+def _common_blockers(node: Any) -> list[str]:
+    blockers: list[str] = []
+
+    if node is None:
+        blockers.append("missing_objective_tree_node")
+        return blockers
+
+    if not _node_id(node):
+        blockers.append("missing_objective_node_id")
+
+    if not _node_label(node):
+        blockers.append("missing_objective_node_label")
+
+    return blockers
+
+
+def build_leaf_execution_prompt(
+    *,
+    node: Any,
+    task_description: str,
+    parent_context: str = "",
+    parent_node: Any = None,
+) -> CrankshaftPromptBuildResult:
+    """
+    Build the V5.45 leaf execution prompt.
+
+    Leaf execution is intentionally full-text output. No labeled section is
+    required here because the whole qwen3 response becomes candidate leaf
+    output after V5.45.2 parsing.
+    """
+
+    blockers = _common_blockers(node)
+    warnings: list[str] = []
+
+    cleaned_task = _clean_text(task_description)
+
+    if not cleaned_task:
+        blockers.append("missing_leaf_task_description")
+
+    cleaned_context = _clean_text(parent_context)
+
+    if not cleaned_context:
+        warnings.append("missing_parent_context")
+
+    prompt_text = "\n".join(
+        [
+            "You are a leaf agent working on a specific task within a larger objective tree.",
+            "",
+            f"Your objective: {_node_label(node)}",
+            f"Your parent objective: {_parent_node_label(parent_node)}",
+            f"Your task: {cleaned_task}",
+            f"Context from your parent: {cleaned_context or '[no parent context provided]'}",
+            "",
+            "Complete your task. Produce a clear, focused response that addresses your task directly.",
+        ]
+    )
+
+    prompt_record = _record(
+        prompt_type=CRANKSHAFT_PROMPT_TYPE_LEAF_EXECUTION,
+        node=node,
+        parent_node=parent_node,
+        task_description=cleaned_task,
+        parent_context=cleaned_context,
+        expected_output_section=CRANKSHAFT_PROMPT_SECTION_FULL_TEXT,
+        structured_output_required=False,
+        thinking_mode_disabled=False,
+        prompt_text=prompt_text,
+        warning_flags=warnings,
+        blocking_flags=blockers,
+    )
+
+    return _result(
+        prompt_text=prompt_text,
+        prompt_record=prompt_record,
+        warning_flags=warnings,
+        blocking_flags=blockers,
+    )
+
+
+def build_objective_interpretation_prompt(
+    *,
+    node: Any,
+    parent_context: str = "",
+    parent_node: Any = None,
+) -> CrankshaftPromptBuildResult:
+    """
+    Build the V5.45 objective interpretation prompt.
+
+    This prompt requests a labeled INTERPRETATION section and disables qwen3
+    thinking mode so V5.45.2 can parse the response predictably.
+    """
+
+    blockers = _common_blockers(node)
+    cleaned_context = _clean_text(parent_context)
+
+    prompt_text = "\n".join(
+        [
+            "You are an agent working on a specific objective within a larger objective tree. /no_think",
+            "",
+            f"Your objective: {_node_label(node)}",
+            f"Your parent objective: {_parent_node_label(parent_node)}",
+            f"Your objective depth: {_node_depth(node)}",
+            f"Objective description: {_node_description(node) or '[no description provided]'}",
+            f"Context from above: {cleaned_context or '[no parent context provided]'}",
+            "",
+            "Respond in exactly this format:",
+            "INTERPRETATION: [what this objective means, its key challenges, and what work it may need to delegate]",
+        ]
+    )
+
+    prompt_record = _record(
+        prompt_type=CRANKSHAFT_PROMPT_TYPE_OBJECTIVE_INTERPRETATION,
+        node=node,
+        parent_node=parent_node,
+        parent_context=cleaned_context,
+        expected_output_section=CRANKSHAFT_PROMPT_SECTION_INTERPRETATION,
+        structured_output_required=True,
+        thinking_mode_disabled=True,
+        prompt_text=prompt_text,
+        blocking_flags=blockers,
+    )
+
+    return _result(
+        prompt_text=prompt_text,
+        prompt_record=prompt_record,
+        blocking_flags=blockers,
+    )
+
+
+def build_child_proposal_prompt(
+    *,
+    node: Any,
+    interpretation: str,
+    child_nodes: list[Any],
+    parent_node: Any = None,
+) -> CrankshaftPromptBuildResult:
+    """
+    Build the V5.45 child proposal prompt.
+
+    The output must contain a parseable PROPOSAL section. The first V5.45
+    live wiring pass will use this proposal as the downhill task/question.
+    """
+
+    blockers = _common_blockers(node)
+    warnings: list[str] = []
+
+    cleaned_interpretation = _clean_text(interpretation)
+
+    if not cleaned_interpretation:
+        blockers.append("missing_objective_interpretation")
+
+    child_nodes = list(child_nodes or [])
+    child_lines = _child_label_lines(child_nodes)
+
+    if not child_lines:
+        warnings.append("missing_child_nodes_for_proposal")
+
+    prompt_text = "\n".join(
+        [
+            "You are an agent working on a specific objective within a larger objective tree. /no_think",
+            "",
+            f"Your objective: {_node_label(node)}",
+            f"Your parent objective: {_parent_node_label(parent_node)}",
+            f"Your interpretation of your objective: {cleaned_interpretation}",
+            "",
+            "Your child nodes:",
+            "\n".join(child_lines) if child_lines else "[no child nodes provided]",
+            "",
+            "Respond in exactly this format:",
+            "PROPOSAL: [one specific task or question to send to your first child]",
+        ]
+    )
+
+    prompt_record = _record(
+        prompt_type=CRANKSHAFT_PROMPT_TYPE_CHILD_PROPOSAL,
+        node=node,
+        parent_node=parent_node,
+        objective_interpretation=cleaned_interpretation,
+        child_nodes=child_nodes,
+        expected_output_section=CRANKSHAFT_PROMPT_SECTION_PROPOSAL,
+        structured_output_required=True,
+        thinking_mode_disabled=True,
+        prompt_text=prompt_text,
+        warning_flags=warnings,
+        blocking_flags=blockers,
+    )
+
+    return _result(
+        prompt_text=prompt_text,
+        prompt_record=prompt_record,
+        warning_flags=warnings,
+        blocking_flags=blockers,
+    )
+
+
+def build_answer_synthesis_prompt(
+    *,
+    node: Any,
+    objective_interpretation: str,
+    child_results: list[Any],
+    parent_node: Any = None,
+) -> CrankshaftPromptBuildResult:
+    """
+    Build the V5.45 answer synthesis prompt.
+
+    The output must contain a parseable SYNTHESIS section that later becomes
+    candidate uphill answer content after parsing.
+    """
+
+    blockers = _common_blockers(node)
+    warnings: list[str] = []
+
+    cleaned_interpretation = _clean_text(objective_interpretation)
+
+    if not cleaned_interpretation:
+        blockers.append("missing_objective_interpretation")
+
+    child_result_lines = _child_result_lines(child_results)
+
+    if not child_result_lines:
+        blockers.append("missing_child_results_for_synthesis")
+
+    prompt_text = "\n".join(
+        [
+            "You are an agent working on a specific objective within a larger objective tree. /no_think",
+            "",
+            f"Your objective: {_node_label(node)}",
+            f"Your parent objective: {_parent_node_label(parent_node)}",
+            f"Your interpretation of your objective: {cleaned_interpretation}",
+            "",
+            "Child and leaf results you received:",
+            "\n".join(child_result_lines) if child_result_lines else "[no child results provided]",
+            "",
+            "Respond in exactly this format:",
+            "SYNTHESIS: [a coherent answer to your objective using the child and leaf results]",
+        ]
+    )
+
+    prompt_record = _record(
+        prompt_type=CRANKSHAFT_PROMPT_TYPE_ANSWER_SYNTHESIS,
+        node=node,
+        parent_node=parent_node,
+        objective_interpretation=cleaned_interpretation,
+        child_results=list(child_results or []),
+        expected_output_section=CRANKSHAFT_PROMPT_SECTION_SYNTHESIS,
+        structured_output_required=True,
+        thinking_mode_disabled=True,
+        prompt_text=prompt_text,
+        warning_flags=warnings,
+        blocking_flags=blockers,
+    )
+
+    return _result(
+        prompt_text=prompt_text,
+        prompt_record=prompt_record,
+        warning_flags=warnings,
+        blocking_flags=blockers,
+    )
+
+
+def validate_crankshaft_prompt_record(
+    record: Optional[CrankshaftPromptRecord],
+) -> list[str]:
+    blockers: list[str] = []
+
+    if record is None:
+        return ["missing_crankshaft_prompt_record"]
+
+    if record.version != CRANKSHAFT_AGENT_PROMPT_BUILDER_VERSION:
+        blockers.append("invalid_prompt_record_version")
+
+    if record.record_kind != CRANKSHAFT_PROMPT_RECORD_KIND:
+        blockers.append("invalid_prompt_record_kind")
+
+    if not _clean_text(record.prompt_type):
+        blockers.append("missing_prompt_type")
+
+    if not _clean_text(record.node_id):
+        blockers.append("missing_prompt_record_node_id")
+
+    if not _clean_text(record.node_label):
+        blockers.append("missing_prompt_record_node_label")
+
+    if not _clean_text(record.objective_label):
+        blockers.append("missing_prompt_record_objective_label")
+
+    if not _clean_text(record.prompt_text):
+        blockers.append("missing_prompt_record_prompt_text")
+
+    if record.objective_label not in record.prompt_text:
+        blockers.append("prompt_text_missing_exact_objective_label")
+
+    if not _clean_text(record.expected_output_section):
+        blockers.append("missing_expected_output_section")
+
+    if record.calls_provider_bridge:
+        blockers.append("prompt_builder_may_not_call_provider_bridge")
+
+    if record.calls_live_provider:
+        blockers.append("prompt_builder_may_not_call_live_provider")
+
+    if record.parses_provider_output:
+        blockers.append("prompt_builder_may_not_parse_provider_output")
+
+    forbidden_true_flags = {
+        "mutates_trusted_state": record.mutates_trusted_state,
+        "mutates_runtime_topology": record.mutates_runtime_topology,
+        "mutates_objective_tree_structure": record.mutates_objective_tree_structure,
+        "creates_runtime_tasks": record.creates_runtime_tasks,
+        "routes_or_controls_judgment": record.routes_or_controls_judgment,
+        "organic_growth_enabled": record.organic_growth_enabled,
+    }
+
+    for flag_name, flag_value in forbidden_true_flags.items():
+        if flag_value is True:
+            blockers.append(f"prompt_builder_may_not_{flag_name}")
+
+    blockers.extend(record.blocking_flags)
+
+    return blockers
+
+
+def validate_crankshaft_prompt_build_result(
+    result: Optional[CrankshaftPromptBuildResult],
+) -> list[str]:
+    blockers: list[str] = []
+
+    if result is None:
+        return ["missing_crankshaft_prompt_build_result"]
+
+    if result.version != CRANKSHAFT_AGENT_PROMPT_BUILDER_VERSION:
+        blockers.append("invalid_prompt_build_result_version")
+
+    if result.result_kind != "crankshaft_prompt_build_result":
+        blockers.append("invalid_prompt_build_result_kind")
+
+    if result.built != (not result.blocking_flags):
+        blockers.append("prompt_build_result_built_flag_mismatch")
+
+    if not _clean_text(result.prompt_text):
+        blockers.append("missing_prompt_build_result_prompt_text")
+
+    blockers.extend(validate_crankshaft_prompt_record(result.prompt_record))
+    blockers.extend(result.blocking_flags)
+
+    return blockers
