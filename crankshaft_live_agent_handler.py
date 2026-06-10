@@ -5,6 +5,7 @@ from typing import Any, Callable, Optional
 
 from crankshaft_agent_output_parser import (
     CRANKSHAFT_AGENT_OUTPUT_PARSE_STATUS_SUCCESS,
+    CRANKSHAFT_AGENT_OUTPUT_STEP_CHILD_PROPOSAL,
     CRANKSHAFT_AGENT_OUTPUT_STEP_LEAF_EXECUTION,
     CRANKSHAFT_AGENT_OUTPUT_STEP_OBJECTIVE_INTERPRETATION,
     CrankshaftParsedAgentOutput,
@@ -13,6 +14,7 @@ from crankshaft_agent_output_parser import (
 )
 from crankshaft_agent_prompt_builder import (
     CrankshaftPromptBuildResult,
+    build_child_proposal_prompt,
     build_leaf_execution_prompt,
     build_objective_interpretation_prompt,
     validate_crankshaft_prompt_build_result,
@@ -76,6 +78,11 @@ CRANKSHAFT_LIVE_OBJECTIVE_INTERPRETATION_RESULT_REF = (
 CRANKSHAFT_LIVE_OBJECTIVE_INTERPRETATION_BLOCKED_REF = (
     "live_objective_interpretation_blocked"
 )
+CRANKSHAFT_LIVE_CHILD_PROPOSAL_HANDLER_ID = (
+    "v5_45_5_live_child_proposal_handler"
+)
+CRANKSHAFT_LIVE_CHILD_PROPOSAL_RESULT_REF = "live_child_proposal_result"
+CRANKSHAFT_LIVE_CHILD_PROPOSAL_BLOCKED_REF = "live_child_proposal_blocked"
 
 LiveFallbackHandler = Callable[[Any], ObjectiveAgentRuntimeStepHandlerResult]
 
@@ -144,6 +151,48 @@ class CrankshaftLiveObjectiveInterpretationHandlerReport:
     objective_interpretation_only: bool = True
     leaf_execution_already_available: bool = True
     child_proposal_deferred: bool = True
+    answer_synthesis_deferred: bool = True
+    no_new_backbone_stage: bool = True
+
+    # Protected boundaries.
+    mutates_runtime_topology: bool = False
+    mutates_objective_tree_structure: bool = False
+    creates_runtime_tasks: bool = False
+    routes_or_controls_judgment: bool = False
+    organic_growth_enabled: bool = False
+
+    warning_flags: list[str] = field(default_factory=list)
+    blocking_flags: list[str] = field(default_factory=list)
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+    
+@dataclass(frozen=True)
+class CrankshaftLiveChildProposalHandlerReport:
+    version: str
+    report_kind: str
+    built: bool
+
+    handler_id: str
+    step_type: str
+
+    live_provider_enabled: bool
+    fallback_handler_present: bool
+    generate_transport_injected: bool
+    model_check_transport_injected: bool
+
+    handler_callable: bool = True
+    uses_prompt_builder: bool = True
+    uses_provider_bridge: bool = True
+    uses_output_parser: bool = True
+    falls_back_to_stub_when_disabled: bool = True
+
+    # V5.45.5 intended behavior.
+    child_proposal_only: bool = True
+    requires_objective_interpretation_candidate: bool = True
+    leaf_execution_already_available: bool = True
+    objective_interpretation_already_available: bool = True
     answer_synthesis_deferred: bool = True
     no_new_backbone_stage: bool = True
 
@@ -434,6 +483,124 @@ def _infer_objective_parent_context_from_step(step: Any) -> str:
         or _clean_text(getattr(step, "rationale", ""))
         or "Runtime route_child_question step context."
     )
+
+def _infer_objective_interpretation_from_step(step: Any) -> str:
+    metadata = getattr(step, "metadata", {}) or {}
+
+    if isinstance(metadata, dict):
+        live_metadata = metadata.get("live_objective_interpretation") or {}
+        if isinstance(live_metadata, dict):
+            interpretation = _clean_text(
+                live_metadata.get("objective_interpretation")
+                or live_metadata.get("parsed_text")
+                or live_metadata.get("result_summary")
+            )
+            if interpretation:
+                return interpretation
+
+    return (
+        _step_metadata_text(step, "objective_interpretation")
+        or _step_metadata_text(step, "interpretation")
+        or _step_metadata_text(step, "live_objective_interpretation")
+    )
+
+
+def _infer_child_nodes_from_route_step(step: Any) -> list[_LivePromptNode]:
+    child_nodes: list[_LivePromptNode] = []
+
+    raw_child_nodes = getattr(step, "child_nodes", None)
+    if raw_child_nodes is None:
+        metadata = getattr(step, "metadata", {}) or {}
+        if isinstance(metadata, dict):
+            raw_child_nodes = metadata.get("child_nodes")
+
+    if raw_child_nodes:
+        for index, child in enumerate(list(raw_child_nodes), start=1):
+            if isinstance(child, dict):
+                child_nodes.append(
+                    _LivePromptNode(
+                        objective_node_id=_clean_text(
+                            child.get("objective_node_id")
+                            or child.get("node_id")
+                            or child.get("id")
+                            or f"child_node_{index}"
+                        ),
+                        label=_clean_text(
+                            child.get("label")
+                            or child.get("node_label")
+                            or f"Child Node {index}"
+                        ),
+                        description=_clean_text(child.get("description")),
+                        parent_objective_node_id=_clean_text(
+                            child.get("parent_objective_node_id")
+                            or child.get("parent_node_id")
+                        ),
+                        depth=2,
+                        metadata={
+                            "created_by": CRANKSHAFT_LIVE_AGENT_HANDLER_VERSION,
+                            "derived_from_route_step_child_nodes": True,
+                        },
+                    )
+                )
+            else:
+                child_nodes.append(
+                    _LivePromptNode(
+                        objective_node_id=_clean_text(
+                            getattr(child, "objective_node_id", "")
+                        )
+                        or _clean_text(getattr(child, "node_id", ""))
+                        or f"child_node_{index}",
+                        label=_clean_text(getattr(child, "label", ""))
+                        or _clean_text(getattr(child, "node_label", ""))
+                        or f"Child Node {index}",
+                        description=_clean_text(getattr(child, "description", "")),
+                        parent_objective_node_id=_clean_text(
+                            getattr(child, "parent_objective_node_id", "")
+                        ),
+                        depth=2,
+                        metadata={
+                            "created_by": CRANKSHAFT_LIVE_AGENT_HANDLER_VERSION,
+                            "derived_from_route_step_child_nodes": True,
+                        },
+                    )
+                )
+
+    if child_nodes:
+        return child_nodes
+
+    target_ref = _first_ref(getattr(step, "target_refs", []))
+
+    label = (
+        _ref_metadata_text(target_ref, "first_child_label")
+        or _step_metadata_text(step, "first_child_label")
+        or _ref_text(target_ref, "label")
+        or "First Child Objective"
+    )
+
+    node_id = (
+        _ref_metadata_text(target_ref, "first_child_node_id")
+        or _step_metadata_text(step, "first_child_node_id")
+        or "first_child_objective"
+    )
+
+    description = (
+        _ref_metadata_text(target_ref, "first_child_description")
+        or _step_metadata_text(step, "first_child_description")
+    )
+
+    return [
+        _LivePromptNode(
+            objective_node_id=node_id,
+            label=label,
+            description=description,
+            parent_objective_node_id=_step_metadata_text(step, "node_id"),
+            depth=2,
+            metadata={
+                "created_by": CRANKSHAFT_LIVE_AGENT_HANDLER_VERSION,
+                "fallback_first_child_from_route_step": True,
+            },
+        )
+    ]
 
 def _metadata_payload(
     *,
@@ -952,6 +1119,290 @@ def make_live_objective_interpretation_handler(
 
     return handler
 
+def make_live_child_proposal_handler(
+    *,
+    config: Optional[CrankshaftOllamaConfig] = None,
+    fallback_handler: Optional[LiveFallbackHandler] = None,
+    transport: Optional[ProviderGenerateTransport] = None,
+    model_check_transport: Optional[ProviderModelCheckTransport] = None,
+) -> ObjectiveAgentRuntimeStepHandler:
+    """
+    Build an executor-compatible route_child_question proposal handler.
+
+    V5.45.5 expects an objective interpretation candidate to already be
+    present in the step metadata. The parsed proposal is candidate material
+    only; it does not create tasks or mutate tree structure.
+    """
+
+    active_config = config or make_default_ollama_config()
+
+    def handler(step: Any) -> ObjectiveAgentRuntimeStepHandlerResult:
+        if _clean_text(getattr(step, "step_type", "")) != OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ROUTE_CHILD_QUESTION:
+            return make_runtime_step_handler_result(
+                handler_id=CRANKSHAFT_LIVE_CHILD_PROPOSAL_HANDLER_ID,
+                succeeded=False,
+                result_ref=CRANKSHAFT_LIVE_CHILD_PROPOSAL_BLOCKED_REF,
+                result_summary=(
+                    "Live child proposal handler received a non-route_child_question step."
+                ),
+                called_live_provider=False,
+                blocking_flags=["live_child_proposal_wrong_step_type"],
+                metadata=_metadata_payload(
+                    extra={
+                        "v5_45_decision_point": "child_proposal",
+                        "blocked_reason": "wrong_step_type",
+                    },
+                ),
+            )
+
+        if not active_config.enabled:
+            if fallback_handler is not None:
+                fallback_result = fallback_handler(step)
+
+                metadata = dict(getattr(fallback_result, "metadata", {}) or {})
+                metadata["v5_45_5_live_handler_delegated_to_stub"] = True
+                metadata["live_provider_enabled"] = False
+                metadata["child_proposal_deferred"] = True
+
+                return make_runtime_step_handler_result(
+                    handler_id=getattr(
+                        fallback_result,
+                        "handler_id",
+                        "v5_45_5_fallback_route_child_question_stub_handler",
+                    ),
+                    succeeded=bool(getattr(fallback_result, "succeeded", False)),
+                    result_ref=_clean_text(getattr(fallback_result, "result_ref", "")),
+                    result_summary=_clean_text(
+                        getattr(fallback_result, "result_summary", "")
+                    ),
+                    mutated_agent_registry=bool(
+                        getattr(fallback_result, "mutated_agent_registry", False)
+                    ),
+                    mutated_leaf_registry=bool(
+                        getattr(fallback_result, "mutated_leaf_registry", False)
+                    ),
+                    mutated_workflow=bool(
+                        getattr(fallback_result, "mutated_workflow", False)
+                    ),
+                    mutated_node_metadata=bool(
+                        getattr(fallback_result, "mutated_node_metadata", False)
+                    ),
+                    created_runtime_tasks=False,
+                    mutated_runtime_topology=False,
+                    mutated_objective_tree_structure=False,
+                    started_recursive_execution=False,
+                    called_live_provider=False,
+                    routed_or_controlled_judgment=False,
+                    warning_flags=list(getattr(fallback_result, "warning_flags", []) or []),
+                    blocking_flags=list(getattr(fallback_result, "blocking_flags", []) or []),
+                    metadata=metadata,
+                )
+
+            return make_runtime_step_handler_result(
+                handler_id=CRANKSHAFT_LIVE_CHILD_PROPOSAL_HANDLER_ID,
+                succeeded=False,
+                result_ref=CRANKSHAFT_LIVE_CHILD_PROPOSAL_BLOCKED_REF,
+                result_summary=(
+                    "Live provider disabled and no fallback route handler was supplied."
+                ),
+                called_live_provider=False,
+                blocking_flags=["live_provider_disabled_no_fallback_handler"],
+                metadata=_metadata_payload(
+                    extra={
+                        "v5_45_decision_point": "child_proposal",
+                        "blocked_reason": "live_provider_disabled_no_fallback_handler",
+                    },
+                ),
+            )
+
+        objective_node = _infer_objective_node_from_route_step(step)
+        parent_node = _infer_parent_node_from_route_step(step)
+        interpretation = _infer_objective_interpretation_from_step(step)
+        child_nodes = _infer_child_nodes_from_route_step(step)
+
+        if not interpretation:
+            return make_runtime_step_handler_result(
+                handler_id=CRANKSHAFT_LIVE_CHILD_PROPOSAL_HANDLER_ID,
+                succeeded=False,
+                result_ref=CRANKSHAFT_LIVE_CHILD_PROPOSAL_BLOCKED_REF,
+                result_summary=(
+                    "Live child proposal requires objective interpretation candidate."
+                ),
+                called_live_provider=False,
+                blocking_flags=["missing_objective_interpretation_candidate"],
+                metadata=_metadata_payload(
+                    extra={
+                        "v5_45_decision_point": "child_proposal",
+                        "blocked_reason": "missing_objective_interpretation_candidate",
+                        "candidate_material_only": True,
+                        "no_new_backbone_stage": True,
+                    },
+                ),
+            )
+
+        prompt_result = build_child_proposal_prompt(
+            node=objective_node,
+            parent_node=parent_node,
+            interpretation=interpretation,
+            child_nodes=child_nodes,
+        )
+        prompt_blockers = validate_crankshaft_prompt_build_result(prompt_result)
+
+        if prompt_blockers:
+            return make_runtime_step_handler_result(
+                handler_id=CRANKSHAFT_LIVE_CHILD_PROPOSAL_HANDLER_ID,
+                succeeded=False,
+                result_ref=CRANKSHAFT_LIVE_CHILD_PROPOSAL_BLOCKED_REF,
+                result_summary="Live child proposal prompt build failed.",
+                called_live_provider=False,
+                blocking_flags=[f"prompt:{flag}" for flag in prompt_blockers],
+                warning_flags=list(prompt_result.warning_flags),
+                metadata=_metadata_payload(
+                    prompt_result=prompt_result,
+                    extra={
+                        "v5_45_decision_point": "child_proposal",
+                        "blocked_reason": "prompt_build_failed",
+                    },
+                ),
+            )
+
+        bridge_result = call_provider_bridge(
+            prompt=prompt_result.prompt_text,
+            config=active_config,
+            context={
+                "v5_45_decision_point": "child_proposal",
+                "step_type": OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ROUTE_CHILD_QUESTION,
+                "step_id": _clean_text(getattr(step, "step_id", "")),
+                "node_id": objective_node.objective_node_id,
+                "node_label": objective_node.label,
+                "parent_node_id": getattr(parent_node, "objective_node_id", ""),
+                "parent_node_label": getattr(parent_node, "label", ""),
+                "child_node_count": len(child_nodes),
+            },
+            prompt_ref=(
+                f"{_clean_text(getattr(step, 'step_id', 'live_child_proposal'))}"
+                "_proposal_prompt"
+            ),
+            output_ref=(
+                f"{_clean_text(getattr(step, 'step_id', 'live_child_proposal'))}"
+                "_proposal_output"
+            ),
+            transport=transport,
+            model_check_transport=model_check_transport,
+        )
+        bridge_blockers = validate_provider_bridge_result(bridge_result)
+
+        if bridge_blockers:
+            return make_runtime_step_handler_result(
+                handler_id=CRANKSHAFT_LIVE_CHILD_PROPOSAL_HANDLER_ID,
+                succeeded=False,
+                result_ref=CRANKSHAFT_LIVE_CHILD_PROPOSAL_BLOCKED_REF,
+                result_summary="Provider bridge result failed validation.",
+                called_live_provider=bool(bridge_result.live_provider_used),
+                blocking_flags=[f"bridge_validation:{flag}" for flag in bridge_blockers],
+                warning_flags=list(bridge_result.warning_flags),
+                metadata=_metadata_payload(
+                    prompt_result=prompt_result,
+                    provider_bridge_result=bridge_result,
+                    extra={
+                        "v5_45_decision_point": "child_proposal",
+                        "blocked_reason": "provider_bridge_validation_failed",
+                    },
+                ),
+            )
+
+        if bridge_result.status != CRANKSHAFT_PROVIDER_BRIDGE_STATUS_SUCCESS:
+            return make_runtime_step_handler_result(
+                handler_id=CRANKSHAFT_LIVE_CHILD_PROPOSAL_HANDLER_ID,
+                succeeded=False,
+                result_ref=CRANKSHAFT_LIVE_CHILD_PROPOSAL_BLOCKED_REF,
+                result_summary=f"Provider bridge returned {bridge_result.status}.",
+                called_live_provider=bool(bridge_result.live_provider_used),
+                blocking_flags=[
+                    f"provider_bridge_status:{bridge_result.status}",
+                    *list(bridge_result.blocking_flags),
+                ],
+                warning_flags=list(bridge_result.warning_flags),
+                metadata=_metadata_payload(
+                    prompt_result=prompt_result,
+                    provider_bridge_result=bridge_result,
+                    extra={
+                        "v5_45_decision_point": "child_proposal",
+                        "blocked_reason": "provider_bridge_non_success",
+                    },
+                ),
+            )
+
+        parsed_output = parse_agent_output(
+            provider_result=bridge_result.provider_result,
+            step_type=CRANKSHAFT_AGENT_OUTPUT_STEP_CHILD_PROPOSAL,
+            prompt_text=prompt_result.prompt_text,
+        )
+        parse_blockers = validate_parsed_agent_output(parsed_output)
+
+        if (
+            parse_blockers
+            or parsed_output.parse_status != CRANKSHAFT_AGENT_OUTPUT_PARSE_STATUS_SUCCESS
+            or not parsed_output.safe_for_backbone_candidate
+        ):
+            return make_runtime_step_handler_result(
+                handler_id=CRANKSHAFT_LIVE_CHILD_PROPOSAL_HANDLER_ID,
+                succeeded=False,
+                result_ref=CRANKSHAFT_LIVE_CHILD_PROPOSAL_BLOCKED_REF,
+                result_summary=f"Live child proposal parse failed: {parsed_output.parse_status}.",
+                called_live_provider=bool(bridge_result.live_provider_used),
+                blocking_flags=[f"parse:{flag}" for flag in parse_blockers]
+                or [f"parse_status:{parsed_output.parse_status}"],
+                warning_flags=list(parsed_output.warning_flags),
+                metadata=_metadata_payload(
+                    prompt_result=prompt_result,
+                    provider_bridge_result=bridge_result,
+                    parsed_output=parsed_output,
+                    extra={
+                        "v5_45_decision_point": "child_proposal",
+                        "blocked_reason": "parse_failed",
+                    },
+                ),
+            )
+
+        return make_runtime_step_handler_result(
+            handler_id=CRANKSHAFT_LIVE_CHILD_PROPOSAL_HANDLER_ID,
+            succeeded=True,
+            result_ref=CRANKSHAFT_LIVE_CHILD_PROPOSAL_RESULT_REF,
+            result_summary=parsed_output.parsed_text,
+            mutated_workflow=True,
+            called_live_provider=bool(bridge_result.live_provider_used),
+            created_runtime_tasks=False,
+            mutated_runtime_topology=False,
+            mutated_objective_tree_structure=False,
+            started_recursive_execution=False,
+            routed_or_controlled_judgment=False,
+            warning_flags=[
+                *list(prompt_result.warning_flags),
+                *list(bridge_result.warning_flags),
+                *list(parsed_output.warning_flags),
+            ],
+            blocking_flags=[],
+            metadata=_metadata_payload(
+                prompt_result=prompt_result,
+                provider_bridge_result=bridge_result,
+                parsed_output=parsed_output,
+                extra={
+                    "v5_45_decision_point": "child_proposal",
+                    "live_child_proposal_result_ref": CRANKSHAFT_LIVE_CHILD_PROPOSAL_RESULT_REF,
+                    "objective_interpretation": interpretation,
+                    "child_proposal": parsed_output.parsed_text,
+                    "candidate_material_only": True,
+                    "proposal_not_executed_yet": True,
+                    "answer_synthesis_deferred_to_v5_45_6": True,
+                    "no_new_backbone_stage": True,
+                    "child_node_labels": [child.label for child in child_nodes],
+                },
+            ),
+        )
+
+    return handler
+
 def build_live_leaf_execution_handler_report(
     *,
     config: Optional[CrankshaftOllamaConfig] = None,
@@ -1007,6 +1458,88 @@ def build_live_objective_interpretation_handler_report(
         },
     )
 
+def build_live_child_proposal_handler_report(
+    *,
+    config: Optional[CrankshaftOllamaConfig] = None,
+    fallback_handler: Optional[LiveFallbackHandler] = None,
+    transport: Optional[ProviderGenerateTransport] = None,
+    model_check_transport: Optional[ProviderModelCheckTransport] = None,
+) -> CrankshaftLiveChildProposalHandlerReport:
+    active_config = config or make_default_ollama_config()
+
+    return CrankshaftLiveChildProposalHandlerReport(
+        version=CRANKSHAFT_LIVE_AGENT_HANDLER_VERSION,
+        report_kind="crankshaft_live_child_proposal_handler_report",
+        built=True,
+        handler_id=CRANKSHAFT_LIVE_CHILD_PROPOSAL_HANDLER_ID,
+        step_type=OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ROUTE_CHILD_QUESTION,
+        live_provider_enabled=bool(active_config.enabled),
+        fallback_handler_present=fallback_handler is not None,
+        generate_transport_injected=transport is not None,
+        model_check_transport_injected=model_check_transport is not None,
+        metadata={
+            "v5_45_slice": "V5.45.5",
+            "provider_bridge_entrypoint": "call_provider_bridge",
+            "prompt_builder_entrypoint": "build_child_proposal_prompt",
+            "output_parser_entrypoint": "parse_agent_output",
+            "answer_synthesis_deferred_to": "V5.45.6",
+        },
+    )
+
+
+def validate_live_child_proposal_handler_report(
+    report: Optional[CrankshaftLiveChildProposalHandlerReport],
+) -> list[str]:
+    blockers: list[str] = []
+
+    if report is None:
+        return ["missing_live_child_proposal_handler_report"]
+
+    if report.version != CRANKSHAFT_LIVE_AGENT_HANDLER_VERSION:
+        blockers.append("invalid_live_agent_handler_version")
+
+    if not report.built:
+        blockers.append("live_child_proposal_handler_not_built")
+
+    if report.handler_id != CRANKSHAFT_LIVE_CHILD_PROPOSAL_HANDLER_ID:
+        blockers.append("invalid_live_child_proposal_handler_id")
+
+    if report.step_type != OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ROUTE_CHILD_QUESTION:
+        blockers.append("live_child_proposal_must_target_route_child_question")
+
+    required_true_flags = {
+        "handler_callable": report.handler_callable,
+        "uses_prompt_builder": report.uses_prompt_builder,
+        "uses_provider_bridge": report.uses_provider_bridge,
+        "uses_output_parser": report.uses_output_parser,
+        "falls_back_to_stub_when_disabled": report.falls_back_to_stub_when_disabled,
+        "child_proposal_only": report.child_proposal_only,
+        "requires_objective_interpretation_candidate": report.requires_objective_interpretation_candidate,
+        "leaf_execution_already_available": report.leaf_execution_already_available,
+        "objective_interpretation_already_available": report.objective_interpretation_already_available,
+        "answer_synthesis_deferred": report.answer_synthesis_deferred,
+        "no_new_backbone_stage": report.no_new_backbone_stage,
+    }
+
+    for flag_name, flag_value in required_true_flags.items():
+        if flag_value is not True:
+            blockers.append(f"live_child_proposal_requires_{flag_name}")
+
+    forbidden_true_flags = {
+        "mutates_runtime_topology": report.mutates_runtime_topology,
+        "mutates_objective_tree_structure": report.mutates_objective_tree_structure,
+        "creates_runtime_tasks": report.creates_runtime_tasks,
+        "routes_or_controls_judgment": report.routes_or_controls_judgment,
+        "organic_growth_enabled": report.organic_growth_enabled,
+    }
+
+    for flag_name, flag_value in forbidden_true_flags.items():
+        if flag_value is True:
+            blockers.append(f"live_child_proposal_may_not_{flag_name}")
+
+    blockers.extend(report.blocking_flags)
+
+    return blockers
 
 def validate_live_objective_interpretation_handler_report(
     report: Optional[CrankshaftLiveObjectiveInterpretationHandlerReport],

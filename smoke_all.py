@@ -207,6 +207,7 @@ SMOKE_TESTS = [
     ("V5.45.2 agent output parser", "v5_45_2_agent_output_parser_tests.py"),
     ("V5.45.3 live leaf execution handler", "v5_45_3_live_leaf_execution_handler_tests.py"),
     ("V5.45.4 live objective interpretation handler", "v5_45_4_live_objective_interpretation_handler_tests.py"),
+    ("V5.45.5 live child proposal handler", "v5_45_5_live_child_proposal_handler_tests.py"),
 ]
 
 
