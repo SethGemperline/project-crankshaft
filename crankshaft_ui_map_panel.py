@@ -15,6 +15,7 @@ from PyQt6.QtWidgets import (
 )
 from crankshaft_trace_registry import (
     CrankshaftTraceRegistry,
+    get_latest_result_ref,
     get_latest_trace,
 )
 
@@ -22,7 +23,7 @@ from objective_tree_demo_templates import build_default_novel_objective_tree
 
 
 # ============================================================
-# PROJECT CRANKSHAFT V5.41.3
+# PROJECT CRANKSHAFT V5.41.3 / V5.43.3
 # OBJECTIVE AGENT MAP PANEL
 # ============================================================
 #
@@ -31,6 +32,7 @@ from objective_tree_demo_templates import build_default_novel_objective_tree
 # - Reads real ObjectiveTree node data.
 # - Displays the hierarchy in a QTreeWidget.
 # - Shows node label, agent/status badge, and current backbone stage text.
+# - Shows clearer stage, blocking, pause, and result-ref visibility.
 # - Emits a node_selected signal when the operator selects a node.
 #
 # Boundary:
@@ -88,14 +90,18 @@ class CrankshaftMapNodeRecord:
     objective_status: str
     agent_status: str
     current_backbone_stage: str
+    latest_result_ref: str
+    blocking_state: str
+    map_stage_display: str
 
     has_agent_state: bool
+    is_blocked: bool = False
+    is_paused: bool = False
     agent_id: str = ""
     role: str = ""
 
     warning_flags: list[str] = field(default_factory=list)
     blocking_flags: list[str] = field(default_factory=list)
-
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
@@ -117,6 +123,9 @@ class CrankshaftMapPanelReport:
     hierarchy_rendered: bool = True
     status_badges_rendered: bool = True
     node_selection_signal_available: bool = True
+    stage_visibility_enhanced: bool = True
+    blocking_visibility_enhanced: bool = True
+    result_ref_visibility_enhanced: bool = True
 
     runtime_bridge_connected: bool = False
     diagnostic_panel_connected: bool = False
@@ -239,11 +248,11 @@ def _agent_role_for_node(registry: Any, node_id: str) -> str:
     return _clean_text(getattr(state, "role", ""))
 
 
-def _current_backbone_stage_for_node(
+def _latest_trace_for_node(
     latest_trace_by_node_id: Any,
     node_id: str,
     trace_registry: Any = None,
-) -> str:
+) -> Any:
     trace = None
 
     if trace_registry is not None:
@@ -252,6 +261,10 @@ def _current_backbone_stage_for_node(
     if trace is None and isinstance(latest_trace_by_node_id, dict):
         trace = latest_trace_by_node_id.get(node_id)
 
+    return trace
+
+
+def _current_backbone_stage_from_trace(trace: Any) -> str:
     if trace is None:
         return "not started"
 
@@ -271,6 +284,117 @@ def _current_backbone_stage_for_node(
         return step_type
 
     return "not started"
+
+
+def _current_backbone_stage_for_node(
+    latest_trace_by_node_id: Any,
+    node_id: str,
+    trace_registry: Any = None,
+) -> str:
+    trace = _latest_trace_for_node(
+        latest_trace_by_node_id,
+        node_id,
+        trace_registry=trace_registry,
+    )
+    return _current_backbone_stage_from_trace(trace)
+
+
+def _latest_result_ref_for_node(
+    latest_trace_by_node_id: Any,
+    node_id: str,
+    trace_registry: Any = None,
+) -> str:
+    if trace_registry is not None:
+        result_ref = get_latest_result_ref(trace_registry, node_id)
+
+        if result_ref:
+            return result_ref
+
+    trace = _latest_trace_for_node(
+        latest_trace_by_node_id,
+        node_id,
+        trace_registry=trace_registry,
+    )
+
+    if trace is None:
+        return ""
+
+    return (
+        _clean_text(getattr(trace, "result_ref", ""))
+        or _clean_text(getattr(trace, "last_result_ref", ""))
+        or _clean_text(getattr(trace, "selected_result_ref", ""))
+    )
+
+
+def _blocking_flags_for_node(
+    latest_trace_by_node_id: Any,
+    node_id: str,
+    trace_registry: Any = None,
+) -> list[str]:
+    trace = _latest_trace_for_node(
+        latest_trace_by_node_id,
+        node_id,
+        trace_registry=trace_registry,
+    )
+
+    if trace is None:
+        return []
+
+    flags = getattr(trace, "blocking_flags", []) or []
+
+    try:
+        return [_clean_text(flag) for flag in list(flags) if _clean_text(flag)]
+    except TypeError:
+        return []
+
+
+def _blocking_state_for_stage_and_flags(stage: str, blocking_flags: list[str]) -> str:
+    cleaned_stage = _clean_text(stage)
+
+    if blocking_flags:
+        return "blocked"
+
+    if cleaned_stage == "pause_report":
+        return "paused"
+
+    if cleaned_stage == "not started":
+        return "not started"
+
+    return "clear"
+
+
+def _map_stage_display(
+    *,
+    stage: str,
+    blocking_state: str,
+    result_ref: str,
+) -> str:
+    cleaned_stage = _clean_text(stage) or "not started"
+    cleaned_result_ref = _clean_text(result_ref)
+
+    prefix = ""
+
+    if blocking_state == "blocked":
+        prefix = "BLOCKED — "
+    elif blocking_state == "paused":
+        prefix = "PAUSED — "
+
+    display = f"{prefix}{cleaned_stage}"
+
+    if cleaned_result_ref:
+        display = f"{display} | result={cleaned_result_ref}"
+
+    return display
+
+
+def _stage_brush(blocking_state: str) -> QBrush:
+    if blocking_state == "blocked":
+        return QBrush(QColor(STATUS_BADGE_COLORS[AGENT_STATUS_BLOCKED]))
+
+    if blocking_state == "paused":
+        return QBrush(QColor("#6E56CF"))
+
+    return QBrush(QColor("#2F3237"))
 
 
 def _status_brush(agent_status: str) -> QBrush:
@@ -295,6 +419,29 @@ def build_map_node_records(
         node_id = _node_id(node)
         agent_status = _agent_status_for_node(registry, node_id)
 
+        current_stage = _current_backbone_stage_for_node(
+            latest_trace_by_node_id,
+            node_id,
+            trace_registry=trace_registry,
+        )
+        latest_result_ref = _latest_result_ref_for_node(
+            latest_trace_by_node_id,
+            node_id,
+            trace_registry=trace_registry,
+        )
+        blocking_flags = _blocking_flags_for_node(
+            latest_trace_by_node_id,
+            node_id,
+            trace_registry=trace_registry,
+        )
+        blocking_state = _blocking_state_for_stage_and_flags(
+            current_stage,
+            blocking_flags,
+        )
+
+        if blocking_state == "blocked":
+            agent_status = AGENT_STATUS_BLOCKED
+
         records.append(
             CrankshaftMapNodeRecord(
                 node_id=node_id,
@@ -304,14 +451,20 @@ def build_map_node_records(
                 child_count=len(_node_child_ids(node)),
                 objective_status=_node_status(node),
                 agent_status=agent_status,
-                current_backbone_stage=_current_backbone_stage_for_node(
-                    latest_trace_by_node_id,
-                    node_id,
-                    trace_registry=trace_registry,
+                current_backbone_stage=current_stage,
+                latest_result_ref=latest_result_ref,
+                blocking_state=blocking_state,
+                map_stage_display=_map_stage_display(
+                    stage=current_stage,
+                    blocking_state=blocking_state,
+                    result_ref=latest_result_ref,
                 ),
                 has_agent_state=_registry_state_for_node(registry, node_id) is not None,
+                is_blocked=blocking_state == "blocked",
+                is_paused=blocking_state == "paused",
                 agent_id=_agent_id_for_node(registry, node_id),
                 role=_agent_role_for_node(registry, node_id),
+                blocking_flags=blocking_flags,
             )
         )
 
@@ -416,14 +569,22 @@ class CrankshaftObjectiveAgentMapPanel(QFrame):
                 [
                     record.label,
                     _status_label(record.agent_status),
-                    record.current_backbone_stage,
+                    record.map_stage_display,
                 ]
             )
             item.setData(0, Qt.ItemDataRole.UserRole, node_id)
             item.setToolTip(0, f"{record.label}\n{node_id}")
             item.setToolTip(1, f"Agent status: {_status_label(record.agent_status)}")
-            item.setToolTip(2, f"Current backbone stage: {record.current_backbone_stage}")
+            item.setToolTip(
+                2,
+                "Current backbone stage: "
+                f"{record.current_backbone_stage}\n"
+                f"Blocking state: {record.blocking_state}\n"
+                f"Latest result ref: {record.latest_result_ref or 'none'}\n"
+                f"Blocking flags: {', '.join(record.blocking_flags) if record.blocking_flags else 'none'}",
+            )
             item.setBackground(1, _status_brush(record.agent_status))
+            item.setBackground(2, _stage_brush(record.blocking_state))
 
             items_by_node_id[node_id] = item
 
@@ -437,6 +598,7 @@ class CrankshaftObjectiveAgentMapPanel(QFrame):
         self.tree_widget.expandAll()
         self.tree_widget.resizeColumnToContents(0)
         self.tree_widget.resizeColumnToContents(1)
+        self.tree_widget.resizeColumnToContents(2)
 
         self.summary_label.setText(
             f"Tree: {_tree_label(self.tree) or 'Untitled'} | "
@@ -509,6 +671,9 @@ class CrankshaftObjectiveAgentMapPanel(QFrame):
             hierarchy_rendered=True,
             status_badges_rendered=True,
             node_selection_signal_available=True,
+            stage_visibility_enhanced=True,
+            blocking_visibility_enhanced=True,
+            result_ref_visibility_enhanced=True,
             runtime_bridge_connected=False,
             diagnostic_panel_connected=False,
             run_controls_connected=False,
@@ -522,7 +687,8 @@ class CrankshaftObjectiveAgentMapPanel(QFrame):
             blocking_flags=blocking_flags,
             metadata={
                 "v5_41_slice": "V5.41.3",
-                "next_milestone": "V5.41.4 Node Diagnostic Panel",
+                "v5_43_slice": "V5.43.3",
+                "next_milestone": "V5.43.4 Top Bar Step Counter",
             },
         )
 
@@ -562,6 +728,9 @@ def validate_crankshaft_map_panel_report(
         "hierarchy_rendered": report.hierarchy_rendered,
         "status_badges_rendered": report.status_badges_rendered,
         "node_selection_signal_available": report.node_selection_signal_available,
+        "stage_visibility_enhanced": report.stage_visibility_enhanced,
+        "blocking_visibility_enhanced": report.blocking_visibility_enhanced,
+        "result_ref_visibility_enhanced": report.result_ref_visibility_enhanced,
     }
 
     for flag_name, flag_value in required_true_flags.items():
