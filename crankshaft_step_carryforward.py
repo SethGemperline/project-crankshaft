@@ -376,7 +376,6 @@ def update_step_carryforward_after_bridge_result(
     if step_type == OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_PAUSE_REPORT:
         return replace(
             state,
-            step_count=state.step_count + 1,
             last_step_type=step_type,
             last_result_ref=result_ref,
             last_owner_node_id=owner_node_id,

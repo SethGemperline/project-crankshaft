@@ -3,6 +3,7 @@ from __future__ import annotations
 import sys
 from dataclasses import asdict, dataclass, field
 from typing import Any, Optional
+
 from crankshaft_ui_map_panel import CrankshaftObjectiveAgentMapPanel
 from crankshaft_ui_diagnostic_panel import CrankshaftNodeDiagnosticPanel
 from crankshaft_runtime_bridge import (
@@ -39,24 +40,18 @@ from PyQt6.QtWidgets import (
 
 
 # ============================================================
-# PROJECT CRANKSHAFT V5.41.2
+# PROJECT CRANKSHAFT V5.41.2 / V5.43.1a
 # PYQT6 APPLICATION SHELL
 # ============================================================
 #
-# What this module does:
-# - Creates the first PyQt6 Project Crankshaft application window.
-# - Establishes the permanent V5.41 three-region layout:
-#     top run-control bar
-#     left Objective Agent Map panel
-#     right Node Diagnostic panel
-#     bottom status bar
-# - Uses placeholder labels only.
+# V5.43.1a patch:
+# - Treat pause_report as a stop condition, not a productive action step.
+# - Stop Play when pause_report is reached.
+# - Show paused state/status when no visible map movement remains.
+# - Do not keep reporting "Step N complete — pause_report" as progress.
 #
 # Boundary:
 # - UI shell only.
-# - No runtime bridge calls.
-# - No ObjectiveTree data loading.
-# - No ObjectiveAgentRegistry reads.
 # - No live provider calls.
 # - No parent/root completion logic.
 # - No RuntimeTopology mutation.
@@ -69,6 +64,7 @@ from PyQt6.QtWidgets import (
 CRANKSHAFT_UI_VERSION = "v5_41_2_pyqt6_application_shell"
 CRANKSHAFT_UI_WINDOW_TITLE = "Project Crankshaft — V5.41.6 Thin Visibility"
 
+
 @dataclass(frozen=True)
 class CrankshaftUiDemoChildQuestionPlan:
     plan_id: str = "v5_41_5_ui_child_question_plan"
@@ -77,6 +73,7 @@ class CrankshaftUiDemoChildQuestionPlan:
     target_node_label: str = ""
     source_node_id: str = ""
     source_node_label: str = ""
+
 
 @dataclass(frozen=True)
 class CrankshaftUiShellReport:
@@ -221,7 +218,6 @@ class CrankshaftDiagnosticPlaceholderPanel(QFrame):
         self.placeholder_label.setWordWrap(True)
 
         layout.addWidget(self.heading_label)
-        layout.addWidget(self.placeholder_label)
         layout.addStretch(1)
 
         self.setLayout(layout)
@@ -253,13 +249,16 @@ class CrankshaftMainWindow(QMainWindow):
         self.top_bar.refresh_requested.connect(self.handle_refresh_requested)
         self.top_bar.play_requested.connect(self.handle_play_requested)
         self.top_bar.pause_requested.connect(self.handle_pause_requested)
+
         self.map_panel = CrankshaftObjectiveAgentMapPanel(
             tree=self.runtime_tree,
             registry=self.runtime_registry,
             latest_trace_by_node_id=self.latest_trace_by_node_id,
             trace_registry=self.trace_registry,
         )
+
         self.bootstrap_runtime_sources()
+
         self.diagnostic_panel = CrankshaftNodeDiagnosticPanel(
             tree=self.map_panel.tree,
             registry=self.runtime_registry,
@@ -268,6 +267,7 @@ class CrankshaftMainWindow(QMainWindow):
             trace_registry=self.trace_registry,
             latest_parent_consumption_by_node_id=self.latest_parent_consumption_by_node_id,
         )
+
         self.map_panel.node_selected.connect(self.handle_map_node_selected)
         self.top_bar.set_agent_count(len(self.runtime_registry.states_by_node_id))
 
@@ -292,7 +292,7 @@ class CrankshaftMainWindow(QMainWindow):
 
         self.status_bar = CrankshaftStatusBar()
         self.status_bar.show_ready(
-            "Bootstrapped 2 agents — ready for one-step runtime call."
+            "Bootstrapped 2 agents — ready for step carryforward."
         )
         self.setStatusBar(self.status_bar)
 
@@ -444,6 +444,7 @@ class CrankshaftMainWindow(QMainWindow):
             trace_registry=self.trace_registry,
         )
         self.top_bar.set_agent_count(len(self.runtime_registry.states_by_node_id))
+        self.top_bar.set_run_state("ready")
 
     def handle_map_node_selected(self, node_id: str) -> None:
         self.diagnostic_panel.select_node(node_id)
@@ -464,7 +465,7 @@ class CrankshaftMainWindow(QMainWindow):
             workflow_id="v5_41_5_ui_workflow",
             created_at="2026-06-09T00:00:00+00:00",
         )
-    
+
     def _build_ui_demo_child_question_plan(self) -> CrankshaftUiDemoChildQuestionPlan:
         tree = self.map_panel.tree
         root_id = getattr(tree, "root_objective_node_id", "") or ""
@@ -536,6 +537,8 @@ class CrankshaftMainWindow(QMainWindow):
         if self.runtime_workflow is None or self.runtime_child_question_plan is None:
             self.bootstrap_runtime_sources()
 
+        self.top_bar.set_run_state("stepping")
+
         carryforward_kwargs = self.step_carryforward_state.to_bridge_kwargs()
 
         result = run_crankshaft_one_step(
@@ -566,11 +569,6 @@ class CrankshaftMainWindow(QMainWindow):
         if self.step_carryforward_state.workflow is not None:
             self.runtime_workflow = self.step_carryforward_state.workflow
 
-        if result.blocking_flags:
-            self.top_bar.set_run_state("blocked")
-        else:
-            self.top_bar.set_run_state("ready")
-
         one_step_result = (
             result.loop_run_report.one_step_results[-1]
             if result.loop_run_report is not None
@@ -594,11 +592,24 @@ class CrankshaftMainWindow(QMainWindow):
 
         self.handle_refresh_requested()
 
-        if result.loop_run_report is not None:
-            stop_reason = result.final_stop_reason or "unknown"
+        selected_step_type = result.selected_step_type or "no step"
+        stop_reason = result.final_stop_reason or "unknown"
+        pause_report_reached = (
+            selected_step_type == "pause_report"
+            or stop_reason == "pause_report"
+        )
+
+        if pause_report_reached:
+            action = (
+                "Runtime paused — no eligible visible map movement remains "
+                "for the current carryforward chain."
+            )
+            self.top_bar.stop_play_without_signal()
+            self.top_bar.set_run_state("paused")
+        elif result.loop_run_report is not None:
             action = (
                 f"Step {self.step_carryforward_state.step_count} complete — "
-                f"{result.selected_step_type or 'no step'} "
+                f"{selected_step_type} "
                 f"-> {result.last_result_ref or 'no result'} | stop={stop_reason}"
             )
         else:
@@ -607,6 +618,7 @@ class CrankshaftMainWindow(QMainWindow):
         if result.blocking_flags:
             action = f"{action} | blockers={', '.join(result.blocking_flags)}"
             self.top_bar.stop_play_without_signal()
+            self.top_bar.set_run_state("blocked")
 
         if self.step_carryforward_state.warning_flags:
             action = (
@@ -614,18 +626,25 @@ class CrankshaftMainWindow(QMainWindow):
                 f"{', '.join(self.step_carryforward_state.warning_flags)}"
             )
 
-        if result.blocking_flags:
+        if pause_report_reached:
+            self.status_bar.show_paused(action)
+        elif result.blocking_flags:
             self.status_bar.show_blocked(action)
         else:
+            self.top_bar.set_run_state("ready")
             self.status_bar.show_ready(action)
 
         if result.final_stop_reason in {"pause_report", "blocked", "missing_handler"}:
             self.top_bar.stop_play_without_signal()
 
+            if result.final_stop_reason == "pause_report":
+                self.top_bar.set_run_state("paused")
+
     def handle_play_requested(self) -> None:
         self.top_bar.set_run_state("playing")
         self.status_bar.show_running(
-            "Play requested — repeated Step signals will fire until paused or blocked."
+            "Play requested — repeated Step signals will fire until paused, blocked, "
+            "or pause_report."
         )
 
     def handle_pause_requested(self) -> None:
@@ -633,6 +652,7 @@ class CrankshaftMainWindow(QMainWindow):
         self.status_bar.show_paused(
             "Paused by operator — repeated Step signals stopped."
         )
+
 
 def build_crankshaft_main_window() -> CrankshaftMainWindow:
     return CrankshaftMainWindow()
@@ -704,7 +724,8 @@ def inspect_crankshaft_ui_shell(
         blocking_flags=blocking_flags,
         metadata={
             "v5_41_slice": "V5.41.2",
-            "next_milestone": "V5.41.3 Objective Agent Map Panel",
+            "v5_43_patch": "pause_report_semantics_cleanup",
+            "next_milestone": "V5.43.2 Runtime History List",
             "manual_verification_required": True,
         },
     )
