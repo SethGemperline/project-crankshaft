@@ -24,6 +24,18 @@ from crankshaft_ui_run_controls import CrankshaftRunControlsBar
 from objective_agent_prerequisite_runtime import build_bidirectional_growth_workflow_unit
 from objective_agent_registry import make_objective_agent_registry
 from crankshaft_ui_status_bar import CrankshaftStatusBar
+from crankshaft_ollama_config import (
+    CRANKSHAFT_OLLAMA_STATUS_CONNECTED,
+    CRANKSHAFT_OLLAMA_STATUS_MALFORMED,
+    CRANKSHAFT_OLLAMA_STATUS_OFFLINE,
+    CRANKSHAFT_OLLAMA_STATUS_TIMEOUT,
+    CRANKSHAFT_OLLAMA_STATUS_UNAVAILABLE,
+    check_ollama_model_available,
+    disable_ollama_provider,
+    enable_ollama_provider,
+    make_default_ollama_config,
+    replace_ollama_config,
+)
 from crankshaft_trace_registry import make_crankshaft_trace_registry
 from objective_tree_demo_templates import build_default_novel_objective_tree
 
@@ -45,8 +57,8 @@ from PyQt6.QtWidgets import (
 
 
 # ============================================================
-# PROJECT CRANKSHAFT V5.41.2 / V5.43.1a / V5.43.5
-# PYQT6 APPLICATION SHELL
+# PROJECT CRANKSHAFT V5.41.2 / V5.43.5 / V5.44.5
+# PYQT6 APPLICATION SHELL + PROVIDER STATUS UI
 # ============================================================
 #
 # V5.43.1a patch:
@@ -92,6 +104,11 @@ class CrankshaftUiShellReport:
     left_map_panel_present: bool
     right_diagnostic_panel_present: bool
     bottom_status_bar_present: bool
+
+    provider_status_indicator_present: bool
+    live_provider_toggle_present: bool
+    provider_status_check_on_refresh: bool
+    provider_check_does_not_run_on_step: bool
 
     play_button_present: bool
     pause_button_present: bool
@@ -252,6 +269,9 @@ class CrankshaftMainWindow(QMainWindow):
         self.latest_trace_by_node_id = {}
         self.latest_parent_consumption_by_node_id = {}
 
+        self.ollama_config = make_default_ollama_config()
+        self.latest_ollama_check_result = None
+
         self.top_bar = CrankshaftRunControlsBar()
         self.top_bar.step_requested.connect(self.handle_step_requested)
         self.top_bar.refresh_requested.connect(self.handle_refresh_requested)
@@ -300,10 +320,11 @@ class CrankshaftMainWindow(QMainWindow):
         self.setCentralWidget(central)
 
         self.status_bar = CrankshaftStatusBar()
-        self.status_bar.show_ready(
-            "Bootstrapped 2 agents — ready for step carryforward and runtime history."
-        )
         self.setStatusBar(self.status_bar)
+        self.refresh_provider_status_indicator(show_action=False)
+        self.status_bar.show_ready(
+            "Bootstrapped 2 agents — ready for step carryforward, runtime history, and provider status."
+        )
 
         self.apply_dark_shell_theme()
         self._build_registry_lifecycle_menu()
@@ -413,7 +434,125 @@ class CrankshaftMainWindow(QMainWindow):
             self.handle_rebuild_registry_requested
         )
 
+        self.toggle_live_provider_action = QAction("Enable Live Provider", self)
+        self.toggle_live_provider_action.setObjectName(
+            "crankshaft_toggle_live_provider_action"
+        )
+        self.toggle_live_provider_action.triggered.connect(
+            self.handle_toggle_live_provider_requested
+        )
+
         registry_menu.addAction(self.rebuild_registry_action)
+        registry_menu.addSeparator()
+        registry_menu.addAction(self.toggle_live_provider_action)
+
+    def _provider_status_check_config(self):
+        return replace_ollama_config(
+            self.ollama_config,
+            timeout_seconds=min(2.0, float(self.ollama_config.timeout_seconds or 2.0)),
+        )
+
+    def _sync_live_provider_toggle_text(self) -> None:
+        if not hasattr(self, "toggle_live_provider_action"):
+            return
+
+        if self.ollama_config.enabled:
+            self.toggle_live_provider_action.setText("Disable Live Provider")
+        else:
+            self.toggle_live_provider_action.setText("Enable Live Provider")
+
+    def refresh_provider_status_indicator(self, *, show_action: bool = False) -> None:
+        check_config = self._provider_status_check_config()
+        result = check_ollama_model_available(check_config)
+        self.latest_ollama_check_result = result
+
+        detail = result.message or "Ollama status checked."
+
+        if not self.ollama_config.enabled:
+            if result.status == CRANKSHAFT_OLLAMA_STATUS_CONNECTED:
+                self.status_bar.show_ollama_connected(
+                    enabled=False,
+                    detail=f"{detail} Live provider is disabled.",
+                )
+            elif result.status == CRANKSHAFT_OLLAMA_STATUS_OFFLINE:
+                self.status_bar.show_ollama_offline(
+                    enabled=False,
+                    detail=f"{detail} Live provider is disabled.",
+                )
+            else:
+                self.status_bar.show_ollama_unavailable(
+                    enabled=False,
+                    detail=f"{detail} Live provider is disabled.",
+                )
+
+            if show_action:
+                self.status_bar.show_ready(
+                    "Provider status refreshed — live provider remains disabled."
+                )
+
+            return
+
+        if result.status == CRANKSHAFT_OLLAMA_STATUS_CONNECTED and result.model_available:
+            self.status_bar.show_ollama_connected(enabled=True, detail=detail)
+            if show_action:
+                self.status_bar.show_ready(
+                    f"Provider status refreshed — Ollama connected using {self.ollama_config.model}."
+                )
+            return
+
+        if result.status == CRANKSHAFT_OLLAMA_STATUS_OFFLINE:
+            self.status_bar.show_ollama_offline(enabled=True, detail=detail)
+            if show_action:
+                self.status_bar.show_blocked(
+                    "Provider status refreshed — Ollama offline."
+                )
+            return
+
+        if result.status in {
+            CRANKSHAFT_OLLAMA_STATUS_TIMEOUT,
+            CRANKSHAFT_OLLAMA_STATUS_MALFORMED,
+            CRANKSHAFT_OLLAMA_STATUS_UNAVAILABLE,
+        }:
+            self.status_bar.show_ollama_unavailable(enabled=True, detail=detail)
+            if show_action:
+                self.status_bar.show_blocked(
+                    f"Provider status refreshed — Ollama unavailable: {detail}"
+                )
+            return
+
+        self.status_bar.show_ollama_unavailable(enabled=True, detail=detail)
+        if show_action:
+            self.status_bar.show_blocked(
+                f"Provider status refreshed — Ollama status unclear: {detail}"
+            )
+
+    def handle_toggle_live_provider_requested(self) -> None:
+        if self.ollama_config.enabled:
+            self.ollama_config = disable_ollama_provider(self.ollama_config)
+            self._sync_live_provider_toggle_text()
+            self.refresh_provider_status_indicator(show_action=False)
+            self.status_bar.show_ready(
+                "Live provider disabled — stub provider path remains default."
+            )
+            return
+
+        self.ollama_config = enable_ollama_provider(self.ollama_config)
+        self._sync_live_provider_toggle_text()
+        self.refresh_provider_status_indicator(show_action=False)
+
+        if (
+            self.latest_ollama_check_result is not None
+            and self.latest_ollama_check_result.connected
+            and self.latest_ollama_check_result.model_available
+        ):
+            self.status_bar.show_ready(
+                f"Live provider enabled — Ollama connected using {self.ollama_config.model}."
+            )
+            return
+
+        self.status_bar.show_blocked(
+            "Live provider enabled, but Ollama is not ready. Check local Ollama/model status."
+        )
 
     def handle_rebuild_registry_requested(self) -> None:
         self.rebuild_handler_registry()
@@ -524,7 +663,7 @@ class CrankshaftMainWindow(QMainWindow):
 
         return getattr(self.map_panel.tree, "root_objective_node_id", "") or ""
 
-    def handle_refresh_requested(self) -> None:
+    def handle_refresh_requested(self, *, check_provider_status: bool = True) -> None:
         self.map_panel.refresh_from_sources(
             registry=self.runtime_registry,
             trace_registry=self.trace_registry,
@@ -544,7 +683,16 @@ class CrankshaftMainWindow(QMainWindow):
 
         self.top_bar.set_agent_count(len(self.runtime_registry.states_by_node_id))
         self.top_bar.set_step_count(self.step_carryforward_state.step_count)
-        self.status_bar.show_ready("Refresh complete — UI re-read current runtime sources.")
+
+        if check_provider_status:
+            self.refresh_provider_status_indicator(show_action=False)
+            self.status_bar.show_ready(
+                "Refresh complete — UI re-read current runtime sources and provider status."
+            )
+        else:
+            self.status_bar.show_ready(
+                "Refresh complete — UI re-read current runtime sources."
+            )
 
     def handle_step_requested(self) -> None:
         if self.runtime_workflow is None or self.runtime_child_question_plan is None:
@@ -620,7 +768,7 @@ class CrankshaftMainWindow(QMainWindow):
                 fallback_node_id=display_node_id,
             )
 
-        self.handle_refresh_requested()
+        self.handle_refresh_requested(check_provider_status=False)
 
         if pause_report_reached:
             action = (
@@ -690,6 +838,12 @@ def inspect_crankshaft_ui_shell(
     diagnostic_panel = window.findChild(QFrame, "crankshaft_diagnostic_panel")
     status_bar = window.findChild(QStatusBar, "crankshaft_bottom_status_bar")
 
+    provider_label = window.findChild(QLabel, "crankshaft_status_provider_label")
+    live_provider_toggle = window.findChild(
+        QAction,
+        "crankshaft_toggle_live_provider_action",
+    )
+
     play_button = window.findChild(QPushButton, "crankshaft_play_button")
     pause_button = window.findChild(QPushButton, "crankshaft_pause_button")
     step_button = window.findChild(QPushButton, "crankshaft_step_button")
@@ -729,6 +883,10 @@ def inspect_crankshaft_ui_shell(
         left_map_panel_present=map_panel is not None,
         right_diagnostic_panel_present=diagnostic_panel is not None,
         bottom_status_bar_present=status_bar is not None,
+        provider_status_indicator_present=provider_label is not None,
+        live_provider_toggle_present=live_provider_toggle is not None,
+        provider_status_check_on_refresh=True,
+        provider_check_does_not_run_on_step=True,
         play_button_present=play_button is not None,
         pause_button_present=pause_button is not None,
         step_button_present=step_button is not None,
@@ -777,6 +935,10 @@ def validate_crankshaft_ui_shell_report(
         "left_map_panel_present": report.left_map_panel_present,
         "right_diagnostic_panel_present": report.right_diagnostic_panel_present,
         "bottom_status_bar_present": report.bottom_status_bar_present,
+        "provider_status_indicator_present": report.provider_status_indicator_present,
+        "live_provider_toggle_present": report.live_provider_toggle_present,
+        "provider_status_check_on_refresh": report.provider_status_check_on_refresh,
+        "provider_check_does_not_run_on_step": report.provider_check_does_not_run_on_step,
         "play_button_present": report.play_button_present,
         "pause_button_present": report.pause_button_present,
         "step_button_present": report.step_button_present,

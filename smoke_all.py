@@ -201,6 +201,7 @@ SMOKE_TESTS = [
     ("V5.44.2 provider bridge", "v5_44_2_provider_bridge_tests.py"),
     ("V5.44.3 live provider probe", "v5_44_3_live_provider_probe_tests.py"),
     ("V5.44.4 safe failure tests", "v5_44_4_safe_failure_tests.py"),
+    ("V5.44.5 UI provider status", "v5_44_5_ui_provider_status_tests.py"),
 ]
 
 
