@@ -26,8 +26,8 @@ from crankshaft_runtime_history import (
 
 
 # ============================================================
-# PROJECT CRANKSHAFT V5.41.4 / V5.43.2
-# NODE DIAGNOSTIC PANEL + RUNTIME HISTORY LIST
+# PROJECT CRANKSHAFT V5.41.4 / V5.43.2 / V5.45.7
+# NODE DIAGNOSTIC PANEL + RUNTIME HISTORY LIST + LIVE CALL SECTION
 # ============================================================
 #
 # What this module does:
@@ -53,7 +53,9 @@ from crankshaft_runtime_history import (
 # - No organic growth.
 
 
-CRANKSHAFT_UI_DIAGNOSTIC_PANEL_VERSION = "v5_41_4_node_diagnostic_panel"
+CRANKSHAFT_UI_DIAGNOSTIC_PANEL_VERSION = (
+    "v5_45_7_node_diagnostic_panel_live_call_section"
+)
 
 
 @dataclass(frozen=True)
@@ -80,6 +82,12 @@ class CrankshaftNodeDiagnosticSnapshot:
 
     source_fields_present: list[str] = field(default_factory=list)
 
+    live_call_decision_point: str = ""
+    live_call_status: str = ""
+    live_call_prompt: str = ""
+    live_call_raw_response: str = ""
+    live_call_parsed_output: str = ""
+
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
@@ -100,6 +108,10 @@ class CrankshaftDiagnosticPanelReport:
     runtime_history_present: bool = True
     runtime_history_entry_count: int = 0
     runtime_history_session_only: bool = True
+
+    live_call_section_present: bool = True
+    live_call_fields_rendered: bool = True
+    reads_live_call_metadata_when_available: bool = True
 
     runtime_bridge_connected: bool = False
     run_controls_connected: bool = False
@@ -130,6 +142,103 @@ class CrankshaftDiagnosticPanelReport:
 def _clean_text(value: Any) -> str:
     return str(value or "").strip()
 
+def _dict_value(payload: Any, key: str, default: Any = "") -> Any:
+    if not isinstance(payload, dict):
+        return default
+
+    return payload.get(key, default)
+
+
+def _nested_dict_value(payload: Any, *keys: str, default: Any = "") -> Any:
+    current = payload
+
+    for key in keys:
+        if not isinstance(current, dict):
+            return default
+
+        current = current.get(key)
+
+    if current is None:
+        return default
+
+    return current
+
+
+def _metadata_dict(source: Any) -> dict[str, Any]:
+    metadata = getattr(source, "metadata", {}) or {}
+
+    if isinstance(source, dict):
+        metadata = source.get("metadata", {}) or {}
+
+    if isinstance(metadata, dict):
+        return dict(metadata)
+
+    return {}
+
+
+def _live_call_fields_from_metadata(metadata: Any) -> dict[str, str]:
+    if not isinstance(metadata, dict):
+        metadata = {}
+
+    prompt_record = _dict_value(metadata, "prompt_record", {}) or {}
+    prompt_build_result = _dict_value(metadata, "prompt_build_result", {}) or {}
+    provider_result = _dict_value(metadata, "provider_result", {}) or {}
+    provider_bridge_result = _dict_value(metadata, "provider_bridge_result", {}) or {}
+    parsed_output = _dict_value(metadata, "parsed_output", {}) or {}
+
+    decision_point = (
+        _clean_text(metadata.get("v5_45_decision_point"))
+        or _clean_text(_nested_dict_value(prompt_record, "prompt_type"))
+        or "none"
+    )
+
+    parse_status = (
+        _clean_text(_nested_dict_value(parsed_output, "parse_status"))
+        or _clean_text(_nested_dict_value(provider_bridge_result, "status"))
+        or _clean_text(_nested_dict_value(provider_result, "status"))
+        or "none"
+    )
+
+    prompt_text = (
+        _clean_text(_nested_dict_value(prompt_record, "prompt_text"))
+        or _clean_text(_nested_dict_value(prompt_build_result, "prompt_text"))
+        or "none"
+    )
+
+    raw_response = (
+        _clean_text(_nested_dict_value(provider_result, "raw_output"))
+        or _clean_text(_nested_dict_value(provider_result, "text"))
+        or _clean_text(_nested_dict_value(provider_result, "response_text"))
+        or _clean_text(_nested_dict_value(provider_bridge_result, "response_text"))
+        or "none"
+    )
+
+    parsed_text = (
+        _clean_text(_nested_dict_value(parsed_output, "parsed_text"))
+        or _clean_text(metadata.get("parsed_leaf_output"))
+        or _clean_text(metadata.get("objective_interpretation"))
+        or _clean_text(metadata.get("child_proposal"))
+        or _clean_text(metadata.get("answer_synthesis"))
+        or "none"
+    )
+
+    return {
+        "live_call_decision_point": decision_point,
+        "live_call_status": parse_status,
+        "live_call_prompt": prompt_text,
+        "live_call_raw_response": raw_response,
+        "live_call_parsed_output": parsed_text,
+    }
+
+
+def _live_call_fields_from_trace(trace: Any) -> dict[str, str]:
+    return _live_call_fields_from_metadata(_metadata_dict(trace))
+
+
+def _live_call_fields_from_history_entry(
+    entry: CrankshaftRuntimeHistoryEntry,
+) -> dict[str, str]:
+    return _live_call_fields_from_metadata(_metadata_dict(entry))
 
 def _tree_nodes_by_id(tree: Any) -> dict[str, Any]:
     nodes = getattr(tree, "nodes_by_id", {}) or {}
@@ -365,6 +474,11 @@ def build_node_diagnostic_snapshot(
     if trace is not None:
         source_fields_present.append("runtime_trace")
 
+    live_call_fields = _live_call_fields_from_trace(trace)
+
+    if live_call_fields.get("live_call_decision_point") not in ["", "none"]:
+        source_fields_present.append("live_call_metadata")
+
     parent_consumption_ref = _last_parent_consumption_ref(
         latest_parent_consumption_by_node_id,
         cleaned_node_id,
@@ -396,6 +510,11 @@ def build_node_diagnostic_snapshot(
         blocking_flags=_trace_blocking_flags(trace),
         last_parent_consumption_ref=parent_consumption_ref or "none",
         source_fields_present=source_fields_present,
+        live_call_decision_point=live_call_fields["live_call_decision_point"],
+        live_call_status=live_call_fields["live_call_status"],
+        live_call_prompt=live_call_fields["live_call_prompt"],
+        live_call_raw_response=live_call_fields["live_call_raw_response"],
+        live_call_parsed_output=live_call_fields["live_call_parsed_output"],
     )
 
 
@@ -481,6 +600,11 @@ class CrankshaftNodeDiagnosticPanel(QFrame):
             ("blocking_flags", "Blocking Flags"),
             ("last_parent_consumption_ref", "Last Parent Consumption Ref"),
             ("source_fields_present", "Source Fields Present"),
+            ("live_call_decision_point", "Live Call Decision Point"),
+            ("live_call_status", "Live Call Status"),
+            ("live_call_prompt", "Live Call Prompt"),
+            ("live_call_raw_response", "Live Call Raw Response"),
+            ("live_call_parsed_output", "Live Call Parsed Output"),
         ]
 
         for field_key, field_label in fields:
@@ -659,6 +783,7 @@ class CrankshaftNodeDiagnosticPanel(QFrame):
         self.selected_label.setText(
             f"History: #{entry.step_number} {entry.step_type or 'no step'}"
         )
+        live_call_fields = _live_call_fields_from_history_entry(entry)
 
         values = {
             "node_id": entry.node_id or "none",
@@ -682,7 +807,16 @@ class CrankshaftNodeDiagnosticPanel(QFrame):
             "pending_prerequisite_count": "—",
             "blocking_flags": " | ".join(flag_text_parts) if flag_text_parts else "none",
             "last_parent_consumption_ref": "none",
-            "source_fields_present": "runtime_history_entry",
+            "source_fields_present": (
+                "runtime_history_entry, live_call_metadata"
+                if live_call_fields["live_call_decision_point"] != "none"
+                else "runtime_history_entry"
+            ),
+            "live_call_decision_point": live_call_fields["live_call_decision_point"],
+            "live_call_status": live_call_fields["live_call_status"],
+            "live_call_prompt": live_call_fields["live_call_prompt"],
+            "live_call_raw_response": live_call_fields["live_call_raw_response"],
+            "live_call_parsed_output": live_call_fields["live_call_parsed_output"],
         }
 
         for field_key, value in values.items():
@@ -694,6 +828,8 @@ class CrankshaftNodeDiagnosticPanel(QFrame):
                 label.setText(node_id or "none")
             elif field_key == "blocking_flags":
                 label.setText("selected node not found")
+            elif field_key.startswith("live_call_"):
+                label.setText("none")
             else:
                 label.setText("—")
 
@@ -720,6 +856,11 @@ class CrankshaftNodeDiagnosticPanel(QFrame):
             ),
             "last_parent_consumption_ref": snapshot.last_parent_consumption_ref,
             "source_fields_present": ", ".join(snapshot.source_fields_present),
+            "live_call_decision_point": snapshot.live_call_decision_point or "none",
+            "live_call_status": snapshot.live_call_status or "none",
+            "live_call_prompt": snapshot.live_call_prompt or "none",
+            "live_call_raw_response": snapshot.live_call_raw_response or "none",
+            "live_call_parsed_output": snapshot.live_call_parsed_output or "none",
         }
 
         for field_key, value in values.items():
@@ -738,8 +879,23 @@ class CrankshaftNodeDiagnosticPanel(QFrame):
 
         fields_rendered = bool(self.value_labels)
 
+        live_call_fields = [
+            "live_call_decision_point",
+            "live_call_status",
+            "live_call_prompt",
+            "live_call_raw_response",
+            "live_call_parsed_output",
+        ]
+        live_call_fields_rendered = all(
+            field_key in self.value_labels
+            for field_key in live_call_fields
+        )
+
         if not fields_rendered:
             blocking_flags.append("diagnostic_fields_not_rendered")
+
+        if not live_call_fields_rendered:
+            blocking_flags.append("live_call_fields_not_rendered")
 
         runtime_history_entry_count = len(
             list(getattr(self.runtime_history_state, "entries", []) or [])
@@ -761,6 +917,9 @@ class CrankshaftNodeDiagnosticPanel(QFrame):
             runtime_history_present=self.history_list is not None,
             runtime_history_entry_count=runtime_history_entry_count,
             runtime_history_session_only=True,
+            live_call_section_present=live_call_fields_rendered,
+            live_call_fields_rendered=live_call_fields_rendered,
+            reads_live_call_metadata_when_available=True,
             runtime_bridge_connected=False,
             run_controls_connected=False,
             calls_live_provider=False,
@@ -775,7 +934,9 @@ class CrankshaftNodeDiagnosticPanel(QFrame):
             metadata={
                 "v5_41_slice": "V5.41.4",
                 "v5_43_slice": "V5.43.2",
-                "next_milestone": "V5.43.3 Map Panel Stage and Blocking Improvements",
+                "v5_45_slice": "V5.45.7",
+                "live_call_section_read_only": True,
+                "next_milestone": "V5.45.8 Smoke Integration and Signoff",
             },
         )
 
@@ -805,6 +966,11 @@ def validate_crankshaft_diagnostic_panel_report(
         "read_only": report.read_only,
         "runtime_history_present": report.runtime_history_present,
         "runtime_history_session_only": report.runtime_history_session_only,
+        "live_call_section_present": report.live_call_section_present,
+        "live_call_fields_rendered": report.live_call_fields_rendered,
+        "reads_live_call_metadata_when_available": (
+            report.reads_live_call_metadata_when_available
+        ),
     }
 
     for flag_name, flag_value in required_true_flags.items():
