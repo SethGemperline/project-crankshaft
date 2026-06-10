@@ -1,0 +1,494 @@
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+from typing import Any, Optional
+
+
+# ============================================================
+# PROJECT CRANKSHAFT V5.45.2
+# LIVE AGENT OUTPUT PARSER
+# ============================================================
+#
+# Purpose:
+# - Parse raw provider output before it can enter the backbone.
+# - Extract labeled structured sections for interpretation, proposal,
+#   and synthesis outputs.
+# - Treat leaf execution as full-text output.
+# - Detect empty, malformed, and prompt-echo output safely.
+#
+# Boundary:
+# - Output parsing only.
+# - No Ollama calls.
+# - No provider bridge calls.
+# - No live agent handler.
+# - No ObjectiveTree structural mutation.
+# - No RuntimeTopology mutation.
+# - No RuntimeTask creation.
+# - No trusted-state mutation.
+# - No AJ integration.
+# - No organic growth.
+
+
+CRANKSHAFT_AGENT_OUTPUT_PARSER_VERSION = "v5_45_2_agent_output_parser"
+CRANKSHAFT_PARSED_AGENT_OUTPUT_KIND = "crankshaft_parsed_agent_output"
+
+CRANKSHAFT_AGENT_OUTPUT_PARSE_STATUS_SUCCESS = "success"
+CRANKSHAFT_AGENT_OUTPUT_PARSE_STATUS_EMPTY = "empty"
+CRANKSHAFT_AGENT_OUTPUT_PARSE_STATUS_MALFORMED = "malformed"
+CRANKSHAFT_AGENT_OUTPUT_PARSE_STATUS_ECHO_DETECTED = "echo_detected"
+
+CRANKSHAFT_AGENT_OUTPUT_STEP_LEAF_EXECUTION = "leaf_execution"
+CRANKSHAFT_AGENT_OUTPUT_STEP_OBJECTIVE_INTERPRETATION = "objective_interpretation"
+CRANKSHAFT_AGENT_OUTPUT_STEP_CHILD_PROPOSAL = "child_proposal"
+CRANKSHAFT_AGENT_OUTPUT_STEP_ANSWER_SYNTHESIS = "answer_synthesis"
+
+CRANKSHAFT_AGENT_OUTPUT_SECTION_INTERPRETATION = "INTERPRETATION"
+CRANKSHAFT_AGENT_OUTPUT_SECTION_PROPOSAL = "PROPOSAL"
+CRANKSHAFT_AGENT_OUTPUT_SECTION_SYNTHESIS = "SYNTHESIS"
+CRANKSHAFT_AGENT_OUTPUT_SECTION_FULL_TEXT = "FULL_TEXT"
+
+_STRUCTURED_STEP_TO_SECTION = {
+    CRANKSHAFT_AGENT_OUTPUT_STEP_OBJECTIVE_INTERPRETATION: CRANKSHAFT_AGENT_OUTPUT_SECTION_INTERPRETATION,
+    CRANKSHAFT_AGENT_OUTPUT_STEP_CHILD_PROPOSAL: CRANKSHAFT_AGENT_OUTPUT_SECTION_PROPOSAL,
+    CRANKSHAFT_AGENT_OUTPUT_STEP_ANSWER_SYNTHESIS: CRANKSHAFT_AGENT_OUTPUT_SECTION_SYNTHESIS,
+}
+
+_ALLOWED_STEP_TYPES = {
+    CRANKSHAFT_AGENT_OUTPUT_STEP_LEAF_EXECUTION,
+    CRANKSHAFT_AGENT_OUTPUT_STEP_OBJECTIVE_INTERPRETATION,
+    CRANKSHAFT_AGENT_OUTPUT_STEP_CHILD_PROPOSAL,
+    CRANKSHAFT_AGENT_OUTPUT_STEP_ANSWER_SYNTHESIS,
+}
+
+_ALLOWED_PARSE_STATUSES = {
+    CRANKSHAFT_AGENT_OUTPUT_PARSE_STATUS_SUCCESS,
+    CRANKSHAFT_AGENT_OUTPUT_PARSE_STATUS_EMPTY,
+    CRANKSHAFT_AGENT_OUTPUT_PARSE_STATUS_MALFORMED,
+    CRANKSHAFT_AGENT_OUTPUT_PARSE_STATUS_ECHO_DETECTED,
+}
+
+
+@dataclass(frozen=True)
+class CrankshaftParsedAgentOutput:
+    version: str
+    result_kind: str
+
+    step_type: str
+    parse_status: str
+    parsed_text: str
+    raw_text: str
+
+    expected_section: str
+    section_found: bool
+    provider_result_status: str
+
+    prompt_echo_detected: bool = False
+    safe_for_backbone_candidate: bool = False
+
+    warning_flags: list[str] = field(default_factory=list)
+    blocking_flags: list[str] = field(default_factory=list)
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    # Protected boundaries.
+    calls_provider_bridge: bool = False
+    calls_live_provider: bool = False
+    mutates_trusted_state: bool = False
+    mutates_runtime_topology: bool = False
+    mutates_objective_tree_structure: bool = False
+    creates_runtime_tasks: bool = False
+    routes_or_controls_judgment: bool = False
+    organic_growth_enabled: bool = False
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def _clean_text(value: Any) -> str:
+    return str(value or "").strip()
+
+
+def _provider_text(provider_result: Any) -> str:
+    if provider_result is None:
+        return ""
+
+    for attr_name in ("text", "response_text", "output_text", "raw_output"):
+        value = _clean_text(getattr(provider_result, attr_name, ""))
+        if value:
+            return value
+
+    if isinstance(provider_result, dict):
+        for key in ("text", "response_text", "output_text", "response", "raw_output"):
+            value = _clean_text(provider_result.get(key))
+            if value:
+                return value
+
+    return ""
+
+
+def _provider_status(provider_result: Any) -> str:
+    if provider_result is None:
+        return ""
+
+    status = _clean_text(getattr(provider_result, "status", ""))
+    if status:
+        return status
+
+    if isinstance(provider_result, dict):
+        return _clean_text(provider_result.get("status"))
+
+    return ""
+
+
+def _normalize_step_type(step_type: Any) -> str:
+    cleaned = _clean_text(step_type).lower()
+
+    if cleaned in _ALLOWED_STEP_TYPES:
+        return cleaned
+
+    return ""
+
+
+def _expected_section_for_step(step_type: str) -> str:
+    if step_type == CRANKSHAFT_AGENT_OUTPUT_STEP_LEAF_EXECUTION:
+        return CRANKSHAFT_AGENT_OUTPUT_SECTION_FULL_TEXT
+
+    return _STRUCTURED_STEP_TO_SECTION.get(step_type, "")
+
+
+def _section_labels() -> list[str]:
+    return [
+        CRANKSHAFT_AGENT_OUTPUT_SECTION_INTERPRETATION,
+        CRANKSHAFT_AGENT_OUTPUT_SECTION_PROPOSAL,
+        CRANKSHAFT_AGENT_OUTPUT_SECTION_SYNTHESIS,
+    ]
+
+
+def _find_labeled_section(raw_text: str, section_name: str) -> tuple[str, bool]:
+    """
+    Extract content after SECTION:.
+
+    Stops at the next known all-caps V5.45 section label when present.
+    Returns ("", False) when the requested label is missing.
+    """
+
+    cleaned_raw = str(raw_text or "")
+    cleaned_section = _clean_text(section_name).upper()
+
+    if not cleaned_raw or not cleaned_section:
+        return "", False
+
+    target_label = f"{cleaned_section}:"
+    upper_raw = cleaned_raw.upper()
+    start_index = upper_raw.find(target_label)
+
+    if start_index < 0:
+        return "", False
+
+    content_start = start_index + len(target_label)
+    content_end = len(cleaned_raw)
+
+    for label in _section_labels():
+        candidate = f"{label}:"
+        if candidate == target_label:
+            continue
+
+        candidate_index = upper_raw.find(candidate, content_start)
+
+        if candidate_index >= 0:
+            content_end = min(content_end, candidate_index)
+
+    return cleaned_raw[content_start:content_end].strip(), True
+
+
+def _looks_like_prompt_echo(
+    *,
+    raw_text: str,
+    parsed_text: str,
+    prompt_text: str = "",
+) -> bool:
+    raw = _clean_text(raw_text).lower()
+    parsed = _clean_text(parsed_text).lower()
+    prompt = _clean_text(prompt_text).lower()
+
+    if not raw and not parsed:
+        return False
+
+    prompt_fragments = [
+        "you are an agent working on a specific objective",
+        "you are a leaf agent working on a specific task",
+        "respond in exactly this format",
+        "your objective:",
+        "your parent objective:",
+        "complete your task",
+    ]
+
+    if any(fragment in raw for fragment in prompt_fragments):
+        return True
+
+    if prompt and len(prompt) >= 40:
+        parsed_compact = " ".join(parsed.split())
+        prompt_compact = " ".join(prompt.split())
+
+        if parsed_compact and parsed_compact in prompt_compact:
+            return True
+
+        if prompt_compact and prompt_compact in " ".join(raw.split()):
+            return True
+
+    return False
+
+
+def _make_result(
+    *,
+    step_type: str,
+    parse_status: str,
+    parsed_text: str,
+    raw_text: str,
+    expected_section: str,
+    section_found: bool,
+    provider_result_status: str,
+    prompt_echo_detected: bool = False,
+    warning_flags: Optional[list[str]] = None,
+    blocking_flags: Optional[list[str]] = None,
+    metadata: Optional[dict[str, Any]] = None,
+) -> CrankshaftParsedAgentOutput:
+    actual_blocking_flags = list(blocking_flags or [])
+    safe_for_backbone_candidate = (
+        parse_status == CRANKSHAFT_AGENT_OUTPUT_PARSE_STATUS_SUCCESS
+        and bool(_clean_text(parsed_text))
+        and not actual_blocking_flags
+        and not prompt_echo_detected
+    )
+
+    return CrankshaftParsedAgentOutput(
+        version=CRANKSHAFT_AGENT_OUTPUT_PARSER_VERSION,
+        result_kind=CRANKSHAFT_PARSED_AGENT_OUTPUT_KIND,
+        step_type=step_type,
+        parse_status=parse_status,
+        parsed_text=_clean_text(parsed_text),
+        raw_text=str(raw_text or ""),
+        expected_section=expected_section,
+        section_found=bool(section_found),
+        provider_result_status=_clean_text(provider_result_status),
+        prompt_echo_detected=bool(prompt_echo_detected),
+        safe_for_backbone_candidate=safe_for_backbone_candidate,
+        warning_flags=list(warning_flags or []),
+        blocking_flags=actual_blocking_flags,
+        metadata={
+            "created_by": CRANKSHAFT_AGENT_OUTPUT_PARSER_VERSION,
+            "raw_provider_text_is_not_trusted_state": True,
+            "parser_is_backbone_safety_layer": True,
+            "live_handler_deferred_to_v5_45_3": True,
+            **dict(metadata or {}),
+        },
+        calls_provider_bridge=False,
+        calls_live_provider=False,
+        mutates_trusted_state=False,
+        mutates_runtime_topology=False,
+        mutates_objective_tree_structure=False,
+        creates_runtime_tasks=False,
+        routes_or_controls_judgment=False,
+        organic_growth_enabled=False,
+    )
+
+
+def parse_agent_output(
+    *,
+    provider_result: Any,
+    step_type: str,
+    prompt_text: str = "",
+) -> CrankshaftParsedAgentOutput:
+    """
+    Parse provider output for one V5.45 live decision point.
+
+    This function never raises intentionally. Unexpected internal failures are
+    converted into a malformed parse result.
+    """
+
+    try:
+        normalized_step_type = _normalize_step_type(step_type)
+        raw_text = _provider_text(provider_result)
+        provider_status = _provider_status(provider_result)
+
+        if not normalized_step_type:
+            return _make_result(
+                step_type=_clean_text(step_type),
+                parse_status=CRANKSHAFT_AGENT_OUTPUT_PARSE_STATUS_MALFORMED,
+                parsed_text="",
+                raw_text=raw_text,
+                expected_section="",
+                section_found=False,
+                provider_result_status=provider_status,
+                blocking_flags=["unknown_agent_output_step_type"],
+            )
+
+        expected_section = _expected_section_for_step(normalized_step_type)
+
+        if not _clean_text(raw_text):
+            return _make_result(
+                step_type=normalized_step_type,
+                parse_status=CRANKSHAFT_AGENT_OUTPUT_PARSE_STATUS_EMPTY,
+                parsed_text="",
+                raw_text=raw_text,
+                expected_section=expected_section,
+                section_found=False,
+                provider_result_status=provider_status,
+                blocking_flags=["empty_provider_output"],
+            )
+
+        if normalized_step_type == CRANKSHAFT_AGENT_OUTPUT_STEP_LEAF_EXECUTION:
+            parsed_text = _clean_text(raw_text)
+            echo_detected = _looks_like_prompt_echo(
+                raw_text=raw_text,
+                parsed_text=parsed_text,
+                prompt_text=prompt_text,
+            )
+
+            if echo_detected:
+                return _make_result(
+                    step_type=normalized_step_type,
+                    parse_status=CRANKSHAFT_AGENT_OUTPUT_PARSE_STATUS_ECHO_DETECTED,
+                    parsed_text=parsed_text,
+                    raw_text=raw_text,
+                    expected_section=expected_section,
+                    section_found=True,
+                    provider_result_status=provider_status,
+                    prompt_echo_detected=True,
+                    blocking_flags=["provider_output_appears_to_echo_prompt"],
+                )
+
+            return _make_result(
+                step_type=normalized_step_type,
+                parse_status=CRANKSHAFT_AGENT_OUTPUT_PARSE_STATUS_SUCCESS,
+                parsed_text=parsed_text,
+                raw_text=raw_text,
+                expected_section=expected_section,
+                section_found=True,
+                provider_result_status=provider_status,
+            )
+
+        parsed_text, section_found = _find_labeled_section(raw_text, expected_section)
+
+        if not section_found:
+            return _make_result(
+                step_type=normalized_step_type,
+                parse_status=CRANKSHAFT_AGENT_OUTPUT_PARSE_STATUS_MALFORMED,
+                parsed_text="",
+                raw_text=raw_text,
+                expected_section=expected_section,
+                section_found=False,
+                provider_result_status=provider_status,
+                blocking_flags=[f"missing_{expected_section.lower()}_section"],
+            )
+
+        if not _clean_text(parsed_text):
+            return _make_result(
+                step_type=normalized_step_type,
+                parse_status=CRANKSHAFT_AGENT_OUTPUT_PARSE_STATUS_EMPTY,
+                parsed_text="",
+                raw_text=raw_text,
+                expected_section=expected_section,
+                section_found=True,
+                provider_result_status=provider_status,
+                blocking_flags=[f"empty_{expected_section.lower()}_section"],
+            )
+
+        echo_detected = _looks_like_prompt_echo(
+            raw_text=raw_text,
+            parsed_text=parsed_text,
+            prompt_text=prompt_text,
+        )
+
+        if echo_detected:
+            return _make_result(
+                step_type=normalized_step_type,
+                parse_status=CRANKSHAFT_AGENT_OUTPUT_PARSE_STATUS_ECHO_DETECTED,
+                parsed_text=parsed_text,
+                raw_text=raw_text,
+                expected_section=expected_section,
+                section_found=True,
+                provider_result_status=provider_status,
+                prompt_echo_detected=True,
+                blocking_flags=["provider_output_appears_to_echo_prompt"],
+            )
+
+        return _make_result(
+            step_type=normalized_step_type,
+            parse_status=CRANKSHAFT_AGENT_OUTPUT_PARSE_STATUS_SUCCESS,
+            parsed_text=parsed_text,
+            raw_text=raw_text,
+            expected_section=expected_section,
+            section_found=True,
+            provider_result_status=provider_status,
+        )
+
+    except Exception as exc:
+        return _make_result(
+            step_type=_clean_text(step_type),
+            parse_status=CRANKSHAFT_AGENT_OUTPUT_PARSE_STATUS_MALFORMED,
+            parsed_text="",
+            raw_text="",
+            expected_section="",
+            section_found=False,
+            provider_result_status="",
+            blocking_flags=["agent_output_parser_exception"],
+            metadata={"exception_type": type(exc).__name__, "exception": str(exc)},
+        )
+
+
+def validate_parsed_agent_output(
+    parsed_output: Optional[CrankshaftParsedAgentOutput],
+) -> list[str]:
+    blockers: list[str] = []
+
+    if parsed_output is None:
+        return ["missing_parsed_agent_output"]
+
+    if parsed_output.version != CRANKSHAFT_AGENT_OUTPUT_PARSER_VERSION:
+        blockers.append("invalid_parsed_agent_output_version")
+
+    if parsed_output.result_kind != CRANKSHAFT_PARSED_AGENT_OUTPUT_KIND:
+        blockers.append("invalid_parsed_agent_output_kind")
+
+    if parsed_output.step_type not in _ALLOWED_STEP_TYPES:
+        blockers.append("invalid_parsed_agent_output_step_type")
+
+    if parsed_output.parse_status not in _ALLOWED_PARSE_STATUSES:
+        blockers.append("invalid_parsed_agent_output_parse_status")
+
+    if not _clean_text(parsed_output.expected_section):
+        blockers.append("missing_parsed_agent_output_expected_section")
+
+    if parsed_output.parse_status == CRANKSHAFT_AGENT_OUTPUT_PARSE_STATUS_SUCCESS:
+        if not _clean_text(parsed_output.parsed_text):
+            blockers.append("successful_parse_missing_parsed_text")
+
+        if not parsed_output.safe_for_backbone_candidate:
+            blockers.append("successful_parse_not_marked_safe_for_candidate")
+
+    if parsed_output.parse_status != CRANKSHAFT_AGENT_OUTPUT_PARSE_STATUS_SUCCESS:
+        if parsed_output.safe_for_backbone_candidate:
+            blockers.append("failed_parse_marked_safe_for_candidate")
+
+    if parsed_output.calls_provider_bridge:
+        blockers.append("output_parser_may_not_call_provider_bridge")
+
+    if parsed_output.calls_live_provider:
+        blockers.append("output_parser_may_not_call_live_provider")
+
+    forbidden_true_flags = {
+        "mutates_trusted_state": parsed_output.mutates_trusted_state,
+        "mutates_runtime_topology": parsed_output.mutates_runtime_topology,
+        "mutates_objective_tree_structure": parsed_output.mutates_objective_tree_structure,
+        "creates_runtime_tasks": parsed_output.creates_runtime_tasks,
+        "routes_or_controls_judgment": parsed_output.routes_or_controls_judgment,
+        "organic_growth_enabled": parsed_output.organic_growth_enabled,
+    }
+
+    for flag_name, flag_value in forbidden_true_flags.items():
+        if flag_value is True:
+            blockers.append(f"output_parser_may_not_{flag_name}")
+
+    blockers.extend(parsed_output.blocking_flags)
+
+    return blockers
