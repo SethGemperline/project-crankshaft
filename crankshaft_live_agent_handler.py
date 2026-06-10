@@ -6,6 +6,7 @@ from typing import Any, Callable, Optional
 from crankshaft_agent_output_parser import (
     CRANKSHAFT_AGENT_OUTPUT_PARSE_STATUS_SUCCESS,
     CRANKSHAFT_AGENT_OUTPUT_STEP_LEAF_EXECUTION,
+    CRANKSHAFT_AGENT_OUTPUT_STEP_OBJECTIVE_INTERPRETATION,
     CrankshaftParsedAgentOutput,
     parse_agent_output,
     validate_parsed_agent_output,
@@ -13,6 +14,7 @@ from crankshaft_agent_output_parser import (
 from crankshaft_agent_prompt_builder import (
     CrankshaftPromptBuildResult,
     build_leaf_execution_prompt,
+    build_objective_interpretation_prompt,
     validate_crankshaft_prompt_build_result,
 )
 from crankshaft_ollama_config import CrankshaftOllamaConfig, make_default_ollama_config
@@ -31,6 +33,7 @@ from objective_agent_runtime_executor import (
 )
 from objective_agent_runtime_step import (
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_EXECUTE_LEAF,
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ROUTE_CHILD_QUESTION,
 )
 
 
@@ -58,11 +61,21 @@ from objective_agent_runtime_step import (
 # - No trusted-state mutation outside the existing handler result envelope.
 
 
-CRANKSHAFT_LIVE_AGENT_HANDLER_VERSION = "v5_45_3_live_agent_handler"
+CRANKSHAFT_LIVE_AGENT_HANDLER_VERSION = "v5_45_4_live_agent_handler"
 
 CRANKSHAFT_LIVE_LEAF_EXECUTION_HANDLER_ID = "v5_45_3_live_execute_leaf_handler"
 CRANKSHAFT_LIVE_LEAF_EXECUTION_RESULT_REF = "live_leaf_execution_result"
 CRANKSHAFT_LIVE_LEAF_EXECUTION_BLOCKED_REF = "live_leaf_execution_blocked"
+
+CRANKSHAFT_LIVE_OBJECTIVE_INTERPRETATION_HANDLER_ID = (
+    "v5_45_4_live_objective_interpretation_handler"
+)
+CRANKSHAFT_LIVE_OBJECTIVE_INTERPRETATION_RESULT_REF = (
+    "live_objective_interpretation_result"
+)
+CRANKSHAFT_LIVE_OBJECTIVE_INTERPRETATION_BLOCKED_REF = (
+    "live_objective_interpretation_blocked"
+)
 
 LiveFallbackHandler = Callable[[Any], ObjectiveAgentRuntimeStepHandlerResult]
 
@@ -107,6 +120,46 @@ class CrankshaftLiveLeafExecutionHandlerReport:
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
+@dataclass(frozen=True)
+class CrankshaftLiveObjectiveInterpretationHandlerReport:
+    version: str
+    report_kind: str
+    built: bool
+
+    handler_id: str
+    step_type: str
+
+    live_provider_enabled: bool
+    fallback_handler_present: bool
+    generate_transport_injected: bool
+    model_check_transport_injected: bool
+
+    handler_callable: bool = True
+    uses_prompt_builder: bool = True
+    uses_provider_bridge: bool = True
+    uses_output_parser: bool = True
+    falls_back_to_stub_when_disabled: bool = True
+
+    # V5.45.4 intended behavior.
+    objective_interpretation_only: bool = True
+    leaf_execution_already_available: bool = True
+    child_proposal_deferred: bool = True
+    answer_synthesis_deferred: bool = True
+    no_new_backbone_stage: bool = True
+
+    # Protected boundaries.
+    mutates_runtime_topology: bool = False
+    mutates_objective_tree_structure: bool = False
+    creates_runtime_tasks: bool = False
+    routes_or_controls_judgment: bool = False
+    organic_growth_enabled: bool = False
+
+    warning_flags: list[str] = field(default_factory=list)
+    blocking_flags: list[str] = field(default_factory=list)
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
 
 @dataclass(frozen=True)
 class _LivePromptNode:
@@ -282,6 +335,105 @@ def _infer_parent_context_from_step(step: Any) -> str:
         or "Runtime execute_leaf step context."
     )
 
+def _infer_objective_node_from_route_step(step: Any) -> _LivePromptNode:
+    target_ref = _first_ref(getattr(step, "target_refs", []))
+    source_ref = _first_ref(getattr(step, "source_refs", []))
+    workflow_ref = _first_ref(getattr(step, "workflow_refs", []))
+
+    node_id = (
+        _ref_text(target_ref, "ref_id")
+        or _step_metadata_text(step, "node_id")
+        or _step_metadata_text(step, "objective_node_id")
+        or _ref_text(source_ref, "ref_id")
+        or _ref_text(workflow_ref, "ref_id")
+        or "live_objective_node"
+    )
+
+    label = (
+        _ref_text(target_ref, "label")
+        or _step_metadata_text(step, "node_label")
+        or _step_metadata_text(step, "objective_node_label")
+        or _ref_text(source_ref, "label")
+        or _ref_text(workflow_ref, "label")
+        or _clean_text(getattr(step, "title", ""))
+        or "Live Objective"
+    )
+
+    description = (
+        _ref_metadata_text(target_ref, "description")
+        or _step_metadata_text(step, "objective_node_description")
+        or _step_metadata_text(step, "node_description")
+        or _clean_text(getattr(step, "rationale", ""))
+    )
+
+    parent_node_id = (
+        _step_metadata_text(step, "parent_node_id")
+        or _ref_metadata_text(target_ref, "parent_node_id")
+        or _ref_metadata_text(source_ref, "parent_node_id")
+    )
+
+    depth_text = (
+        _step_metadata_text(step, "node_depth")
+        or _ref_metadata_text(target_ref, "depth")
+        or "1"
+    )
+
+    try:
+        depth = int(depth_text)
+    except (TypeError, ValueError):
+        depth = 1
+
+    return _LivePromptNode(
+        objective_node_id=node_id,
+        label=label,
+        description=description,
+        parent_objective_node_id=parent_node_id,
+        depth=depth,
+        metadata={
+            "created_by": CRANKSHAFT_LIVE_AGENT_HANDLER_VERSION,
+            "derived_from_route_child_question_step": True,
+        },
+    )
+
+
+def _infer_parent_node_from_route_step(step: Any) -> Optional[_LivePromptNode]:
+    source_ref = _first_ref(getattr(step, "source_refs", []))
+    workflow_ref = _first_ref(getattr(step, "workflow_refs", []))
+
+    parent_node_id = (
+        _step_metadata_text(step, "parent_node_id")
+        or _ref_text(source_ref, "ref_id")
+        or _ref_text(workflow_ref, "ref_id")
+    )
+
+    parent_label = (
+        _step_metadata_text(step, "parent_node_label")
+        or _ref_text(source_ref, "label")
+        or _ref_text(workflow_ref, "label")
+    )
+
+    if not parent_node_id and not parent_label:
+        return None
+
+    return _LivePromptNode(
+        objective_node_id=parent_node_id or "live_objective_parent_node",
+        label=parent_label or parent_node_id or "Parent Objective",
+        description=_step_metadata_text(step, "parent_node_description"),
+        depth=0,
+        metadata={
+            "created_by": CRANKSHAFT_LIVE_AGENT_HANDLER_VERSION,
+            "derived_from_route_child_question_step": True,
+        },
+    )
+
+
+def _infer_objective_parent_context_from_step(step: Any) -> str:
+    return (
+        _step_metadata_text(step, "parent_context")
+        or _step_metadata_text(step, "context")
+        or _clean_text(getattr(step, "rationale", ""))
+        or "Runtime route_child_question step context."
+    )
 
 def _metadata_payload(
     *,
@@ -537,6 +689,268 @@ def make_live_leaf_execution_handler(
 
     return handler
 
+def make_live_objective_interpretation_handler(
+    *,
+    config: Optional[CrankshaftOllamaConfig] = None,
+    fallback_handler: Optional[LiveFallbackHandler] = None,
+    transport: Optional[ProviderGenerateTransport] = None,
+    model_check_transport: Optional[ProviderModelCheckTransport] = None,
+) -> ObjectiveAgentRuntimeStepHandler:
+    """
+    Build an executor-compatible route_child_question pre-step handler.
+
+    If config.enabled is false, this delegates to fallback_handler when present.
+    That preserves the V5.40 deterministic route_child_question stub path.
+    """
+
+    active_config = config or make_default_ollama_config()
+
+    def handler(step: Any) -> ObjectiveAgentRuntimeStepHandlerResult:
+        if _clean_text(getattr(step, "step_type", "")) != OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ROUTE_CHILD_QUESTION:
+            return make_runtime_step_handler_result(
+                handler_id=CRANKSHAFT_LIVE_OBJECTIVE_INTERPRETATION_HANDLER_ID,
+                succeeded=False,
+                result_ref=CRANKSHAFT_LIVE_OBJECTIVE_INTERPRETATION_BLOCKED_REF,
+                result_summary=(
+                    "Live objective interpretation handler received a "
+                    "non-route_child_question step."
+                ),
+                called_live_provider=False,
+                blocking_flags=["live_objective_interpretation_wrong_step_type"],
+                metadata=_metadata_payload(
+                    extra={
+                        "v5_45_decision_point": "objective_interpretation",
+                        "blocked_reason": "wrong_step_type",
+                    },
+                ),
+            )
+
+        if not active_config.enabled:
+            if fallback_handler is not None:
+                fallback_result = fallback_handler(step)
+
+                metadata = dict(getattr(fallback_result, "metadata", {}) or {})
+                metadata["v5_45_4_live_handler_delegated_to_stub"] = True
+                metadata["live_provider_enabled"] = False
+                metadata["objective_interpretation_deferred"] = True
+
+                return make_runtime_step_handler_result(
+                    handler_id=getattr(
+                        fallback_result,
+                        "handler_id",
+                        "v5_45_4_fallback_route_child_question_stub_handler",
+                    ),
+                    succeeded=bool(getattr(fallback_result, "succeeded", False)),
+                    result_ref=_clean_text(getattr(fallback_result, "result_ref", "")),
+                    result_summary=_clean_text(
+                        getattr(fallback_result, "result_summary", "")
+                    ),
+                    mutated_agent_registry=bool(
+                        getattr(fallback_result, "mutated_agent_registry", False)
+                    ),
+                    mutated_leaf_registry=bool(
+                        getattr(fallback_result, "mutated_leaf_registry", False)
+                    ),
+                    mutated_workflow=bool(
+                        getattr(fallback_result, "mutated_workflow", False)
+                    ),
+                    mutated_node_metadata=bool(
+                        getattr(fallback_result, "mutated_node_metadata", False)
+                    ),
+                    created_runtime_tasks=False,
+                    mutated_runtime_topology=False,
+                    mutated_objective_tree_structure=False,
+                    started_recursive_execution=False,
+                    called_live_provider=False,
+                    routed_or_controlled_judgment=False,
+                    warning_flags=list(getattr(fallback_result, "warning_flags", []) or []),
+                    blocking_flags=list(getattr(fallback_result, "blocking_flags", []) or []),
+                    metadata=metadata,
+                )
+
+            return make_runtime_step_handler_result(
+                handler_id=CRANKSHAFT_LIVE_OBJECTIVE_INTERPRETATION_HANDLER_ID,
+                succeeded=False,
+                result_ref=CRANKSHAFT_LIVE_OBJECTIVE_INTERPRETATION_BLOCKED_REF,
+                result_summary=(
+                    "Live provider disabled and no fallback route handler was supplied."
+                ),
+                called_live_provider=False,
+                blocking_flags=["live_provider_disabled_no_fallback_handler"],
+                metadata=_metadata_payload(
+                    extra={
+                        "v5_45_decision_point": "objective_interpretation",
+                        "blocked_reason": "live_provider_disabled_no_fallback_handler",
+                    },
+                ),
+            )
+
+        objective_node = _infer_objective_node_from_route_step(step)
+        parent_node = _infer_parent_node_from_route_step(step)
+        parent_context = _infer_objective_parent_context_from_step(step)
+
+        prompt_result = build_objective_interpretation_prompt(
+            node=objective_node,
+            parent_node=parent_node,
+            parent_context=parent_context,
+        )
+        prompt_blockers = validate_crankshaft_prompt_build_result(prompt_result)
+
+        if prompt_blockers:
+            return make_runtime_step_handler_result(
+                handler_id=CRANKSHAFT_LIVE_OBJECTIVE_INTERPRETATION_HANDLER_ID,
+                succeeded=False,
+                result_ref=CRANKSHAFT_LIVE_OBJECTIVE_INTERPRETATION_BLOCKED_REF,
+                result_summary="Live objective interpretation prompt build failed.",
+                called_live_provider=False,
+                blocking_flags=[f"prompt:{flag}" for flag in prompt_blockers],
+                warning_flags=list(prompt_result.warning_flags),
+                metadata=_metadata_payload(
+                    prompt_result=prompt_result,
+                    extra={
+                        "v5_45_decision_point": "objective_interpretation",
+                        "blocked_reason": "prompt_build_failed",
+                    },
+                ),
+            )
+
+        bridge_result = call_provider_bridge(
+            prompt=prompt_result.prompt_text,
+            config=active_config,
+            context={
+                "v5_45_decision_point": "objective_interpretation",
+                "step_type": OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ROUTE_CHILD_QUESTION,
+                "step_id": _clean_text(getattr(step, "step_id", "")),
+                "node_id": objective_node.objective_node_id,
+                "node_label": objective_node.label,
+                "parent_node_id": getattr(parent_node, "objective_node_id", ""),
+                "parent_node_label": getattr(parent_node, "label", ""),
+            },
+            prompt_ref=(
+                f"{_clean_text(getattr(step, 'step_id', 'live_interpretation'))}"
+                "_interpretation_prompt"
+            ),
+            output_ref=(
+                f"{_clean_text(getattr(step, 'step_id', 'live_interpretation'))}"
+                "_interpretation_output"
+            ),
+            transport=transport,
+            model_check_transport=model_check_transport,
+        )
+        bridge_blockers = validate_provider_bridge_result(bridge_result)
+
+        if bridge_blockers:
+            return make_runtime_step_handler_result(
+                handler_id=CRANKSHAFT_LIVE_OBJECTIVE_INTERPRETATION_HANDLER_ID,
+                succeeded=False,
+                result_ref=CRANKSHAFT_LIVE_OBJECTIVE_INTERPRETATION_BLOCKED_REF,
+                result_summary="Provider bridge result failed validation.",
+                called_live_provider=bool(bridge_result.live_provider_used),
+                blocking_flags=[f"bridge_validation:{flag}" for flag in bridge_blockers],
+                warning_flags=list(bridge_result.warning_flags),
+                metadata=_metadata_payload(
+                    prompt_result=prompt_result,
+                    provider_bridge_result=bridge_result,
+                    extra={
+                        "v5_45_decision_point": "objective_interpretation",
+                        "blocked_reason": "provider_bridge_validation_failed",
+                    },
+                ),
+            )
+
+        if bridge_result.status != CRANKSHAFT_PROVIDER_BRIDGE_STATUS_SUCCESS:
+            return make_runtime_step_handler_result(
+                handler_id=CRANKSHAFT_LIVE_OBJECTIVE_INTERPRETATION_HANDLER_ID,
+                succeeded=False,
+                result_ref=CRANKSHAFT_LIVE_OBJECTIVE_INTERPRETATION_BLOCKED_REF,
+                result_summary=f"Provider bridge returned {bridge_result.status}.",
+                called_live_provider=bool(bridge_result.live_provider_used),
+                blocking_flags=[
+                    f"provider_bridge_status:{bridge_result.status}",
+                    *list(bridge_result.blocking_flags),
+                ],
+                warning_flags=list(bridge_result.warning_flags),
+                metadata=_metadata_payload(
+                    prompt_result=prompt_result,
+                    provider_bridge_result=bridge_result,
+                    extra={
+                        "v5_45_decision_point": "objective_interpretation",
+                        "blocked_reason": "provider_bridge_non_success",
+                    },
+                ),
+            )
+
+        parsed_output = parse_agent_output(
+            provider_result=bridge_result.provider_result,
+            step_type=CRANKSHAFT_AGENT_OUTPUT_STEP_OBJECTIVE_INTERPRETATION,
+            prompt_text=prompt_result.prompt_text,
+        )
+        parse_blockers = validate_parsed_agent_output(parsed_output)
+
+        if (
+            parse_blockers
+            or parsed_output.parse_status != CRANKSHAFT_AGENT_OUTPUT_PARSE_STATUS_SUCCESS
+            or not parsed_output.safe_for_backbone_candidate
+        ):
+            return make_runtime_step_handler_result(
+                handler_id=CRANKSHAFT_LIVE_OBJECTIVE_INTERPRETATION_HANDLER_ID,
+                succeeded=False,
+                result_ref=CRANKSHAFT_LIVE_OBJECTIVE_INTERPRETATION_BLOCKED_REF,
+                result_summary=(
+                    f"Live objective interpretation parse failed: "
+                    f"{parsed_output.parse_status}."
+                ),
+                called_live_provider=bool(bridge_result.live_provider_used),
+                blocking_flags=[f"parse:{flag}" for flag in parse_blockers]
+                or [f"parse_status:{parsed_output.parse_status}"],
+                warning_flags=list(parsed_output.warning_flags),
+                metadata=_metadata_payload(
+                    prompt_result=prompt_result,
+                    provider_bridge_result=bridge_result,
+                    parsed_output=parsed_output,
+                    extra={
+                        "v5_45_decision_point": "objective_interpretation",
+                        "blocked_reason": "parse_failed",
+                    },
+                ),
+            )
+
+        return make_runtime_step_handler_result(
+            handler_id=CRANKSHAFT_LIVE_OBJECTIVE_INTERPRETATION_HANDLER_ID,
+            succeeded=True,
+            result_ref=CRANKSHAFT_LIVE_OBJECTIVE_INTERPRETATION_RESULT_REF,
+            result_summary=parsed_output.parsed_text,
+            mutated_workflow=True,
+            called_live_provider=bool(bridge_result.live_provider_used),
+            created_runtime_tasks=False,
+            mutated_runtime_topology=False,
+            mutated_objective_tree_structure=False,
+            started_recursive_execution=False,
+            routed_or_controlled_judgment=False,
+            warning_flags=[
+                *list(prompt_result.warning_flags),
+                *list(bridge_result.warning_flags),
+                *list(parsed_output.warning_flags),
+            ],
+            blocking_flags=[],
+            metadata=_metadata_payload(
+                prompt_result=prompt_result,
+                provider_bridge_result=bridge_result,
+                parsed_output=parsed_output,
+                extra={
+                    "v5_45_decision_point": "objective_interpretation",
+                    "live_objective_interpretation_result_ref": (
+                        CRANKSHAFT_LIVE_OBJECTIVE_INTERPRETATION_RESULT_REF
+                    ),
+                    "objective_interpretation": parsed_output.parsed_text,
+                    "candidate_material_only": True,
+                    "child_proposal_deferred_to_v5_45_5": True,
+                    "no_new_backbone_stage": True,
+                },
+            ),
+        )
+
+    return handler
 
 def build_live_leaf_execution_handler_report(
     *,
@@ -565,6 +979,87 @@ def build_live_leaf_execution_handler_report(
         },
     )
 
+def build_live_objective_interpretation_handler_report(
+    *,
+    config: Optional[CrankshaftOllamaConfig] = None,
+    fallback_handler: Optional[LiveFallbackHandler] = None,
+    transport: Optional[ProviderGenerateTransport] = None,
+    model_check_transport: Optional[ProviderModelCheckTransport] = None,
+) -> CrankshaftLiveObjectiveInterpretationHandlerReport:
+    active_config = config or make_default_ollama_config()
+
+    return CrankshaftLiveObjectiveInterpretationHandlerReport(
+        version=CRANKSHAFT_LIVE_AGENT_HANDLER_VERSION,
+        report_kind="crankshaft_live_objective_interpretation_handler_report",
+        built=True,
+        handler_id=CRANKSHAFT_LIVE_OBJECTIVE_INTERPRETATION_HANDLER_ID,
+        step_type=OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ROUTE_CHILD_QUESTION,
+        live_provider_enabled=bool(active_config.enabled),
+        fallback_handler_present=fallback_handler is not None,
+        generate_transport_injected=transport is not None,
+        model_check_transport_injected=model_check_transport is not None,
+        metadata={
+            "v5_45_slice": "V5.45.4",
+            "provider_bridge_entrypoint": "call_provider_bridge",
+            "prompt_builder_entrypoint": "build_objective_interpretation_prompt",
+            "output_parser_entrypoint": "parse_agent_output",
+            "child_proposal_deferred_to": "V5.45.5",
+        },
+    )
+
+
+def validate_live_objective_interpretation_handler_report(
+    report: Optional[CrankshaftLiveObjectiveInterpretationHandlerReport],
+) -> list[str]:
+    blockers: list[str] = []
+
+    if report is None:
+        return ["missing_live_objective_interpretation_handler_report"]
+
+    if report.version != CRANKSHAFT_LIVE_AGENT_HANDLER_VERSION:
+        blockers.append("invalid_live_agent_handler_version")
+
+    if not report.built:
+        blockers.append("live_objective_interpretation_handler_not_built")
+
+    if report.handler_id != CRANKSHAFT_LIVE_OBJECTIVE_INTERPRETATION_HANDLER_ID:
+        blockers.append("invalid_live_objective_interpretation_handler_id")
+
+    if report.step_type != OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ROUTE_CHILD_QUESTION:
+        blockers.append("live_objective_interpretation_must_target_route_child_question")
+
+    required_true_flags = {
+        "handler_callable": report.handler_callable,
+        "uses_prompt_builder": report.uses_prompt_builder,
+        "uses_provider_bridge": report.uses_provider_bridge,
+        "uses_output_parser": report.uses_output_parser,
+        "falls_back_to_stub_when_disabled": report.falls_back_to_stub_when_disabled,
+        "objective_interpretation_only": report.objective_interpretation_only,
+        "leaf_execution_already_available": report.leaf_execution_already_available,
+        "child_proposal_deferred": report.child_proposal_deferred,
+        "answer_synthesis_deferred": report.answer_synthesis_deferred,
+        "no_new_backbone_stage": report.no_new_backbone_stage,
+    }
+
+    for flag_name, flag_value in required_true_flags.items():
+        if flag_value is not True:
+            blockers.append(f"live_objective_interpretation_requires_{flag_name}")
+
+    forbidden_true_flags = {
+        "mutates_runtime_topology": report.mutates_runtime_topology,
+        "mutates_objective_tree_structure": report.mutates_objective_tree_structure,
+        "creates_runtime_tasks": report.creates_runtime_tasks,
+        "routes_or_controls_judgment": report.routes_or_controls_judgment,
+        "organic_growth_enabled": report.organic_growth_enabled,
+    }
+
+    for flag_name, flag_value in forbidden_true_flags.items():
+        if flag_value is True:
+            blockers.append(f"live_objective_interpretation_may_not_{flag_name}")
+
+    blockers.extend(report.blocking_flags)
+
+    return blockers
 
 def validate_live_leaf_execution_handler_report(
     report: Optional[CrankshaftLiveLeafExecutionHandlerReport],
