@@ -211,6 +211,7 @@ SMOKE_TESTS = [
     ("V5.45.6 live answer synthesis handler", "v5_45_6_live_answer_synthesis_handler_tests.py"),
     ("V5.45.7 diagnostic panel live call section", "v5_45_7_diagnostic_panel_live_call_section_tests.py"),
     ("V5.45.8 live intelligence smoke signoff", "v5_45_8_live_intelligence_smoke_signoff_tests.py"),
+    ("V5.45.9 live runtime wiring", "v5_45_9_live_runtime_wiring_tests.py"),
 ]
 
 

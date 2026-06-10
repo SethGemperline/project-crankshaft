@@ -420,7 +420,9 @@ class CrankshaftMainWindow(QMainWindow):
 
     def rebuild_handler_registry(self) -> None:
         self.handler_registry, self.handler_registry_blocking_flags = (
-            build_crankshaft_handler_registry()
+            build_crankshaft_handler_registry(
+                ollama_config=getattr(self, "ollama_config", None),
+            )
         )
 
     def _build_registry_lifecycle_menu(self) -> None:
@@ -526,19 +528,38 @@ class CrankshaftMainWindow(QMainWindow):
                 f"Provider status refreshed — Ollama status unclear: {detail}"
             )
 
+        return
+
     def handle_toggle_live_provider_requested(self) -> None:
         if self.ollama_config.enabled:
             self.ollama_config = disable_ollama_provider(self.ollama_config)
+            self.rebuild_handler_registry()
             self._sync_live_provider_toggle_text()
             self.refresh_provider_status_indicator(show_action=False)
+
+            if self.handler_registry_blocking_flags:
+                self.status_bar.show_blocked(
+                    "Live provider disabled, but registry rebuild blocked — "
+                    + ", ".join(self.handler_registry_blocking_flags)
+                )
+                return
+
             self.status_bar.show_ready(
                 "Live provider disabled — stub provider path remains default."
             )
             return
 
         self.ollama_config = enable_ollama_provider(self.ollama_config)
+        self.rebuild_handler_registry()
         self._sync_live_provider_toggle_text()
         self.refresh_provider_status_indicator(show_action=False)
+
+        if self.handler_registry_blocking_flags:
+            self.status_bar.show_blocked(
+                "Live provider enabled, but live registry rebuild blocked — "
+                + ", ".join(self.handler_registry_blocking_flags)
+            )
+            return
 
         if (
             self.latest_ollama_check_result is not None

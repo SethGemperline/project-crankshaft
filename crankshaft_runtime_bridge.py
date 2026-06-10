@@ -34,7 +34,7 @@ from objective_agent_v540_handler_registry import (
     make_v540_stub_handler_registry,
     validate_v540_handler_registry_population_report,
 )
-
+from crankshaft_live_handler_registry import make_crankshaft_live_handler_registry
 
 # ============================================================
 # PROJECT CRANKSHAFT V5.41.1
@@ -211,17 +211,20 @@ def bootstrap_crankshaft_workflow(
         bootstrap_id=bootstrap_id,
     )
 
-def build_crankshaft_handler_registry() -> tuple[
+def build_crankshaft_handler_registry(
+    *,
+    ollama_config: Any = None,
+) -> tuple[
     Optional[ObjectiveAgentRuntimeHandlerRegistry],
     list[str],
 ]:
     """
     Build and validate the Project Crankshaft runtime handler registry once.
 
-    V5.42.5 registry lifecycle rule:
-    callers may construct the handler registry once, store it, and pass it into
-    run_crankshaft_one_step() repeatedly instead of forcing the bridge to rebuild
-    the registry on every step.
+    V5.45.9:
+    - default path remains the V5.40 deterministic stub registry
+    - when an enabled Ollama config is supplied, build a live-over-stub registry
+      that wraps selected V5.45 decision-point handlers
     """
 
     blocking_flags: list[str] = []
@@ -237,7 +240,13 @@ def build_crankshaft_handler_registry() -> tuple[
             for flag in registry_report_blockers
         )
 
-    handler_registry = make_v540_stub_handler_registry()
+    if getattr(ollama_config, "enabled", False):
+        handler_registry = make_crankshaft_live_handler_registry(
+            config=ollama_config,
+        )
+    else:
+        handler_registry = make_v540_stub_handler_registry()
+
     handler_registry_blockers = validate_runtime_handler_registry(handler_registry)
 
     if handler_registry_blockers:
@@ -286,6 +295,31 @@ def _normalize_handler_registry_argument(
         return unpacked_registry, blockers
 
     return handler_registry, []
+
+def _handler_registry_allows_live_provider(
+    handler_registry: Optional[ObjectiveAgentRuntimeHandlerRegistry],
+) -> bool:
+    if handler_registry is None:
+        return False
+
+    registrations = getattr(handler_registry, "registrations_by_step_type", {}) or {}
+
+    if not isinstance(registrations, dict):
+        return False
+
+    for registration in registrations.values():
+        metadata = getattr(registration, "metadata", {}) or {}
+
+        if not isinstance(metadata, dict):
+            continue
+
+        if (
+            metadata.get("v5_45_live_handler_registry") is True
+            and metadata.get("live_provider_enabled") is True
+        ):
+            return True
+
+    return False
 
 def _infer_trace_owner_node_id(
     *,
@@ -459,6 +493,8 @@ def run_crankshaft_one_step(
     if registry is None:
         blocking_flags.append("crankshaft_runtime_bridge_missing_registry")
 
+    provider_calls_allowed = _handler_registry_allows_live_provider(handler_registry)
+
     loop_config = make_runtime_loop_config(
         loop_id=f"{cleaned_bridge_id}_loop",
         budget=make_runtime_loop_budget(
@@ -468,7 +504,7 @@ def run_crankshaft_one_step(
             require_trace_for_each_step=True,
             require_pause_after_each_step=False,
             require_explicit_handlers=True,
-            provider_calls_allowed=False,
+            provider_calls_allowed=provider_calls_allowed,
             judgment_control_allowed=False,
             organic_growth_allowed=False,
         ),
@@ -481,6 +517,9 @@ def run_crankshaft_one_step(
             "bridge_id": cleaned_bridge_id,
             "backend_only": True,
             "pyqt6_imports_used": False,
+            "v5_45_slice": "V5.45.9",
+            "provider_calls_allowed": provider_calls_allowed,
+            "live_handler_registry_active": provider_calls_allowed,
         },
     )
 
