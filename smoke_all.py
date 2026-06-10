@@ -217,6 +217,7 @@ SMOKE_TESTS = [
     ("V5.46.2 play timer live mode", "v5_46_2_play_timer_live_mode_tests.py"),
     ("V5.46.3 live success path opt-in", "v5_46_3_live_success_path_opt_in_tests.py"),
     ("V5.46.4.1 UI live provider timeout", "v5_46_4_1_ui_live_provider_timeout_tests.py"),
+    ("V5.46.4.2 live route step boundary permission", "v5_46_4_2_live_route_step_boundary_permission_tests.py"),
 ]
 
 

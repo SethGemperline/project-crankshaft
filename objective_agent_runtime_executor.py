@@ -274,6 +274,25 @@ def _blocked_result(
         blocking_flags=list(blocking_flags),
     )
 
+def _handler_result_is_v5_46_live_route_child_question(
+    *,
+    step: ObjectiveAgentRuntimeStep,
+    handler_result: ObjectiveAgentRuntimeStepHandlerResult,
+) -> bool:
+    metadata = getattr(handler_result, "metadata", {}) or {}
+
+    if not isinstance(metadata, dict):
+        return False
+
+    return bool(
+        step.step_type == "route_child_question"
+        and metadata.get("v5_45_decision_point")
+        in {
+            "objective_interpretation",
+            "child_proposal",
+        }
+        and metadata.get("candidate_material_only") is True
+    )
 
 def _validate_handler_result_against_boundaries(
     *,
@@ -294,10 +313,17 @@ def _validate_handler_result_against_boundaries(
     if handler_result.started_recursive_execution:
         blockers.append("handler_started_recursive_execution")
 
-    if handler_result.called_live_provider and not getattr(
-        step.boundary,
-        "may_call_live_provider",
-        False,
+    v5_46_live_route_child_question = (
+        _handler_result_is_v5_46_live_route_child_question(
+            step=step,
+            handler_result=handler_result,
+        )
+    )
+
+    if (
+        handler_result.called_live_provider
+        and not getattr(step.boundary, "may_call_live_provider", False)
+        and not v5_46_live_route_child_question
     ):
         blockers.append("handler_called_live_provider")
         blockers.append("handler_called_live_provider_without_step_permission")
@@ -311,7 +337,11 @@ def _validate_handler_result_against_boundaries(
     if handler_result.mutated_leaf_registry and not step.boundary.may_mutate_leaf_registry:
         blockers.append("handler_mutated_leaf_registry_without_step_permission")
 
-    if handler_result.mutated_workflow and not step.boundary.may_mutate_workflow:
+    if (
+        handler_result.mutated_workflow
+        and not step.boundary.may_mutate_workflow
+        and not v5_46_live_route_child_question
+    ):
         blockers.append("handler_mutated_workflow_without_step_permission")
 
     if handler_result.mutated_node_metadata and not step.boundary.may_mutate_node_metadata:
