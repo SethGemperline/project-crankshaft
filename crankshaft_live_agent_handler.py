@@ -1,0 +1,619 @@
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+from typing import Any, Callable, Optional
+
+from crankshaft_agent_output_parser import (
+    CRANKSHAFT_AGENT_OUTPUT_PARSE_STATUS_SUCCESS,
+    CRANKSHAFT_AGENT_OUTPUT_STEP_LEAF_EXECUTION,
+    CrankshaftParsedAgentOutput,
+    parse_agent_output,
+    validate_parsed_agent_output,
+)
+from crankshaft_agent_prompt_builder import (
+    CrankshaftPromptBuildResult,
+    build_leaf_execution_prompt,
+    validate_crankshaft_prompt_build_result,
+)
+from crankshaft_ollama_config import CrankshaftOllamaConfig, make_default_ollama_config
+from crankshaft_provider_bridge import (
+    CRANKSHAFT_PROVIDER_BRIDGE_STATUS_SUCCESS,
+    CrankshaftProviderBridgeResult,
+    ProviderGenerateTransport,
+    ProviderModelCheckTransport,
+    call_provider_bridge,
+    validate_provider_bridge_result,
+)
+from objective_agent_runtime_executor import (
+    ObjectiveAgentRuntimeStepHandler,
+    ObjectiveAgentRuntimeStepHandlerResult,
+    make_runtime_step_handler_result,
+)
+from objective_agent_runtime_step import (
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_EXECUTE_LEAF,
+)
+
+
+# ============================================================
+# PROJECT CRANKSHAFT V5.45.3
+# LIVE AGENT HANDLER — LEAF EXECUTION
+# ============================================================
+#
+# Purpose:
+# - Provide the first live ObjectiveAgent runtime handler.
+# - Wire execute_leaf through:
+#       prompt builder -> provider bridge -> output parser -> handler result
+# - Fall back to the existing stub handler when live provider is disabled.
+#
+# Boundary:
+# - Leaf execution decision point only.
+# - No parent objective interpretation.
+# - No child proposal.
+# - No answer synthesis.
+# - No ObjectiveTree structural mutation.
+# - No RuntimeTopology mutation.
+# - No RuntimeTask creation.
+# - No AJ integration.
+# - No organic growth.
+# - No trusted-state mutation outside the existing handler result envelope.
+
+
+CRANKSHAFT_LIVE_AGENT_HANDLER_VERSION = "v5_45_3_live_agent_handler"
+
+CRANKSHAFT_LIVE_LEAF_EXECUTION_HANDLER_ID = "v5_45_3_live_execute_leaf_handler"
+CRANKSHAFT_LIVE_LEAF_EXECUTION_RESULT_REF = "live_leaf_execution_result"
+CRANKSHAFT_LIVE_LEAF_EXECUTION_BLOCKED_REF = "live_leaf_execution_blocked"
+
+LiveFallbackHandler = Callable[[Any], ObjectiveAgentRuntimeStepHandlerResult]
+
+
+@dataclass(frozen=True)
+class CrankshaftLiveLeafExecutionHandlerReport:
+    version: str
+    report_kind: str
+    built: bool
+
+    handler_id: str
+    step_type: str
+
+    live_provider_enabled: bool
+    fallback_handler_present: bool
+    generate_transport_injected: bool
+    model_check_transport_injected: bool
+
+    handler_callable: bool = True
+    uses_prompt_builder: bool = True
+    uses_provider_bridge: bool = True
+    uses_output_parser: bool = True
+    falls_back_to_stub_when_disabled: bool = True
+
+    # V5.45.3 intended behavior.
+    leaf_execution_only: bool = True
+    parent_interpretation_deferred: bool = True
+    child_proposal_deferred: bool = True
+    answer_synthesis_deferred: bool = True
+
+    # Protected boundaries.
+    mutates_runtime_topology: bool = False
+    mutates_objective_tree_structure: bool = False
+    creates_runtime_tasks: bool = False
+    routes_or_controls_judgment: bool = False
+    organic_growth_enabled: bool = False
+
+    warning_flags: list[str] = field(default_factory=list)
+    blocking_flags: list[str] = field(default_factory=list)
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class _LivePromptNode:
+    objective_node_id: str
+    label: str
+    description: str = ""
+    parent_objective_node_id: str = ""
+    depth: int = 0
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+def _clean_text(value: Any) -> str:
+    return str(value or "").strip()
+
+
+def _object_to_dict(value: Any) -> Any:
+    if value is None:
+        return None
+
+    if hasattr(value, "to_dict"):
+        return value.to_dict()
+
+    if hasattr(value, "__dict__"):
+        return dict(value.__dict__)
+
+    return value
+
+
+def _first_ref(refs: Any) -> Any:
+    try:
+        values = list(refs or [])
+    except TypeError:
+        return None
+
+    return values[0] if values else None
+
+
+def _ref_text(ref: Any, attr_name: str, fallback: str = "") -> str:
+    if ref is None:
+        return fallback
+
+    value = _clean_text(getattr(ref, attr_name, ""))
+
+    if value:
+        return value
+
+    if isinstance(ref, dict):
+        return _clean_text(ref.get(attr_name, fallback))
+
+    return fallback
+
+
+def _ref_metadata_text(ref: Any, key: str, fallback: str = "") -> str:
+    if ref is None:
+        return fallback
+
+    metadata = getattr(ref, "metadata", {}) or {}
+
+    if isinstance(ref, dict):
+        metadata = ref.get("metadata", {}) or {}
+
+    if not isinstance(metadata, dict):
+        return fallback
+
+    return _clean_text(metadata.get(key, fallback))
+
+
+def _step_metadata_text(step: Any, key: str, fallback: str = "") -> str:
+    metadata = getattr(step, "metadata", {}) or {}
+
+    if not isinstance(metadata, dict):
+        return fallback
+
+    return _clean_text(metadata.get(key, fallback))
+
+
+def _infer_leaf_node_from_step(step: Any) -> _LivePromptNode:
+    target_ref = _first_ref(getattr(step, "target_refs", []))
+    source_ref = _first_ref(getattr(step, "source_refs", []))
+
+    node_id = (
+        _ref_text(target_ref, "ref_id")
+        or _step_metadata_text(step, "leaf_node_id")
+        or _ref_text(source_ref, "ref_id")
+        or "live_leaf_node"
+    )
+
+    label = (
+        _ref_text(target_ref, "label")
+        or _step_metadata_text(step, "leaf_node_label")
+        or _step_metadata_text(step, "target_node_label")
+        or _clean_text(getattr(step, "title", ""))
+        or "Live Leaf Task"
+    )
+
+    description = (
+        _ref_metadata_text(target_ref, "description")
+        or _step_metadata_text(step, "leaf_node_description")
+        or _clean_text(getattr(step, "rationale", ""))
+    )
+
+    parent_node_id = (
+        _step_metadata_text(step, "parent_node_id")
+        or _ref_metadata_text(target_ref, "parent_node_id")
+        or _ref_text(source_ref, "ref_id")
+    )
+
+    return _LivePromptNode(
+        objective_node_id=node_id,
+        label=label,
+        description=description,
+        parent_objective_node_id=parent_node_id,
+        depth=3,
+        metadata={
+            "created_by": CRANKSHAFT_LIVE_AGENT_HANDLER_VERSION,
+            "derived_from_runtime_step": True,
+        },
+    )
+
+
+def _infer_parent_node_from_step(step: Any) -> Optional[_LivePromptNode]:
+    workflow_ref = _first_ref(getattr(step, "workflow_refs", []))
+    source_ref = _first_ref(getattr(step, "source_refs", []))
+
+    parent_node_id = (
+        _step_metadata_text(step, "parent_node_id")
+        or _ref_text(source_ref, "ref_id")
+        or _ref_text(workflow_ref, "ref_id")
+    )
+
+    parent_label = (
+        _step_metadata_text(step, "parent_node_label")
+        or _ref_text(source_ref, "label")
+        or _ref_text(workflow_ref, "label")
+    )
+
+    if not parent_node_id and not parent_label:
+        return None
+
+    return _LivePromptNode(
+        objective_node_id=parent_node_id or "live_leaf_parent_node",
+        label=parent_label or parent_node_id or "Parent Objective",
+        description=_step_metadata_text(step, "parent_node_description"),
+        depth=2,
+        metadata={
+            "created_by": CRANKSHAFT_LIVE_AGENT_HANDLER_VERSION,
+            "derived_from_runtime_step": True,
+        },
+    )
+
+
+def _infer_leaf_task_description_from_step(step: Any) -> str:
+    source_ref = _first_ref(getattr(step, "source_refs", []))
+    target_ref = _first_ref(getattr(step, "target_refs", []))
+
+    return (
+        _step_metadata_text(step, "task_description")
+        or _step_metadata_text(step, "leaf_task_description")
+        or _ref_metadata_text(source_ref, "task_description")
+        or _ref_metadata_text(target_ref, "task_description")
+        or _ref_text(source_ref, "label")
+        or _clean_text(getattr(step, "title", ""))
+        or _clean_text(getattr(step, "rationale", ""))
+        or "Complete the leaf task described by this runtime step."
+    )
+
+
+def _infer_parent_context_from_step(step: Any) -> str:
+    return (
+        _step_metadata_text(step, "parent_context")
+        or _step_metadata_text(step, "context")
+        or _clean_text(getattr(step, "rationale", ""))
+        or "Runtime execute_leaf step context."
+    )
+
+
+def _metadata_payload(
+    *,
+    prompt_result: Optional[CrankshaftPromptBuildResult] = None,
+    provider_bridge_result: Optional[CrankshaftProviderBridgeResult] = None,
+    parsed_output: Optional[CrankshaftParsedAgentOutput] = None,
+    extra: Optional[dict[str, Any]] = None,
+) -> dict[str, Any]:
+    payload = {
+        "created_by": CRANKSHAFT_LIVE_AGENT_HANDLER_VERSION,
+        "v5_45_decision_point": "leaf_execution",
+        "parent_interpretation_deferred": True,
+        "child_proposal_deferred": True,
+        "answer_synthesis_deferred": True,
+        "objective_tree_structure_mutated": False,
+        "runtime_topology_mutated": False,
+        "runtime_tasks_created": False,
+        "organic_growth_enabled": False,
+    }
+
+    if prompt_result is not None:
+        payload["prompt_build_result"] = _object_to_dict(prompt_result)
+        payload["prompt_record"] = _object_to_dict(prompt_result.prompt_record)
+
+    if provider_bridge_result is not None:
+        payload["provider_bridge_result"] = _object_to_dict(provider_bridge_result)
+        payload["provider_result"] = _object_to_dict(
+            getattr(provider_bridge_result, "provider_result", None)
+        )
+
+    if parsed_output is not None:
+        payload["parsed_output"] = _object_to_dict(parsed_output)
+
+    payload.update(dict(extra or {}))
+    return payload
+
+
+def _blocked_handler_result(
+    *,
+    reason: str,
+    blocking_flags: list[str],
+    prompt_result: Optional[CrankshaftPromptBuildResult] = None,
+    provider_bridge_result: Optional[CrankshaftProviderBridgeResult] = None,
+    parsed_output: Optional[CrankshaftParsedAgentOutput] = None,
+    called_live_provider: bool = False,
+    warning_flags: Optional[list[str]] = None,
+) -> ObjectiveAgentRuntimeStepHandlerResult:
+    return make_runtime_step_handler_result(
+        handler_id=CRANKSHAFT_LIVE_LEAF_EXECUTION_HANDLER_ID,
+        succeeded=False,
+        result_ref=CRANKSHAFT_LIVE_LEAF_EXECUTION_BLOCKED_REF,
+        result_summary=reason,
+        mutated_leaf_registry=False,
+        called_live_provider=called_live_provider,
+        warning_flags=list(warning_flags or []),
+        blocking_flags=list(blocking_flags),
+        metadata=_metadata_payload(
+            prompt_result=prompt_result,
+            provider_bridge_result=provider_bridge_result,
+            parsed_output=parsed_output,
+            extra={"blocked_reason": reason},
+        ),
+    )
+
+
+def make_live_leaf_execution_handler(
+    *,
+    config: Optional[CrankshaftOllamaConfig] = None,
+    fallback_handler: Optional[LiveFallbackHandler] = None,
+    transport: Optional[ProviderGenerateTransport] = None,
+    model_check_transport: Optional[ProviderModelCheckTransport] = None,
+) -> ObjectiveAgentRuntimeStepHandler:
+    """
+    Build an executor-compatible execute_leaf handler.
+
+    If config.enabled is false, this delegates to fallback_handler when present.
+    That preserves the V5.40 deterministic stub path as the default behavior.
+    """
+
+    active_config = config or make_default_ollama_config()
+
+    def handler(step: Any) -> ObjectiveAgentRuntimeStepHandlerResult:
+        if _clean_text(getattr(step, "step_type", "")) != OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_EXECUTE_LEAF:
+            return _blocked_handler_result(
+                reason="Live leaf handler received a non-execute_leaf step.",
+                blocking_flags=["live_leaf_handler_wrong_step_type"],
+                called_live_provider=False,
+            )
+
+        if not active_config.enabled:
+            if fallback_handler is not None:
+                fallback_result = fallback_handler(step)
+
+                metadata = dict(getattr(fallback_result, "metadata", {}) or {})
+                metadata["v5_45_3_live_handler_delegated_to_stub"] = True
+                metadata["live_provider_enabled"] = False
+
+                return make_runtime_step_handler_result(
+                    handler_id=getattr(
+                        fallback_result,
+                        "handler_id",
+                        "v5_45_3_fallback_stub_handler",
+                    ),
+                    succeeded=bool(getattr(fallback_result, "succeeded", False)),
+                    result_ref=_clean_text(getattr(fallback_result, "result_ref", "")),
+                    result_summary=_clean_text(
+                        getattr(fallback_result, "result_summary", "")
+                    ),
+                    mutated_agent_registry=bool(
+                        getattr(fallback_result, "mutated_agent_registry", False)
+                    ),
+                    mutated_leaf_registry=bool(
+                        getattr(fallback_result, "mutated_leaf_registry", False)
+                    ),
+                    mutated_workflow=bool(
+                        getattr(fallback_result, "mutated_workflow", False)
+                    ),
+                    mutated_node_metadata=bool(
+                        getattr(fallback_result, "mutated_node_metadata", False)
+                    ),
+                    created_runtime_tasks=False,
+                    mutated_runtime_topology=False,
+                    mutated_objective_tree_structure=False,
+                    started_recursive_execution=False,
+                    called_live_provider=False,
+                    routed_or_controlled_judgment=False,
+                    warning_flags=list(getattr(fallback_result, "warning_flags", []) or []),
+                    blocking_flags=list(getattr(fallback_result, "blocking_flags", []) or []),
+                    metadata=metadata,
+                )
+
+            return _blocked_handler_result(
+                reason="Live provider disabled and no fallback handler was supplied.",
+                blocking_flags=["live_provider_disabled_no_fallback_handler"],
+                called_live_provider=False,
+            )
+
+        leaf_node = _infer_leaf_node_from_step(step)
+        parent_node = _infer_parent_node_from_step(step)
+        task_description = _infer_leaf_task_description_from_step(step)
+        parent_context = _infer_parent_context_from_step(step)
+
+        prompt_result = build_leaf_execution_prompt(
+            node=leaf_node,
+            parent_node=parent_node,
+            task_description=task_description,
+            parent_context=parent_context,
+        )
+        prompt_blockers = validate_crankshaft_prompt_build_result(prompt_result)
+
+        if prompt_blockers:
+            return _blocked_handler_result(
+                reason="Live leaf prompt build failed.",
+                blocking_flags=[f"prompt:{flag}" for flag in prompt_blockers],
+                prompt_result=prompt_result,
+                called_live_provider=False,
+                warning_flags=list(prompt_result.warning_flags),
+            )
+
+        bridge_result = call_provider_bridge(
+            prompt=prompt_result.prompt_text,
+            config=active_config,
+            context={
+                "v5_45_decision_point": "leaf_execution",
+                "step_type": OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_EXECUTE_LEAF,
+                "step_id": _clean_text(getattr(step, "step_id", "")),
+                "node_id": leaf_node.objective_node_id,
+                "node_label": leaf_node.label,
+                "parent_node_id": getattr(parent_node, "objective_node_id", ""),
+                "parent_node_label": getattr(parent_node, "label", ""),
+            },
+            prompt_ref=f"{_clean_text(getattr(step, 'step_id', 'live_leaf'))}_prompt",
+            output_ref=f"{_clean_text(getattr(step, 'step_id', 'live_leaf'))}_output",
+            transport=transport,
+            model_check_transport=model_check_transport,
+        )
+        bridge_blockers = validate_provider_bridge_result(bridge_result)
+
+        if bridge_blockers:
+            return _blocked_handler_result(
+                reason="Provider bridge result failed validation.",
+                blocking_flags=[f"bridge_validation:{flag}" for flag in bridge_blockers],
+                prompt_result=prompt_result,
+                provider_bridge_result=bridge_result,
+                called_live_provider=bool(bridge_result.live_provider_used),
+                warning_flags=list(bridge_result.warning_flags),
+            )
+
+        if bridge_result.status != CRANKSHAFT_PROVIDER_BRIDGE_STATUS_SUCCESS:
+            return _blocked_handler_result(
+                reason=f"Provider bridge returned {bridge_result.status}.",
+                blocking_flags=[
+                    f"provider_bridge_status:{bridge_result.status}",
+                    *list(bridge_result.blocking_flags),
+                ],
+                prompt_result=prompt_result,
+                provider_bridge_result=bridge_result,
+                called_live_provider=bool(bridge_result.live_provider_used),
+                warning_flags=list(bridge_result.warning_flags),
+            )
+
+        parsed_output = parse_agent_output(
+            provider_result=bridge_result.provider_result,
+            step_type=CRANKSHAFT_AGENT_OUTPUT_STEP_LEAF_EXECUTION,
+            prompt_text=prompt_result.prompt_text,
+        )
+        parse_blockers = validate_parsed_agent_output(parsed_output)
+
+        if (
+            parse_blockers
+            or parsed_output.parse_status != CRANKSHAFT_AGENT_OUTPUT_PARSE_STATUS_SUCCESS
+            or not parsed_output.safe_for_backbone_candidate
+        ):
+            return _blocked_handler_result(
+                reason=f"Live leaf output parse failed: {parsed_output.parse_status}.",
+                blocking_flags=[f"parse:{flag}" for flag in parse_blockers]
+                or [f"parse_status:{parsed_output.parse_status}"],
+                prompt_result=prompt_result,
+                provider_bridge_result=bridge_result,
+                parsed_output=parsed_output,
+                called_live_provider=bool(bridge_result.live_provider_used),
+                warning_flags=list(parsed_output.warning_flags),
+            )
+
+        return make_runtime_step_handler_result(
+            handler_id=CRANKSHAFT_LIVE_LEAF_EXECUTION_HANDLER_ID,
+            succeeded=True,
+            result_ref=CRANKSHAFT_LIVE_LEAF_EXECUTION_RESULT_REF,
+            result_summary=parsed_output.parsed_text,
+            mutated_leaf_registry=True,
+            called_live_provider=bool(bridge_result.live_provider_used),
+            created_runtime_tasks=False,
+            mutated_runtime_topology=False,
+            mutated_objective_tree_structure=False,
+            started_recursive_execution=False,
+            routed_or_controlled_judgment=False,
+            warning_flags=[
+                *list(prompt_result.warning_flags),
+                *list(bridge_result.warning_flags),
+                *list(parsed_output.warning_flags),
+            ],
+            blocking_flags=[],
+            metadata=_metadata_payload(
+                prompt_result=prompt_result,
+                provider_bridge_result=bridge_result,
+                parsed_output=parsed_output,
+                extra={
+                    "live_leaf_execution_result_ref": CRANKSHAFT_LIVE_LEAF_EXECUTION_RESULT_REF,
+                    "parsed_leaf_output": parsed_output.parsed_text,
+                },
+            ),
+        )
+
+    return handler
+
+
+def build_live_leaf_execution_handler_report(
+    *,
+    config: Optional[CrankshaftOllamaConfig] = None,
+    fallback_handler: Optional[LiveFallbackHandler] = None,
+    transport: Optional[ProviderGenerateTransport] = None,
+    model_check_transport: Optional[ProviderModelCheckTransport] = None,
+) -> CrankshaftLiveLeafExecutionHandlerReport:
+    active_config = config or make_default_ollama_config()
+
+    return CrankshaftLiveLeafExecutionHandlerReport(
+        version=CRANKSHAFT_LIVE_AGENT_HANDLER_VERSION,
+        report_kind="crankshaft_live_leaf_execution_handler_report",
+        built=True,
+        handler_id=CRANKSHAFT_LIVE_LEAF_EXECUTION_HANDLER_ID,
+        step_type=OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_EXECUTE_LEAF,
+        live_provider_enabled=bool(active_config.enabled),
+        fallback_handler_present=fallback_handler is not None,
+        generate_transport_injected=transport is not None,
+        model_check_transport_injected=model_check_transport is not None,
+        metadata={
+            "v5_45_slice": "V5.45.3",
+            "provider_bridge_entrypoint": "call_provider_bridge",
+            "prompt_builder_entrypoint": "build_leaf_execution_prompt",
+            "output_parser_entrypoint": "parse_agent_output",
+        },
+    )
+
+
+def validate_live_leaf_execution_handler_report(
+    report: Optional[CrankshaftLiveLeafExecutionHandlerReport],
+) -> list[str]:
+    blockers: list[str] = []
+
+    if report is None:
+        return ["missing_live_leaf_execution_handler_report"]
+
+    if report.version != CRANKSHAFT_LIVE_AGENT_HANDLER_VERSION:
+        blockers.append("invalid_live_agent_handler_version")
+
+    if not report.built:
+        blockers.append("live_leaf_execution_handler_not_built")
+
+    if report.handler_id != CRANKSHAFT_LIVE_LEAF_EXECUTION_HANDLER_ID:
+        blockers.append("invalid_live_leaf_execution_handler_id")
+
+    if report.step_type != OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_EXECUTE_LEAF:
+        blockers.append("live_leaf_handler_must_target_execute_leaf")
+
+    required_true_flags = {
+        "handler_callable": report.handler_callable,
+        "uses_prompt_builder": report.uses_prompt_builder,
+        "uses_provider_bridge": report.uses_provider_bridge,
+        "uses_output_parser": report.uses_output_parser,
+        "falls_back_to_stub_when_disabled": report.falls_back_to_stub_when_disabled,
+        "leaf_execution_only": report.leaf_execution_only,
+        "parent_interpretation_deferred": report.parent_interpretation_deferred,
+        "child_proposal_deferred": report.child_proposal_deferred,
+        "answer_synthesis_deferred": report.answer_synthesis_deferred,
+    }
+
+    for flag_name, flag_value in required_true_flags.items():
+        if flag_value is not True:
+            blockers.append(f"live_leaf_handler_requires_{flag_name}")
+
+    forbidden_true_flags = {
+        "mutates_runtime_topology": report.mutates_runtime_topology,
+        "mutates_objective_tree_structure": report.mutates_objective_tree_structure,
+        "creates_runtime_tasks": report.creates_runtime_tasks,
+        "routes_or_controls_judgment": report.routes_or_controls_judgment,
+        "organic_growth_enabled": report.organic_growth_enabled,
+    }
+
+    for flag_name, flag_value in forbidden_true_flags.items():
+        if flag_value is True:
+            blockers.append(f"live_leaf_handler_may_not_{flag_name}")
+
+    blockers.extend(report.blocking_flags)
+
+    return blockers

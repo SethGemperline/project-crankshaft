@@ -205,6 +205,7 @@ SMOKE_TESTS = [
     ("V5.44.6 smoke integration and signoff", "v5_44_6_smoke_integration_and_signoff_tests.py"),
     ("V5.45.1 agent prompt builder", "v5_45_1_agent_prompt_builder_tests.py"),
     ("V5.45.2 agent output parser", "v5_45_2_agent_output_parser_tests.py"),
+    ("V5.45.3 live leaf execution handler", "v5_45_3_live_leaf_execution_handler_tests.py"),
 ]
 
 
