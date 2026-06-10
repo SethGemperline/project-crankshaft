@@ -686,6 +686,9 @@ def run_crankshaft_one_step(
             "backend_behavior_added": False,
             "pyqt6_imports_used": False,
             "actual_loop_ran": actual_loop_ran,
+            "v5_45_slice": "V5.45.10",
+            "provider_calls_allowed": provider_calls_allowed,
+            "live_handler_registry_active": provider_calls_allowed,
         },
     )
 

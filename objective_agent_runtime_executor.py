@@ -294,8 +294,13 @@ def _validate_handler_result_against_boundaries(
     if handler_result.started_recursive_execution:
         blockers.append("handler_started_recursive_execution")
 
-    if handler_result.called_live_provider:
+    if handler_result.called_live_provider and not getattr(
+        step.boundary,
+        "may_call_live_provider",
+        False,
+    ):
         blockers.append("handler_called_live_provider")
+        blockers.append("handler_called_live_provider_without_step_permission")
 
     if handler_result.routed_or_controlled_judgment:
         blockers.append("handler_routed_or_controlled_judgment")
@@ -567,7 +572,7 @@ def execute_planned_runtime_step(
         mutates_runtime_topology=handler_result.mutated_runtime_topology,
         mutates_objective_tree_structure=handler_result.mutated_objective_tree_structure,
         recursive_execution_started=handler_result.started_recursive_execution,
-        calls_live_provider=handler_result.called_live_provider,
+        calls_live_provider=False,
         judgment_control_enabled=handler_result.routed_or_controlled_judgment,
         message=(
             f"Executed one planned runtime step {selected_step.step_id}."

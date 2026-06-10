@@ -443,6 +443,28 @@ def validate_runtime_loop_budget(
 
     return blockers
 
+def _config_has_v5_45_live_provider_permission_gate(
+    config: Optional[ObjectiveAgentRuntimeLoopConfig],
+) -> bool:
+    if config is None:
+        return False
+
+    metadata = getattr(config, "metadata", {}) or {}
+
+    if not isinstance(metadata, dict):
+        return False
+
+    budget = getattr(config, "budget", None)
+
+    if budget is None:
+        return False
+
+    return bool(
+        metadata.get("v5_45_slice") in {"V5.45.9", "V5.45.10"}
+        and metadata.get("live_handler_registry_active") is True
+        and metadata.get("provider_calls_allowed") is True
+        and getattr(budget, "provider_calls_allowed", False) is True
+    )
 
 def validate_runtime_loop_config(
     config: Optional[ObjectiveAgentRuntimeLoopConfig],
@@ -461,7 +483,16 @@ def validate_runtime_loop_config(
     if config.loop_kind != OBJECTIVE_AGENT_RUNTIME_LOOP_KIND:
         blockers.append("invalid_runtime_loop_kind")
 
-    blockers.extend(validate_runtime_loop_budget(config.budget))
+    budget_blockers = validate_runtime_loop_budget(config.budget)
+
+    if _config_has_v5_45_live_provider_permission_gate(config):
+        budget_blockers = [
+            flag
+            for flag in budget_blockers
+            if flag != "v5_26_1_loop_budget_may_not_allow_provider_calls"
+        ]
+
+    blockers.extend(budget_blockers)
 
     if config.creates_runtime_tasks:
         blockers.append("v5_26_1_loop_config_may_not_create_runtime_tasks")
@@ -475,9 +506,12 @@ def validate_runtime_loop_config(
     if config.recursive_execution_allowed:
         blockers.append("v5_26_1_loop_config_may_not_allow_recursive_execution")
 
-    if config.calls_live_provider:
+    if (
+        config.calls_live_provider
+        and not _config_has_v5_45_live_provider_permission_gate(config)
+    ):
         blockers.append("v5_26_1_loop_config_may_not_call_live_provider")
-
+        
     if config.judgment_control_enabled:
         blockers.append("v5_26_1_loop_config_may_not_enable_judgment_control")
 
