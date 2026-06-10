@@ -198,6 +198,7 @@ SMOKE_TESTS = [
     ("V5.43.5 play semantics", "v5_43_5_play_semantics_tests.py"),
     ("V5.43.6 smoke integration and signoff", "v5_43_6_smoke_integration_and_signoff_tests.py"),
     ("V5.44.1 Ollama config module", "v5_44_1_ollama_config_tests.py"),
+    ("V5.44.2 provider bridge", "v5_44_2_provider_bridge_tests.py"),
 ]
 
 
