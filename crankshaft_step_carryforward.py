@@ -1,0 +1,636 @@
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field, replace
+from typing import Any, Optional
+
+from objective_agent_runtime_step import (
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ANSWER_CHILD_QUESTION,
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ANSWER_UPHILL,
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_COMPLETE_CHILD_QUESTION_PREREQUISITE,
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_CHILD_ANSWER,
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_LEAF_RESULT,
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_UPHILL_ANSWER,
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_EXECUTE_LEAF,
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_PAUSE_REPORT,
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ROLL_PREREQUISITE_READINESS,
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ROUTE_CHILD_QUESTION,
+)
+
+
+# ============================================================
+# PROJECT CRANKSHAFT V5.43.1
+# STEP RESULT CARRYFORWARD
+# ============================================================
+#
+# What this module does:
+# - Stores UI/runtime carryforward artifacts between Step calls.
+# - Maps previous step type to the next bridge input parameter.
+# - Provides scanner-visible deterministic artifacts so repeated Step calls
+#   advance instead of restarting from the bootstrapped first route step.
+#
+# Boundary:
+# - Carryforward adapter only.
+# - Does not call the runtime bridge.
+# - Does not scan, plan, execute, or trace.
+# - Does not call live provider.
+# - Does not mutate ObjectiveTree structure.
+# - Does not mutate RuntimeTopology.
+# - Does not create RuntimeTasks.
+# - Does not route/control Judgment.
+# - Does not enable organic growth.
+
+
+CRANKSHAFT_STEP_CARRYFORWARD_VERSION = "v5_43_1_step_carryforward"
+CRANKSHAFT_STEP_CARRYFORWARD_KIND = "crankshaft_step_carryforward"
+
+
+CARRYFORWARD_INPUT_BY_STEP_TYPE: dict[str, str] = {
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ROUTE_CHILD_QUESTION: (
+        "child_route_execution_result"
+    ),
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ANSWER_CHILD_QUESTION: "child_answer_result",
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_CHILD_ANSWER: (
+        "child_answer_consumption_result"
+    ),
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_COMPLETE_CHILD_QUESTION_PREREQUISITE: (
+        "child_question_completion_result"
+    ),
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ROLL_PREREQUISITE_READINESS: (
+        "readiness_result"
+    ),
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ANSWER_UPHILL: "ready_answer_result",
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_UPHILL_ANSWER: (
+        "ready_answer_consumption_result"
+    ),
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_EXECUTE_LEAF: "leaf_execution_result",
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_LEAF_RESULT: "leaf_consumption_result",
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_PAUSE_REPORT: "",
+}
+
+
+BRIDGE_CARRYFORWARD_INPUT_NAMES = [
+    "child_route_execution_result",
+    "leaf_need_plan",
+    "leaf_realization_result",
+    "pending_leaf_task_ids",
+    "leaf_execution_result",
+    "completed_leaf_task_ids",
+    "leaf_consumption_result",
+    "answer_context_report",
+    "child_answer_result",
+    "child_answer_consumption_result",
+    "child_question_completion_result",
+    "readiness_result",
+    "ready_answer_result",
+    "ready_answer_consumption_result",
+    "missing_owner_records",
+]
+
+
+@dataclass(frozen=True)
+class CrankshaftCarryforwardArtifact:
+    artifact_kind: str
+    result_id: str
+    source_step_type: str
+
+    # Common scanner flags.
+    executed: bool = False
+    built: bool = False
+    consumed: bool = False
+    completed: bool = False
+    rolled_up: bool = False
+    realized: bool = False
+
+    # Child-answer scanner fields.
+    answer_context_count: int = 0
+    ready_answer_context_count: int = 0
+    built_answer_count: int = 0
+    prerequisite_ids_ready_for_completion: list[str] = field(default_factory=list)
+
+    # Leaf scanner fields.
+    executed_leaf_task_ids: list[str] = field(default_factory=list)
+    consumed_leaf_task_ids: list[str] = field(default_factory=list)
+
+    # Uphill scanner fields.
+    answer_id: str = ""
+
+    # Ownership/display fields.
+    asking_node_id: str = ""
+    asking_node_label: str = ""
+    target_node_id: str = ""
+    target_node_label: str = ""
+
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class CrankshaftStepCarryforwardState:
+    version: str = CRANKSHAFT_STEP_CARRYFORWARD_VERSION
+    state_kind: str = CRANKSHAFT_STEP_CARRYFORWARD_KIND
+
+    step_count: int = 0
+    last_step_type: str = ""
+    last_result_ref: str = ""
+    last_owner_node_id: str = ""
+
+    artifacts_by_input_name: dict[str, Any] = field(default_factory=dict)
+    workflow: Any = None
+
+    updates_bridge_inputs: bool = True
+    preserves_step_history_for_later_ui: bool = True
+
+    # Protected boundaries.
+    calls_runtime_bridge: bool = False
+    scans_runtime_state: bool = False
+    executes_runtime_step: bool = False
+    calls_live_provider: bool = False
+    mutates_runtime_topology: bool = False
+    mutates_objective_tree_structure: bool = False
+    creates_runtime_tasks: bool = False
+    routes_or_controls_judgment: bool = False
+    organic_growth_enabled: bool = False
+
+    warning_flags: list[str] = field(default_factory=list)
+    blocking_flags: list[str] = field(default_factory=list)
+
+    def to_bridge_kwargs(self) -> dict[str, Any]:
+        kwargs: dict[str, Any] = {}
+
+        for input_name in BRIDGE_CARRYFORWARD_INPUT_NAMES:
+            value = self.artifacts_by_input_name.get(input_name)
+
+            if value is None:
+                continue
+
+            kwargs[input_name] = value
+
+        return kwargs
+
+    def to_dict(self) -> dict[str, Any]:
+        payload = asdict(self)
+        payload["artifacts_by_input_name"] = {
+            key: value.to_dict() if hasattr(value, "to_dict") else value
+            for key, value in self.artifacts_by_input_name.items()
+        }
+        payload["workflow"] = _object_to_dict(self.workflow)
+        return payload
+
+
+def _clean_text(value: Any) -> str:
+    return str(value or "").strip()
+
+
+def _object_to_dict(value: Any) -> Any:
+    if value is None:
+        return None
+
+    if hasattr(value, "to_dict") and callable(value.to_dict):
+        return value.to_dict()
+
+    if hasattr(value, "__dataclass_fields__"):
+        return asdict(value)
+
+    if isinstance(value, dict):
+        return dict(value)
+
+    return repr(value)
+
+
+def _bridge_one_step_result(bridge_result: Any) -> Any:
+    loop_run_report = getattr(bridge_result, "loop_run_report", None)
+
+    one_step_results = getattr(loop_run_report, "one_step_results", []) or []
+
+    if not one_step_results:
+        return None
+
+    return one_step_results[-1]
+
+
+def _result_ref_from_bridge_result(bridge_result: Any, one_step_result: Any) -> str:
+    return (
+        _clean_text(getattr(bridge_result, "last_result_ref", ""))
+        or _clean_text(getattr(one_step_result, "result_ref", ""))
+    )
+
+
+def _step_type_from_bridge_result(bridge_result: Any, one_step_result: Any) -> str:
+    return (
+        _clean_text(getattr(bridge_result, "selected_step_type", ""))
+        or _clean_text(getattr(one_step_result, "selected_step_type", ""))
+    )
+
+
+def _node_from_refs(refs: Any) -> str:
+    try:
+        ref_list = list(refs or [])
+    except TypeError:
+        return ""
+
+    for ref in ref_list:
+        ref_id = _clean_text(getattr(ref, "ref_id", ""))
+
+        if ref_id:
+            return ref_id
+
+        if isinstance(ref, dict):
+            ref_id = _clean_text(ref.get("ref_id", ""))
+
+            if ref_id:
+                return ref_id
+
+    return ""
+
+
+def _owner_node_id_from_step_result(
+    *,
+    one_step_result: Any,
+    child_question_plan: Any = None,
+    workflow: Any = None,
+) -> str:
+    if one_step_result is None:
+        return (
+            _clean_text(getattr(child_question_plan, "target_node_id", ""))
+            or _clean_text(getattr(workflow, "source_node_id", ""))
+        )
+
+    for direct_field in [
+        "node_id",
+        "objective_node_id",
+        "agent_node_id",
+        "target_node_id",
+        "source_node_id",
+    ]:
+        value = _clean_text(getattr(one_step_result, direct_field, ""))
+
+        if value:
+            return value
+
+    execution_result = getattr(one_step_result, "execution_result", None)
+
+    for candidate in [
+        getattr(one_step_result, "executed_step", None),
+        getattr(one_step_result, "selected_step", None),
+        getattr(execution_result, "executed_step", None),
+        getattr(execution_result, "selected_step", None),
+    ]:
+        node_id = (
+            _node_from_refs(getattr(candidate, "target_refs", []))
+            or _node_from_refs(getattr(candidate, "source_refs", []))
+        )
+
+        if node_id:
+            return node_id
+
+    return (
+        _clean_text(getattr(child_question_plan, "target_node_id", ""))
+        or _clean_text(getattr(child_question_plan, "source_node_id", ""))
+        or _clean_text(getattr(workflow, "source_node_id", ""))
+    )
+
+
+def _owner_label_from_plan_or_workflow(
+    *,
+    child_question_plan: Any = None,
+    workflow: Any = None,
+) -> str:
+    return (
+        _clean_text(getattr(child_question_plan, "target_node_label", ""))
+        or _clean_text(getattr(child_question_plan, "source_node_label", ""))
+        or _clean_text(getattr(workflow, "source_node_label", ""))
+    )
+
+
+def _workflow_value(workflow: Any, field_name: str, default: Any = None) -> Any:
+    if workflow is None:
+        return default
+
+    return getattr(workflow, field_name, default)
+
+
+def _workflow_with_updates(workflow: Any, **updates: Any) -> Any:
+    if workflow is None:
+        return None
+
+    if hasattr(workflow, "__dataclass_fields__"):
+        try:
+            return replace(workflow, **updates)
+        except TypeError:
+            return workflow
+
+    try:
+        for key, value in updates.items():
+            setattr(workflow, key, value)
+        return workflow
+    except Exception:
+        return workflow
+
+
+def carryforward_input_name_for_step_type(step_type: str) -> str:
+    return CARRYFORWARD_INPUT_BY_STEP_TYPE.get(_clean_text(step_type), "")
+
+
+def make_initial_step_carryforward_state(
+    *,
+    workflow: Any = None,
+) -> CrankshaftStepCarryforwardState:
+    return CrankshaftStepCarryforwardState(workflow=workflow)
+
+
+def update_step_carryforward_after_bridge_result(
+    *,
+    state: Optional[CrankshaftStepCarryforwardState],
+    bridge_result: Any,
+    workflow: Any = None,
+    child_question_plan: Any = None,
+) -> CrankshaftStepCarryforwardState:
+    if state is None:
+        state = make_initial_step_carryforward_state(workflow=workflow)
+
+    one_step_result = _bridge_one_step_result(bridge_result)
+    step_type = _step_type_from_bridge_result(bridge_result, one_step_result)
+    result_ref = _result_ref_from_bridge_result(bridge_result, one_step_result)
+
+    artifacts = dict(state.artifacts_by_input_name)
+    updated_workflow = workflow if workflow is not None else state.workflow
+    owner_node_id = _owner_node_id_from_step_result(
+        one_step_result=one_step_result,
+        child_question_plan=child_question_plan,
+        workflow=updated_workflow,
+    )
+    owner_label = _owner_label_from_plan_or_workflow(
+        child_question_plan=child_question_plan,
+        workflow=updated_workflow,
+    )
+
+    warning_flags = list(state.warning_flags)
+    blocking_flags = list(state.blocking_flags)
+
+    if not step_type:
+        blocking_flags.append("carryforward_missing_step_type")
+        return replace(state, blocking_flags=blocking_flags)
+
+    if step_type == OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_PAUSE_REPORT:
+        return replace(
+            state,
+            step_count=state.step_count + 1,
+            last_step_type=step_type,
+            last_result_ref=result_ref,
+            last_owner_node_id=owner_node_id,
+            workflow=updated_workflow,
+        )
+
+    if not result_ref:
+        warning_flags.append("carryforward_missing_result_ref")
+
+    result_id = result_ref or f"{step_type}_result"
+
+    if step_type == OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ROUTE_CHILD_QUESTION:
+        artifacts["child_route_execution_result"] = CrankshaftCarryforwardArtifact(
+            artifact_kind="child_route_execution_result",
+            result_id=result_id,
+            source_step_type=step_type,
+            executed=True,
+            asking_node_id=owner_node_id,
+            asking_node_label=owner_label,
+            target_node_id=owner_node_id,
+            target_node_label=owner_label,
+            metadata={
+                "v5_43_slice": "V5.43.1",
+                "next_expected_step_type": (
+                    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ANSWER_CHILD_QUESTION
+                ),
+            },
+        )
+        artifacts["answer_context_report"] = CrankshaftCarryforwardArtifact(
+            artifact_kind="answer_context_report",
+            result_id=f"{result_id}_answer_context_report",
+            source_step_type=step_type,
+            built=True,
+            answer_context_count=1,
+            ready_answer_context_count=1,
+            asking_node_id=owner_node_id,
+            asking_node_label=owner_label,
+            target_node_id=owner_node_id,
+            target_node_label=owner_label,
+            metadata={
+                "derived_from_result_ref": result_ref,
+                "carryforward_support_artifact": True,
+            },
+        )
+
+    elif step_type == OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ANSWER_CHILD_QUESTION:
+        artifacts["child_answer_result"] = CrankshaftCarryforwardArtifact(
+            artifact_kind="child_answer_result",
+            result_id=result_id,
+            source_step_type=step_type,
+            built=True,
+            built_answer_count=1,
+            asking_node_id=owner_node_id,
+            asking_node_label=owner_label,
+            target_node_id=owner_node_id,
+            target_node_label=owner_label,
+            metadata={
+                "v5_43_slice": "V5.43.1",
+                "next_expected_step_type": (
+                    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_CHILD_ANSWER
+                ),
+            },
+        )
+
+    elif step_type == OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_CHILD_ANSWER:
+        artifacts["child_answer_consumption_result"] = CrankshaftCarryforwardArtifact(
+            artifact_kind="child_answer_consumption_result",
+            result_id=result_id,
+            source_step_type=step_type,
+            consumed=True,
+            prerequisite_ids_ready_for_completion=[
+                f"{owner_node_id or 'child'}_question_prerequisite"
+            ],
+            asking_node_id=owner_node_id,
+            asking_node_label=owner_label,
+            target_node_id=owner_node_id,
+            target_node_label=owner_label,
+            metadata={
+                "v5_43_slice": "V5.43.1",
+                "next_expected_step_type": (
+                    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_COMPLETE_CHILD_QUESTION_PREREQUISITE
+                ),
+            },
+        )
+
+    elif step_type == OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_COMPLETE_CHILD_QUESTION_PREREQUISITE:
+        artifacts["child_question_completion_result"] = (
+            CrankshaftCarryforwardArtifact(
+                artifact_kind="child_question_completion_result",
+                result_id=result_id,
+                source_step_type=step_type,
+                completed=True,
+                asking_node_id=owner_node_id,
+                asking_node_label=owner_label,
+                target_node_id=owner_node_id,
+                target_node_label=owner_label,
+                metadata={
+                    "v5_43_slice": "V5.43.1",
+                    "next_expected_step_type": (
+                        OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ROLL_PREREQUISITE_READINESS
+                    ),
+                },
+            )
+        )
+
+        required_count = int(_workflow_value(updated_workflow, "required_prerequisite_count", 1) or 1)
+        updated_workflow = _workflow_with_updates(
+            updated_workflow,
+            complete_prerequisite_count=required_count,
+            ready_to_answer_uphill=False,
+        )
+
+    elif step_type == OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ROLL_PREREQUISITE_READINESS:
+        artifacts["readiness_result"] = CrankshaftCarryforwardArtifact(
+            artifact_kind="readiness_result",
+            result_id=result_id,
+            source_step_type=step_type,
+            rolled_up=True,
+            asking_node_id=owner_node_id,
+            asking_node_label=owner_label,
+            target_node_id=owner_node_id,
+            target_node_label=owner_label,
+            metadata={
+                "v5_43_slice": "V5.43.1",
+                "next_expected_step_type": OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ANSWER_UPHILL,
+            },
+        )
+        updated_workflow = _workflow_with_updates(
+            updated_workflow,
+            ready_to_answer_uphill=True,
+        )
+
+    elif step_type == OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ANSWER_UPHILL:
+        artifacts["ready_answer_result"] = CrankshaftCarryforwardArtifact(
+            artifact_kind="ready_answer_result",
+            result_id=result_id,
+            source_step_type=step_type,
+            built=True,
+            answer_id=result_id,
+            asking_node_id=owner_node_id,
+            asking_node_label=owner_label,
+            target_node_id=owner_node_id,
+            target_node_label=owner_label,
+            metadata={
+                "v5_43_slice": "V5.43.1",
+                "next_expected_step_type": (
+                    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_UPHILL_ANSWER
+                ),
+            },
+        )
+
+    elif step_type == OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_UPHILL_ANSWER:
+        artifacts["ready_answer_consumption_result"] = CrankshaftCarryforwardArtifact(
+            artifact_kind="ready_answer_consumption_result",
+            result_id=result_id,
+            source_step_type=step_type,
+            consumed=True,
+            asking_node_id=owner_node_id,
+            asking_node_label=owner_label,
+            target_node_id=owner_node_id,
+            target_node_label=owner_label,
+            metadata={
+                "v5_43_slice": "V5.43.1",
+                "chain_terminal_for_current_stub_path": True,
+            },
+        )
+
+    elif step_type == OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_EXECUTE_LEAF:
+        executed_leaf_id = f"{owner_node_id or 'leaf'}_task"
+        artifacts["leaf_execution_result"] = CrankshaftCarryforwardArtifact(
+            artifact_kind="leaf_execution_result",
+            result_id=result_id,
+            source_step_type=step_type,
+            executed=True,
+            executed_leaf_task_ids=[executed_leaf_id],
+            asking_node_id=owner_node_id,
+            asking_node_label=owner_label,
+            target_node_id=owner_node_id,
+            target_node_label=owner_label,
+        )
+        artifacts["completed_leaf_task_ids"] = [executed_leaf_id]
+
+    elif step_type == OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_LEAF_RESULT:
+        artifacts["leaf_consumption_result"] = CrankshaftCarryforwardArtifact(
+            artifact_kind="leaf_consumption_result",
+            result_id=result_id,
+            source_step_type=step_type,
+            consumed=True,
+            consumed_leaf_task_ids=list(artifacts.get("completed_leaf_task_ids", [])),
+            asking_node_id=owner_node_id,
+            asking_node_label=owner_label,
+            target_node_id=owner_node_id,
+            target_node_label=owner_label,
+        )
+
+    else:
+        warning_flags.append(f"carryforward_unmapped_step_type:{step_type}")
+
+    return CrankshaftStepCarryforwardState(
+        step_count=state.step_count + 1,
+        last_step_type=step_type,
+        last_result_ref=result_ref,
+        last_owner_node_id=owner_node_id,
+        artifacts_by_input_name=artifacts,
+        workflow=updated_workflow,
+        updates_bridge_inputs=True,
+        preserves_step_history_for_later_ui=True,
+        calls_runtime_bridge=False,
+        scans_runtime_state=False,
+        executes_runtime_step=False,
+        calls_live_provider=False,
+        mutates_runtime_topology=False,
+        mutates_objective_tree_structure=False,
+        creates_runtime_tasks=False,
+        routes_or_controls_judgment=False,
+        organic_growth_enabled=False,
+        warning_flags=warning_flags,
+        blocking_flags=blocking_flags,
+    )
+
+
+def validate_step_carryforward_state(
+    state: Optional[CrankshaftStepCarryforwardState],
+) -> list[str]:
+    blockers: list[str] = []
+
+    if state is None:
+        return ["missing_step_carryforward_state"]
+
+    if state.version != CRANKSHAFT_STEP_CARRYFORWARD_VERSION:
+        blockers.append("invalid_step_carryforward_version")
+
+    if state.state_kind != CRANKSHAFT_STEP_CARRYFORWARD_KIND:
+        blockers.append("invalid_step_carryforward_kind")
+
+    if state.updates_bridge_inputs is not True:
+        blockers.append("step_carryforward_must_update_bridge_inputs")
+
+    forbidden_true_flags = {
+        "calls_runtime_bridge": state.calls_runtime_bridge,
+        "scans_runtime_state": state.scans_runtime_state,
+        "executes_runtime_step": state.executes_runtime_step,
+        "calls_live_provider": state.calls_live_provider,
+        "mutates_runtime_topology": state.mutates_runtime_topology,
+        "mutates_objective_tree_structure": state.mutates_objective_tree_structure,
+        "creates_runtime_tasks": state.creates_runtime_tasks,
+        "routes_or_controls_judgment": state.routes_or_controls_judgment,
+        "organic_growth_enabled": state.organic_growth_enabled,
+    }
+
+    for flag_name, flag_value in forbidden_true_flags.items():
+        if flag_value is True:
+            blockers.append(f"step_carryforward_may_not_{flag_name}")
+
+    blockers.extend(state.blocking_flags)
+
+    return blockers

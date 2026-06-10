@@ -10,6 +10,10 @@ from crankshaft_runtime_bridge import (
     build_crankshaft_handler_registry,
     run_crankshaft_one_step,
 )
+from crankshaft_step_carryforward import (
+    make_initial_step_carryforward_state,
+    update_step_carryforward_after_bridge_result,
+)
 from crankshaft_ui_run_controls import CrankshaftRunControlsBar
 from objective_agent_prerequisite_runtime import build_bidirectional_growth_workflow_unit
 from objective_agent_registry import make_objective_agent_registry
@@ -236,7 +240,7 @@ class CrankshaftMainWindow(QMainWindow):
         self.runtime_child_question_plan = None
         self.latest_bootstrap_result = None
         self.latest_bridge_result = None
-        self.one_step_runtime_call_completed = False
+        self.step_carryforward_state = make_initial_step_carryforward_state()
         self.trace_registry = make_crankshaft_trace_registry()
         self.handler_registry = None
         self.handler_registry_blocking_flags = []
@@ -431,6 +435,10 @@ class CrankshaftMainWindow(QMainWindow):
         if bootstrap_result.child_question_plan is not None:
             self.runtime_child_question_plan = bootstrap_result.child_question_plan
 
+        self.step_carryforward_state = make_initial_step_carryforward_state(
+            workflow=self.runtime_workflow,
+        )
+
         self.map_panel.refresh_from_sources(
             registry=self.runtime_registry,
             trace_registry=self.trace_registry,
@@ -525,15 +533,10 @@ class CrankshaftMainWindow(QMainWindow):
         self.status_bar.show_ready("Refresh complete — UI re-read current runtime sources.")
 
     def handle_step_requested(self) -> None:
-        if self.one_step_runtime_call_completed:
-            self.status_bar.show_paused(
-                "One-step runtime call already completed — next-step carryforward is not wired yet."
-            )
-            self.top_bar.stop_play_without_signal()
-            return
-        
         if self.runtime_workflow is None or self.runtime_child_question_plan is None:
             self.bootstrap_runtime_sources()
+
+        carryforward_kwargs = self.step_carryforward_state.to_bridge_kwargs()
 
         result = run_crankshaft_one_step(
             tree=self.map_panel.tree,
@@ -542,23 +545,31 @@ class CrankshaftMainWindow(QMainWindow):
             child_question_plan=self.runtime_child_question_plan,
             trace_registry=self.trace_registry,
             handler_registry=self.handler_registry,
+            **carryforward_kwargs,
         )
 
         self.latest_bridge_result = result
-
-        if result.blocking_flags:
-            self.top_bar.set_run_state("blocked")
-        else:
-            self.top_bar.set_run_state("ready")
-
-        if result.ran and not result.blocking_flags:
-            self.one_step_runtime_call_completed = True
 
         if result.updated_trace_registry is not None:
             self.trace_registry = result.updated_trace_registry
 
         if result.updated_registry is not None:
             self.runtime_registry = result.updated_registry
+
+        self.step_carryforward_state = update_step_carryforward_after_bridge_result(
+            state=self.step_carryforward_state,
+            bridge_result=result,
+            workflow=self.runtime_workflow,
+            child_question_plan=self.runtime_child_question_plan,
+        )
+
+        if self.step_carryforward_state.workflow is not None:
+            self.runtime_workflow = self.step_carryforward_state.workflow
+
+        if result.blocking_flags:
+            self.top_bar.set_run_state("blocked")
+        else:
+            self.top_bar.set_run_state("ready")
 
         one_step_result = (
             result.loop_run_report.one_step_results[-1]
@@ -573,7 +584,10 @@ class CrankshaftMainWindow(QMainWindow):
             else None
         )
 
-        display_node_id = self._current_runtime_display_node_id()
+        display_node_id = (
+            self.step_carryforward_state.last_owner_node_id
+            or self._current_runtime_display_node_id()
+        )
 
         if trace_report is not None and display_node_id:
             self.latest_trace_by_node_id[display_node_id] = trace_report
@@ -583,7 +597,8 @@ class CrankshaftMainWindow(QMainWindow):
         if result.loop_run_report is not None:
             stop_reason = result.final_stop_reason or "unknown"
             action = (
-                f"One-step complete — {result.selected_step_type or 'no step'} "
+                f"Step {self.step_carryforward_state.step_count} complete — "
+                f"{result.selected_step_type or 'no step'} "
                 f"-> {result.last_result_ref or 'no result'} | stop={stop_reason}"
             )
         else:
@@ -592,6 +607,12 @@ class CrankshaftMainWindow(QMainWindow):
         if result.blocking_flags:
             action = f"{action} | blockers={', '.join(result.blocking_flags)}"
             self.top_bar.stop_play_without_signal()
+
+        if self.step_carryforward_state.warning_flags:
+            action = (
+                f"{action} | carryforward warnings="
+                f"{', '.join(self.step_carryforward_state.warning_flags)}"
+            )
 
         if result.blocking_flags:
             self.status_bar.show_blocked(action)
