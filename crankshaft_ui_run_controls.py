@@ -15,8 +15,8 @@ from PyQt6.QtWidgets import (
 
 
 # ============================================================
-# PROJECT CRANKSHAFT V5.42.x / V5.43.4
-# RUN CONTROLS CLARITY PATCH + STEP COUNTER
+# PROJECT CRANKSHAFT V5.42.x / V5.43.4 / V5.43.5
+# RUN CONTROLS CLARITY PATCH + STEP COUNTER + PLAY SEMANTICS
 # ============================================================
 #
 # What this module does:
@@ -80,6 +80,7 @@ class CrankshaftRunControlsReport:
 
     shows_run_state_not_fake_timer: bool = True
     shows_step_counter: bool = True
+    play_is_repeated_step_timer: bool = True
 
     # Protected boundaries.
     calls_runtime_bridge_directly: bool = False
@@ -240,6 +241,9 @@ class CrankshaftRunControlsBar(QFrame):
 
         self.pause_requested.emit()
 
+    def is_playing(self) -> bool:
+        return self.play_timer.isActive()
+
     def stop_play_without_signal(self) -> None:
         self.play_timer.stop()
 
@@ -247,6 +251,14 @@ class CrankshaftRunControlsBar(QFrame):
         self.play_button.setEnabled(True)
         self.step_button.setEnabled(True)
         self.set_run_state("idle")
+
+    def stop_play_for_runtime_stop(self, state: str) -> None:
+        self.play_timer.stop()
+
+        self.pause_button.setEnabled(False)
+        self.play_button.setEnabled(True)
+        self.step_button.setEnabled(True)
+        self.set_run_state(state)
 
     def refresh_runtime_clock(self) -> None:
         """
@@ -306,6 +318,7 @@ class CrankshaftRunControlsBar(QFrame):
             emits_pause_signal=True,
             shows_run_state_not_fake_timer=True,
             shows_step_counter=True,
+            play_is_repeated_step_timer=True,
             calls_runtime_bridge_directly=False,
             calls_live_provider=False,
             mutates_runtime_topology=False,
@@ -317,9 +330,10 @@ class CrankshaftRunControlsBar(QFrame):
             metadata={
                 "v5_41_slice": "V5.41.5",
                 "v5_42_patch": "replace_fake_timer_with_run_state_label",
-                "v5_43_slice": "V5.43.4",
+                "v5_43_slice": "V5.43.5",
                 "visible_runtime_label": self.clock_label.text(),
                 "visible_step_count_label": self.step_count_label.text(),
+                "play_semantics": "play_timer_emits_repeated_step_requests",
                 "real_timeline_deferred": True,
                 "next_milestone": "V5.43 visibility expansion",
             },
@@ -354,6 +368,7 @@ def validate_crankshaft_run_controls_report(
         "emits_play_signal": report.emits_play_signal,
         "emits_pause_signal": report.emits_pause_signal,
         "shows_step_counter": report.shows_step_counter,
+        "play_is_repeated_step_timer": report.play_is_repeated_step_timer,
     }
 
     for flag_name, flag_value in required_true_flags.items():

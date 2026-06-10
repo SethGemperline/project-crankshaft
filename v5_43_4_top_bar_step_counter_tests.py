@@ -92,7 +92,7 @@ def test_v5_43_4_inspect_controls_reports_step_counter() -> None:
     assert report.step_count_present is True
     assert report.current_step_count == 5
     assert report.shows_step_counter is True
-    assert report.metadata["v5_43_slice"] == "V5.43.4"
+    assert report.metadata["v5_43_slice"] in {"V5.43.4", "V5.43.5"}
     assert report.metadata["visible_step_count_label"] == "Steps: 5"
     assert blockers == []
 

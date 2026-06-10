@@ -45,7 +45,7 @@ from PyQt6.QtWidgets import (
 
 
 # ============================================================
-# PROJECT CRANKSHAFT V5.41.2 / V5.43.1a
+# PROJECT CRANKSHAFT V5.41.2 / V5.43.1a / V5.43.5
 # PYQT6 APPLICATION SHELL
 # ============================================================
 #
@@ -54,6 +54,8 @@ from PyQt6.QtWidgets import (
 # - Stop Play when pause_report is reached.
 # - Show paused state/status when no visible map movement remains.
 # - Do not keep reporting "Step N complete — pause_report" as progress.
+# - Preserve visible Play state between timer-driven Step ticks.
+# - Stop Play cleanly on pause_report, blocked, or missing_handler.
 #
 # Boundary:
 # - UI shell only.
@@ -625,8 +627,7 @@ class CrankshaftMainWindow(QMainWindow):
                 "Runtime paused — no eligible visible map movement remains "
                 "for the current carryforward chain."
             )
-            self.top_bar.stop_play_without_signal()
-            self.top_bar.set_run_state("paused")
+            self.top_bar.stop_play_for_runtime_stop("paused")
         elif result.loop_run_report is not None:
             action = (
                 f"Step {self.step_carryforward_state.step_count} complete — "
@@ -638,8 +639,7 @@ class CrankshaftMainWindow(QMainWindow):
 
         if result.blocking_flags:
             action = f"{action} | blockers={', '.join(result.blocking_flags)}"
-            self.top_bar.stop_play_without_signal()
-            self.top_bar.set_run_state("blocked")
+            self.top_bar.stop_play_for_runtime_stop("blocked")
 
         if self.step_carryforward_state.warning_flags:
             action = (
@@ -652,20 +652,23 @@ class CrankshaftMainWindow(QMainWindow):
         elif result.blocking_flags:
             self.status_bar.show_blocked(action)
         else:
-            self.top_bar.set_run_state("ready")
+            if self.top_bar.is_playing():
+                self.top_bar.set_run_state("playing")
+            else:
+                self.top_bar.set_run_state("ready")
+
             self.status_bar.show_ready(action)
 
-        if result.final_stop_reason in {"pause_report", "blocked", "missing_handler"}:
-            self.top_bar.stop_play_without_signal()
-
-            if result.final_stop_reason == "pause_report":
-                self.top_bar.set_run_state("paused")
+        if result.final_stop_reason == "pause_report":
+            self.top_bar.stop_play_for_runtime_stop("paused")
+        elif result.final_stop_reason in {"blocked", "missing_handler"}:
+            self.top_bar.stop_play_for_runtime_stop("blocked")
 
     def handle_play_requested(self) -> None:
         self.top_bar.set_run_state("playing")
         self.status_bar.show_running(
-            "Play requested — repeated Step signals will fire until paused, blocked, "
-            "or pause_report."
+            "Play started — timer will emit repeated Step requests until Pause, "
+            "blocked, missing_handler, or pause_report."
         )
 
     def handle_pause_requested(self) -> None:
