@@ -196,6 +196,7 @@ SMOKE_TESTS = [
     ("V5.43.3 map stage blocking visibility", "v5_43_3_map_stage_blocking_visibility_tests.py"),
     ("V5.43.4 top bar step counter", "v5_43_4_top_bar_step_counter_tests.py"),
     ("V5.43.5 play semantics", "v5_43_5_play_semantics_tests.py"),
+    ("V5.43.6 smoke integration and signoff", "v5_43_6_smoke_integration_and_signoff_tests.py"),
 ]
 
 
