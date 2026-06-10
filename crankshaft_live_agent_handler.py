@@ -5,6 +5,7 @@ from typing import Any, Callable, Optional
 
 from crankshaft_agent_output_parser import (
     CRANKSHAFT_AGENT_OUTPUT_PARSE_STATUS_SUCCESS,
+    CRANKSHAFT_AGENT_OUTPUT_STEP_ANSWER_SYNTHESIS,
     CRANKSHAFT_AGENT_OUTPUT_STEP_CHILD_PROPOSAL,
     CRANKSHAFT_AGENT_OUTPUT_STEP_LEAF_EXECUTION,
     CRANKSHAFT_AGENT_OUTPUT_STEP_OBJECTIVE_INTERPRETATION,
@@ -14,6 +15,7 @@ from crankshaft_agent_output_parser import (
 )
 from crankshaft_agent_prompt_builder import (
     CrankshaftPromptBuildResult,
+    build_answer_synthesis_prompt,
     build_child_proposal_prompt,
     build_leaf_execution_prompt,
     build_objective_interpretation_prompt,
@@ -34,6 +36,7 @@ from objective_agent_runtime_executor import (
     make_runtime_step_handler_result,
 )
 from objective_agent_runtime_step import (
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ANSWER_UPHILL,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_EXECUTE_LEAF,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ROUTE_CHILD_QUESTION,
 )
@@ -83,6 +86,11 @@ CRANKSHAFT_LIVE_CHILD_PROPOSAL_HANDLER_ID = (
 )
 CRANKSHAFT_LIVE_CHILD_PROPOSAL_RESULT_REF = "live_child_proposal_result"
 CRANKSHAFT_LIVE_CHILD_PROPOSAL_BLOCKED_REF = "live_child_proposal_blocked"
+CRANKSHAFT_LIVE_ANSWER_SYNTHESIS_HANDLER_ID = (
+    "v5_45_6_live_answer_synthesis_handler"
+)
+CRANKSHAFT_LIVE_ANSWER_SYNTHESIS_RESULT_REF = "live_answer_synthesis_result"
+CRANKSHAFT_LIVE_ANSWER_SYNTHESIS_BLOCKED_REF = "live_answer_synthesis_blocked"
 
 LiveFallbackHandler = Callable[[Any], ObjectiveAgentRuntimeStepHandlerResult]
 
@@ -194,6 +202,49 @@ class CrankshaftLiveChildProposalHandlerReport:
     leaf_execution_already_available: bool = True
     objective_interpretation_already_available: bool = True
     answer_synthesis_deferred: bool = True
+    no_new_backbone_stage: bool = True
+
+    # Protected boundaries.
+    mutates_runtime_topology: bool = False
+    mutates_objective_tree_structure: bool = False
+    creates_runtime_tasks: bool = False
+    routes_or_controls_judgment: bool = False
+    organic_growth_enabled: bool = False
+
+    warning_flags: list[str] = field(default_factory=list)
+    blocking_flags: list[str] = field(default_factory=list)
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+@dataclass(frozen=True)
+class CrankshaftLiveAnswerSynthesisHandlerReport:
+    version: str
+    report_kind: str
+    built: bool
+
+    handler_id: str
+    step_type: str
+
+    live_provider_enabled: bool
+    fallback_handler_present: bool
+    generate_transport_injected: bool
+    model_check_transport_injected: bool
+
+    handler_callable: bool = True
+    uses_prompt_builder: bool = True
+    uses_provider_bridge: bool = True
+    uses_output_parser: bool = True
+    falls_back_to_stub_when_disabled: bool = True
+
+    # V5.45.6 intended behavior.
+    answer_synthesis_only: bool = True
+    requires_objective_interpretation_candidate: bool = True
+    requires_child_or_leaf_results: bool = True
+    leaf_execution_already_available: bool = True
+    objective_interpretation_already_available: bool = True
+    child_proposal_already_available: bool = True
     no_new_backbone_stage: bool = True
 
     # Protected boundaries.
@@ -601,6 +652,55 @@ def _infer_child_nodes_from_route_step(step: Any) -> list[_LivePromptNode]:
             },
         )
     ]
+
+def _infer_child_results_from_answer_step(step: Any) -> list[dict[str, str]]:
+    metadata = getattr(step, "metadata", {}) or {}
+    child_results: list[dict[str, str]] = []
+
+    raw_results = None
+
+    if isinstance(metadata, dict):
+        raw_results = (
+            metadata.get("child_results")
+            or metadata.get("leaf_results")
+            or metadata.get("child_leaf_results")
+            or metadata.get("answer_synthesis_child_results")
+        )
+
+    if raw_results:
+        for index, result in enumerate(list(raw_results), start=1):
+            if isinstance(result, dict):
+                label = _clean_text(
+                    result.get("node_label")
+                    or result.get("label")
+                    or result.get("source_node_label")
+                    or result.get("child_label")
+                    or f"Child result {index}"
+                )
+                text = _clean_text(
+                    result.get("summary")
+                    or result.get("text")
+                    or result.get("output")
+                    or result.get("result")
+                    or result.get("result_summary")
+                )
+            else:
+                label = _clean_text(getattr(result, "node_label", "")) or _clean_text(
+                    getattr(result, "label", "")
+                ) or f"Child result {index}"
+                text = _clean_text(getattr(result, "summary", "")) or _clean_text(
+                    getattr(result, "result_summary", "")
+                ) or _clean_text(result)
+
+            if text:
+                child_results.append(
+                    {
+                        "node_label": label or f"Child result {index}",
+                        "summary": text,
+                    }
+                )
+
+    return child_results
 
 def _metadata_payload(
     *,
@@ -1403,6 +1503,307 @@ def make_live_child_proposal_handler(
 
     return handler
 
+def make_live_answer_synthesis_handler(
+    *,
+    config: Optional[CrankshaftOllamaConfig] = None,
+    fallback_handler: Optional[LiveFallbackHandler] = None,
+    transport: Optional[ProviderGenerateTransport] = None,
+    model_check_transport: Optional[ProviderModelCheckTransport] = None,
+) -> ObjectiveAgentRuntimeStepHandler:
+    """
+    Build an executor-compatible answer_uphill synthesis handler.
+
+    V5.45.6 expects objective interpretation candidate material and child/leaf
+    result summaries. The parsed SYNTHESIS output becomes candidate uphill
+    answer material inside the existing handler result envelope.
+    """
+
+    active_config = config or make_default_ollama_config()
+
+    def handler(step: Any) -> ObjectiveAgentRuntimeStepHandlerResult:
+        if _clean_text(getattr(step, "step_type", "")) != OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ANSWER_UPHILL:
+            return make_runtime_step_handler_result(
+                handler_id=CRANKSHAFT_LIVE_ANSWER_SYNTHESIS_HANDLER_ID,
+                succeeded=False,
+                result_ref=CRANKSHAFT_LIVE_ANSWER_SYNTHESIS_BLOCKED_REF,
+                result_summary=(
+                    "Live answer synthesis handler received a non-answer_uphill step."
+                ),
+                called_live_provider=False,
+                blocking_flags=["live_answer_synthesis_wrong_step_type"],
+                metadata=_metadata_payload(
+                    extra={
+                        "v5_45_decision_point": "answer_synthesis",
+                        "blocked_reason": "wrong_step_type",
+                    },
+                ),
+            )
+
+        if not active_config.enabled:
+            if fallback_handler is not None:
+                fallback_result = fallback_handler(step)
+
+                metadata = dict(getattr(fallback_result, "metadata", {}) or {})
+                metadata["v5_45_6_live_handler_delegated_to_stub"] = True
+                metadata["live_provider_enabled"] = False
+                metadata["answer_synthesis_deferred"] = True
+
+                return make_runtime_step_handler_result(
+                    handler_id=getattr(
+                        fallback_result,
+                        "handler_id",
+                        "v5_45_6_fallback_answer_uphill_stub_handler",
+                    ),
+                    succeeded=bool(getattr(fallback_result, "succeeded", False)),
+                    result_ref=_clean_text(getattr(fallback_result, "result_ref", "")),
+                    result_summary=_clean_text(
+                        getattr(fallback_result, "result_summary", "")
+                    ),
+                    mutated_agent_registry=bool(
+                        getattr(fallback_result, "mutated_agent_registry", False)
+                    ),
+                    mutated_leaf_registry=bool(
+                        getattr(fallback_result, "mutated_leaf_registry", False)
+                    ),
+                    mutated_workflow=bool(
+                        getattr(fallback_result, "mutated_workflow", False)
+                    ),
+                    mutated_node_metadata=bool(
+                        getattr(fallback_result, "mutated_node_metadata", False)
+                    ),
+                    created_runtime_tasks=False,
+                    mutated_runtime_topology=False,
+                    mutated_objective_tree_structure=False,
+                    started_recursive_execution=False,
+                    called_live_provider=False,
+                    routed_or_controlled_judgment=False,
+                    warning_flags=list(getattr(fallback_result, "warning_flags", []) or []),
+                    blocking_flags=list(getattr(fallback_result, "blocking_flags", []) or []),
+                    metadata=metadata,
+                )
+
+            return make_runtime_step_handler_result(
+                handler_id=CRANKSHAFT_LIVE_ANSWER_SYNTHESIS_HANDLER_ID,
+                succeeded=False,
+                result_ref=CRANKSHAFT_LIVE_ANSWER_SYNTHESIS_BLOCKED_REF,
+                result_summary=(
+                    "Live provider disabled and no fallback answer_uphill handler was supplied."
+                ),
+                called_live_provider=False,
+                blocking_flags=["live_provider_disabled_no_fallback_handler"],
+                metadata=_metadata_payload(
+                    extra={
+                        "v5_45_decision_point": "answer_synthesis",
+                        "blocked_reason": "live_provider_disabled_no_fallback_handler",
+                    },
+                ),
+            )
+
+        objective_node = _infer_objective_node_from_route_step(step)
+        parent_node = _infer_parent_node_from_route_step(step)
+        interpretation = _infer_objective_interpretation_from_step(step)
+        child_results = _infer_child_results_from_answer_step(step)
+
+        if not interpretation:
+            return make_runtime_step_handler_result(
+                handler_id=CRANKSHAFT_LIVE_ANSWER_SYNTHESIS_HANDLER_ID,
+                succeeded=False,
+                result_ref=CRANKSHAFT_LIVE_ANSWER_SYNTHESIS_BLOCKED_REF,
+                result_summary=(
+                    "Live answer synthesis requires objective interpretation candidate."
+                ),
+                called_live_provider=False,
+                blocking_flags=["missing_objective_interpretation_candidate"],
+                metadata=_metadata_payload(
+                    extra={
+                        "v5_45_decision_point": "answer_synthesis",
+                        "blocked_reason": "missing_objective_interpretation_candidate",
+                        "candidate_material_only": True,
+                        "no_new_backbone_stage": True,
+                    },
+                ),
+            )
+
+        if not child_results:
+            return make_runtime_step_handler_result(
+                handler_id=CRANKSHAFT_LIVE_ANSWER_SYNTHESIS_HANDLER_ID,
+                succeeded=False,
+                result_ref=CRANKSHAFT_LIVE_ANSWER_SYNTHESIS_BLOCKED_REF,
+                result_summary="Live answer synthesis requires child or leaf results.",
+                called_live_provider=False,
+                blocking_flags=["missing_child_or_leaf_results"],
+                metadata=_metadata_payload(
+                    extra={
+                        "v5_45_decision_point": "answer_synthesis",
+                        "blocked_reason": "missing_child_or_leaf_results",
+                        "candidate_material_only": True,
+                        "no_new_backbone_stage": True,
+                    },
+                ),
+            )
+
+        prompt_result = build_answer_synthesis_prompt(
+            node=objective_node,
+            parent_node=parent_node,
+            objective_interpretation=interpretation,
+            child_results=child_results,
+        )
+        prompt_blockers = validate_crankshaft_prompt_build_result(prompt_result)
+
+        if prompt_blockers:
+            return make_runtime_step_handler_result(
+                handler_id=CRANKSHAFT_LIVE_ANSWER_SYNTHESIS_HANDLER_ID,
+                succeeded=False,
+                result_ref=CRANKSHAFT_LIVE_ANSWER_SYNTHESIS_BLOCKED_REF,
+                result_summary="Live answer synthesis prompt build failed.",
+                called_live_provider=False,
+                blocking_flags=[f"prompt:{flag}" for flag in prompt_blockers],
+                warning_flags=list(prompt_result.warning_flags),
+                metadata=_metadata_payload(
+                    prompt_result=prompt_result,
+                    extra={
+                        "v5_45_decision_point": "answer_synthesis",
+                        "blocked_reason": "prompt_build_failed",
+                    },
+                ),
+            )
+
+        bridge_result = call_provider_bridge(
+            prompt=prompt_result.prompt_text,
+            config=active_config,
+            context={
+                "v5_45_decision_point": "answer_synthesis",
+                "step_type": OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ANSWER_UPHILL,
+                "step_id": _clean_text(getattr(step, "step_id", "")),
+                "node_id": objective_node.objective_node_id,
+                "node_label": objective_node.label,
+                "parent_node_id": getattr(parent_node, "objective_node_id", ""),
+                "parent_node_label": getattr(parent_node, "label", ""),
+                "child_result_count": len(child_results),
+            },
+            prompt_ref=(
+                f"{_clean_text(getattr(step, 'step_id', 'live_answer_synthesis'))}"
+                "_synthesis_prompt"
+            ),
+            output_ref=(
+                f"{_clean_text(getattr(step, 'step_id', 'live_answer_synthesis'))}"
+                "_synthesis_output"
+            ),
+            transport=transport,
+            model_check_transport=model_check_transport,
+        )
+        bridge_blockers = validate_provider_bridge_result(bridge_result)
+
+        if bridge_blockers:
+            return make_runtime_step_handler_result(
+                handler_id=CRANKSHAFT_LIVE_ANSWER_SYNTHESIS_HANDLER_ID,
+                succeeded=False,
+                result_ref=CRANKSHAFT_LIVE_ANSWER_SYNTHESIS_BLOCKED_REF,
+                result_summary="Provider bridge result failed validation.",
+                called_live_provider=bool(bridge_result.live_provider_used),
+                blocking_flags=[f"bridge_validation:{flag}" for flag in bridge_blockers],
+                warning_flags=list(bridge_result.warning_flags),
+                metadata=_metadata_payload(
+                    prompt_result=prompt_result,
+                    provider_bridge_result=bridge_result,
+                    extra={
+                        "v5_45_decision_point": "answer_synthesis",
+                        "blocked_reason": "provider_bridge_validation_failed",
+                    },
+                ),
+            )
+
+        if bridge_result.status != CRANKSHAFT_PROVIDER_BRIDGE_STATUS_SUCCESS:
+            return make_runtime_step_handler_result(
+                handler_id=CRANKSHAFT_LIVE_ANSWER_SYNTHESIS_HANDLER_ID,
+                succeeded=False,
+                result_ref=CRANKSHAFT_LIVE_ANSWER_SYNTHESIS_BLOCKED_REF,
+                result_summary=f"Provider bridge returned {bridge_result.status}.",
+                called_live_provider=bool(bridge_result.live_provider_used),
+                blocking_flags=[
+                    f"provider_bridge_status:{bridge_result.status}",
+                    *list(bridge_result.blocking_flags),
+                ],
+                warning_flags=list(bridge_result.warning_flags),
+                metadata=_metadata_payload(
+                    prompt_result=prompt_result,
+                    provider_bridge_result=bridge_result,
+                    extra={
+                        "v5_45_decision_point": "answer_synthesis",
+                        "blocked_reason": "provider_bridge_non_success",
+                    },
+                ),
+            )
+
+        parsed_output = parse_agent_output(
+            provider_result=bridge_result.provider_result,
+            step_type=CRANKSHAFT_AGENT_OUTPUT_STEP_ANSWER_SYNTHESIS,
+            prompt_text=prompt_result.prompt_text,
+        )
+        parse_blockers = validate_parsed_agent_output(parsed_output)
+
+        if (
+            parse_blockers
+            or parsed_output.parse_status != CRANKSHAFT_AGENT_OUTPUT_PARSE_STATUS_SUCCESS
+            or not parsed_output.safe_for_backbone_candidate
+        ):
+            return make_runtime_step_handler_result(
+                handler_id=CRANKSHAFT_LIVE_ANSWER_SYNTHESIS_HANDLER_ID,
+                succeeded=False,
+                result_ref=CRANKSHAFT_LIVE_ANSWER_SYNTHESIS_BLOCKED_REF,
+                result_summary=f"Live answer synthesis parse failed: {parsed_output.parse_status}.",
+                called_live_provider=bool(bridge_result.live_provider_used),
+                blocking_flags=[f"parse:{flag}" for flag in parse_blockers]
+                or [f"parse_status:{parsed_output.parse_status}"],
+                warning_flags=list(parsed_output.warning_flags),
+                metadata=_metadata_payload(
+                    prompt_result=prompt_result,
+                    provider_bridge_result=bridge_result,
+                    parsed_output=parsed_output,
+                    extra={
+                        "v5_45_decision_point": "answer_synthesis",
+                        "blocked_reason": "parse_failed",
+                    },
+                ),
+            )
+
+        return make_runtime_step_handler_result(
+            handler_id=CRANKSHAFT_LIVE_ANSWER_SYNTHESIS_HANDLER_ID,
+            succeeded=True,
+            result_ref=CRANKSHAFT_LIVE_ANSWER_SYNTHESIS_RESULT_REF,
+            result_summary=parsed_output.parsed_text,
+            mutated_workflow=True,
+            called_live_provider=bool(bridge_result.live_provider_used),
+            created_runtime_tasks=False,
+            mutated_runtime_topology=False,
+            mutated_objective_tree_structure=False,
+            started_recursive_execution=False,
+            routed_or_controlled_judgment=False,
+            warning_flags=[
+                *list(prompt_result.warning_flags),
+                *list(bridge_result.warning_flags),
+                *list(parsed_output.warning_flags),
+            ],
+            blocking_flags=[],
+            metadata=_metadata_payload(
+                prompt_result=prompt_result,
+                provider_bridge_result=bridge_result,
+                parsed_output=parsed_output,
+                extra={
+                    "v5_45_decision_point": "answer_synthesis",
+                    "live_answer_synthesis_result_ref": CRANKSHAFT_LIVE_ANSWER_SYNTHESIS_RESULT_REF,
+                    "objective_interpretation": interpretation,
+                    "child_results": list(child_results),
+                    "answer_synthesis": parsed_output.parsed_text,
+                    "candidate_material_only": True,
+                    "synthesis_ready_for_uphill_packet": True,
+                    "no_new_backbone_stage": True,
+                },
+            ),
+        )
+
+    return handler
+
 def build_live_leaf_execution_handler_report(
     *,
     config: Optional[CrankshaftOllamaConfig] = None,
@@ -1486,6 +1887,89 @@ def build_live_child_proposal_handler_report(
         },
     )
 
+def build_live_answer_synthesis_handler_report(
+    *,
+    config: Optional[CrankshaftOllamaConfig] = None,
+    fallback_handler: Optional[LiveFallbackHandler] = None,
+    transport: Optional[ProviderGenerateTransport] = None,
+    model_check_transport: Optional[ProviderModelCheckTransport] = None,
+) -> CrankshaftLiveAnswerSynthesisHandlerReport:
+    active_config = config or make_default_ollama_config()
+
+    return CrankshaftLiveAnswerSynthesisHandlerReport(
+        version=CRANKSHAFT_LIVE_AGENT_HANDLER_VERSION,
+        report_kind="crankshaft_live_answer_synthesis_handler_report",
+        built=True,
+        handler_id=CRANKSHAFT_LIVE_ANSWER_SYNTHESIS_HANDLER_ID,
+        step_type=OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ANSWER_UPHILL,
+        live_provider_enabled=bool(active_config.enabled),
+        fallback_handler_present=fallback_handler is not None,
+        generate_transport_injected=transport is not None,
+        model_check_transport_injected=model_check_transport is not None,
+        metadata={
+            "v5_45_slice": "V5.45.6",
+            "provider_bridge_entrypoint": "call_provider_bridge",
+            "prompt_builder_entrypoint": "build_answer_synthesis_prompt",
+            "output_parser_entrypoint": "parse_agent_output",
+            "diagnostic_panel_live_call_section_deferred_to": "V5.45.7",
+        },
+    )
+
+
+def validate_live_answer_synthesis_handler_report(
+    report: Optional[CrankshaftLiveAnswerSynthesisHandlerReport],
+) -> list[str]:
+    blockers: list[str] = []
+
+    if report is None:
+        return ["missing_live_answer_synthesis_handler_report"]
+
+    if report.version != CRANKSHAFT_LIVE_AGENT_HANDLER_VERSION:
+        blockers.append("invalid_live_agent_handler_version")
+
+    if not report.built:
+        blockers.append("live_answer_synthesis_handler_not_built")
+
+    if report.handler_id != CRANKSHAFT_LIVE_ANSWER_SYNTHESIS_HANDLER_ID:
+        blockers.append("invalid_live_answer_synthesis_handler_id")
+
+    if report.step_type != OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ANSWER_UPHILL:
+        blockers.append("live_answer_synthesis_must_target_answer_uphill")
+
+    required_true_flags = {
+        "handler_callable": report.handler_callable,
+        "uses_prompt_builder": report.uses_prompt_builder,
+        "uses_provider_bridge": report.uses_provider_bridge,
+        "uses_output_parser": report.uses_output_parser,
+        "falls_back_to_stub_when_disabled": report.falls_back_to_stub_when_disabled,
+        "answer_synthesis_only": report.answer_synthesis_only,
+        "requires_objective_interpretation_candidate": report.requires_objective_interpretation_candidate,
+        "requires_child_or_leaf_results": report.requires_child_or_leaf_results,
+        "leaf_execution_already_available": report.leaf_execution_already_available,
+        "objective_interpretation_already_available": report.objective_interpretation_already_available,
+        "child_proposal_already_available": report.child_proposal_already_available,
+        "no_new_backbone_stage": report.no_new_backbone_stage,
+    }
+
+    for flag_name, flag_value in required_true_flags.items():
+        if flag_value is not True:
+            blockers.append(f"live_answer_synthesis_requires_{flag_name}")
+
+    forbidden_true_flags = {
+        "mutates_runtime_topology": report.mutates_runtime_topology,
+        "mutates_objective_tree_structure": report.mutates_objective_tree_structure,
+        "creates_runtime_tasks": report.creates_runtime_tasks,
+        "routes_or_controls_judgment": report.routes_or_controls_judgment,
+        "organic_growth_enabled": report.organic_growth_enabled,
+    }
+
+    for flag_name, flag_value in forbidden_true_flags.items():
+        if flag_value is True:
+            blockers.append(f"live_answer_synthesis_may_not_{flag_name}")
+
+    blockers.extend(report.blocking_flags)
+
+    return blockers
 
 def validate_live_child_proposal_handler_report(
     report: Optional[CrankshaftLiveChildProposalHandlerReport],
