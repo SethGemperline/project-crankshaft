@@ -15,8 +15,8 @@ from PyQt6.QtWidgets import (
 
 
 # ============================================================
-# PROJECT CRANKSHAFT V5.42.x
-# RUN CONTROLS CLARITY PATCH
+# PROJECT CRANKSHAFT V5.42.x / V5.43.4
+# RUN CONTROLS CLARITY PATCH + STEP COUNTER
 # ============================================================
 #
 # What this module does:
@@ -24,6 +24,7 @@ from PyQt6.QtWidgets import (
 # - Exposes Play / Pause / Step / Refresh signals.
 # - Owns the Play timer that emits repeated Step requests.
 # - Shows run-control state, not a fake wall-clock/session timer.
+# - Shows a separate session step counter.
 # - Does not call the runtime bridge directly.
 #
 # V5.42.x correction:
@@ -63,8 +64,10 @@ class CrankshaftRunControlsReport:
     step_button_present: bool
     refresh_button_present: bool
     runtime_clock_present: bool
+    step_count_present: bool
     agent_count_present: bool
 
+    current_step_count: int
     buttons_enabled: bool
     play_timer_available: bool
     play_timer_running: bool
@@ -76,6 +79,7 @@ class CrankshaftRunControlsReport:
     emits_pause_signal: bool = True
 
     shows_run_state_not_fake_timer: bool = True
+    shows_step_counter: bool = True
 
     # Protected boundaries.
     calls_runtime_bridge_directly: bool = False
@@ -112,6 +116,7 @@ class CrankshaftRunControlsBar(QFrame):
         self.setFixedHeight(56)
 
         self.interval_ms = int(interval_ms)
+        self.step_count = 0
 
         self.play_timer = QTimer(self)
         self.play_timer.setInterval(self.interval_ms)
@@ -149,6 +154,9 @@ class CrankshaftRunControlsBar(QFrame):
         self.clock_label = QLabel("State: idle")
         self.clock_label.setObjectName("crankshaft_runtime_clock_label")
 
+        self.step_count_label = QLabel("Steps: 0")
+        self.step_count_label.setObjectName("crankshaft_step_count_label")
+
         self.agent_count_label = QLabel("Agents: 0")
         self.agent_count_label.setObjectName("crankshaft_agent_count_label")
 
@@ -158,6 +166,7 @@ class CrankshaftRunControlsBar(QFrame):
         layout.addWidget(self.step_button)
         layout.addWidget(self.refresh_button)
         layout.addWidget(self.clock_label)
+        layout.addWidget(self.step_count_label)
         layout.addWidget(self.agent_count_label)
 
         self.setLayout(layout)
@@ -176,6 +185,13 @@ class CrankshaftRunControlsBar(QFrame):
 
     def set_agent_count(self, count: int) -> None:
         self.agent_count_label.setText(f"Agents: {max(0, int(count))}")
+
+    def set_step_count(self, count: int) -> None:
+        self.step_count = max(0, int(count or 0))
+        self.step_count_label.setText(f"Steps: {self.step_count}")
+
+    def increment_step_count(self) -> None:
+        self.set_step_count(self.step_count + 1)
 
     def set_step_available(self, available: bool) -> None:
         self.step_button.setEnabled(bool(available))
@@ -263,6 +279,9 @@ class CrankshaftRunControlsBar(QFrame):
         if self.clock_label is None:
             blocking_flags.append("missing_runtime_clock")
 
+        if self.step_count_label is None:
+            blocking_flags.append("missing_step_count")
+
         if self.agent_count_label is None:
             blocking_flags.append("missing_agent_count")
 
@@ -274,7 +293,9 @@ class CrankshaftRunControlsBar(QFrame):
             step_button_present=self.step_button is not None,
             refresh_button_present=self.refresh_button is not None,
             runtime_clock_present=self.clock_label is not None,
+            step_count_present=self.step_count_label is not None,
             agent_count_present=self.agent_count_label is not None,
+            current_step_count=self.step_count,
             buttons_enabled=self.step_button.isEnabled(),
             play_timer_available=self.play_timer is not None,
             play_timer_running=self.play_timer.isActive(),
@@ -284,6 +305,7 @@ class CrankshaftRunControlsBar(QFrame):
             emits_play_signal=True,
             emits_pause_signal=True,
             shows_run_state_not_fake_timer=True,
+            shows_step_counter=True,
             calls_runtime_bridge_directly=False,
             calls_live_provider=False,
             mutates_runtime_topology=False,
@@ -295,7 +317,9 @@ class CrankshaftRunControlsBar(QFrame):
             metadata={
                 "v5_41_slice": "V5.41.5",
                 "v5_42_patch": "replace_fake_timer_with_run_state_label",
+                "v5_43_slice": "V5.43.4",
                 "visible_runtime_label": self.clock_label.text(),
+                "visible_step_count_label": self.step_count_label.text(),
                 "real_timeline_deferred": True,
                 "next_milestone": "V5.43 visibility expansion",
             },
@@ -322,12 +346,14 @@ def validate_crankshaft_run_controls_report(
         "step_button_present": report.step_button_present,
         "refresh_button_present": report.refresh_button_present,
         "runtime_clock_present": report.runtime_clock_present,
+        "step_count_present": report.step_count_present,
         "agent_count_present": report.agent_count_present,
         "play_timer_available": report.play_timer_available,
         "emits_step_signal": report.emits_step_signal,
         "emits_refresh_signal": report.emits_refresh_signal,
         "emits_play_signal": report.emits_play_signal,
         "emits_pause_signal": report.emits_pause_signal,
+        "shows_step_counter": report.shows_step_counter,
     }
 
     for flag_name, flag_value in required_true_flags.items():

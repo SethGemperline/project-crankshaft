@@ -194,6 +194,7 @@ SMOKE_TESTS = [
     ("V5.43.1 step carryforward", "v5_43_1_step_carryforward_tests.py"),
     ("V5.43.2 runtime history list", "v5_43_2_runtime_history_list_tests.py"),
     ("V5.43.3 map stage blocking visibility", "v5_43_3_map_stage_blocking_visibility_tests.py"),
+    ("V5.43.4 top bar step counter", "v5_43_4_top_bar_step_counter_tests.py"),
 ]
 
 

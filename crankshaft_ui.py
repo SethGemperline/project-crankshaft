@@ -452,6 +452,7 @@ class CrankshaftMainWindow(QMainWindow):
             trace_registry=self.trace_registry,
         )
         self.top_bar.set_agent_count(len(self.runtime_registry.states_by_node_id))
+        self.top_bar.set_step_count(self.step_carryforward_state.step_count)
         self.top_bar.set_run_state("ready")
 
     def handle_map_node_selected(self, node_id: str) -> None:
@@ -540,6 +541,7 @@ class CrankshaftMainWindow(QMainWindow):
             self.diagnostic_panel.select_node(self.map_panel.selected_node_id)
 
         self.top_bar.set_agent_count(len(self.runtime_registry.states_by_node_id))
+        self.top_bar.set_step_count(self.step_carryforward_state.step_count)
         self.status_bar.show_ready("Refresh complete — UI re-read current runtime sources.")
 
     def handle_step_requested(self) -> None:
@@ -577,6 +579,8 @@ class CrankshaftMainWindow(QMainWindow):
 
         if self.step_carryforward_state.workflow is not None:
             self.runtime_workflow = self.step_carryforward_state.workflow
+
+        self.top_bar.set_step_count(self.step_carryforward_state.step_count)
 
         one_step_result = (
             result.loop_run_report.one_step_results[-1]
