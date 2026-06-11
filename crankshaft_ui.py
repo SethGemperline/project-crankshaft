@@ -39,7 +39,7 @@ from crankshaft_ollama_config import (
 from crankshaft_trace_registry import make_crankshaft_trace_registry
 from objective_tree_demo_templates import build_default_novel_objective_tree
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QObject, QThread, QTimer, Qt, pyqtSignal
 from PyQt6.QtGui import QAction
 from PyQt6.QtWidgets import (
     QApplication,
@@ -247,6 +247,28 @@ class CrankshaftDiagnosticPlaceholderPanel(QFrame):
 
         self.setLayout(layout)
 
+class CrankshaftLiveStepWorker(QObject):
+    finished = pyqtSignal(object)
+    failed = pyqtSignal(str)
+
+    def __init__(
+        self,
+        *,
+        run_callable=run_crankshaft_one_step,
+        run_kwargs: dict[str, Any],
+    ) -> None:
+        super().__init__()
+        self.run_callable = run_callable
+        self.run_kwargs = dict(run_kwargs)
+
+    def run(self) -> None:
+        try:
+            result = self.run_callable(**self.run_kwargs)
+        except Exception as exc:
+            self.failed.emit(str(exc))
+            return
+
+        self.finished.emit(result)
 
 class CrankshaftMainWindow(QMainWindow):
     def __init__(self) -> None:
@@ -272,6 +294,14 @@ class CrankshaftMainWindow(QMainWindow):
 
         self.ollama_config = make_default_ollama_config()
         self.latest_ollama_check_result = None
+
+        self.live_step_thread = None
+        self.live_step_worker = None
+        self.live_call_running = False
+        self.live_waiting_tick = 0
+        self.live_waiting_timer = QTimer(self)
+        self.live_waiting_timer.setInterval(500)
+        self.live_waiting_timer.timeout.connect(self._update_live_waiting_indicator)
 
         self.top_bar = CrankshaftRunControlsBar()
         self.top_bar.set_live_provider_mode(
@@ -730,24 +760,98 @@ class CrankshaftMainWindow(QMainWindow):
                 "Refresh complete — UI re-read current runtime sources."
             )
 
+    def _live_provider_enabled_for_runtime(self) -> bool:
+        return bool(getattr(self.ollama_config, "enabled", False))
+
+    def _build_step_run_kwargs(self) -> dict[str, Any]:
+        carryforward_kwargs = self.step_carryforward_state.to_bridge_kwargs()
+
+        return {
+            "tree": self.map_panel.tree,
+            "registry": self.runtime_registry,
+            "workflow": self.runtime_workflow,
+            "child_question_plan": self.runtime_child_question_plan,
+            "trace_registry": self.trace_registry,
+            "handler_registry": self.handler_registry,
+            **carryforward_kwargs,
+        }
+
+    def _set_live_call_running(self, running: bool) -> None:
+        self.live_call_running = bool(running)
+
+        if self.live_call_running:
+            self.live_waiting_tick = 0
+            self.top_bar.set_live_call_running(True)
+            self.status_bar.show_running("Waiting for qwen3.")
+            self.live_waiting_timer.start()
+            return
+
+        self.live_waiting_timer.stop()
+        self.top_bar.set_live_call_running(False)
+
+    def _update_live_waiting_indicator(self) -> None:
+        if not self.live_call_running:
+            return
+
+        self.live_waiting_tick += 1
+        dots = "." * ((self.live_waiting_tick % 3) + 1)
+        self.status_bar.show_running(f"Waiting for qwen3{dots}")
+
+    def _start_live_step_worker(self) -> None:
+        if self.live_call_running:
+            return
+
+        run_kwargs = self._build_step_run_kwargs()
+
+        self.live_step_thread = QThread(self)
+        self.live_step_worker = CrankshaftLiveStepWorker(run_kwargs=run_kwargs)
+        self.live_step_worker.moveToThread(self.live_step_thread)
+
+        self.live_step_thread.started.connect(self.live_step_worker.run)
+        self.live_step_worker.finished.connect(self._handle_live_step_finished)
+        self.live_step_worker.failed.connect(self._handle_live_step_failed)
+        self.live_step_worker.finished.connect(self.live_step_thread.quit)
+        self.live_step_worker.failed.connect(self.live_step_thread.quit)
+        self.live_step_thread.finished.connect(self.live_step_worker.deleteLater)
+        self.live_step_thread.finished.connect(self.live_step_thread.deleteLater)
+        self.live_step_thread.finished.connect(self._clear_live_step_worker_refs)
+
+        self._set_live_call_running(True)
+        self.live_step_thread.start()
+
+    def _clear_live_step_worker_refs(self) -> None:
+        self.live_step_thread = None
+        self.live_step_worker = None
+
+    def _handle_live_step_finished(self, result: Any) -> None:
+        self._set_live_call_running(False)
+        self._handle_step_bridge_result(result)
+
+    def _handle_live_step_failed(self, message: str) -> None:
+        self._set_live_call_running(False)
+        self.top_bar.stop_play_for_runtime_stop("blocked")
+        self.status_bar.show_error(
+            f"Live provider step failed before bridge result: {message}"
+        )
+
     def handle_step_requested(self) -> None:
+        if self.live_call_running:
+            return
+
         if self.runtime_workflow is None or self.runtime_child_question_plan is None:
             self.bootstrap_runtime_sources()
 
+        if self._live_provider_enabled_for_runtime():
+            self._start_live_step_worker()
+            return
+
         self.top_bar.set_run_state("stepping")
 
-        carryforward_kwargs = self.step_carryforward_state.to_bridge_kwargs()
+        result = run_crankshaft_one_step(**self._build_step_run_kwargs())
 
-        result = run_crankshaft_one_step(
-            tree=self.map_panel.tree,
-            registry=self.runtime_registry,
-            workflow=self.runtime_workflow,
-            child_question_plan=self.runtime_child_question_plan,
-            trace_registry=self.trace_registry,
-            handler_registry=self.handler_registry,
-            **carryforward_kwargs,
-        )
+        self._handle_step_bridge_result(result)
 
+    def _handle_step_bridge_result(self, result: Any) -> None:
         self.latest_bridge_result = result
 
         if result.updated_trace_registry is not None:

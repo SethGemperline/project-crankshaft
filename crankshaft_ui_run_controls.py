@@ -15,8 +15,8 @@ from PyQt6.QtWidgets import (
 
 
 # ============================================================
-# PROJECT CRANKSHAFT V5.42.x / V5.43.4 / V5.43.5 / V5.46.2
-# RUN CONTROLS CLARITY PATCH + STEP COUNTER + LIVE PLAY SEMANTICS
+# PROJECT CRANKSHAFT V5.42.x / V5.43.4 / V5.43.5 / V5.46.2 / V5.47.3
+# RUN CONTROLS CLARITY PATCH + STEP COUNTER + LIVE PLAY SEMANTICS + LIVE RUNNING STATE
 # ============================================================
 #
 # What this module does:
@@ -231,6 +231,7 @@ class CrankshaftRunControlsBar(QFrame):
             "playing",
             "paused",
             "stepping",
+            "live call running",
             "blocked",
             "ready",
         }
@@ -239,6 +240,22 @@ class CrankshaftRunControlsBar(QFrame):
             cleaned_state = "idle"
 
         self.clock_label.setText(f"State: {cleaned_state}")
+
+    def set_live_call_running(self, running: bool) -> None:
+        if running:
+            self.play_timer.stop()
+            self.play_button.setEnabled(False)
+            self.pause_button.setEnabled(False)
+            self.step_button.setEnabled(False)
+            self.refresh_button.setEnabled(False)
+            self.set_run_state("live call running")
+            return
+
+        self.pause_button.setEnabled(False)
+        self.play_button.setEnabled(True)
+        self.step_button.setEnabled(True)
+        self.refresh_button.setEnabled(True)
+        self.set_run_state("ready")
 
     def _request_single_step(self) -> None:
         self.set_run_state("stepping")

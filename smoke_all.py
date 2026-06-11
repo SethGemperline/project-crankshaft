@@ -221,6 +221,7 @@ SMOKE_TESTS = [
     ("V5.46.5 live success path signoff", "v5_46_5_live_success_path_signoff_tests.py"),
     ("V5.47.1 live candidate carryforward", "v5_47_1_live_candidate_carryforward_tests.py"),
     ("V5.47.2 live seam continuation", "v5_47_2_live_seam_continuation_tests.py"),
+    ("V5.47.3 threaded provider call", "v5_47_3_threaded_provider_call_tests.py"),
 ]
 
 
