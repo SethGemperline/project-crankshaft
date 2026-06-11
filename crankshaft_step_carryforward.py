@@ -18,8 +18,8 @@ from objective_agent_runtime_step import (
 
 
 # ============================================================
-# PROJECT CRANKSHAFT V5.43.1 / V5.47.1
-# STEP RESULT CARRYFORWARD + LIVE CANDIDATE MATERIAL STORE
+# PROJECT CRANKSHAFT V5.43.1 / V5.47.1 / V5.47.2
+# STEP RESULT CARRYFORWARD + LIVE CANDIDATE MATERIAL STORE + LIVE SEAM CONTINUATION
 # ============================================================
 #
 # What this module does:
@@ -186,6 +186,11 @@ class CrankshaftStepCarryforwardState:
                 continue
 
             kwargs[input_name] = value
+
+        if self.live_candidate_material_by_decision_point:
+            kwargs["live_candidate_material_by_decision_point"] = dict(
+                self.live_candidate_material_by_decision_point
+            )
 
         return kwargs
 

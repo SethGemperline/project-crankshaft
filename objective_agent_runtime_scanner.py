@@ -169,6 +169,55 @@ def _list_attr(obj: Any, name: str) -> list[Any]:
 
     return list(value)
 
+def _dict_attr(obj: Any, name: str) -> dict[str, Any]:
+    if obj is None:
+        return {}
+
+    value = getattr(obj, name, {}) or {}
+
+    if isinstance(obj, dict):
+        value = obj.get(name, {}) or {}
+
+    if isinstance(value, dict):
+        return dict(value)
+
+    return {}
+
+
+def _object_to_dict(value: Any) -> Any:
+    if value is None:
+        return None
+
+    if hasattr(value, "to_dict") and callable(value.to_dict):
+        return value.to_dict()
+
+    if hasattr(value, "__dataclass_fields__"):
+        return asdict(value)
+
+    if isinstance(value, dict):
+        return dict(value)
+
+    return repr(value)
+
+
+def _live_candidate_material_payload(
+    live_candidate_material_by_decision_point: Any,
+    decision_point: str,
+) -> dict[str, Any]:
+    if not isinstance(live_candidate_material_by_decision_point, dict):
+        return {}
+
+    material = live_candidate_material_by_decision_point.get(decision_point)
+
+    if material is None:
+        return {}
+
+    payload = _object_to_dict(material)
+
+    if isinstance(payload, dict):
+        return dict(payload)
+
+    return {}
 
 def _artifact_present(obj: Any) -> bool:
     return obj is not None
@@ -268,6 +317,7 @@ def _scan_route_child_question_candidate(
     child_question_plan: Any,
     child_route_execution_result: Any,
     workflow: Any,
+    live_candidate_material_by_decision_point: Optional[dict[str, Any]] = None,
 ) -> Optional[ObjectiveAgentRuntimeStep]:
     if not _artifact_present(child_question_plan):
         return None
@@ -289,6 +339,29 @@ def _scan_route_child_question_candidate(
         child_question_plan,
         "source_node_label",
     )
+
+    live_objective_interpretation = _live_candidate_material_payload(
+        live_candidate_material_by_decision_point,
+        "objective_interpretation",
+    )
+
+    step_metadata: dict[str, Any] = {}
+
+    if live_objective_interpretation:
+        parsed_text = _clean_text(live_objective_interpretation.get("parsed_text"))
+        source_result_ref = _clean_text(
+            live_objective_interpretation.get("source_result_ref")
+        )
+
+        step_metadata.update(
+            {
+                "v5_47_slice": "V5.47.2",
+                "live_seam_continuation": True,
+                "live_objective_interpretation": live_objective_interpretation,
+                "objective_interpretation": parsed_text,
+                "objective_interpretation_result_ref": source_result_ref,
+            }
+        )
 
     return make_objective_agent_runtime_step(
         step_id=f"{scan_id}_route_child_question",
@@ -328,6 +401,7 @@ def _scan_route_child_question_candidate(
         eligibility_reason="Planned child questions are pending route execution.",
         priority=100,
         scanner_id=scan_id,
+        metadata=step_metadata,
     )
 
 
@@ -880,6 +954,7 @@ def scan_runtime_eligible_steps(
     workflow: Any = None,
     child_question_plan: Any = None,
     child_route_execution_result: Any = None,
+    live_candidate_material_by_decision_point: Optional[dict[str, Any]] = None,
     leaf_need_plan: Any = None,
     leaf_realization_result: Any = None,
     pending_leaf_task_ids: Optional[list[str]] = None,
@@ -912,6 +987,7 @@ def scan_runtime_eligible_steps(
         "workflow": workflow,
         "child_question_plan": child_question_plan,
         "child_route_execution_result": child_route_execution_result,
+        "live_candidate_material_by_decision_point": live_candidate_material_by_decision_point,
         "leaf_need_plan": leaf_need_plan,
         "leaf_realization_result": leaf_realization_result,
         "leaf_execution_result": leaf_execution_result,
@@ -946,6 +1022,7 @@ def scan_runtime_eligible_steps(
             child_question_plan=child_question_plan,
             child_route_execution_result=child_route_execution_result,
             workflow=workflow,
+            live_candidate_material_by_decision_point=live_candidate_material_by_decision_point,
         ),
         _scan_realize_leaf_need_candidate(
             scan_id=cleaned_scan_id,

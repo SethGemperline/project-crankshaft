@@ -220,6 +220,7 @@ SMOKE_TESTS = [
     ("V5.46.4.2 live route step boundary permission", "v5_46_4_2_live_route_step_boundary_permission_tests.py"),
     ("V5.46.5 live success path signoff", "v5_46_5_live_success_path_signoff_tests.py"),
     ("V5.47.1 live candidate carryforward", "v5_47_1_live_candidate_carryforward_tests.py"),
+    ("V5.47.2 live seam continuation", "v5_47_2_live_seam_continuation_tests.py"),
 ]
 
 

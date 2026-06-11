@@ -142,6 +142,7 @@ def _default_step_input_provider(
     workflow: Any,
     child_question_plan: Any = None,
     child_route_execution_result: Any = None,
+    live_candidate_material_by_decision_point: Optional[dict[str, Any]] = None,
     leaf_need_plan: Any = None,
     leaf_realization_result: Any = None,
     pending_leaf_task_ids: Optional[list[str]] = None,
@@ -158,7 +159,7 @@ def _default_step_input_provider(
     missing_owner_records: Optional[list[Any]] = None,
 ):
     def provider(step_index, prior_records):
-        return {
+        step_inputs = {
             "workflow": workflow,
             "child_question_plan": child_question_plan,
             "child_route_execution_result": child_route_execution_result,
@@ -177,6 +178,13 @@ def _default_step_input_provider(
             "ready_answer_consumption_result": ready_answer_consumption_result,
             "missing_owner_records": list(missing_owner_records or []),
         }
+
+        if live_candidate_material_by_decision_point:
+            step_inputs["live_candidate_material_by_decision_point"] = dict(
+                live_candidate_material_by_decision_point
+            )
+
+        return step_inputs
 
     return provider
 
@@ -406,6 +414,7 @@ def run_crankshaft_one_step(
     bridge_id: str = "v5_41_1_crankshaft_one_step",
     child_question_plan: Any = None,
     child_route_execution_result: Any = None,
+    live_candidate_material_by_decision_point: Optional[dict[str, Any]] = None,
     leaf_need_plan: Any = None,
     leaf_realization_result: Any = None,
     pending_leaf_task_ids: Optional[list[str]] = None,
@@ -534,6 +543,7 @@ def run_crankshaft_one_step(
                 workflow=workflow,
                 child_question_plan=child_question_plan,
                 child_route_execution_result=child_route_execution_result,
+                live_candidate_material_by_decision_point=live_candidate_material_by_decision_point,
                 leaf_need_plan=leaf_need_plan,
                 leaf_realization_result=leaf_realization_result,
                 pending_leaf_task_ids=pending_leaf_task_ids,
