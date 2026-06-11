@@ -759,7 +759,7 @@ def update_step_carryforward_after_bridge_result(
                         "summary": child_summary,
                     }
                 ]
-                
+
     elif step_type == OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ANSWER_UPHILL:
         artifacts["ready_answer_result"] = CrankshaftCarryforwardArtifact(
             artifact_kind="ready_answer_result",
@@ -801,6 +801,16 @@ def update_step_carryforward_after_bridge_result(
                 "v5_43_slice": "V5.43.1",
                 "chain_terminal_for_current_stub_path": True,
             },
+        )
+
+        # V5.50.3: Cycle complete. Reset artifacts so the scanner can find
+        # the next eligible step. Preserve workflow object identity/update path
+        # but clear all per-cycle backbone artifacts.
+        artifacts = {}
+        live_candidate_material = {}
+        updated_workflow = _workflow_with_updates(
+            updated_workflow,
+            ready_to_answer_uphill=False,
         )
 
     elif step_type == OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_EXECUTE_LEAF:
