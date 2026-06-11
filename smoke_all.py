@@ -218,6 +218,8 @@ SMOKE_TESTS = [
     ("V5.46.3 live success path opt-in", "v5_46_3_live_success_path_opt_in_tests.py"),
     ("V5.46.4.1 UI live provider timeout", "v5_46_4_1_ui_live_provider_timeout_tests.py"),
     ("V5.46.4.2 live route step boundary permission", "v5_46_4_2_live_route_step_boundary_permission_tests.py"),
+    ("V5.46.5 live success path signoff", "v5_46_5_live_success_path_signoff_tests.py"),
+    ("V5.47.1 live candidate carryforward", "v5_47_1_live_candidate_carryforward_tests.py"),
 ]
 
 

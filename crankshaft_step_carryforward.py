@@ -18,8 +18,8 @@ from objective_agent_runtime_step import (
 
 
 # ============================================================
-# PROJECT CRANKSHAFT V5.43.1
-# STEP RESULT CARRYFORWARD
+# PROJECT CRANKSHAFT V5.43.1 / V5.47.1
+# STEP RESULT CARRYFORWARD + LIVE CANDIDATE MATERIAL STORE
 # ============================================================
 #
 # What this module does:
@@ -125,6 +125,23 @@ class CrankshaftCarryforwardArtifact:
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
+@dataclass(frozen=True)
+class CrankshaftLiveCandidateMaterial:
+    decision_point: str
+    owner_node_id: str
+    owner_node_label: str
+    source_step_type: str
+    source_result_ref: str
+
+    parsed_text: str = ""
+    parse_status: str = ""
+    prompt_text: str = ""
+    raw_response: str = ""
+
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
 
 @dataclass(frozen=True)
 class CrankshaftStepCarryforwardState:
@@ -137,6 +154,9 @@ class CrankshaftStepCarryforwardState:
     last_owner_node_id: str = ""
 
     artifacts_by_input_name: dict[str, Any] = field(default_factory=dict)
+    live_candidate_material_by_decision_point: dict[str, CrankshaftLiveCandidateMaterial] = field(
+        default_factory=dict
+    )
     workflow: Any = None
 
     updates_bridge_inputs: bool = True
@@ -175,6 +195,10 @@ class CrankshaftStepCarryforwardState:
             key: value.to_dict() if hasattr(value, "to_dict") else value
             for key, value in self.artifacts_by_input_name.items()
         }
+        payload["live_candidate_material_by_decision_point"] = {
+            key: value.to_dict() if hasattr(value, "to_dict") else value
+            for key, value in self.live_candidate_material_by_decision_point.items()
+        }
         payload["workflow"] = _object_to_dict(self.workflow)
         return payload
 
@@ -209,6 +233,87 @@ def _bridge_one_step_result(bridge_result: Any) -> Any:
 
     return one_step_results[-1]
 
+def _metadata_from_source(source: Any) -> dict[str, Any]:
+    if source is None:
+        return {}
+
+    metadata = getattr(source, "metadata", {}) or {}
+
+    if isinstance(source, dict):
+        metadata = source.get("metadata", {}) or {}
+
+    if isinstance(metadata, dict):
+        return dict(metadata)
+
+    return {}
+
+
+def _handler_result_from_one_step_result(one_step_result: Any) -> Any:
+    if one_step_result is None:
+        return None
+
+    direct_handler_result = getattr(one_step_result, "handler_result", None)
+
+    if direct_handler_result is not None:
+        return direct_handler_result
+
+    execution_result = getattr(one_step_result, "execution_result", None)
+
+    if execution_result is not None:
+        handler_result = getattr(execution_result, "handler_result", None)
+
+        if handler_result is not None:
+            return handler_result
+
+    return None
+
+
+def _live_candidate_metadata_from_bridge_result(
+    *,
+    bridge_result: Any,
+    one_step_result: Any,
+) -> dict[str, Any]:
+    """
+    V5.47.1: detect live candidate-only material.
+
+    Candidate-only material is not a completed backbone artifact. It must be
+    stored for later live continuation instead of advancing the deterministic
+    carryforward chain as though the step completed.
+    """
+
+    execution_result = getattr(one_step_result, "execution_result", None)
+    handler_result = _handler_result_from_one_step_result(one_step_result)
+
+    for candidate in [
+        handler_result,
+        execution_result,
+        one_step_result,
+        bridge_result,
+    ]:
+        metadata = _metadata_from_source(candidate)
+
+        if not metadata:
+            continue
+
+        if (
+            metadata.get("candidate_material_only") is True
+            and _clean_text(metadata.get("v5_45_decision_point"))
+        ):
+            return metadata
+
+    return {}
+
+
+def _text_from_nested_dict(metadata: dict[str, Any], field_name: str, *keys: str) -> str:
+    value = metadata.get(field_name)
+
+    if isinstance(value, dict):
+        for key in keys:
+            cleaned = _clean_text(value.get(key))
+            if cleaned:
+                return cleaned
+
+    return ""
 
 def _result_ref_from_bridge_result(bridge_result: Any, one_step_result: Any) -> str:
     return (
@@ -303,6 +408,71 @@ def _owner_label_from_plan_or_workflow(
         or _clean_text(getattr(workflow, "source_node_label", ""))
     )
 
+def _make_live_candidate_material(
+    *,
+    metadata: dict[str, Any],
+    source_step_type: str,
+    source_result_ref: str,
+    owner_node_id: str,
+    owner_node_label: str,
+) -> CrankshaftLiveCandidateMaterial:
+    decision_point = _clean_text(metadata.get("v5_45_decision_point"))
+
+    parsed_text = _text_from_nested_dict(
+        metadata,
+        "parsed_output",
+        "parsed_text",
+        "text",
+        "output",
+        "result",
+    )
+    parse_status = _text_from_nested_dict(
+        metadata,
+        "parsed_output",
+        "parse_status",
+        "status",
+    )
+    prompt_text = _text_from_nested_dict(
+        metadata,
+        "prompt_record",
+        "prompt_text",
+        "prompt",
+    )
+    raw_response = (
+        _text_from_nested_dict(
+            metadata,
+            "provider_result",
+            "raw_output",
+            "response_text",
+            "text",
+            "output",
+        )
+        or _text_from_nested_dict(
+            metadata,
+            "provider_bridge_result",
+            "response_text",
+            "raw_output",
+            "text",
+            "output",
+        )
+    )
+
+    return CrankshaftLiveCandidateMaterial(
+        decision_point=decision_point,
+        owner_node_id=_clean_text(owner_node_id),
+        owner_node_label=_clean_text(owner_node_label),
+        source_step_type=_clean_text(source_step_type),
+        source_result_ref=_clean_text(source_result_ref),
+        parsed_text=parsed_text,
+        parse_status=parse_status,
+        prompt_text=prompt_text,
+        raw_response=raw_response,
+        metadata={
+            "v5_47_slice": "V5.47.1",
+            "candidate_material_only": True,
+            "source_metadata": dict(metadata),
+        },
+    )
 
 def _workflow_value(workflow: Any, field_name: str, default: Any = None) -> Any:
     if workflow is None:
@@ -355,6 +525,7 @@ def update_step_carryforward_after_bridge_result(
     result_ref = _result_ref_from_bridge_result(bridge_result, one_step_result)
 
     artifacts = dict(state.artifacts_by_input_name)
+    live_candidate_material = dict(state.live_candidate_material_by_decision_point)
     updated_workflow = workflow if workflow is not None else state.workflow
     owner_node_id = _owner_node_id_from_step_result(
         one_step_result=one_step_result,
@@ -386,6 +557,44 @@ def update_step_carryforward_after_bridge_result(
         warning_flags.append("carryforward_missing_result_ref")
 
     result_id = result_ref or f"{step_type}_result"
+
+    candidate_metadata = _live_candidate_metadata_from_bridge_result(
+        bridge_result=bridge_result,
+        one_step_result=one_step_result,
+    )
+
+    if candidate_metadata:
+        candidate_material = _make_live_candidate_material(
+            metadata=candidate_metadata,
+            source_step_type=step_type,
+            source_result_ref=result_id,
+            owner_node_id=owner_node_id,
+            owner_node_label=owner_label,
+        )
+        live_candidate_material[candidate_material.decision_point] = candidate_material
+
+        return CrankshaftStepCarryforwardState(
+            step_count=state.step_count + 1,
+            last_step_type=step_type,
+            last_result_ref=result_ref,
+            last_owner_node_id=owner_node_id,
+            artifacts_by_input_name=artifacts,
+            live_candidate_material_by_decision_point=live_candidate_material,
+            workflow=updated_workflow,
+            updates_bridge_inputs=True,
+            preserves_step_history_for_later_ui=True,
+            calls_runtime_bridge=False,
+            scans_runtime_state=False,
+            executes_runtime_step=False,
+            calls_live_provider=False,
+            mutates_runtime_topology=False,
+            mutates_objective_tree_structure=False,
+            creates_runtime_tasks=False,
+            routes_or_controls_judgment=False,
+            organic_growth_enabled=False,
+            warning_flags=warning_flags,
+            blocking_flags=blocking_flags,
+        )
 
     if step_type == OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ROUTE_CHILD_QUESTION:
         artifacts["child_route_execution_result"] = CrankshaftCarryforwardArtifact(
@@ -580,6 +789,7 @@ def update_step_carryforward_after_bridge_result(
         last_result_ref=result_ref,
         last_owner_node_id=owner_node_id,
         artifacts_by_input_name=artifacts,
+        live_candidate_material_by_decision_point=live_candidate_material,
         workflow=updated_workflow,
         updates_bridge_inputs=True,
         preserves_step_history_for_later_ui=True,
@@ -613,6 +823,9 @@ def validate_step_carryforward_state(
 
     if state.updates_bridge_inputs is not True:
         blockers.append("step_carryforward_must_update_bridge_inputs")
+
+    if not isinstance(state.live_candidate_material_by_decision_point, dict):
+        blockers.append("live_candidate_material_store_must_be_dict")
 
     forbidden_true_flags = {
         "calls_runtime_bridge": state.calls_runtime_bridge,
