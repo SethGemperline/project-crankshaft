@@ -1,0 +1,348 @@
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
+from typing import Any, Optional
+
+
+# ============================================================
+# PROJECT CRANKSHAFT V5.47.4
+# RUN CAPTURE MODULE
+# ============================================================
+#
+# What this module does:
+# - Builds a read-only run capture packet from current UI/runtime session state.
+# - Captures runtime history, trace registry, carryforward state, and latest
+#   bridge result into one serializable packet.
+# - Provides a validation surface for later UI save/export work.
+#
+# Boundary:
+# - Backend-only capture assembly.
+# - Does not save files.
+# - Does not call the runtime bridge.
+# - Does not scan, plan, execute, or trace.
+# - Does not call live provider.
+# - Does not mutate ObjectiveTree structure.
+# - Does not mutate RuntimeTopology.
+# - Does not create RuntimeTasks.
+# - Does not route/control Judgment.
+# - Does not enable organic growth.
+
+
+CRANKSHAFT_RUN_CAPTURE_VERSION = "v5_47_4_run_capture_module"
+CRANKSHAFT_RUN_CAPTURE_KIND = "crankshaft_run_capture"
+
+CRANKSHAFT_RUN_CAPTURE_STATUS_CAPTURED = "run_capture_captured"
+CRANKSHAFT_RUN_CAPTURE_STATUS_BLOCKED = "run_capture_blocked"
+
+
+@dataclass(frozen=True)
+class CrankshaftRunCapturePacket:
+    version: str
+    packet_kind: str
+
+    capture_id: str
+    status: str
+    captured: bool
+    timestamp: str
+
+    runtime_history_entry_count: int = 0
+    trace_count: int = 0
+    result_ref_count: int = 0
+
+    step_count: int = 0
+    last_step_type: str = ""
+    last_result_ref: str = ""
+    last_owner_node_id: str = ""
+
+    latest_bridge_selected_step_type: str = ""
+    latest_bridge_result_ref: str = ""
+    latest_bridge_stop_reason: str = ""
+    latest_bridge_status: str = ""
+
+    source_runtime_history_available: bool = False
+    source_trace_registry_available: bool = False
+    source_carryforward_available: bool = False
+    source_bridge_result_available: bool = False
+
+    payload: dict[str, Any] = field(default_factory=dict)
+
+    read_only_capture: bool = True
+    serializable_packet: bool = True
+    save_deferred_to_v5_47_5: bool = True
+
+    # Protected boundaries.
+    saves_files: bool = False
+    calls_runtime_bridge: bool = False
+    scans_runtime_state: bool = False
+    executes_runtime_step: bool = False
+    calls_live_provider: bool = False
+    mutates_runtime_topology: bool = False
+    mutates_objective_tree_structure: bool = False
+    creates_runtime_tasks: bool = False
+    routes_or_controls_judgment: bool = False
+    organic_growth_enabled: bool = False
+
+    warning_flags: list[str] = field(default_factory=list)
+    blocking_flags: list[str] = field(default_factory=list)
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class CrankshaftRunCaptureValidationResult:
+    version: str
+    valid: bool
+
+    capture_id: str = ""
+    packet_kind: str = ""
+
+    read_only_capture: bool = False
+    serializable_packet: bool = False
+    save_deferred_to_v5_47_5: bool = False
+
+    warning_flags: list[str] = field(default_factory=list)
+    blocking_flags: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def _clean_text(value: Any) -> str:
+    return str(value or "").strip()
+
+
+def _utc_timestamp() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _object_to_dict(value: Any) -> Any:
+    if value is None:
+        return None
+
+    if hasattr(value, "to_dict") and callable(value.to_dict):
+        return value.to_dict()
+
+    if hasattr(value, "__dataclass_fields__"):
+        return asdict(value)
+
+    if isinstance(value, dict):
+        return {
+            str(key): _object_to_dict(nested_value)
+            for key, nested_value in value.items()
+        }
+
+    if isinstance(value, list):
+        return [_object_to_dict(item) for item in value]
+
+    if isinstance(value, tuple):
+        return [_object_to_dict(item) for item in value]
+
+    if isinstance(value, (str, int, float, bool)):
+        return value
+
+    return repr(value)
+
+
+def _list_value(value: Any) -> list[Any]:
+    try:
+        return list(value or [])
+    except TypeError:
+        return []
+
+
+def _history_entry_count(runtime_history_state: Any) -> int:
+    return len(_list_value(getattr(runtime_history_state, "entries", [])))
+
+
+def _trace_count(trace_registry: Any) -> int:
+    traces = getattr(trace_registry, "latest_trace_by_node_id", {}) or {}
+
+    if isinstance(traces, dict):
+        return len(traces)
+
+    return 0
+
+
+def _result_ref_count(trace_registry: Any) -> int:
+    result_refs = getattr(trace_registry, "latest_result_ref_by_node_id", {}) or {}
+
+    if isinstance(result_refs, dict):
+        return len(result_refs)
+
+    return 0
+
+
+def _bridge_field(latest_bridge_result: Any, field_name: str) -> str:
+    return _clean_text(getattr(latest_bridge_result, field_name, ""))
+
+
+def make_crankshaft_run_capture(
+    *,
+    runtime_history_state: Any = None,
+    trace_registry: Any = None,
+    step_carryforward_state: Any = None,
+    latest_bridge_result: Any = None,
+    capture_id: str = "",
+    timestamp: Optional[str] = None,
+    metadata: Optional[dict[str, Any]] = None,
+) -> CrankshaftRunCapturePacket:
+    cleaned_capture_id = _clean_text(capture_id) or "v5_47_4_run_capture"
+    captured_at = _clean_text(timestamp) or _utc_timestamp()
+
+    warning_flags: list[str] = []
+
+    if runtime_history_state is None:
+        warning_flags.append("run_capture_missing_runtime_history_state")
+
+    if trace_registry is None:
+        warning_flags.append("run_capture_missing_trace_registry")
+
+    if step_carryforward_state is None:
+        warning_flags.append("run_capture_missing_step_carryforward_state")
+
+    if latest_bridge_result is None:
+        warning_flags.append("run_capture_missing_latest_bridge_result")
+
+    step_count = int(getattr(step_carryforward_state, "step_count", 0) or 0)
+    last_step_type = _clean_text(getattr(step_carryforward_state, "last_step_type", ""))
+    last_result_ref = _clean_text(getattr(step_carryforward_state, "last_result_ref", ""))
+    last_owner_node_id = _clean_text(
+        getattr(step_carryforward_state, "last_owner_node_id", "")
+    )
+
+    payload = {
+        "runtime_history_state": _object_to_dict(runtime_history_state),
+        "trace_registry": _object_to_dict(trace_registry),
+        "step_carryforward_state": _object_to_dict(step_carryforward_state),
+        "latest_bridge_result": _object_to_dict(latest_bridge_result),
+    }
+
+    return CrankshaftRunCapturePacket(
+        version=CRANKSHAFT_RUN_CAPTURE_VERSION,
+        packet_kind=CRANKSHAFT_RUN_CAPTURE_KIND,
+        capture_id=cleaned_capture_id,
+        status=CRANKSHAFT_RUN_CAPTURE_STATUS_CAPTURED,
+        captured=True,
+        timestamp=captured_at,
+        runtime_history_entry_count=_history_entry_count(runtime_history_state),
+        trace_count=_trace_count(trace_registry),
+        result_ref_count=_result_ref_count(trace_registry),
+        step_count=step_count,
+        last_step_type=last_step_type,
+        last_result_ref=last_result_ref,
+        last_owner_node_id=last_owner_node_id,
+        latest_bridge_selected_step_type=_bridge_field(
+            latest_bridge_result,
+            "selected_step_type",
+        ),
+        latest_bridge_result_ref=_bridge_field(
+            latest_bridge_result,
+            "last_result_ref",
+        ),
+        latest_bridge_stop_reason=_bridge_field(
+            latest_bridge_result,
+            "final_stop_reason",
+        ),
+        latest_bridge_status=_bridge_field(
+            latest_bridge_result,
+            "status",
+        ),
+        source_runtime_history_available=runtime_history_state is not None,
+        source_trace_registry_available=trace_registry is not None,
+        source_carryforward_available=step_carryforward_state is not None,
+        source_bridge_result_available=latest_bridge_result is not None,
+        payload=payload,
+        warning_flags=warning_flags,
+        metadata={
+            "created_by": CRANKSHAFT_RUN_CAPTURE_VERSION,
+            "capture_boundary": "backend_read_only_packet",
+            "save_ui_deferred": True,
+            **dict(metadata or {}),
+        },
+    )
+
+
+def validate_crankshaft_run_capture_packet(
+    packet: Any,
+) -> CrankshaftRunCaptureValidationResult:
+    blocking_flags: list[str] = []
+    warning_flags: list[str] = []
+
+    if packet is None:
+        blocking_flags.append("run_capture_packet_missing")
+
+        return CrankshaftRunCaptureValidationResult(
+            version=CRANKSHAFT_RUN_CAPTURE_VERSION,
+            valid=False,
+            blocking_flags=blocking_flags,
+        )
+
+    capture_id = _clean_text(getattr(packet, "capture_id", ""))
+    packet_kind = _clean_text(getattr(packet, "packet_kind", ""))
+
+    if _clean_text(getattr(packet, "version", "")) != CRANKSHAFT_RUN_CAPTURE_VERSION:
+        blocking_flags.append("run_capture_packet_wrong_version")
+
+    if packet_kind != CRANKSHAFT_RUN_CAPTURE_KIND:
+        blocking_flags.append("run_capture_packet_wrong_kind")
+
+    if not capture_id:
+        blocking_flags.append("run_capture_packet_missing_capture_id")
+
+    if getattr(packet, "captured", False) is not True:
+        blocking_flags.append("run_capture_packet_not_marked_captured")
+
+    if not isinstance(getattr(packet, "payload", None), dict):
+        blocking_flags.append("run_capture_packet_payload_must_be_dict")
+
+    if getattr(packet, "read_only_capture", False) is not True:
+        blocking_flags.append("run_capture_packet_must_be_read_only")
+
+    if getattr(packet, "serializable_packet", False) is not True:
+        blocking_flags.append("run_capture_packet_must_be_serializable")
+
+    if getattr(packet, "save_deferred_to_v5_47_5", False) is not True:
+        blocking_flags.append("run_capture_save_must_be_deferred")
+
+    protected_true_fields = [
+        "saves_files",
+        "calls_runtime_bridge",
+        "scans_runtime_state",
+        "executes_runtime_step",
+        "calls_live_provider",
+        "mutates_runtime_topology",
+        "mutates_objective_tree_structure",
+        "creates_runtime_tasks",
+        "routes_or_controls_judgment",
+        "organic_growth_enabled",
+    ]
+
+    for field_name in protected_true_fields:
+        if getattr(packet, field_name, False) is True:
+            blocking_flags.append(f"run_capture_forbidden_boundary:{field_name}")
+
+    if getattr(packet, "runtime_history_entry_count", 0) <= 0:
+        warning_flags.append("run_capture_contains_no_runtime_history_entries")
+
+    if getattr(packet, "trace_count", 0) <= 0:
+        warning_flags.append("run_capture_contains_no_trace_records")
+
+    if getattr(packet, "source_bridge_result_available", False) is not True:
+        warning_flags.append("run_capture_missing_latest_bridge_result")
+
+    return CrankshaftRunCaptureValidationResult(
+        version=CRANKSHAFT_RUN_CAPTURE_VERSION,
+        valid=not blocking_flags,
+        capture_id=capture_id,
+        packet_kind=packet_kind,
+        read_only_capture=bool(getattr(packet, "read_only_capture", False)),
+        serializable_packet=bool(getattr(packet, "serializable_packet", False)),
+        save_deferred_to_v5_47_5=bool(
+            getattr(packet, "save_deferred_to_v5_47_5", False)
+        ),
+        warning_flags=warning_flags,
+        blocking_flags=blocking_flags,
+    )
