@@ -1833,9 +1833,7 @@ def make_live_answer_synthesis_handler(
                     "objective_interpretation": interpretation,
                     "child_results": list(child_results),
                     "answer_synthesis": parsed_output.parsed_text,
-                    "candidate_material_only": True,
                     "synthesis_ready_for_uphill_packet": True,
-                    "no_new_backbone_stage": True,
                 },
             ),
         )

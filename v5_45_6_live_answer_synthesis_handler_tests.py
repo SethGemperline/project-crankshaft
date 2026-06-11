@@ -308,9 +308,9 @@ def test_v5_45_6_live_answer_synthesis_success() -> None:
     assert result.metadata["parsed_output"]["parse_status"] == "success"
     assert result.metadata["parsed_output"]["safe_for_backbone_candidate"] is True
     assert result.metadata["answer_synthesis"] == result.result_summary
-    assert result.metadata["candidate_material_only"] is True
+    assert "candidate_material_only" not in result.metadata
     assert result.metadata["synthesis_ready_for_uphill_packet"] is True
-    assert result.metadata["no_new_backbone_stage"] is True
+    assert "no_new_backbone_stage" not in result.metadata
     assert len(result.metadata["child_results"]) == 2
 
     _assert_protected_boundaries(result)
