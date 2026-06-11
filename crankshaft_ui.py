@@ -20,6 +20,10 @@ from crankshaft_runtime_history import (
     clear_runtime_history_state,
     make_initial_runtime_history_state,
 )
+from crankshaft_run_capture import (
+    make_crankshaft_run_capture,
+    save_crankshaft_run_capture_json,
+)
 from crankshaft_ui_run_controls import CrankshaftRunControlsBar
 from objective_agent_prerequisite_runtime import build_bidirectional_growth_workflow_unit
 from objective_agent_registry import make_objective_agent_registry
@@ -283,6 +287,7 @@ class CrankshaftMainWindow(QMainWindow):
         self.runtime_child_question_plan = None
         self.latest_bootstrap_result = None
         self.latest_bridge_result = None
+        self.latest_run_capture_save_result = None
         self.step_carryforward_state = make_initial_step_carryforward_state()
         self.runtime_history_state = make_initial_runtime_history_state()
         self.trace_registry = make_crankshaft_trace_registry()
@@ -478,9 +483,21 @@ class CrankshaftMainWindow(QMainWindow):
             self.handle_toggle_live_provider_requested
         )
 
+        self.save_run_capture_action = QAction("Save Run Capture", self)
+        self.save_run_capture_action.setObjectName(
+            "crankshaft_save_run_capture_action"
+        )
+        self.save_run_capture_action.triggered.connect(
+            self.handle_save_run_capture_requested
+        )
+
         registry_menu.addAction(self.rebuild_registry_action)
         registry_menu.addSeparator()
         registry_menu.addAction(self.toggle_live_provider_action)
+        registry_menu.addSeparator()
+        registry_menu.addAction(self.save_run_capture_action)
+
+        self._sync_live_provider_toggle_text()
 
     def _live_provider_runtime_config(self):
         return replace_ollama_config(
@@ -631,6 +648,34 @@ class CrankshaftMainWindow(QMainWindow):
             return
 
         self.status_bar.show_ready("Handler registry rebuilt and ready.")
+
+    def handle_save_run_capture_requested(self) -> None:
+        packet = make_crankshaft_run_capture(
+            runtime_history_state=self.runtime_history_state,
+            trace_registry=self.trace_registry,
+            step_carryforward_state=self.step_carryforward_state,
+            latest_bridge_result=self.latest_bridge_result,
+            capture_id=f"crankshaft_run_capture_step_{self.step_carryforward_state.step_count}",
+            metadata={
+                "created_by_ui_action": True,
+                "ui_version": CRANKSHAFT_UI_VERSION,
+                "selected_node_id": getattr(self.map_panel, "selected_node_id", ""),
+            },
+        )
+
+        result = save_crankshaft_run_capture_json(packet=packet)
+        self.latest_run_capture_save_result = result
+
+        if result.saved:
+            self.status_bar.show_ready(
+                f"Run capture saved — {result.output_path}"
+            )
+            return
+
+        self.status_bar.show_blocked(
+            "Run capture save blocked — "
+            + ", ".join(result.blocking_flags or ["unknown save failure"])
+        )
 
     def bootstrap_runtime_sources(self) -> None:
         bootstrap_result = bootstrap_crankshaft_workflow(
@@ -984,6 +1029,11 @@ def inspect_crankshaft_ui_shell(
         "crankshaft_toggle_live_provider_action",
     )
 
+    save_run_capture_action = window.findChild(
+        QAction,
+        "crankshaft_save_run_capture_action",
+    )
+
     play_button = window.findChild(QPushButton, "crankshaft_play_button")
     pause_button = window.findChild(QPushButton, "crankshaft_pause_button")
     step_button = window.findChild(QPushButton, "crankshaft_step_button")
@@ -1049,6 +1099,8 @@ def inspect_crankshaft_ui_shell(
             "v5_43_patch": "pause_report_semantics_cleanup",
             "next_milestone": "V5.43.2 Runtime History List",
             "manual_verification_required": True,
+            "save_run_capture_action_present": save_run_capture_action is not None,
+            "v5_47_5_save_run_capture_ui": True,
         },
     )
 

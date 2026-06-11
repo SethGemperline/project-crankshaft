@@ -1,13 +1,15 @@
 from __future__ import annotations
 
+import json
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Optional
 
 
 # ============================================================
-# PROJECT CRANKSHAFT V5.47.4
-# RUN CAPTURE MODULE
+# PROJECT CRANKSHAFT V5.47.4 / V5.47.5
+# RUN CAPTURE MODULE + JSON SAVE
 # ============================================================
 #
 # What this module does:
@@ -109,6 +111,36 @@ class CrankshaftRunCaptureValidationResult:
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
+@dataclass(frozen=True)
+class CrankshaftRunCaptureSaveResult:
+    version: str
+    saved: bool
+
+    capture_id: str = ""
+    output_path: str = ""
+    output_directory: str = ""
+    filename: str = ""
+
+    packet_valid: bool = False
+    json_written: bool = False
+
+    # V5.47.5 boundary.
+    saves_files: bool = True
+    calls_runtime_bridge: bool = False
+    scans_runtime_state: bool = False
+    executes_runtime_step: bool = False
+    calls_live_provider: bool = False
+    mutates_runtime_topology: bool = False
+    mutates_objective_tree_structure: bool = False
+    creates_runtime_tasks: bool = False
+    routes_or_controls_judgment: bool = False
+    organic_growth_enabled: bool = False
+
+    warning_flags: list[str] = field(default_factory=list)
+    blocking_flags: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
 
 def _clean_text(value: Any) -> str:
     return str(value or "").strip()
@@ -117,6 +149,36 @@ def _clean_text(value: Any) -> str:
 def _utc_timestamp() -> str:
     return datetime.now(timezone.utc).isoformat()
 
+def _safe_filename_part(value: Any) -> str:
+    cleaned = _clean_text(value).lower()
+
+    if not cleaned:
+        return "capture"
+
+    safe_chars: list[str] = []
+
+    for char in cleaned:
+        if char.isalnum() or char in {"-", "_"}:
+            safe_chars.append(char)
+        elif char in {" ", ".", ":", "/"}:
+            safe_chars.append("_")
+
+    safe = "".join(safe_chars).strip("_")
+
+    while "__" in safe:
+        safe = safe.replace("__", "_")
+
+    return safe or "capture"
+
+
+def _default_capture_filename(packet: Any) -> str:
+    capture_id = _safe_filename_part(getattr(packet, "capture_id", "capture"))
+    timestamp = _safe_filename_part(getattr(packet, "timestamp", ""))
+
+    if timestamp:
+        return f"{capture_id}_{timestamp}.json"
+
+    return f"{capture_id}.json"
 
 def _object_to_dict(value: Any) -> Any:
     if value is None:
@@ -345,4 +407,65 @@ def validate_crankshaft_run_capture_packet(
         ),
         warning_flags=warning_flags,
         blocking_flags=blocking_flags,
+    )
+
+def save_crankshaft_run_capture_json(
+    *,
+    packet: Any,
+    output_directory: str | Path = "crankshaft_run_captures",
+    filename: str = "",
+) -> CrankshaftRunCaptureSaveResult:
+    validation = validate_crankshaft_run_capture_packet(packet)
+
+    if not validation.valid:
+        return CrankshaftRunCaptureSaveResult(
+            version=CRANKSHAFT_RUN_CAPTURE_VERSION,
+            saved=False,
+            capture_id=validation.capture_id,
+            packet_valid=False,
+            blocking_flags=[
+                f"run_capture_validation:{flag}"
+                for flag in validation.blocking_flags
+            ],
+            warning_flags=list(validation.warning_flags),
+        )
+
+    output_dir = Path(output_directory)
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    cleaned_filename = _clean_text(filename) or _default_capture_filename(packet)
+
+    if not cleaned_filename.endswith(".json"):
+        cleaned_filename = f"{cleaned_filename}.json"
+
+    output_path = output_dir / cleaned_filename
+
+    try:
+        output_path.write_text(
+            json.dumps(packet.to_dict(), indent=2, sort_keys=True),
+            encoding="utf-8",
+        )
+    except OSError as exc:
+        return CrankshaftRunCaptureSaveResult(
+            version=CRANKSHAFT_RUN_CAPTURE_VERSION,
+            saved=False,
+            capture_id=validation.capture_id,
+            output_directory=str(output_dir),
+            filename=cleaned_filename,
+            packet_valid=True,
+            json_written=False,
+            blocking_flags=[f"run_capture_json_write_failed:{exc}"],
+            warning_flags=list(validation.warning_flags),
+        )
+
+    return CrankshaftRunCaptureSaveResult(
+        version=CRANKSHAFT_RUN_CAPTURE_VERSION,
+        saved=True,
+        capture_id=validation.capture_id,
+        output_path=str(output_path),
+        output_directory=str(output_dir),
+        filename=cleaned_filename,
+        packet_valid=True,
+        json_written=True,
+        warning_flags=list(validation.warning_flags),
     )

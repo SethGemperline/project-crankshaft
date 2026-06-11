@@ -223,6 +223,7 @@ SMOKE_TESTS = [
     ("V5.47.2 live seam continuation", "v5_47_2_live_seam_continuation_tests.py"),
     ("V5.47.3 threaded provider call", "v5_47_3_threaded_provider_call_tests.py"),
     ("V5.47.4 run capture module", "v5_47_4_run_capture_module_tests.py"),
+    ("V5.47.5 save run capture UI", "v5_47_5_save_run_capture_ui_tests.py"),
 ]
 
 
