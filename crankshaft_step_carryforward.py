@@ -153,6 +153,12 @@ class CrankshaftStepCarryforwardState:
     last_result_ref: str = ""
     last_owner_node_id: str = ""
 
+    # V5.51: one-step propagation signal.
+    # These are set only on the consume_uphill_answer step that completes
+    # a child cycle and asks the UI to activate the parent workflow.
+    propagate_to_parent_node_id: str = ""
+    completed_child_synthesis: str = ""
+
     artifacts_by_input_name: dict[str, Any] = field(default_factory=dict)
     live_candidate_material_by_decision_point: dict[str, CrankshaftLiveCandidateMaterial] = field(
         default_factory=dict
@@ -483,6 +489,9 @@ def _workflow_value(workflow: Any, field_name: str, default: Any = None) -> Any:
     if workflow is None:
         return default
 
+    if isinstance(workflow, dict):
+        return workflow.get(field_name, default)
+
     return getattr(workflow, field_name, default)
 
 
@@ -755,7 +764,7 @@ def update_step_carryforward_after_bridge_result(
 
                 live_candidate_material["child_results"] = [
                     {
-                        "node_label": "Story Foundation (child)",
+                        "node_label": f"{owner_label} (child)",
                         "summary": child_summary,
                     }
                 ]
@@ -779,6 +788,34 @@ def update_step_carryforward_after_bridge_result(
             },
         )
 
+        # V5.51: Successful live synthesis is no longer candidate-only
+        # after V5.50.2, so explicitly preserve the synthesis text as
+        # carryforward material for parent propagation.
+        if result_ref and "live_answer_synthesis_result" in result_ref:
+            handler_metadata = _metadata_from_source(
+                _handler_result_from_one_step_result(one_step_result)
+            )
+            answer_synthesis_text = _clean_text(
+                handler_metadata.get("answer_synthesis")
+            )
+
+            if answer_synthesis_text:
+                live_candidate_material["answer_synthesis"] = (
+                    CrankshaftLiveCandidateMaterial(
+                        decision_point="answer_synthesis",
+                        owner_node_id=owner_node_id,
+                        owner_node_label=owner_label,
+                        source_step_type=step_type,
+                        source_result_ref=result_id,
+                        parsed_text=answer_synthesis_text,
+                        parse_status="success",
+                        metadata={
+                            "v5_51_child_synthesis_for_parent": True,
+                            "source_result_ref": result_ref,
+                        },
+                    )
+                )
+
         if result_ref and (
             "ready_uphill_answer_result" in result_ref
             or "live_answer_synthesis_result" in result_ref
@@ -798,19 +835,65 @@ def update_step_carryforward_after_bridge_result(
             target_node_id=owner_node_id,
             target_node_label=owner_label,
             metadata={
-                "v5_43_slice": "V5.43.1",
+                "v5_51_cycle_complete": True,
                 "chain_terminal_for_current_stub_path": True,
             },
         )
 
-        # V5.50.3: Cycle complete. Reset artifacts so the scanner can find
-        # the next eligible step. Preserve workflow object identity/update path
-        # but clear all per-cycle backbone artifacts.
+        # V5.51: Extract child synthesis text for parent use.
+        child_synthesis_text = ""
+        synthesis_candidate = live_candidate_material.get("answer_synthesis")
+
+        if hasattr(synthesis_candidate, "parsed_text"):
+            child_synthesis_text = _clean_text(
+                getattr(synthesis_candidate, "parsed_text", "")
+            )
+        elif isinstance(synthesis_candidate, dict):
+            child_synthesis_text = (
+                _clean_text(synthesis_candidate.get("parsed_text"))
+                or _clean_text(synthesis_candidate.get("summary"))
+                or _clean_text(synthesis_candidate.get("answer_synthesis"))
+            )
+        else:
+            child_synthesis_text = _clean_text(synthesis_candidate)
+
+        # V5.51: parent_source_node_id is the node that should receive
+        # this completed child synthesis.
+        parent_node_id = _clean_text(
+            _workflow_value(updated_workflow, "parent_source_node_id", "")
+        )
+
+        # V5.51: Reset per-cycle artifacts and candidate material.
         artifacts = {}
         live_candidate_material = {}
         updated_workflow = _workflow_with_updates(
             updated_workflow,
             ready_to_answer_uphill=False,
+        )
+
+        return CrankshaftStepCarryforwardState(
+            step_count=state.step_count + 1,
+            last_step_type=step_type,
+            last_result_ref=result_ref,
+            last_owner_node_id=owner_node_id,
+            propagate_to_parent_node_id=parent_node_id,
+            completed_child_synthesis=child_synthesis_text,
+            artifacts_by_input_name=artifacts,
+            live_candidate_material_by_decision_point=live_candidate_material,
+            workflow=updated_workflow,
+            updates_bridge_inputs=True,
+            preserves_step_history_for_later_ui=True,
+            calls_runtime_bridge=False,
+            scans_runtime_state=False,
+            executes_runtime_step=False,
+            calls_live_provider=False,
+            mutates_runtime_topology=False,
+            mutates_objective_tree_structure=False,
+            creates_runtime_tasks=False,
+            routes_or_controls_judgment=False,
+            organic_growth_enabled=False,
+            warning_flags=warning_flags,
+            blocking_flags=blocking_flags,
         )
 
     elif step_type == OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_EXECUTE_LEAF:

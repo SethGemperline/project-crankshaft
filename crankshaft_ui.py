@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import sys
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from typing import Any, Optional
 
 from crankshaft_ui_map_panel import CrankshaftObjectiveAgentMapPanel
@@ -285,6 +285,8 @@ class CrankshaftMainWindow(QMainWindow):
         self.runtime_tree = build_default_novel_objective_tree()
         self.runtime_workflow = None
         self.runtime_child_question_plan = None
+        self.workflow_by_node_id: dict[str, Any] = {}
+        self.active_node_id: str = ""
         self.latest_bootstrap_result = None
         self.latest_bridge_result = None
         self.latest_run_capture_save_result = None
@@ -690,6 +692,11 @@ class CrankshaftMainWindow(QMainWindow):
 
         if bootstrap_result.workflow is not None:
             self.runtime_workflow = bootstrap_result.workflow
+            self.active_node_id = (
+                getattr(self.runtime_workflow, "source_node_id", "") or ""
+            )
+            if self.active_node_id:
+                self.workflow_by_node_id[self.active_node_id] = self.runtime_workflow
 
         if bootstrap_result.child_question_plan is not None:
             self.runtime_child_question_plan = bootstrap_result.child_question_plan
@@ -764,6 +771,191 @@ class CrankshaftMainWindow(QMainWindow):
             source_node_label=source_node_label,
             target_node_id=target_node_id,
             target_node_label=target_node_label,
+        )
+
+    def _build_ui_demo_child_question_plan_for_node(
+        self,
+        node_id: str,
+    ) -> CrankshaftUiDemoChildQuestionPlan:
+        tree = self.map_panel.tree
+        node = tree.nodes_by_id.get(node_id) if tree is not None else None
+
+        if node is None:
+            return self._build_ui_demo_child_question_plan()
+
+        node_label = getattr(node, "label", node_id)
+
+        # V5.51 proof rule:
+        # The activated parent cycle must be owned by the parent node.
+        # The current scanner/history path keys route ownership from the
+        # target refs, so target the active node itself for this proof pass.
+        return CrankshaftUiDemoChildQuestionPlan(
+            plan_id=f"v5_51_child_question_plan_{node_id}",
+            planned_question_count=1,
+            source_node_id=node_id,
+            source_node_label=node_label,
+            target_node_id=getattr(node, "objective_node_id", node_id),
+            target_node_label=node_label,
+        )
+    
+    def _store_runtime_workflow(self, workflow: Any) -> None:
+        if workflow is None:
+            return
+
+        node_id = getattr(workflow, "source_node_id", "") or ""
+
+        if not node_id:
+            return
+
+        self.workflow_by_node_id[node_id] = workflow
+        self.active_node_id = node_id
+        self.runtime_workflow = workflow
+
+    def _inject_parent_child_result(
+        self,
+        *,
+        parent_node_id: str,
+        child_node_id: str,
+        child_synthesis: str,
+    ) -> None:
+        if not child_synthesis:
+            return
+
+        tree = self.map_panel.tree
+        child_node = (
+            tree.nodes_by_id.get(child_node_id)
+            if tree is not None and child_node_id
+            else None
+        )
+        child_label = (
+            getattr(child_node, "label", "")
+            if child_node is not None
+            else ""
+        ) or child_node_id or "Child node"
+
+        live_candidate_material = dict(
+            self.step_carryforward_state.live_candidate_material_by_decision_point
+        )
+        live_candidate_material["child_results"] = [
+            {
+                "node_label": child_label,
+                "summary": child_synthesis,
+                "v5_51_real_child_synthesis": True,
+                "child_node_id": child_node_id,
+                "parent_node_id": parent_node_id,
+            }
+        ]
+
+        self.step_carryforward_state = replace(
+            self.step_carryforward_state,
+            live_candidate_material_by_decision_point=live_candidate_material,
+        )
+
+    def _activate_parent_node(
+        self,
+        parent_node_id: str,
+        child_synthesis: str,
+        child_node_id: str = "",
+    ) -> None:
+        tree = self.map_panel.tree
+
+        if tree is None or parent_node_id not in tree.nodes_by_id:
+            return
+
+        parent_node = tree.nodes_by_id[parent_node_id]
+        parent_label = getattr(parent_node, "label", parent_node_id)
+
+        grandparent_id = getattr(parent_node, "parent_objective_node_id", "") or ""
+        grandparent_node = (
+            tree.nodes_by_id.get(grandparent_id)
+            if grandparent_id and grandparent_id in tree.nodes_by_id
+            else None
+        )
+        grandparent_label = (
+            getattr(grandparent_node, "label", "")
+            if grandparent_node is not None
+            else ""
+        ) or parent_label
+
+        parent_workflow = build_bidirectional_growth_workflow_unit(
+            tree_id=getattr(tree, "tree_id", "crankshaft_tree"),
+            source_node_id=parent_node_id,
+            source_node_label=parent_label,
+            source_agent_id=f"objective_agent_{parent_node_id}",
+            parent_question_id=f"v5_51_parent_question_{parent_node_id}",
+            parent_source_node_id=grandparent_id or parent_node_id,
+            parent_source_node_label=grandparent_label,
+            parent_question_text=f"Route child questions from {parent_label}.",
+            strategy_decision="route_child_question",
+            prerequisite_refs=[],
+            workflow_id=f"v5_51_parent_workflow_{parent_node_id}",
+            created_at="2026-06-11T00:00:00+00:00",
+        )
+
+        self._store_runtime_workflow(parent_workflow)
+
+        self.step_carryforward_state = make_initial_step_carryforward_state(
+            workflow=parent_workflow,
+        )
+        self.runtime_child_question_plan = (
+            self._build_ui_demo_child_question_plan_for_node(parent_node_id)
+        )
+
+        self._inject_parent_child_result(
+            parent_node_id=parent_node_id,
+            child_node_id=child_node_id,
+            child_synthesis=child_synthesis,
+        )
+
+        self.status_bar.show_ready(
+            f"Propagated to parent node: {parent_label}"
+        )
+
+    def _switch_active_node(
+        self,
+        parent_node_id: str,
+        child_synthesis: str,
+        child_node_id: str = "",
+    ) -> None:
+        parent_workflow = self.workflow_by_node_id.get(parent_node_id)
+
+        if parent_workflow is None:
+            self._activate_parent_node(
+                parent_node_id,
+                child_synthesis,
+                child_node_id=child_node_id,
+            )
+            return
+
+        self._store_runtime_workflow(parent_workflow)
+
+        self.step_carryforward_state = make_initial_step_carryforward_state(
+            workflow=parent_workflow,
+        )
+        self.runtime_child_question_plan = (
+            self._build_ui_demo_child_question_plan_for_node(parent_node_id)
+        )
+
+        self._inject_parent_child_result(
+            parent_node_id=parent_node_id,
+            child_node_id=child_node_id,
+            child_synthesis=child_synthesis,
+        )
+
+        tree = self.map_panel.tree
+        parent_node = (
+            tree.nodes_by_id.get(parent_node_id)
+            if tree is not None
+            else None
+        )
+        parent_label = (
+            getattr(parent_node, "label", "")
+            if parent_node is not None
+            else ""
+        ) or parent_node_id
+
+        self.status_bar.show_ready(
+            f"Propagated to parent node: {parent_label}"
         )
 
     def _current_runtime_display_node_id(self) -> str:
@@ -913,7 +1105,31 @@ class CrankshaftMainWindow(QMainWindow):
         )
 
         if self.step_carryforward_state.workflow is not None:
-            self.runtime_workflow = self.step_carryforward_state.workflow
+            self._store_runtime_workflow(self.step_carryforward_state.workflow)
+
+        parent_id = (
+            self.step_carryforward_state.propagate_to_parent_node_id or ""
+        )
+        child_synthesis = (
+            self.step_carryforward_state.completed_child_synthesis or ""
+        )
+        completed_child_node_id = (
+            self.step_carryforward_state.last_owner_node_id or ""
+        )
+
+        if parent_id and parent_id != completed_child_node_id:
+            if parent_id in self.workflow_by_node_id:
+                self._switch_active_node(
+                    parent_id,
+                    child_synthesis,
+                    child_node_id=completed_child_node_id,
+                )
+            else:
+                self._activate_parent_node(
+                    parent_id,
+                    child_synthesis,
+                    child_node_id=completed_child_node_id,
+                )
 
         self.top_bar.set_step_count(self.step_carryforward_state.step_count)
 
