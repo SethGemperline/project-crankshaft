@@ -226,6 +226,7 @@ SMOKE_TESTS = [
     ("V5.47.5 save run capture UI", "v5_47_5_save_run_capture_ui_tests.py"),
     ("V5.47.6 live continuity validation", "v5_47_6_live_continuity_validation_tests.py"),
     ("V5.47.7 smoke integration and signoff", "v5_47_7_smoke_integration_and_signoff_tests.py"),
+    ("V5.47.y live proposal review pause", "v5_47_y_live_proposal_review_pause_tests.py"),
 ]
 
 

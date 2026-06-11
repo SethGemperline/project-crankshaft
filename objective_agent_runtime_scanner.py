@@ -344,6 +344,27 @@ def _scan_route_child_question_candidate(
         live_candidate_material_by_decision_point,
         "objective_interpretation",
     )
+    live_child_proposal = _live_candidate_material_payload(
+        live_candidate_material_by_decision_point,
+        "child_proposal",
+    )
+
+    if live_objective_interpretation and live_child_proposal:
+        proposal_ref = _clean_text(live_child_proposal.get("source_result_ref"))
+
+        return _make_pause_step(
+            scan_id=scan_id,
+            reason=(
+                "Live child proposal candidate exists and is awaiting operator "
+                "review before route_child_question may continue."
+            ),
+            blocking_flags=[
+                "live_child_proposal_candidate_awaiting_review",
+                f"live_child_proposal_result_ref:{proposal_ref}"
+                if proposal_ref
+                else "live_child_proposal_result_ref:unknown",
+            ],
+        )
 
     step_metadata: dict[str, Any] = {}
 
