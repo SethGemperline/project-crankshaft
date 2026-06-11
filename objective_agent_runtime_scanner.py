@@ -855,6 +855,7 @@ def _scan_answer_uphill_candidate(
     scan_id: str,
     workflow: Any,
     ready_answer_result: Any,
+    live_candidate_material_by_decision_point: Optional[dict[str, Any]] = None,
 ) -> Optional[ObjectiveAgentRuntimeStep]:
     if not _artifact_present(workflow):
         return None
@@ -864,6 +865,26 @@ def _scan_answer_uphill_candidate(
 
     if _bool_attr(ready_answer_result, "built"):
         return None
+
+    live_objective_interpretation = _live_candidate_material_payload(
+        live_candidate_material_by_decision_point,
+        "objective_interpretation",
+    )
+
+    synthesis_metadata: dict[str, Any] = {}
+
+    if live_objective_interpretation:
+        parsed_text = _clean_text(live_objective_interpretation.get("parsed_text"))
+        source_ref = _clean_text(
+            live_objective_interpretation.get("source_result_ref")
+        )
+
+        synthesis_metadata = {
+            "live_objective_interpretation": live_objective_interpretation,
+            "objective_interpretation": parsed_text,
+            "objective_interpretation_result_ref": source_ref,
+            "v5_49_synthesis_candidate_injected": True,
+        }
 
     return make_objective_agent_runtime_step(
         step_id=f"{scan_id}_answer_uphill",
@@ -893,6 +914,7 @@ def _scan_answer_uphill_candidate(
         eligibility_reason="Workflow is ready and awaiting uphill answer build.",
         priority=40,
         scanner_id=scan_id,
+        metadata=synthesis_metadata,
     )
 
 
@@ -1105,6 +1127,7 @@ def scan_runtime_eligible_steps(
             scan_id=cleaned_scan_id,
             workflow=workflow,
             ready_answer_result=ready_answer_result,
+            live_candidate_material_by_decision_point=live_candidate_material_by_decision_point,
         ),
         _scan_consume_uphill_answer_candidate(
             scan_id=cleaned_scan_id,

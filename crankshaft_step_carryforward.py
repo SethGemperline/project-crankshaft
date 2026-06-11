@@ -636,7 +636,9 @@ def update_step_carryforward_after_bridge_result(
         )
 
         if result_ref and "child_question_route_execution_result" in result_ref:
-            live_candidate_material.pop("objective_interpretation", None)
+            # V5.49: Keep objective_interpretation alive because answer_uphill
+            # synthesis still needs it after the deterministic route/stub chain.
+            # Only child_proposal is no longer needed after route completion.
             live_candidate_material.pop("child_proposal", None)
 
     elif step_type == OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ANSWER_CHILD_QUESTION:
@@ -744,6 +746,14 @@ def update_step_carryforward_after_bridge_result(
                 ),
             },
         )
+
+        if result_ref and (
+            "ready_uphill_answer_result" in result_ref
+            or "live_answer_synthesis_result" in result_ref
+        ):
+            # V5.49: Synthesis has consumed the interpretation candidate.
+            # Clear it only after answer_uphill completes.
+            live_candidate_material.pop("objective_interpretation", None)
 
     elif step_type == OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_UPHILL_ANSWER:
         artifacts["ready_answer_consumption_result"] = CrankshaftCarryforwardArtifact(
