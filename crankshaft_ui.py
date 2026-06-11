@@ -86,7 +86,7 @@ from PyQt6.QtWidgets import (
 
 CRANKSHAFT_UI_VERSION = "v5_41_2_pyqt6_application_shell"
 CRANKSHAFT_UI_WINDOW_TITLE = "Project Crankshaft — V5.41.6 Thin Visibility"
-CRANKSHAFT_UI_LIVE_PROVIDER_TIMEOUT_SECONDS = 60.0
+CRANKSHAFT_UI_LIVE_PROVIDER_TIMEOUT_SECONDS = 120.0
 
 
 @dataclass(frozen=True)
@@ -633,7 +633,7 @@ class CrankshaftMainWindow(QMainWindow):
             return
 
         self.status_bar.show_blocked(
-            "Live provider enabled with 60s Play interval, but Ollama is not ready. "
+            "Live provider enabled with 120s live provider timeout, but Ollama is not ready. "
             "Check local Ollama/model status."
         )
 

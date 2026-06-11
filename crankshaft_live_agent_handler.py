@@ -1441,6 +1441,7 @@ def make_live_child_proposal_handler(
                     provider_bridge_result=bridge_result,
                     extra={
                         "v5_45_decision_point": "child_proposal",
+                        "candidate_material_only": True,
                         "blocked_reason": "provider_bridge_validation_failed",
                     },
                 ),
@@ -1463,6 +1464,7 @@ def make_live_child_proposal_handler(
                     provider_bridge_result=bridge_result,
                     extra={
                         "v5_45_decision_point": "child_proposal",
+                        "candidate_material_only": True,
                         "blocked_reason": "provider_bridge_non_success",
                     },
                 ),
@@ -1495,6 +1497,7 @@ def make_live_child_proposal_handler(
                     parsed_output=parsed_output,
                     extra={
                         "v5_45_decision_point": "child_proposal",
+                        "candidate_material_only": True,
                         "blocked_reason": "parse_failed",
                     },
                 ),
