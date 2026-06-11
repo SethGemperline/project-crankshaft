@@ -163,6 +163,11 @@ def make_live_route_child_question_handler(
     )
 
     def handler(step: Any):
+        metadata = dict(getattr(step, "metadata", {}) or {})
+
+        if metadata.get("v5_48_auto_accepted_proposal"):
+            return fallback_handler(step)
+
         if _step_has_objective_interpretation_candidate(step):
             return proposal_handler(step)
 

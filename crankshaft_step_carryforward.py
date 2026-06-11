@@ -635,6 +635,10 @@ def update_step_carryforward_after_bridge_result(
             },
         )
 
+        if result_ref and "child_question_route_execution_result" in result_ref:
+            live_candidate_material.pop("objective_interpretation", None)
+            live_candidate_material.pop("child_proposal", None)
+
     elif step_type == OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ANSWER_CHILD_QUESTION:
         artifacts["child_answer_result"] = CrankshaftCarryforwardArtifact(
             artifact_kind="child_answer_result",

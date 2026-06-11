@@ -349,26 +349,30 @@ def _scan_route_child_question_candidate(
         "child_proposal",
     )
 
-    if live_objective_interpretation and live_child_proposal:
-        proposal_ref = _clean_text(live_child_proposal.get("source_result_ref"))
-
-        return _make_pause_step(
-            scan_id=scan_id,
-            reason=(
-                "Live child proposal candidate exists and is awaiting operator "
-                "review before route_child_question may continue."
-            ),
-            blocking_flags=[
-                "live_child_proposal_candidate_awaiting_review",
-                f"live_child_proposal_result_ref:{proposal_ref}"
-                if proposal_ref
-                else "live_child_proposal_result_ref:unknown",
-            ],
-        )
-
     step_metadata: dict[str, Any] = {}
 
-    if live_objective_interpretation:
+    if live_objective_interpretation and live_child_proposal:
+        proposal_parsed_text = _clean_text(live_child_proposal.get("parsed_text"))
+        proposal_ref = _clean_text(live_child_proposal.get("source_result_ref"))
+
+        step_metadata.update(
+            {
+                "v5_48_auto_accepted_proposal": True,
+                "live_seam_continuation": True,
+                "live_objective_interpretation": live_objective_interpretation,
+                "live_child_proposal": live_child_proposal,
+                "accepted_proposal_text": proposal_parsed_text,
+                "accepted_proposal_result_ref": proposal_ref,
+                "objective_interpretation": _clean_text(
+                    live_objective_interpretation.get("parsed_text")
+                ),
+                "objective_interpretation_result_ref": _clean_text(
+                    live_objective_interpretation.get("source_result_ref")
+                ),
+            }
+        )
+
+    elif live_objective_interpretation:
         parsed_text = _clean_text(live_objective_interpretation.get("parsed_text"))
         source_result_ref = _clean_text(
             live_objective_interpretation.get("source_result_ref")
@@ -388,10 +392,18 @@ def _scan_route_child_question_candidate(
         step_id=f"{scan_id}_route_child_question",
         step_type=OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ROUTE_CHILD_QUESTION,
         status=OBJECTIVE_AGENT_RUNTIME_STEP_STATUS_ELIGIBLE,
-        title="Route planned child questions",
+        title=(
+            "Complete route using accepted live proposal"
+            if step_metadata.get("v5_48_auto_accepted_proposal")
+            else "Route planned child questions"
+        ),
         rationale=(
-            f"{planned_count} planned child question(s) exist and have not "
-            "been routed yet."
+            "Live proposal auto-accepted. Completing route."
+            if step_metadata.get("v5_48_auto_accepted_proposal")
+            else (
+                f"{planned_count} planned child question(s) exist and have not "
+                "been routed yet."
+            )
         ),
         source_refs=[
             make_runtime_step_ref(
@@ -419,12 +431,15 @@ def _scan_route_child_question_candidate(
             may_mutate_node_metadata=True,
         ),
         eligible=True,
-        eligibility_reason="Planned child questions are pending route execution.",
+        eligibility_reason=(
+            "Live child proposal was auto-accepted for route completion."
+            if step_metadata.get("v5_48_auto_accepted_proposal")
+            else "Planned child questions are pending route execution."
+        ),
         priority=100,
         scanner_id=scan_id,
         metadata=step_metadata,
     )
-
 
 def _scan_realize_leaf_need_candidate(
     *,
