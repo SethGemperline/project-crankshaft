@@ -526,6 +526,37 @@ def _infer_parent_node_from_route_step(step: Any) -> Optional[_LivePromptNode]:
         },
     )
 
+def _resolve_parent_node_from_route_step_tree(
+    *,
+    step: Any,
+    objective_node: Any,
+    fallback_parent_node: Any = None,
+) -> Any:
+    metadata = getattr(step, "metadata", {}) or {}
+
+    if not isinstance(metadata, dict):
+        metadata = {}
+
+    tree = (
+        getattr(step, "tree", None)
+        or getattr(step, "objective_tree", None)
+        or metadata.get("tree")
+        or metadata.get("objective_tree")
+    )
+
+    parent_node_id = _clean_text(
+        getattr(objective_node, "parent_objective_node_id", "")
+    )
+
+    if tree is None or not parent_node_id:
+        return fallback_parent_node
+
+    nodes_by_id = getattr(tree, "nodes_by_id", {}) or {}
+
+    if not isinstance(nodes_by_id, dict):
+        return fallback_parent_node
+
+    return nodes_by_id.get(parent_node_id) or fallback_parent_node
 
 def _infer_objective_parent_context_from_step(step: Any) -> str:
     return (
@@ -1053,7 +1084,11 @@ def make_live_objective_interpretation_handler(
             )
 
         objective_node = _infer_objective_node_from_route_step(step)
-        parent_node = _infer_parent_node_from_route_step(step)
+        parent_node = _resolve_parent_node_from_route_step_tree(
+            step=step,
+            objective_node=objective_node,
+            fallback_parent_node=_infer_parent_node_from_route_step(step),
+        )
         parent_context = _infer_objective_parent_context_from_step(step)
 
         prompt_result = build_objective_interpretation_prompt(

@@ -172,13 +172,17 @@ def _safe_filename_part(value: Any) -> str:
 
 
 def _default_capture_filename(packet: Any) -> str:
-    capture_id = _safe_filename_part(getattr(packet, "capture_id", "capture"))
+    try:
+        step_count = int(getattr(packet, "step_count", 0) or 0)
+    except (TypeError, ValueError):
+        step_count = 0
+
     timestamp = _safe_filename_part(getattr(packet, "timestamp", ""))
 
     if timestamp:
-        return f"{capture_id}_{timestamp}.json"
+        return f"TOD_{step_count}_{timestamp}.json"
 
-    return f"{capture_id}.json"
+    return f"TOD_{step_count}.json"
 
 def _object_to_dict(value: Any) -> Any:
     if value is None:
@@ -412,7 +416,7 @@ def validate_crankshaft_run_capture_packet(
 def save_crankshaft_run_capture_json(
     *,
     packet: Any,
-    output_directory: str | Path = "crankshaft_run_captures",
+    output_directory: str | Path = "corpse_folder",
     filename: str = "",
 ) -> CrankshaftRunCaptureSaveResult:
     validation = validate_crankshaft_run_capture_packet(packet)

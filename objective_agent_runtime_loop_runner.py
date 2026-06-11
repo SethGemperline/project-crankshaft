@@ -373,10 +373,8 @@ def run_objective_agent_runtime_bounded_loop(
                 blocking_flags=blocking_flags,
             )
 
-        # Strip Crankshaft-layer keys that are not part of the V5.25 backbone
-        # signature. live_candidate_material_by_decision_point is consumed by
-        # Crankshaft live seam logic before the one-step backbone call; it must
-        # not leak into run_objective_agent_runtime_one_step().
+        # Strip Crankshaft-layer keys from the **spread, but pass live
+        # candidate material explicitly into the one-step scanner seam.
         backbone_step_inputs = {
             key: value
             for key, value in step_inputs.items()
@@ -390,6 +388,9 @@ def run_objective_agent_runtime_bounded_loop(
             execution_id=f"{cleaned_run_id}_step_{step_index}_execution",
             trace_id=f"{cleaned_run_id}_step_{step_index}_trace",
             step_handlers=dict(step_handlers or {}),
+            live_candidate_material_by_decision_point=step_inputs.get(
+                "live_candidate_material_by_decision_point"
+            ),
             **backbone_step_inputs,
         )
 

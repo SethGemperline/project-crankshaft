@@ -483,7 +483,7 @@ class CrankshaftMainWindow(QMainWindow):
             self.handle_toggle_live_provider_requested
         )
 
-        self.save_run_capture_action = QAction("Save Run Capture", self)
+        self.save_run_capture_action = QAction("Save Corpse", self)
         self.save_run_capture_action.setObjectName(
             "crankshaft_save_run_capture_action"
         )
@@ -668,12 +668,12 @@ class CrankshaftMainWindow(QMainWindow):
 
         if result.saved:
             self.status_bar.show_ready(
-                f"Run capture saved — {result.output_path}"
+                f"Corpse saved — {result.output_path}"
             )
             return
 
         self.status_bar.show_blocked(
-            "Run capture save blocked — "
+            "Corpse save blocked — "
             + ", ".join(result.blocking_flags or ["unknown save failure"])
         )
 

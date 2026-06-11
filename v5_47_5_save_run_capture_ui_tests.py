@@ -142,7 +142,7 @@ def test_v5_47_5_window_has_save_run_capture_action() -> None:
     action = window.findChild(QAction, "crankshaft_save_run_capture_action")
 
     assert action is not None
-    assert action.text() == "Save Run Capture"
+    assert action.text() == "Save Corpse"
 
     report = inspect_crankshaft_ui_shell(window)
 
@@ -186,7 +186,7 @@ def test_v5_47_5_ui_save_action_reports_saved_path() -> None:
 
         assert window.latest_run_capture_save_result is not None
         assert window.latest_run_capture_save_result.saved is True
-        assert "Run capture saved" in window.status_bar.last_action
+        assert "Corpse saved" in window.status_bar.last_action
         assert Path(window.latest_run_capture_save_result.output_path).exists()
 
 
