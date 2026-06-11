@@ -336,12 +336,22 @@ def test_runtime_scanner_finds_readiness_and_uphill_candidates() -> None:
         assert validate_runtime_eligibility_scan_report(report) == []
         assert report.eligible_step_count == 1
         assert report.executes_step is False
+        assert report.runs_loop is False
+        assert report.creates_runtime_tasks is False
         assert report.builds_uphill_answers is False
         assert report.consumes_uphill_answers is False
+        assert report.calls_live_provider is False
+
+    answer_step = answer_scan.eligible_steps[0]
+
+    assert answer_step.step_type == OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ANSWER_UPHILL
+    assert answer_step.boundary.may_call_live_provider is False
+    assert answer_step.boundary.may_mutate_agent_registry is True
+    assert answer_step.boundary.may_mutate_node_metadata is True
+    assert answer_step.boundary.may_mutate_workflow is False
 
     print("PASS: runtime_scanner_finds_readiness_and_uphill_candidates")
     print()
-
 
 def test_runtime_scanner_finds_missing_owner_candidate() -> None:
     missing_owner = SimpleNamespace(

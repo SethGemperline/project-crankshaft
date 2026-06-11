@@ -886,6 +886,22 @@ def _scan_answer_uphill_candidate(
             "v5_49_synthesis_candidate_injected": True,
         }
 
+    child_results = _live_candidate_material_payload(
+        live_candidate_material_by_decision_point,
+        "child_results",
+    )
+
+    if not child_results and live_candidate_material_by_decision_point:
+        raw_child_results = live_candidate_material_by_decision_point.get(
+            "child_results"
+        )
+        if isinstance(raw_child_results, list):
+            child_results = raw_child_results
+
+    if child_results:
+        synthesis_metadata["child_results"] = child_results
+        synthesis_metadata["v5_50_child_results_injected"] = True
+
     return make_objective_agent_runtime_step(
         step_id=f"{scan_id}_answer_uphill",
         step_type=OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ANSWER_UPHILL,
