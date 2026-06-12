@@ -70,12 +70,12 @@ STATUS_BADGE_LABELS = {
 
 
 STATUS_BADGE_COLORS = {
-    AGENT_STATUS_DORMANT: "#888888",
-    AGENT_STATUS_ACTIVE: "#4A7BB7",
-    AGENT_STATUS_READY: "#2ECC71",
-    AGENT_STATUS_BLOCKED: "#F39C12",
-    AGENT_STATUS_ERROR: "#E74C3C",
-    AGENT_STATUS_NO_AGENT: "#444444",
+    AGENT_STATUS_DORMANT: "#555566",
+    AGENT_STATUS_ACTIVE: "#2E75B6",
+    AGENT_STATUS_READY: "#27AE60",
+    AGENT_STATUS_BLOCKED: "#E67E22",
+    AGENT_STATUS_ERROR: "#C0392B",
+    AGENT_STATUS_NO_AGENT: "#333333",
 }
 
 
@@ -405,6 +405,48 @@ def _status_brush(agent_status: str) -> QBrush:
 def _status_label(agent_status: str) -> str:
     return STATUS_BADGE_LABELS.get(agent_status, agent_status or "(unknown)")
 
+def _phase_label(record: CrankshaftMapNodeRecord) -> str:
+    stage = record.current_backbone_stage or ""
+    result = record.latest_result_ref or ""
+
+    if record.is_blocked:
+        return "blocked"
+
+    if "answer_uphill" in stage or "synthesis" in result:
+        return "↑ synthesizing"
+
+    if "consume_uphill" in stage or "consume_uphill" in result:
+        return "↑ consuming"
+
+    if "route_child" in stage or "interpretation" in result or "proposal" in result:
+        return "↓ routing"
+
+    if "answer_child" in stage or "child_answer" in result:
+        return "↓ answering"
+
+    if "prerequisite" in stage or "readiness" in result:
+        return "→ readiness"
+
+    if record.agent_status == AGENT_STATUS_ACTIVE:
+        return "active"
+
+    if record.agent_status == AGENT_STATUS_DORMANT:
+        return "dormant"
+
+    return ""
+
+
+def _phase_color(phase_text: str) -> str:
+    if "↑" in phase_text:
+        return "#27AE60"
+
+    if "↓" in phase_text:
+        return "#2E75B6"
+
+    if "blocked" in phase_text:
+        return "#E67E22"
+
+    return "#888888"
 
 def build_map_node_records(
     *,
@@ -493,6 +535,8 @@ class CrankshaftObjectiveAgentMapPanel(QFrame):
         self.latest_trace_by_node_id = dict(latest_trace_by_node_id or {})
         self.trace_registry = trace_registry
         self.selected_node_id = ""
+        self.active_node_id = ""
+        self.active_node_id = ""
 
         layout = QVBoxLayout()
         layout.setContentsMargins(12, 12, 12, 12)
@@ -506,8 +550,8 @@ class CrankshaftObjectiveAgentMapPanel(QFrame):
 
         self.tree_widget = QTreeWidget()
         self.tree_widget.setObjectName("crankshaft_objective_agent_tree")
-        self.tree_widget.setColumnCount(3)
-        self.tree_widget.setHeaderLabels(["Node", "Agent", "Stage"])
+        self.tree_widget.setColumnCount(4)
+        self.tree_widget.setHeaderLabels(["Node", "Agent", "Stage", "Phase"])
         self.tree_widget.itemSelectionChanged.connect(self._emit_selected_node)
 
         layout.addWidget(self.heading_label)
@@ -525,6 +569,7 @@ class CrankshaftObjectiveAgentMapPanel(QFrame):
         registry: Any = None,
         latest_trace_by_node_id: Optional[dict[str, Any]] = None,
         trace_registry: Optional[CrankshaftTraceRegistry] = None,
+        active_node_id: str = "",
     ) -> None:
         if tree is not None:
             self.tree = tree
@@ -537,6 +582,9 @@ class CrankshaftObjectiveAgentMapPanel(QFrame):
 
         if trace_registry is not None:
             self.trace_registry = trace_registry
+            self.active_node_id = _clean_text(active_node_id)
+
+        self.active_node_id = _clean_text(active_node_id)
 
         self._render_tree()
 
@@ -565,11 +613,14 @@ class CrankshaftObjectiveAgentMapPanel(QFrame):
             node_id = _node_id(node)
             record = records_by_node_id[node_id]
 
+            phase_text = _phase_label(record)
+
             item = QTreeWidgetItem(
                 [
                     record.label,
                     _status_label(record.agent_status),
                     record.map_stage_display,
+                    phase_text,
                 ]
             )
             item.setData(0, Qt.ItemDataRole.UserRole, node_id)
@@ -583,8 +634,21 @@ class CrankshaftObjectiveAgentMapPanel(QFrame):
                 f"Latest result ref: {record.latest_result_ref or 'none'}\n"
                 f"Blocking flags: {', '.join(record.blocking_flags) if record.blocking_flags else 'none'}",
             )
+            item.setToolTip(
+                3,
+                f"Phase: {phase_text or 'none'}",
+            )
             item.setBackground(1, _status_brush(record.agent_status))
             item.setBackground(2, _stage_brush(record.blocking_state))
+            item.setForeground(3, QBrush(QColor(_phase_color(phase_text))))
+
+            if node_id == self.active_node_id:
+                font = item.font(0)
+                font.setBold(True)
+                item.setFont(0, font)
+                item.setFont(1, font)
+                item.setFont(2, font)
+                item.setFont(3, font)
 
             items_by_node_id[node_id] = item
 
@@ -599,6 +663,7 @@ class CrankshaftObjectiveAgentMapPanel(QFrame):
         self.tree_widget.resizeColumnToContents(0)
         self.tree_widget.resizeColumnToContents(1)
         self.tree_widget.resizeColumnToContents(2)
+        self.tree_widget.resizeColumnToContents(3)
 
         self.summary_label.setText(
             f"Tree: {_tree_label(self.tree) or 'Untitled'} | "

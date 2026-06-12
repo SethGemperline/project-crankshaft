@@ -298,6 +298,8 @@ class CrankshaftMainWindow(QMainWindow):
         self.rebuild_handler_registry()
         self.latest_trace_by_node_id = {}
         self.latest_parent_consumption_by_node_id = {}
+        self.global_step_count: int = 0
+        self.global_session_history: list[dict[str, Any]] = []
 
         self.ollama_config = make_default_ollama_config()
         self.latest_ollama_check_result = None
@@ -662,7 +664,10 @@ class CrankshaftMainWindow(QMainWindow):
                 "created_by_ui_action": True,
                 "ui_version": CRANKSHAFT_UI_VERSION,
                 "selected_node_id": getattr(self.map_panel, "selected_node_id", ""),
+                "global_step_count": self.global_step_count,
             },
+            global_session_history=self.global_session_history,
+            global_step_count=self.global_step_count,
         )
 
         result = save_crankshaft_run_capture_json(packet=packet)
@@ -709,6 +714,7 @@ class CrankshaftMainWindow(QMainWindow):
         self.map_panel.refresh_from_sources(
             registry=self.runtime_registry,
             trace_registry=self.trace_registry,
+            active_node_id=self.active_node_id,
         )
         self.top_bar.set_agent_count(len(self.runtime_registry.states_by_node_id))
         self.top_bar.set_step_count(self.step_carryforward_state.step_count)
@@ -822,20 +828,75 @@ class CrankshaftMainWindow(QMainWindow):
             return
 
         tree = self.map_panel.tree
+
+        parent_node = (
+            tree.nodes_by_id.get(parent_node_id)
+            if tree is not None and parent_node_id
+            else None
+        )
         child_node = (
             tree.nodes_by_id.get(child_node_id)
             if tree is not None and child_node_id
             else None
         )
+
+        parent_label = (
+            getattr(parent_node, "label", "")
+            if parent_node is not None
+            else ""
+        ) or parent_node_id or "Parent node"
+
         child_label = (
             getattr(child_node, "label", "")
             if child_node is not None
             else ""
         ) or child_node_id or "Child node"
 
+        parent_description = ""
+        if parent_node is not None:
+            parent_description = (
+                getattr(parent_node, "description", "")
+                or getattr(parent_node, "summary", "")
+                or getattr(parent_node, "assignment", "")
+                or ""
+            )
+
+        parent_interpretation = (
+            f'The "{parent_label}" objective should synthesize accepted child '
+            f"results into a coherent uphill answer for its own objective."
+        )
+
+        if parent_description:
+            parent_interpretation = (
+                f"{parent_interpretation} Local objective context: "
+                f"{parent_description}"
+            )
+
         live_candidate_material = dict(
             self.step_carryforward_state.live_candidate_material_by_decision_point
         )
+
+        # V5.53.2b: Match the candidate payload shape expected by the scanner.
+        # The scanner does not use a plain string here; it expects a candidate
+        # payload with parsed_text/source_result_ref, like the real live
+        # objective_interpretation seam produces.
+        parent_interpretation_candidate = {
+            "decision_point": "objective_interpretation",
+            "parsed_text": parent_interpretation,
+            "result_summary": parent_interpretation,
+            "source_result_ref": "v5_53_2_parent_handoff_interpretation_seed",
+            "metadata": {
+                "candidate_material_only": True,
+                "created_by": "v5_53_2_parent_handoff_seed",
+                "objective_interpretation": parent_interpretation,
+                "parent_node_id": parent_node_id,
+                "parent_node_label": parent_label,
+                "child_node_id": child_node_id,
+                "child_node_label": child_label,
+            },
+        }
+
+        live_candidate_material["objective_interpretation"] = parent_interpretation_candidate
         live_candidate_material["child_results"] = [
             {
                 "node_label": child_label,
@@ -863,33 +924,50 @@ class CrankshaftMainWindow(QMainWindow):
             return
 
         parent_node = tree.nodes_by_id[parent_node_id]
-        parent_label = getattr(parent_node, "label", parent_node_id)
-
         grandparent_id = getattr(parent_node, "parent_objective_node_id", "") or ""
-        grandparent_node = (
-            tree.nodes_by_id.get(grandparent_id)
-            if grandparent_id and grandparent_id in tree.nodes_by_id
-            else None
-        )
-        grandparent_label = (
-            getattr(grandparent_node, "label", "")
-            if grandparent_node is not None
-            else ""
-        ) or parent_label
+        grandparent_node = tree.nodes_by_id.get(grandparent_id)
 
-        parent_workflow = build_bidirectional_growth_workflow_unit(
-            tree_id=getattr(tree, "tree_id", "crankshaft_tree"),
+        from crankshaft_workflow_bootstrap import CrankshaftBootstrapWorkflow
+        import datetime
+
+        created_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        tree_id = getattr(tree, "tree_id", "crankshaft_tree")
+        parent_label = getattr(parent_node, "label", parent_node_id)
+        grandparent_label = (
+            getattr(grandparent_node, "label", grandparent_id)
+            if grandparent_node
+            else parent_label
+        )
+
+        parent_workflow = CrankshaftBootstrapWorkflow(
+            workflow_id=f"v5_52_parent_workflow_{parent_node_id}",
+            tree_id=tree_id,
             source_node_id=parent_node_id,
             source_node_label=parent_label,
             source_agent_id=f"objective_agent_{parent_node_id}",
-            parent_question_id=f"v5_51_parent_question_{parent_node_id}",
+            parent_question_id=(
+                f"v5_52_parent_question_"
+                f"{grandparent_id or parent_node_id}_to_{parent_node_id}"
+            ),
             parent_source_node_id=grandparent_id or parent_node_id,
             parent_source_node_label=grandparent_label,
-            parent_question_text=f"Route child questions from {parent_label}.",
+            parent_question_text=f"Synthesize results uphill from {parent_label}.",
             strategy_decision="route_child_question",
-            prerequisite_refs=[],
-            workflow_id=f"v5_51_parent_workflow_{parent_node_id}",
-            created_at="2026-06-11T00:00:00+00:00",
+            status="bootstrapped",
+            required_prerequisite_count=1,
+            complete_prerequisite_count=1,
+            pending_prerequisite_count=0,
+            ready_to_answer_uphill=True,
+            created_at=created_at,
+            metadata={
+                "v5_52_slice": "V5.52",
+                "bootstrap_only": True,
+                "scanner_target_step_type": "answer_uphill",
+                "does_not_complete_objective": True,
+                "does_not_complete_backbone_stage": True,
+                "propagated_from_child": child_node_id,
+                "activated_parent_node_id": parent_node_id,
+            },
         )
 
         self._store_runtime_workflow(parent_workflow)
@@ -897,9 +975,10 @@ class CrankshaftMainWindow(QMainWindow):
         self.step_carryforward_state = make_initial_step_carryforward_state(
             workflow=parent_workflow,
         )
-        self.runtime_child_question_plan = (
-            self._build_ui_demo_child_question_plan_for_node(parent_node_id)
-        )
+        # V5.52: The propagated parent already has a completed child result.
+        # Do not pass a child-question plan into the scanner, or route_child_question
+        # remains eligible and wins priority over answer_uphill.
+        self.runtime_child_question_plan = None
 
         self._inject_parent_child_result(
             parent_node_id=parent_node_id,
@@ -932,9 +1011,10 @@ class CrankshaftMainWindow(QMainWindow):
         self.step_carryforward_state = make_initial_step_carryforward_state(
             workflow=parent_workflow,
         )
-        self.runtime_child_question_plan = (
-            self._build_ui_demo_child_question_plan_for_node(parent_node_id)
-        )
+        # V5.52b: The propagated parent already has a completed child result.
+        # Do not restore a child-question plan when switching to an existing
+        # parent workflow, or route_child_question becomes eligible again.
+        self.runtime_child_question_plan = None
 
         self._inject_parent_child_result(
             parent_node_id=parent_node_id,
@@ -970,6 +1050,7 @@ class CrankshaftMainWindow(QMainWindow):
         self.map_panel.refresh_from_sources(
             registry=self.runtime_registry,
             trace_registry=self.trace_registry,
+            active_node_id=self.active_node_id,
         )
         self.diagnostic_panel.refresh_from_sources(
             tree=self.map_panel.tree,
@@ -1003,11 +1084,19 @@ class CrankshaftMainWindow(QMainWindow):
     def _build_step_run_kwargs(self) -> dict[str, Any]:
         carryforward_kwargs = self.step_carryforward_state.to_bridge_kwargs()
 
+        child_question_plan = self.runtime_child_question_plan
+
+        # V5.53: If the active workflow is already ready to answer uphill,
+        # do not pass a child-question plan. Otherwise the scanner can see
+        # both route_child_question and answer_uphill, and route wins priority.
+        if bool(getattr(self.runtime_workflow, "ready_to_answer_uphill", False)):
+            child_question_plan = None
+
         return {
             "tree": self.map_panel.tree,
             "registry": self.runtime_registry,
             "workflow": self.runtime_workflow,
-            "child_question_plan": self.runtime_child_question_plan,
+            "child_question_plan": child_question_plan,
             "trace_registry": self.trace_registry,
             "handler_registry": self.handler_registry,
             **carryforward_kwargs,
@@ -1075,7 +1164,10 @@ class CrankshaftMainWindow(QMainWindow):
         if self.live_call_running:
             return
 
-        if self.runtime_workflow is None or self.runtime_child_question_plan is None:
+        # V5.53.1: Do not re-bootstrap merely because child_question_plan is None.
+        # Parent-synthesis handoff intentionally clears runtime_child_question_plan
+        # so answer_uphill can win instead of route_child_question.
+        if self.runtime_workflow is None:
             self.bootstrap_runtime_sources()
 
         if self._live_provider_enabled_for_runtime():
@@ -1087,7 +1179,6 @@ class CrankshaftMainWindow(QMainWindow):
         result = run_crankshaft_one_step(**self._build_step_run_kwargs())
 
         self._handle_step_bridge_result(result)
-
     def _handle_step_bridge_result(self, result: Any) -> None:
         self.latest_bridge_result = result
 
@@ -1162,11 +1253,29 @@ class CrankshaftMainWindow(QMainWindow):
         )
 
         if result.loop_run_report is not None and not pause_report_reached:
+            self.global_step_count += 1
+
             self.runtime_history_state = append_runtime_history_from_bridge_result(
                 state=self.runtime_history_state,
                 bridge_result=result,
-                step_number=self.step_carryforward_state.step_count,
+                step_number=self.global_step_count,
                 fallback_node_id=display_node_id,
+            )
+
+            workflow_for_history = self.step_carryforward_state.workflow or self.runtime_workflow
+            self.global_session_history.append(
+                {
+                    "global_step": self.global_step_count,
+                    "node_id": display_node_id,
+                    "node_label": (
+                        getattr(workflow_for_history, "source_node_label", "")
+                        if workflow_for_history is not None
+                        else ""
+                    ),
+                    "step_type": selected_step_type,
+                    "result_ref": result.last_result_ref or "",
+                    "stop_reason": stop_reason,
+                }
             )
 
         self.handle_refresh_requested(check_provider_status=False)

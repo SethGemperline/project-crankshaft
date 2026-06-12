@@ -101,7 +101,7 @@ def test_v5_46_5_ui_live_timeout_and_play_interval_are_frozen() -> None:
 
     assert CRANKSHAFT_UI_LIVE_PROVIDER_TIMEOUT_SECONDS == 120.0
     assert CRANKSHAFT_PLAY_INTERVAL_MS == 1500
-    assert CRANKSHAFT_LIVE_PROVIDER_PLAY_INTERVAL_MS == 60000
+    assert CRANKSHAFT_LIVE_PROVIDER_PLAY_INTERVAL_MS == 5000
 
     assert controls.play_timer.interval() == CRANKSHAFT_PLAY_INTERVAL_MS
 

@@ -254,6 +254,8 @@ def make_crankshaft_run_capture(
     capture_id: str = "",
     timestamp: Optional[str] = None,
     metadata: Optional[dict[str, Any]] = None,
+    global_session_history: Optional[list[dict[str, Any]]] = None,
+    global_step_count: int = 0,
 ) -> CrankshaftRunCapturePacket:
     cleaned_capture_id = _clean_text(capture_id) or "v5_47_4_run_capture"
     captured_at = _clean_text(timestamp) or _utc_timestamp()
@@ -284,6 +286,8 @@ def make_crankshaft_run_capture(
         "trace_registry": _object_to_dict(trace_registry),
         "step_carryforward_state": _object_to_dict(step_carryforward_state),
         "latest_bridge_result": _object_to_dict(latest_bridge_result),
+        "global_session_history": _object_to_dict(global_session_history or []),
+        "global_step_count": int(global_step_count or 0),
     }
 
     return CrankshaftRunCapturePacket(

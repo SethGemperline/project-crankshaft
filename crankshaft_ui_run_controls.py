@@ -52,7 +52,7 @@ from PyQt6.QtWidgets import (
 CRANKSHAFT_UI_RUN_CONTROLS_VERSION = "v5_41_5_run_controls_wiring"
 
 CRANKSHAFT_PLAY_INTERVAL_MS = 1500
-CRANKSHAFT_LIVE_PROVIDER_PLAY_INTERVAL_MS = 60000
+CRANKSHAFT_LIVE_PROVIDER_PLAY_INTERVAL_MS = 5000
 
 
 @dataclass(frozen=True)
@@ -128,6 +128,7 @@ class CrankshaftRunControlsBar(QFrame):
         self.step_count = 0
 
         self.play_timer = QTimer(self)
+        self._was_playing_before_live_call: bool = False
         self.play_timer.setInterval(self.interval_ms)
         self.play_timer.timeout.connect(self.step_requested.emit)
 
@@ -243,6 +244,7 @@ class CrankshaftRunControlsBar(QFrame):
 
     def set_live_call_running(self, running: bool) -> None:
         if running:
+            self._was_playing_before_live_call = self.play_timer.isActive()
             self.play_timer.stop()
             self.play_button.setEnabled(False)
             self.pause_button.setEnabled(False)
@@ -251,10 +253,21 @@ class CrankshaftRunControlsBar(QFrame):
             self.set_run_state("live call running")
             return
 
+        # V5.53: Resume Play if the timer was active before the live call.
+        self.refresh_button.setEnabled(True)
+
+        if self._was_playing_before_live_call:
+            self._was_playing_before_live_call = False
+            self.play_button.setEnabled(False)
+            self.pause_button.setEnabled(True)
+            self.step_button.setEnabled(False)
+            self.play_timer.start()
+            self.set_run_state("playing")
+            return
+
         self.pause_button.setEnabled(False)
         self.play_button.setEnabled(True)
         self.step_button.setEnabled(True)
-        self.refresh_button.setEnabled(True)
         self.set_run_state("ready")
 
     def _request_single_step(self) -> None:
@@ -283,6 +296,9 @@ class CrankshaftRunControlsBar(QFrame):
         self.set_run_state("paused")
 
         self.pause_requested.emit()
+
+    def is_playing(self) -> bool:
+        return self.play_timer.isActive()
 
     def is_playing(self) -> bool:
         return self.play_timer.isActive()
