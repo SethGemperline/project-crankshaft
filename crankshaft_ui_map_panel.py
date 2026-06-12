@@ -435,7 +435,6 @@ def _phase_label(record: CrankshaftMapNodeRecord) -> str:
 
     return ""
 
-
 def _phase_color(phase_text: str) -> str:
     if "↑" in phase_text:
         return "#27AE60"
@@ -448,14 +447,68 @@ def _phase_color(phase_text: str) -> str:
 
     return "#888888"
 
+def _phase_label_from_step_type(step_type: str) -> str:
+    st = _clean_text(step_type)
+
+    if "answer_uphill" in st or "consume_uphill" in st:
+        return "↑ "
+
+    if "route_child" in st or "answer_child" in st or "consume_child" in st:
+        return "↓ "
+
+    if "prerequisite" in st or "readiness" in st:
+        return "→ "
+
+    return ""
+
+
+def _short_result(result_ref: str) -> str:
+    r = _clean_text(result_ref)
+
+    if "live_answer_synthesis" in r:
+        return "synthesized"
+
+    if "ready_uphill_answer_consumption" in r:
+        return "consumed"
+
+    if "readiness_rollup" in r:
+        return "readiness done"
+
+    if "route_execution" in r:
+        return "route complete"
+
+    if not r:
+        return "not started"
+
+    return r.replace("_result", "").replace("_", " ")[:30]
+
+
+def _index_session_history(history: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    result: dict[str, list[dict[str, Any]]] = {}
+
+    for entry in history:
+        if not isinstance(entry, dict):
+            continue
+
+        node_id = _clean_text(entry.get("node_id", ""))
+
+        if node_id:
+            result.setdefault(node_id, []).append(entry)
+
+    return result
+
 def build_map_node_records(
     *,
     tree: Any,
     registry: Any = None,
     latest_trace_by_node_id: Optional[dict[str, Any]] = None,
     trace_registry: Optional[CrankshaftTraceRegistry] = None,
+    session_history_by_node_id: Optional[dict[str, list[dict[str, Any]]]] = None,
+    active_node_id: str = "",
 ) -> list[CrankshaftMapNodeRecord]:
     records: list[CrankshaftMapNodeRecord] = []
+    session_history_by_node_id = dict(session_history_by_node_id or {})
+    active_node_id = _clean_text(active_node_id)
 
     for node in _tree_nodes_by_id(tree).values():
         node_id = _node_id(node)
@@ -481,8 +534,37 @@ def build_map_node_records(
             blocking_flags,
         )
 
+        map_stage_display = _map_stage_display(
+            stage=current_stage,
+            blocking_state=blocking_state,
+            result_ref=latest_result_ref,
+        )
+
+        node_history = session_history_by_node_id.get(node_id, [])
+
+        if node_history:
+            last_entry = node_history[-1]
+            last_result = _clean_text(last_entry.get("result_ref", ""))
+            step_type = _clean_text(last_entry.get("step_type", ""))
+
+            if step_type:
+                current_stage = step_type
+
+            if last_result:
+                latest_result_ref = last_result
+
+            prefix = _phase_label_from_step_type(step_type)
+            map_stage_display = f"{prefix}{_short_result(last_result)}"
+
+            if "synthesis" in last_result or "uphill" in last_result:
+                agent_status = AGENT_STATUS_READY
+            elif agent_status == AGENT_STATUS_NO_AGENT:
+                agent_status = AGENT_STATUS_DORMANT
+
         if blocking_state == "blocked":
             agent_status = AGENT_STATUS_BLOCKED
+        elif active_node_id and node_id == active_node_id:
+            agent_status = AGENT_STATUS_ACTIVE
 
         records.append(
             CrankshaftMapNodeRecord(
@@ -496,11 +578,7 @@ def build_map_node_records(
                 current_backbone_stage=current_stage,
                 latest_result_ref=latest_result_ref,
                 blocking_state=blocking_state,
-                map_stage_display=_map_stage_display(
-                    stage=current_stage,
-                    blocking_state=blocking_state,
-                    result_ref=latest_result_ref,
-                ),
+                map_stage_display=map_stage_display,
                 has_agent_state=_registry_state_for_node(registry, node_id) is not None,
                 is_blocked=blocking_state == "blocked",
                 is_paused=blocking_state == "paused",
@@ -511,7 +589,6 @@ def build_map_node_records(
         )
 
     return records
-
 
 class CrankshaftObjectiveAgentMapPanel(QFrame):
     node_selected = pyqtSignal(str)
@@ -536,7 +613,7 @@ class CrankshaftObjectiveAgentMapPanel(QFrame):
         self.trace_registry = trace_registry
         self.selected_node_id = ""
         self.active_node_id = ""
-        self.active_node_id = ""
+        self.session_history_by_node_id: dict[str, list[dict[str, Any]]] = {}
 
         layout = QVBoxLayout()
         layout.setContentsMargins(12, 12, 12, 12)
@@ -570,6 +647,7 @@ class CrankshaftObjectiveAgentMapPanel(QFrame):
         latest_trace_by_node_id: Optional[dict[str, Any]] = None,
         trace_registry: Optional[CrankshaftTraceRegistry] = None,
         active_node_id: str = "",
+        session_history: Optional[list[dict[str, Any]]] = None,
     ) -> None:
         if tree is not None:
             self.tree = tree
@@ -582,9 +660,11 @@ class CrankshaftObjectiveAgentMapPanel(QFrame):
 
         if trace_registry is not None:
             self.trace_registry = trace_registry
-            self.active_node_id = _clean_text(active_node_id)
 
         self.active_node_id = _clean_text(active_node_id)
+        self.session_history_by_node_id = _index_session_history(
+            list(session_history or [])
+        )
 
         self._render_tree()
 
@@ -599,6 +679,8 @@ class CrankshaftObjectiveAgentMapPanel(QFrame):
                 registry=self.registry,
                 latest_trace_by_node_id=self.latest_trace_by_node_id,
                 trace_registry=self.trace_registry,
+                session_history_by_node_id=self.session_history_by_node_id,
+                active_node_id=self.active_node_id,
             )
         }
 
@@ -698,6 +780,8 @@ class CrankshaftObjectiveAgentMapPanel(QFrame):
             registry=self.registry,
             latest_trace_by_node_id=self.latest_trace_by_node_id,
             trace_registry=self.trace_registry,
+            session_history_by_node_id=self.session_history_by_node_id,
+            active_node_id=self.active_node_id,
         )
 
         tree_id = _tree_id(self.tree)

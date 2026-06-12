@@ -164,7 +164,7 @@ def test_v5_43_6_runtime_history_state_is_session_only_and_protected() -> None:
 
     assert len(state.entries) == 1
     assert state.entries[0].to_display_text() == (
-        "#1 | route_child_question | child | child_route_execution_result"
+        "#1 | child | ↓ route_child_question | child_route_execution_result"
     )
     assert state.session_only is True
     assert state.persists_history is False

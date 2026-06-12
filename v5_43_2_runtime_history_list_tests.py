@@ -99,7 +99,7 @@ def test_v5_43_2_builds_history_entry_from_bridge_result() -> None:
     assert entry.session_only is True
     assert entry.persists_history is False
     assert entry.to_display_text() == (
-        "#1 | route_child_question | child_node_001 | route_result_001"
+        "#1 | child_node_001 | ↓ route_child_question | route_result_001"
     )
 
 

@@ -44,6 +44,8 @@ class CrankshaftRuntimeHistoryEntry:
     result_ref: str
     timestamp: str
 
+    node_label: str = ""
+
     stop_reason: str = ""
     result_summary: str = ""
     trace_record_id: str = ""
@@ -68,10 +70,16 @@ class CrankshaftRuntimeHistoryEntry:
     metadata: dict[str, Any] = field(default_factory=dict)
 
     def to_display_text(self) -> str:
+        node_display = self.node_label or self.node_id or "no node"
+        phase = _phase_prefix(self.step_type)
+        step_display = f"{phase}{self.step_type}" if phase else (
+            self.step_type or "no step"
+        )
+
         parts = [
             f"#{self.step_number}",
-            self.step_type or "no step",
-            self.node_id or "no node",
+            node_display,
+            step_display,
             self.result_ref or "no result",
         ]
 
@@ -125,6 +133,19 @@ def _list_text(values: Any) -> list[str]:
     except TypeError:
         return []
 
+def _phase_prefix(step_type: str) -> str:
+    st = _clean_text(step_type)
+
+    if "answer_uphill" in st or "consume_uphill" in st:
+        return "↑ "
+
+    if "route_child" in st or "answer_child" in st or "consume_child" in st:
+        return "↓ "
+
+    if "prerequisite" in st or "readiness" in st:
+        return "→ "
+
+    return ""
 
 def _bridge_one_step_result(bridge_result: Any) -> Any:
     loop_run_report = getattr(bridge_result, "loop_run_report", None)
@@ -289,6 +310,7 @@ def make_runtime_history_entry_from_bridge_result(
     bridge_result: Any,
     step_number: int,
     fallback_node_id: str = "",
+    fallback_node_label: str = "",
     timestamp: Optional[str] = None,
 ) -> CrankshaftRuntimeHistoryEntry:
     one_step_result = _bridge_one_step_result(bridge_result)
@@ -345,6 +367,7 @@ def make_runtime_history_entry_from_bridge_result(
         node_id=node_id,
         result_ref=result_ref,
         timestamp=timestamp or _utc_timestamp(),
+        node_label=_clean_text(fallback_node_label),
         stop_reason=_clean_text(getattr(bridge_result, "final_stop_reason", "")),
         result_summary=result_summary,
         trace_record_id=trace_record_id,
@@ -405,11 +428,13 @@ def append_runtime_history_from_bridge_result(
     bridge_result: Any,
     step_number: int,
     fallback_node_id: str = "",
+    fallback_node_label: str = "",
 ) -> CrankshaftRuntimeHistoryState:
     entry = make_runtime_history_entry_from_bridge_result(
         bridge_result=bridge_result,
         step_number=step_number,
         fallback_node_id=fallback_node_id,
+        fallback_node_label=fallback_node_label,
     )
 
     return append_runtime_history_entry(

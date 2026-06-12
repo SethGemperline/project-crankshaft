@@ -863,6 +863,17 @@ def update_step_carryforward_after_bridge_result(
             _workflow_value(updated_workflow, "parent_source_node_id", "")
         )
 
+        owner_node_id = (
+            _clean_text(_workflow_value(updated_workflow, "source_node_id", ""))
+            or owner_node_id
+        )
+
+        # V5.54: If parent_node_id == source_node_id, this is the root node.
+        # Do not propagate upward — signal cycle complete instead.
+        is_root_node = bool(parent_node_id and parent_node_id == owner_node_id)
+        if is_root_node:
+            parent_node_id = ""
+
         # V5.51: Reset per-cycle artifacts and candidate material.
         artifacts = {}
         live_candidate_material = {}

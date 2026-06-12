@@ -88,6 +88,44 @@ CRANKSHAFT_UI_VERSION = "v5_41_2_pyqt6_application_shell"
 CRANKSHAFT_UI_WINDOW_TITLE = "Project Crankshaft — V5.41.6 Thin Visibility"
 CRANKSHAFT_UI_LIVE_PROVIDER_TIMEOUT_SECONDS = 120.0
 
+def _phase_prefix_for_display(result_ref: str) -> str:
+    r = str(result_ref or "")
+
+    if "synthesis" in r or "uphill" in r:
+        return "↑ "
+
+    if "child" in r or "route" in r or "proposal" in r:
+        return "↓ "
+
+    if "readiness" in r or "prerequisite" in r:
+        return "→ "
+
+    return ""
+
+
+def _short_result_label(result_ref: str) -> str:
+    r = str(result_ref or "")
+
+    if "live_answer_synthesis" in r:
+        return "live synthesis"
+
+    if "ready_uphill_answer_consumption" in r:
+        return "consumed uphill"
+
+    if "live_objective_interpretation" in r:
+        return "interpreted"
+
+    if "live_child_proposal" in r:
+        return "proposed"
+
+    if "prerequisite_readiness_rollup" in r:
+        return "readiness rolled"
+
+    if "child_question_route_execution" in r:
+        return "route complete"
+
+    return r.replace("_result", "").replace("_", " ")
+
 
 @dataclass(frozen=True)
 class CrankshaftUiDemoChildQuestionPlan:
@@ -712,9 +750,11 @@ class CrankshaftMainWindow(QMainWindow):
         self.runtime_history_state = clear_runtime_history_state()
 
         self.map_panel.refresh_from_sources(
+            tree=self.map_panel.tree,
             registry=self.runtime_registry,
             trace_registry=self.trace_registry,
             active_node_id=self.active_node_id,
+            session_history=self.global_session_history,
         )
         self.top_bar.set_agent_count(len(self.runtime_registry.states_by_node_id))
         self.top_bar.set_step_count(self.step_carryforward_state.step_count)
@@ -1048,9 +1088,11 @@ class CrankshaftMainWindow(QMainWindow):
 
     def handle_refresh_requested(self, *, check_provider_status: bool = True) -> None:
         self.map_panel.refresh_from_sources(
+            tree=self.map_panel.tree,
             registry=self.runtime_registry,
             trace_registry=self.trace_registry,
             active_node_id=self.active_node_id,
+            session_history=self.global_session_history,
         )
         self.diagnostic_panel.refresh_from_sources(
             tree=self.map_panel.tree,
@@ -1080,6 +1122,25 @@ class CrankshaftMainWindow(QMainWindow):
 
     def _live_provider_enabled_for_runtime(self) -> bool:
         return bool(getattr(self.ollama_config, "enabled", False))
+    
+    def _update_current_state_display(self) -> None:
+        wf = (
+            self.step_carryforward_state.workflow
+            if self.step_carryforward_state is not None
+            else None
+        )
+        node_label = getattr(wf, "source_node_label", "") if wf else ""
+        result_ref = (
+            self.step_carryforward_state.last_result_ref
+            if self.step_carryforward_state is not None
+            else ""
+        )
+        phase = _phase_prefix_for_display(result_ref)
+
+        if node_label and result_ref:
+            self.status_bar.show_ready(
+                f"{node_label} — {phase}{_short_result_label(result_ref)}"
+            )
 
     def _build_step_run_kwargs(self) -> dict[str, Any]:
         carryforward_kwargs = self.step_carryforward_state.to_bridge_kwargs()
@@ -1179,6 +1240,7 @@ class CrankshaftMainWindow(QMainWindow):
         result = run_crankshaft_one_step(**self._build_step_run_kwargs())
 
         self._handle_step_bridge_result(result)
+
     def _handle_step_bridge_result(self, result: Any) -> None:
         self.latest_bridge_result = result
 
@@ -1206,6 +1268,11 @@ class CrankshaftMainWindow(QMainWindow):
         )
         completed_child_node_id = (
             self.step_carryforward_state.last_owner_node_id or ""
+        )
+
+        root_cycle_complete = (
+            self.step_carryforward_state.last_step_type == "consume_uphill_answer"
+            and not parent_id
         )
 
         if parent_id and parent_id != completed_child_node_id:
@@ -1242,6 +1309,13 @@ class CrankshaftMainWindow(QMainWindow):
             or self._current_runtime_display_node_id()
         )
 
+        workflow_for_history = self.step_carryforward_state.workflow or self.runtime_workflow
+        node_label = (
+            getattr(workflow_for_history, "source_node_label", "")
+            if workflow_for_history is not None
+            else ""
+        ) or ""
+
         if trace_report is not None and display_node_id:
             self.latest_trace_by_node_id[display_node_id] = trace_report
 
@@ -1260,18 +1334,14 @@ class CrankshaftMainWindow(QMainWindow):
                 bridge_result=result,
                 step_number=self.global_step_count,
                 fallback_node_id=display_node_id,
+                fallback_node_label=node_label,
             )
 
-            workflow_for_history = self.step_carryforward_state.workflow or self.runtime_workflow
             self.global_session_history.append(
                 {
                     "global_step": self.global_step_count,
                     "node_id": display_node_id,
-                    "node_label": (
-                        getattr(workflow_for_history, "source_node_label", "")
-                        if workflow_for_history is not None
-                        else ""
-                    ),
+                    "node_label": node_label,
                     "step_type": selected_step_type,
                     "result_ref": result.last_result_ref or "",
                     "stop_reason": stop_reason,
@@ -1279,6 +1349,23 @@ class CrankshaftMainWindow(QMainWindow):
             )
 
         self.handle_refresh_requested(check_provider_status=False)
+
+        if root_cycle_complete:
+            if self.top_bar.is_playing():
+                self.top_bar.stop_play_for_runtime_stop("root_cycle_complete")
+
+            root_label = (
+                getattr(self.step_carryforward_state.workflow, "source_node_label", "")
+                if self.step_carryforward_state.workflow is not None
+                else ""
+            ) or node_label
+
+            self.status_bar.show_ready(
+                f"Root cycle complete — {root_label}"
+                if root_label
+                else "Root cycle complete."
+            )
+            return
 
         if pause_report_reached:
             action = (
@@ -1315,7 +1402,7 @@ class CrankshaftMainWindow(QMainWindow):
             else:
                 self.top_bar.set_run_state("ready")
 
-            self.status_bar.show_ready(action)
+            self._update_current_state_display()
 
         if result.final_stop_reason == "pause_report":
             self.top_bar.stop_play_for_runtime_stop("paused")
