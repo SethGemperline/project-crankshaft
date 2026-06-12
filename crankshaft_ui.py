@@ -959,6 +959,93 @@ class CrankshaftMainWindow(QMainWindow):
             live_candidate_material_by_decision_point=live_candidate_material,
         )
 
+    def _activate_child_node(self, child_node_id: str) -> None:
+        tree = self.map_panel.tree
+
+        if tree is None or child_node_id not in tree.nodes_by_id:
+            return
+
+        child_node = tree.nodes_by_id[child_node_id]
+        parent_node_id = self.active_node_id or (
+            getattr(self.runtime_workflow, "source_node_id", "") or ""
+        )
+        parent_node = tree.nodes_by_id.get(parent_node_id)
+
+        from crankshaft_workflow_bootstrap import CrankshaftBootstrapWorkflow
+        import datetime
+
+        created_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        tree_id = getattr(tree, "tree_id", "crankshaft_tree")
+        child_label = getattr(child_node, "label", child_node_id)
+        parent_label = (
+            getattr(parent_node, "label", parent_node_id)
+            if parent_node is not None
+            else parent_node_id
+        )
+
+        child_state = getattr(
+            getattr(self.runtime_registry, "states_by_node_id", {}),
+            "get",
+            lambda _key: None,
+        )(child_node_id)
+        child_agent_id = (
+            getattr(child_state, "agent_id", "")
+            or f"objective_agent_{child_node_id}"
+        )
+
+        child_workflow = CrankshaftBootstrapWorkflow(
+            workflow_id=f"v5_57_child_workflow_{child_node_id}",
+            tree_id=tree_id,
+            source_node_id=child_node_id,
+            source_node_label=child_label,
+            source_agent_id=child_agent_id,
+            parent_question_id=f"v5_57_question_{parent_node_id}_to_{child_node_id}",
+            parent_source_node_id=parent_node_id,
+            parent_source_node_label=parent_label,
+            parent_question_text=(
+                f"Answer the routed question from {parent_label}."
+            ),
+            strategy_decision="route_child_question",
+            status="bootstrapped",
+            required_prerequisite_count=1,
+            complete_prerequisite_count=0,
+            pending_prerequisite_count=1,
+            ready_to_answer_uphill=False,
+            created_at=created_at,
+            metadata={
+                "v5_57_slice": "V5.57",
+                "child_activation": True,
+                "parent_node_id": parent_node_id,
+                "parent_node_label": parent_label,
+                "questions_move_downward": True,
+                "answers_and_artifacts_move_upward": True,
+            },
+        )
+
+        # Preserve the parent workflow so the uphill handoff can restore it.
+        if parent_node_id and self.runtime_workflow is not None:
+            self.workflow_by_node_id[parent_node_id] = self.runtime_workflow
+
+        self.workflow_by_node_id[child_node_id] = child_workflow
+        self.active_node_id = child_node_id
+        self.runtime_workflow = child_workflow
+
+        # V5.57: Preserve route artifacts from step #3 so the child cycle
+        # can continue at answer_child_question instead of re-routing.
+        self.step_carryforward_state = replace(
+            self.step_carryforward_state,
+            workflow=child_workflow,
+            activate_child_node_id="",
+        )
+
+        self.runtime_child_question_plan = (
+            self._build_ui_demo_child_question_plan_for_node(child_node_id)
+        )
+
+        self.status_bar.show_ready(
+            f"Child activated: {child_label} — answering from {parent_label}"
+        )
+
     def _activate_parent_node(
         self,
         parent_node_id: str,
@@ -1053,14 +1140,30 @@ class CrankshaftMainWindow(QMainWindow):
             )
             return
 
+        # V5.57: Restoring a saved parent workflow after child synthesis must
+        # mark it ready to answer uphill. Otherwise the scanner can fall back
+        # into routing instead of parent synthesis.
+        if hasattr(parent_workflow, "__dataclass_fields__"):
+            try:
+                parent_workflow = replace(
+                    parent_workflow,
+                    complete_prerequisite_count=max(
+                        int(getattr(parent_workflow, "complete_prerequisite_count", 0) or 0),
+                        1,
+                    ),
+                    pending_prerequisite_count=0,
+                    ready_to_answer_uphill=True,
+                )
+            except TypeError:
+                pass
+
         self._store_runtime_workflow(parent_workflow)
 
         self.step_carryforward_state = make_initial_step_carryforward_state(
             workflow=parent_workflow,
         )
-        # V5.52b: The propagated parent already has a completed child result.
-        # Do not restore a child-question plan when switching to an existing
-        # parent workflow, or route_child_question becomes eligible again.
+        # V5.52b / V5.57: The restored parent already has a completed child
+        # result. Do not restore a child-question plan.
         self.runtime_child_question_plan = None
 
         self._inject_parent_child_result(
@@ -1082,7 +1185,7 @@ class CrankshaftMainWindow(QMainWindow):
         ) or parent_node_id
 
         self.status_bar.show_ready(
-            f"Propagated to parent node: {parent_label}"
+            f"Parent restored: {parent_label}"
         )
 
     def _current_runtime_display_node_id(self) -> str:
@@ -1276,6 +1379,9 @@ class CrankshaftMainWindow(QMainWindow):
         completed_child_node_id = (
             self.step_carryforward_state.last_owner_node_id or ""
         )
+        child_activation_id = (
+            self.step_carryforward_state.activate_child_node_id or ""
+        )
 
         root_cycle_complete = (
             self.step_carryforward_state.last_step_type == "consume_uphill_answer"
@@ -1354,6 +1460,11 @@ class CrankshaftMainWindow(QMainWindow):
                     "stop_reason": stop_reason,
                 }
             )
+
+        # V5.57: Step #3 still belongs to the parent in history. After it is
+        # recorded, switch active workflow ownership down to the routed child.
+        if child_activation_id:
+            self._activate_child_node(child_activation_id)
 
         self.handle_refresh_requested(check_provider_status=False)
 

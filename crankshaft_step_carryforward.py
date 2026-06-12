@@ -159,6 +159,11 @@ class CrankshaftStepCarryforwardState:
     propagate_to_parent_node_id: str = ""
     completed_child_synthesis: str = ""
 
+    # V5.57: one-step downward activation signal.
+    # Set after route_child_question completes so the UI can activate
+    # the routed child as the independent workflow owner.
+    activate_child_node_id: str = ""
+
     artifacts_by_input_name: dict[str, Any] = field(default_factory=dict)
     live_candidate_material_by_decision_point: dict[str, CrankshaftLiveCandidateMaterial] = field(
         default_factory=dict
@@ -550,6 +555,7 @@ def update_step_carryforward_after_bridge_result(
         child_question_plan=child_question_plan,
         workflow=updated_workflow,
     )
+    activate_child_node_id = ""
 
     warning_flags = list(state.warning_flags)
     blocking_flags = list(state.blocking_flags)
@@ -611,6 +617,15 @@ def update_step_carryforward_after_bridge_result(
         )
 
     if step_type == OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ROUTE_CHILD_QUESTION:
+        route_target_node_id = (
+            _clean_text(getattr(child_question_plan, "target_node_id", ""))
+            or owner_node_id
+        )
+        route_target_node_label = (
+            _clean_text(getattr(child_question_plan, "target_node_label", ""))
+            or owner_label
+        )
+
         artifacts["child_route_execution_result"] = CrankshaftCarryforwardArtifact(
             artifact_kind="child_route_execution_result",
             result_id=result_id,
@@ -618,10 +633,13 @@ def update_step_carryforward_after_bridge_result(
             executed=True,
             asking_node_id=owner_node_id,
             asking_node_label=owner_label,
-            target_node_id=owner_node_id,
-            target_node_label=owner_label,
+            target_node_id=route_target_node_id,
+            target_node_label=route_target_node_label,
             metadata={
                 "v5_43_slice": "V5.43.1",
+                "v5_57_child_activation_target": True,
+                "target_node_id": route_target_node_id,
+                "target_node_label": route_target_node_label,
                 "next_expected_step_type": (
                     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ANSWER_CHILD_QUESTION
                 ),
@@ -636,11 +654,13 @@ def update_step_carryforward_after_bridge_result(
             ready_answer_context_count=1,
             asking_node_id=owner_node_id,
             asking_node_label=owner_label,
-            target_node_id=owner_node_id,
-            target_node_label=owner_label,
+            target_node_id=route_target_node_id,
+            target_node_label=route_target_node_label,
             metadata={
                 "derived_from_result_ref": result_ref,
                 "carryforward_support_artifact": True,
+                "target_node_id": route_target_node_id,
+                "target_node_label": route_target_node_label,
             },
         )
 
@@ -650,6 +670,8 @@ def update_step_carryforward_after_bridge_result(
             # Only child_proposal is no longer needed after route completion.
             live_candidate_material.pop("child_proposal", None)
 
+            # V5.57: Signal UI to activate the routed child workflow owner.
+            activate_child_node_id = route_target_node_id
     elif step_type == OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ANSWER_CHILD_QUESTION:
         artifacts["child_answer_result"] = CrankshaftCarryforwardArtifact(
             artifact_kind="child_answer_result",
@@ -889,6 +911,7 @@ def update_step_carryforward_after_bridge_result(
             last_owner_node_id=owner_node_id,
             propagate_to_parent_node_id=parent_node_id,
             completed_child_synthesis=child_synthesis_text,
+            activate_child_node_id="",
             artifacts_by_input_name=artifacts,
             live_candidate_material_by_decision_point=live_candidate_material,
             workflow=updated_workflow,
@@ -943,6 +966,7 @@ def update_step_carryforward_after_bridge_result(
         last_step_type=step_type,
         last_result_ref=result_ref,
         last_owner_node_id=owner_node_id,
+        activate_child_node_id=activate_child_node_id,
         artifacts_by_input_name=artifacts,
         live_candidate_material_by_decision_point=live_candidate_material,
         workflow=updated_workflow,

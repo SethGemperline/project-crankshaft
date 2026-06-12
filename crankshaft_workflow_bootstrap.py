@@ -264,6 +264,7 @@ def _make_workflow(
     tree: Any,
     root: Any,
     child: Any,
+    root_state: Any,
     child_state: Any,
     created_at: str,
 ) -> CrankshaftBootstrapWorkflow:
@@ -274,16 +275,20 @@ def _make_workflow(
     child_label = _node_label(child) or child_id
 
     return CrankshaftBootstrapWorkflow(
-        workflow_id=f"v5_42_1_bootstrap_workflow_{child_id}",
+        workflow_id=f"v5_56_bootstrap_workflow_{root_id}",
         tree_id=tree_id,
-        source_node_id=child_id,
-        source_node_label=child_label,
-        source_agent_id=_clean_text(getattr(child_state, "agent_id", "")),
-        parent_question_id=f"v5_42_1_bootstrap_question_{root_id}_to_{child_id}",
+        # V5.56: Root owns the first workflow. It delegates downward.
+        source_node_id=root_id,
+        source_node_label=root_label,
+        source_agent_id=_clean_text(getattr(root_state, "agent_id", "")),
+        parent_question_id=f"v5_56_bootstrap_question_{root_id}_to_{child_id}",
+        # Root has no parent above it in this bounded proof, so parent/source
+        # stays rooted at Story Outline for the root-stop sentinel.
         parent_source_node_id=root_id,
         parent_source_node_label=root_label,
         parent_question_text=(
-            f"Bootstrap the first bounded child question for {child_label}."
+            f"Delegate the first bounded child question from "
+            f"{root_label} to {child_label}."
         ),
         strategy_decision="route_child_question",
         status="bootstrapped",
@@ -294,13 +299,17 @@ def _make_workflow(
         created_at=created_at,
         metadata={
             "v5_42_slice": "V5.42.1",
+            "v5_56_slice": "V5.56",
             "bootstrap_only": True,
             "scanner_target_step_type": OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ROUTE_CHILD_QUESTION,
+            "delegates_downward_to_node_id": child_id,
+            "delegates_downward_to_node_label": child_label,
+            "questions_move_downward": True,
+            "answers_and_artifacts_move_upward": True,
             "does_not_complete_objective": True,
             "does_not_complete_backbone_stage": True,
         },
     )
-
 
 def _make_child_question_plan(
     *,
@@ -498,6 +507,7 @@ def bootstrap_crankshaft_workflow(
             tree=tree,
             root=root,
             child=child,
+            root_state=root_state,
             child_state=child_state,
             created_at=created_at,
         )
