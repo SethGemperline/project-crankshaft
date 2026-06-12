@@ -121,6 +121,7 @@ class CrankshaftWorkflowBootstrapResult:
     root_node_id: str = ""
     child_node_id: str = ""
     bootstrapped_node_ids: list[str] = field(default_factory=list)
+    bootstrapped_node_count: int = 0
 
     initialized_root_agent: bool = False
     initialized_child_agent: bool = False
@@ -175,6 +176,10 @@ def _tree_nodes_by_id(tree: Any) -> dict[str, Any]:
 
     return {}
 
+def _all_tree_nodes(tree: Any) -> list[Any]:
+    """Return all nodes in the tree as a flat list."""
+    nodes_by_id = _tree_nodes_by_id(tree)
+    return list(nodes_by_id.values())
 
 def _node_id(node: Any) -> str:
     return _clean_text(getattr(node, "objective_node_id", ""))
@@ -356,6 +361,7 @@ def bootstrap_crankshaft_workflow(
         blocking_flags.append("workflow_bootstrap_requires_at_least_one_child_node")
 
     created_at = _utc_now_iso()
+    all_nodes = _all_tree_nodes(tree)
 
     workflow = None
     child_question_plan = None
@@ -391,6 +397,32 @@ def bootstrap_crankshaft_workflow(
         blocking_flags.extend(root_binding.blocking_flags)
         blocking_flags.extend(child_binding.blocking_flags)
 
+        # V5.55: Register dormant agent state for all remaining nodes.
+        # Root and first child are already registered above — skip them.
+        for node in all_nodes:
+            nid = _node_id(node)
+
+            if not nid or nid in (root_id, child_id):
+                continue
+
+            registry, binding = acquire_or_initialize_objective_agent_state_for_node(
+                tree=tree,
+                registry=registry,
+                objective_node_id=nid,
+                assignment=_node_description(node) or _node_label(node),
+                bind_to_node_metadata=True,
+                created_at=created_at,
+                bound_at=created_at,
+            )
+            warning_flags.extend(binding.warning_flags)
+
+            # Do not allow non-root dormant nodes to block bootstrap.
+            # They are visibility shells only in V5.55.
+            if binding.blocking_flags:
+                warning_flags.append(
+                    f"v5_55_node_{nid}_binding_warn: {binding.blocking_flags}"
+                )
+
         root_state = get_objective_agent_state_for_node(registry, root_id)
         child_state = get_objective_agent_state_for_node(registry, child_id)
 
@@ -425,19 +457,43 @@ def bootstrap_crankshaft_workflow(
             state=child_state,
         )
 
-        refresh_objective_agent_node_metadata_from_registry(
-            tree=tree,
-            registry=registry,
-            objective_node_id=root_state.node_id,
-            bound_at=created_at,
-        )
-        refresh_objective_agent_node_metadata_from_registry(
-            tree=tree,
-            registry=registry,
-            objective_node_id=child_state.node_id,
-            bound_at=created_at,
-        )
+        # V5.55: Mark all remaining nodes as dormant visibility shells.
+        for node in all_nodes:
+            nid = _node_id(node)
 
+            if not nid or nid in (root_id, child_id):
+                continue
+
+            node_state = get_objective_agent_state_for_node(registry, nid)
+
+            if node_state is None:
+                continue
+
+            node_state = _state_with_bootstrap_metadata(
+                state=node_state,
+                status=OBJECTIVE_AGENT_STATUS_DORMANT,
+                readiness="not_yet_reached",
+                note="Bootstrapped dormant — not yet reached by runtime.",
+                bootstrapped_at=created_at,
+            )
+            registry = update_objective_agent_state_in_registry(
+                registry=registry,
+                state=node_state,
+            )
+
+        # V5.55: Refresh ObjectiveTree node metadata for every bootstrapped node.
+        for node in all_nodes:
+            nid = _node_id(node)
+
+            if not nid:
+                continue
+
+            refresh_objective_agent_node_metadata_from_registry(
+                tree=tree,
+                registry=registry,
+                objective_node_id=nid,
+                bound_at=created_at,
+            )
         workflow = _make_workflow(
             tree=tree,
             root=root,
@@ -516,6 +572,9 @@ def bootstrap_crankshaft_workflow(
             ]
             if node_id
         ],
+        bootstrapped_node_count=len(
+            [node for node in all_nodes if _node_id(node)]
+        ),
         initialized_root_agent=root_state is not None,
         initialized_child_agent=child_state is not None,
         scanner_finds_eligible_step=bool(first_eligible_step_type),

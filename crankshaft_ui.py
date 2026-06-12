@@ -403,8 +403,15 @@ class CrankshaftMainWindow(QMainWindow):
         self.status_bar = CrankshaftStatusBar()
         self.setStatusBar(self.status_bar)
         self.refresh_provider_status_indicator(show_action=False)
+
+        bootstrapped_node_count = getattr(
+            self.latest_bootstrap_result,
+            "bootstrapped_node_count",
+            2,
+        )
         self.status_bar.show_ready(
-            "Bootstrapped 2 agents — ready for step carryforward, runtime history, and provider status."
+            f"Bootstrapped {bootstrapped_node_count} agents — "
+            "ready for step carryforward, runtime history, and provider status."
         )
 
         self.apply_dark_shell_theme()
