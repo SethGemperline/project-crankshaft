@@ -3,11 +3,14 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from typing import Any, Optional
 
-from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QBrush
+from PyQt6.QtCore import QRect, QSize, Qt, pyqtSignal
+from PyQt6.QtGui import QColor, QBrush, QFont, QPainter, QPen
 from PyQt6.QtWidgets import (
     QFrame,
     QLabel,
+    QStyle,
+    QStyledItemDelegate,
+    QStyleOptionViewItem,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
@@ -77,6 +80,12 @@ STATUS_BADGE_COLORS = {
     AGENT_STATUS_ERROR: "#C0392B",
     AGENT_STATUS_NO_AGENT: "#333333",
 }
+
+NODE_ID_ROLE = Qt.ItemDataRole.UserRole
+AGENT_STATUS_ROLE = Qt.ItemDataRole.UserRole + 1
+PHASE_TEXT_ROLE = Qt.ItemDataRole.UserRole + 2
+STAGE_TEXT_ROLE = Qt.ItemDataRole.UserRole + 3
+IS_ACTIVE_ROLE = Qt.ItemDataRole.UserRole + 4
 
 
 @dataclass(frozen=True)
@@ -497,6 +506,79 @@ def _index_session_history(history: list[dict[str, Any]]) -> dict[str, list[dict
 
     return result
 
+class CrankshaftNodeRowDelegate(QStyledItemDelegate):
+    """
+    Paints only the node label column as a compact card accent.
+
+    V5.58c fallback:
+    - keep the left accent bar and dark row background
+    - keep active node bold
+    - let Agent / Stage / Phase columns render normally again
+    """
+
+    ACCENT_COLORS = {
+        AGENT_STATUS_ACTIVE: "#2E75B6",
+        AGENT_STATUS_READY: "#27AE60",
+        AGENT_STATUS_DORMANT: "#4A4A5A",
+        AGENT_STATUS_BLOCKED: "#E67E22",
+        AGENT_STATUS_ERROR: "#C0392B",
+        AGENT_STATUS_NO_AGENT: "#2A2A3A",
+    }
+
+    def paint(
+        self,
+        painter: QPainter,
+        option: QStyleOptionViewItem,
+        index,
+    ) -> None:
+        if index.column() != 0:
+            super().paint(painter, option, index)
+            return
+
+        painter.save()
+
+        is_selected = bool(option.state & QStyle.StateFlag.State_Selected)
+        is_active = bool(index.data(IS_ACTIVE_ROLE))
+        agent_status = index.data(AGENT_STATUS_ROLE) or AGENT_STATUS_NO_AGENT
+
+        bg_color = QColor("#1E1E2E") if not is_selected else QColor("#2A3A5A")
+        painter.fillRect(option.rect, QBrush(bg_color))
+
+        accent_color = self.ACCENT_COLORS.get(
+            agent_status,
+            self.ACCENT_COLORS[AGENT_STATUS_NO_AGENT],
+        )
+        bar_rect = QRect(
+            option.rect.left(),
+            option.rect.top() + 2,
+            4,
+            option.rect.height() - 4,
+        )
+        painter.fillRect(bar_rect, QBrush(QColor(accent_color)))
+
+        font = QFont("Segoe UI", 9)
+        font.setBold(is_active)
+        painter.setFont(font)
+        painter.setPen(QPen(QColor("#E0E0F0")))
+
+        label_rect = QRect(
+            option.rect.left() + 12,
+            option.rect.top(),
+            option.rect.width() - 16,
+            option.rect.height(),
+        )
+        painter.drawText(
+            label_rect,
+            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+            index.data(Qt.ItemDataRole.DisplayRole) or "",
+        )
+
+        painter.restore()
+
+    def sizeHint(self, option: QStyleOptionViewItem, index) -> QSize:
+        return QSize(option.rect.width(), 28)
+    
+
 def build_map_node_records(
     *,
     tree: Any,
@@ -629,6 +711,16 @@ class CrankshaftObjectiveAgentMapPanel(QFrame):
         self.tree_widget.setObjectName("crankshaft_objective_agent_tree")
         self.tree_widget.setColumnCount(4)
         self.tree_widget.setHeaderLabels(["Node", "Agent", "Stage", "Phase"])
+
+        self._row_delegate = CrankshaftNodeRowDelegate(self.tree_widget)
+        self.tree_widget.setItemDelegate(self._row_delegate)
+        self.tree_widget.setUniformRowHeights(True)
+        self.tree_widget.setHeaderHidden(False)
+        self.tree_widget.setStyleSheet(
+            "QTreeWidget { background: #1A1A2E; border: none; }"
+            "QTreeWidget::item { border-bottom: 1px solid #2A2A3A; }"
+        )
+
         self.tree_widget.itemSelectionChanged.connect(self._emit_selected_node)
 
         layout.addWidget(self.heading_label)
@@ -742,10 +834,10 @@ class CrankshaftObjectiveAgentMapPanel(QFrame):
                 self.tree_widget.addTopLevelItem(item)
 
         self.tree_widget.expandAll()
-        self.tree_widget.resizeColumnToContents(0)
-        self.tree_widget.resizeColumnToContents(1)
-        self.tree_widget.resizeColumnToContents(2)
-        self.tree_widget.resizeColumnToContents(3)
+        self.tree_widget.setColumnWidth(0, 280)
+        self.tree_widget.setColumnWidth(1, 78)
+        self.tree_widget.setColumnWidth(2, 190)
+        self.tree_widget.setColumnWidth(3, 130)
 
         self.summary_label.setText(
             f"Tree: {_tree_label(self.tree) or 'Untitled'} | "
@@ -760,7 +852,7 @@ class CrankshaftObjectiveAgentMapPanel(QFrame):
             return
 
         node_id = _clean_text(
-            selected_items[0].data(0, Qt.ItemDataRole.UserRole)
+            selected_items[0].data(0, NODE_ID_ROLE)
         )
 
         if not node_id:
