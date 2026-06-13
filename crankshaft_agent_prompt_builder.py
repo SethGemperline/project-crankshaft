@@ -417,10 +417,10 @@ def build_child_proposal_prompt(
     parent_node: Any = None,
 ) -> CrankshaftPromptBuildResult:
     """
-    Build the V5.45 child proposal prompt.
+    Build the V5.45/V5.59 child proposal prompt.
 
-    The output must contain a parseable PROPOSAL section. The first V5.45
-    live wiring pass will use this proposal as the downhill task/question.
+    V5.59 adds routing intelligence:
+    qwen3 must name the child node that should receive the downhill question.
     """
 
     blockers = _common_blockers(node)
@@ -446,10 +446,12 @@ def build_child_proposal_prompt(
             f"Your interpretation of your objective: {cleaned_interpretation}",
             "",
             "Your child nodes:",
+            "Choose the most appropriate one for your current question.",
             "\n".join(child_lines) if child_lines else "[no child nodes provided]",
             "",
             "Respond in exactly this format:",
-            "PROPOSAL: [one specific task or question to send to your first child]",
+            "TARGET: [exact name of the child node from the list above that should receive this question]",
+            "PROPOSAL: [one specific task or question to send to that child]",
         ]
     )
 
@@ -465,6 +467,10 @@ def build_child_proposal_prompt(
         prompt_text=prompt_text,
         warning_flags=warnings,
         blocking_flags=blockers,
+        metadata={
+            "v5_59_routing_intelligence_prompt": True,
+            "requires_target_line": True,
+        },
     )
 
     return _result(
@@ -473,7 +479,6 @@ def build_child_proposal_prompt(
         warning_flags=warnings,
         blocking_flags=blockers,
     )
-
 
 def build_answer_synthesis_prompt(
     *,

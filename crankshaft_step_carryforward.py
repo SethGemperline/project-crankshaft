@@ -170,6 +170,10 @@ class CrankshaftStepCarryforwardState:
     )
     workflow: Any = None
 
+    # V5.59: tree reference for routing intelligence.
+    # Used only to match qwen3's named TARGET against the current children.
+    objective_tree: Any = None
+
     updates_bridge_inputs: bool = True
     preserves_step_history_for_later_ui: bool = True
 
@@ -206,7 +210,9 @@ class CrankshaftStepCarryforwardState:
         return kwargs
 
     def to_dict(self) -> dict[str, Any]:
-        payload = asdict(self)
+        # V5.59: objective_tree is a live object reference used for matching,
+        # not a corpse payload. Avoid dumping the full tree into TOD JSON.
+        payload = asdict(replace(self, objective_tree=None))
         payload["artifacts_by_input_name"] = {
             key: value.to_dict() if hasattr(value, "to_dict") else value
             for key, value in self.artifacts_by_input_name.items()
@@ -216,6 +222,7 @@ class CrankshaftStepCarryforwardState:
             for key, value in self.live_candidate_material_by_decision_point.items()
         }
         payload["workflow"] = _object_to_dict(self.workflow)
+        payload["objective_tree"] = _objective_tree_ref(self.objective_tree)
         return payload
 
 
@@ -238,6 +245,140 @@ def _object_to_dict(value: Any) -> Any:
 
     return repr(value)
 
+def _objective_tree_ref(tree: Any) -> Any:
+    if tree is None:
+        return None
+
+    nodes_by_id = getattr(tree, "nodes_by_id", {}) or {}
+
+    return {
+        "tree_id": _clean_text(getattr(tree, "tree_id", "")),
+        "root_objective_node_id": _clean_text(
+            getattr(tree, "root_objective_node_id", "")
+        ),
+        "node_count": len(nodes_by_id) if isinstance(nodes_by_id, dict) else 0,
+        "v5_59_tree_reference_only": True,
+    }
+
+
+def _extract_target_from_proposal_text(proposal_text: str) -> str:
+    """
+    Extract the TARGET line from a V5.59 proposal response.
+
+    Returns the named child label, or empty string if not found.
+    """
+    if not proposal_text:
+        return ""
+
+    for line in str(proposal_text).splitlines():
+        stripped = line.strip()
+
+        if stripped.upper().startswith("TARGET:"):
+            return _clean_text(stripped[7:])
+
+    return ""
+
+
+def _proposal_candidate_texts(candidate: Any) -> list[str]:
+    """
+    Return possible text fields from child_proposal candidate material.
+
+    V5.59 prefers raw_response because the parser may extract only PROPOSAL
+    into parsed_text, which would drop the TARGET line.
+    """
+    texts: list[str] = []
+
+    def add(value: Any) -> None:
+        cleaned = _clean_text(value)
+
+        if cleaned and cleaned not in texts:
+            texts.append(cleaned)
+
+    if candidate is None:
+        return texts
+
+    if hasattr(candidate, "raw_response"):
+        add(getattr(candidate, "raw_response", ""))
+
+    if hasattr(candidate, "parsed_text"):
+        add(getattr(candidate, "parsed_text", ""))
+
+    if isinstance(candidate, dict):
+        add(candidate.get("raw_response", ""))
+        add(candidate.get("parsed_text", ""))
+        add(candidate.get("result_summary", ""))
+
+        metadata = candidate.get("metadata", {}) or {}
+
+        if isinstance(metadata, dict):
+            source_metadata = metadata.get("source_metadata", {}) or {}
+
+            if isinstance(source_metadata, dict):
+                for nested_key in [
+                    "provider_result",
+                    "provider_bridge_result",
+                    "parsed_output",
+                ]:
+                    nested = source_metadata.get(nested_key, {}) or {}
+
+                    if isinstance(nested, dict):
+                        for text_key in [
+                            "raw_output",
+                            "response_text",
+                            "parsed_text",
+                            "text",
+                            "output",
+                            "result",
+                        ]:
+                            add(nested.get(text_key, ""))
+
+    add(candidate if isinstance(candidate, str) else "")
+
+    return texts
+
+
+def _find_child_node_id_by_label(
+    target_label: str,
+    tree: Any,
+    parent_node_id: str,
+) -> str:
+    """
+    Find a child node whose label fuzzy-matches target_label.
+
+    Returns the node_id of the best match, or empty string if not found.
+    """
+    if not target_label or tree is None:
+        return ""
+
+    nodes_by_id = getattr(tree, "nodes_by_id", {}) or {}
+    parent_node = nodes_by_id.get(parent_node_id)
+
+    if parent_node is None:
+        return ""
+
+    child_ids = getattr(parent_node, "child_objective_node_ids", []) or []
+    target_lower = target_label.lower().strip()
+
+    # Exact match first.
+    for child_id in child_ids:
+        node = nodes_by_id.get(child_id)
+
+        if node and _clean_text(getattr(node, "label", "")).lower() == target_lower:
+            return child_id
+
+    # Substring match fallback.
+    for child_id in child_ids:
+        node = nodes_by_id.get(child_id)
+
+        if not node:
+            continue
+
+        label = _clean_text(getattr(node, "label", "")).lower()
+
+        if target_lower in label or label in target_lower:
+            return child_id
+
+    return ""
 
 def _bridge_one_step_result(bridge_result: Any) -> Any:
     loop_run_report = getattr(bridge_result, "loop_run_report", None)
@@ -525,8 +666,12 @@ def carryforward_input_name_for_step_type(step_type: str) -> str:
 def make_initial_step_carryforward_state(
     *,
     workflow: Any = None,
+    objective_tree: Any = None,
 ) -> CrankshaftStepCarryforwardState:
-    return CrankshaftStepCarryforwardState(workflow=workflow)
+    return CrankshaftStepCarryforwardState(
+        workflow=workflow,
+        objective_tree=objective_tree,
+    )
 
 
 def update_step_carryforward_after_bridge_result(
@@ -601,6 +746,7 @@ def update_step_carryforward_after_bridge_result(
             artifacts_by_input_name=artifacts,
             live_candidate_material_by_decision_point=live_candidate_material,
             workflow=updated_workflow,
+            objective_tree=state.objective_tree,
             updates_bridge_inputs=True,
             preserves_step_history_for_later_ui=True,
             calls_runtime_bridge=False,
@@ -626,6 +772,50 @@ def update_step_carryforward_after_bridge_result(
             or owner_label
         )
 
+        # V5.59: Try to override with qwen3-chosen TARGET from the child
+        # proposal response. Routing intelligence is additive and never
+        # blocking; unmatched names fall back to the existing child plan.
+        proposal_candidate = live_candidate_material.get("child_proposal")
+        named_target = ""
+
+        for proposal_text in _proposal_candidate_texts(proposal_candidate):
+            named_target = _extract_target_from_proposal_text(proposal_text)
+
+            if named_target:
+                break
+
+        if named_target:
+            matched_id = _find_child_node_id_by_label(
+                target_label=named_target,
+                tree=state.objective_tree,
+                parent_node_id=owner_node_id,
+            )
+
+            if matched_id:
+                route_target_node_id = matched_id
+
+                nodes_by_id = (
+                    getattr(state.objective_tree, "nodes_by_id", {}) or {}
+                )
+                matched_node = nodes_by_id.get(matched_id)
+
+                if matched_node is not None:
+                    route_target_node_label = _clean_text(
+                        getattr(matched_node, "label", route_target_node_label)
+                    )
+
+                warning_flags.append(
+                    f"v5_59_routing_intelligence_selected_{route_target_node_label}"
+                )
+            else:
+                warning_flags.append(
+                    f"v5_59_named_target_not_found_{named_target}_falling_back"
+                )
+        elif proposal_candidate is not None:
+            warning_flags.append(
+                "v5_59_named_target_not_found_missing_target_falling_back"
+            )
+
         artifacts["child_route_execution_result"] = CrankshaftCarryforwardArtifact(
             artifact_kind="child_route_execution_result",
             result_id=result_id,
@@ -638,6 +828,7 @@ def update_step_carryforward_after_bridge_result(
             metadata={
                 "v5_43_slice": "V5.43.1",
                 "v5_57_child_activation_target": True,
+                "v5_59_routing_intelligence_target": True,
                 "target_node_id": route_target_node_id,
                 "target_node_label": route_target_node_label,
                 "next_expected_step_type": (
@@ -659,6 +850,7 @@ def update_step_carryforward_after_bridge_result(
             metadata={
                 "derived_from_result_ref": result_ref,
                 "carryforward_support_artifact": True,
+                "v5_59_routing_intelligence_target": True,
                 "target_node_id": route_target_node_id,
                 "target_node_label": route_target_node_label,
             },
@@ -915,6 +1107,7 @@ def update_step_carryforward_after_bridge_result(
             artifacts_by_input_name=artifacts,
             live_candidate_material_by_decision_point=live_candidate_material,
             workflow=updated_workflow,
+            objective_tree=state.objective_tree,
             updates_bridge_inputs=True,
             preserves_step_history_for_later_ui=True,
             calls_runtime_bridge=False,
@@ -970,6 +1163,7 @@ def update_step_carryforward_after_bridge_result(
         artifacts_by_input_name=artifacts,
         live_candidate_material_by_decision_point=live_candidate_material,
         workflow=updated_workflow,
+        objective_tree=state.objective_tree,
         updates_bridge_inputs=True,
         preserves_step_history_for_later_ui=True,
         calls_runtime_bridge=False,

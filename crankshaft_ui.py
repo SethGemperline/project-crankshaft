@@ -753,6 +753,7 @@ class CrankshaftMainWindow(QMainWindow):
 
         self.step_carryforward_state = make_initial_step_carryforward_state(
             workflow=self.runtime_workflow,
+            objective_tree=self.map_panel.tree,
         )
         self.runtime_history_state = clear_runtime_history_state()
 
@@ -1108,6 +1109,7 @@ class CrankshaftMainWindow(QMainWindow):
 
         self.step_carryforward_state = make_initial_step_carryforward_state(
             workflow=parent_workflow,
+            objective_tree=self.map_panel.tree,
         )
         # V5.52: The propagated parent already has a completed child result.
         # Do not pass a child-question plan into the scanner, or route_child_question
@@ -1161,6 +1163,7 @@ class CrankshaftMainWindow(QMainWindow):
 
         self.step_carryforward_state = make_initial_step_carryforward_state(
             workflow=parent_workflow,
+            objective_tree=self.map_panel.tree,
         )
         # V5.52b / V5.57: The restored parent already has a completed child
         # result. Do not restore a child-question plan.
