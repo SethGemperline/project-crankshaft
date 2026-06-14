@@ -11,6 +11,7 @@ from crankshaft_step_carryforward import (
     make_initial_step_carryforward_state,
     update_step_carryforward_after_bridge_result,
 )
+from objective_agent_runtime_scanner import scan_runtime_eligible_steps
 
 
 def _bridge_result(step_type: str, result_ref: str) -> SimpleNamespace:
@@ -113,6 +114,42 @@ def test_carryforward_child_activation_signal() -> None:
     )
 
     print("PASS: test_carryforward_child_activation_signal")
+
+def test_v5_60_route_step_injects_full_child_roster() -> None:
+    tree = build_default_novel_objective_tree()
+    result = bootstrap_crankshaft_workflow(tree=tree)
+
+    scan = scan_runtime_eligible_steps(
+        scan_id="v5_60_child_roster_scan",
+        workflow=result.workflow,
+        child_question_plan=result.child_question_plan,
+        objective_tree=tree,
+    )
+
+    route_steps = [
+        step
+        for step in scan.eligible_steps
+        if step.step_type == "route_child_question"
+    ]
+
+    assert route_steps, "Expected an eligible route_child_question step"
+
+    route_step = route_steps[0]
+    child_nodes = route_step.metadata.get("child_nodes", [])
+    labels = [child.get("label", "") for child in child_nodes]
+
+    assert route_step.metadata.get("v5_60_child_roster_injected") is True
+    assert len(child_nodes) >= 2, (
+        f"Expected sibling child roster, got {len(child_nodes)} child node(s)"
+    )
+    assert "Character System" in labels, (
+        f"Expected Character System in child roster, got {labels}"
+    )
+    assert "Story Foundation" in labels, (
+        f"Expected Story Foundation in child roster, got {labels}"
+    )
+
+    print("PASS: test_v5_60_route_step_injects_full_child_roster")
 
 def test_child_activation_workflow_owner() -> None:
     tree = build_default_novel_objective_tree()
@@ -241,6 +278,7 @@ def test_root_stop_sentinel() -> None:
 def run_all_tests() -> None:
     test_bootstrap_root_ownership()
     test_carryforward_child_activation_signal()
+    test_v5_60_route_step_injects_full_child_roster()
     test_child_activation_workflow_owner()
     test_child_uphill_consumption_propagates_to_parent()
     test_parent_restoration_workflow_owner()

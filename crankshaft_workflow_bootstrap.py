@@ -331,8 +331,11 @@ def _make_child_question_plan(
         target_node_label=child_label,
         parent_question_id=f"v5_42_1_bootstrap_question_{root_id}_to_{child_id}",
         question_text=(
-            f"Route the first bootstrapped child question from {root_label} "
-            f"to {child_label}."
+            "Route this first bootstrapped child question to the child objective "
+            "best suited to define the protagonist's external goal, pressure, "
+            "wound, opposition relationship, and arc seed for the Story Outline. "
+            "Choose from the available child roster; do not assume the fallback "
+            f"target {child_label} is correct unless it is the best semantic match."
         ),
         created_at=created_at,
         metadata={

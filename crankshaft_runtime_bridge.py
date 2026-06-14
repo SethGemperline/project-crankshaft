@@ -157,6 +157,7 @@ def _default_step_input_provider(
     ready_answer_result: Any = None,
     ready_answer_consumption_result: Any = None,
     missing_owner_records: Optional[list[Any]] = None,
+    objective_tree: Any = None,
 ):
     def provider(step_index, prior_records):
         step_inputs = {
@@ -177,6 +178,7 @@ def _default_step_input_provider(
             "ready_answer_result": ready_answer_result,
             "ready_answer_consumption_result": ready_answer_consumption_result,
             "missing_owner_records": list(missing_owner_records or []),
+            "objective_tree": objective_tree,
         }
 
         if live_candidate_material_by_decision_point:
@@ -370,6 +372,23 @@ def _infer_trace_owner_node_id(
             or _ref_id_from_refs(getattr(step, "source_refs", []))
         )
 
+    selected_step_type = _clean_text(
+        getattr(one_step_result, "selected_step_type", "")
+    )
+
+    # V5.60.1d:
+    # The route step's target_refs now identify the asking workflow owner so
+    # the live prompt says "Your objective: Story Outline" instead of the
+    # fallback child. Trace ownership should still attach the route result to
+    # the planned child target, not root/workflow fallback.
+    if selected_step_type == "route_child_question":
+        planned_target_node_id = _clean_text(
+            getattr(child_question_plan, "target_node_id", "")
+        )
+
+        if planned_target_node_id:
+            return planned_target_node_id
+
     direct_fields = [
         "node_id",
         "objective_node_id",
@@ -558,6 +577,7 @@ def run_crankshaft_one_step(
                 ready_answer_result=ready_answer_result,
                 ready_answer_consumption_result=ready_answer_consumption_result,
                 missing_owner_records=missing_owner_records,
+                objective_tree=tree,
             ),
         )
 
@@ -619,6 +639,7 @@ def run_crankshaft_one_step(
                 f"trace_registry:{flag}"
                 for flag in trace_update_result.blocking_flags
             )
+
 
     actual_loop_ran = bool(loop_run_report is not None and loop_run_report.ran)
 

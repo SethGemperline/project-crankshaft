@@ -318,6 +318,7 @@ def _scan_route_child_question_candidate(
     child_route_execution_result: Any,
     workflow: Any,
     live_candidate_material_by_decision_point: Optional[dict[str, Any]] = None,
+    objective_tree: Any = None,
 ) -> Optional[ObjectiveAgentRuntimeStep]:
     if not _artifact_present(child_question_plan):
         return None
@@ -331,14 +332,41 @@ def _scan_route_child_question_candidate(
         return None
 
     plan_id = _text_attr(child_question_plan, "plan_id")
-    source_node_id = _text_attr(child_question_plan, "target_node_id") or _text_attr(
-        child_question_plan,
-        "source_node_id",
+
+    fallback_target_node_id = (
+        _text_attr(child_question_plan, "target_node_id")
+        or _text_attr(child_question_plan, "source_node_id")
     )
-    source_label = _text_attr(child_question_plan, "target_node_label") or _text_attr(
-        child_question_plan,
-        "source_node_label",
+    fallback_target_label = (
+        _text_attr(child_question_plan, "target_node_label")
+        or _text_attr(child_question_plan, "source_node_label")
     )
+
+    # V5.60.1: The route step is owned by the active workflow source node.
+    # The child_question_plan target is only the deterministic fallback target.
+    # If the route step targets the fallback child, the live prompt thinks the
+    # child is the current objective and qwen3 will naturally pick that child.
+    owner_node_id = (
+        _text_attr(workflow, "source_node_id")
+        or _text_attr(child_question_plan, "source_node_id")
+        or fallback_target_node_id
+    )
+    owner_label = (
+        _text_attr(workflow, "source_node_label")
+        or _text_attr(child_question_plan, "source_node_label")
+        or fallback_target_label
+    )
+
+    parent_node_id = (
+        _text_attr(workflow, "parent_source_node_id")
+        or owner_node_id
+    )
+    parent_label = (
+        _text_attr(workflow, "parent_source_node_label")
+        or owner_label
+    )
+
+    route_question_text = _text_attr(child_question_plan, "question_text")
 
     live_objective_interpretation = _live_candidate_material_payload(
         live_candidate_material_by_decision_point,
@@ -349,30 +377,22 @@ def _scan_route_child_question_candidate(
         "child_proposal",
     )
 
-    step_metadata: dict[str, Any] = {}
+    step_metadata: dict[str, Any] = {
+        "node_id": owner_node_id,
+        "node_label": owner_label,
+        "parent_node_id": parent_node_id,
+        "parent_node_label": parent_label,
+        "fallback_target_node_id": fallback_target_node_id,
+        "fallback_target_node_label": fallback_target_label,
+        "v5_60_1_route_owner_is_workflow_source": True,
+    }
 
-    if live_objective_interpretation and live_child_proposal:
-        proposal_parsed_text = _clean_text(live_child_proposal.get("parsed_text"))
-        proposal_ref = _clean_text(live_child_proposal.get("source_result_ref"))
+    if route_question_text:
+        step_metadata["route_question_text"] = route_question_text
+        step_metadata["parent_context"] = route_question_text
+        step_metadata["v5_60_1_semantic_route_question_seed"] = True
 
-        step_metadata.update(
-            {
-                "v5_48_auto_accepted_proposal": True,
-                "live_seam_continuation": True,
-                "live_objective_interpretation": live_objective_interpretation,
-                "live_child_proposal": live_child_proposal,
-                "accepted_proposal_text": proposal_parsed_text,
-                "accepted_proposal_result_ref": proposal_ref,
-                "objective_interpretation": _clean_text(
-                    live_objective_interpretation.get("parsed_text")
-                ),
-                "objective_interpretation_result_ref": _clean_text(
-                    live_objective_interpretation.get("source_result_ref")
-                ),
-            }
-        )
-
-    elif live_objective_interpretation:
+    if live_objective_interpretation:
         parsed_text = _clean_text(live_objective_interpretation.get("parsed_text"))
         source_result_ref = _clean_text(
             live_objective_interpretation.get("source_result_ref")
@@ -385,6 +405,60 @@ def _scan_route_child_question_candidate(
                 "live_objective_interpretation": live_objective_interpretation,
                 "objective_interpretation": parsed_text,
                 "objective_interpretation_result_ref": source_result_ref,
+            }
+        )
+
+    # V5.60: Inject the active workflow owner's full child roster so the
+    # live child proposal prompt sees all sibling choices, not only the
+    # deterministic fallback target.
+    if objective_tree is not None:
+        active_source_node_id = owner_node_id
+        nodes_by_id = getattr(objective_tree, "nodes_by_id", {}) or {}
+
+        if isinstance(nodes_by_id, dict):
+            source_node = nodes_by_id.get(active_source_node_id)
+
+            if source_node is not None:
+                child_ids = list(
+                    getattr(source_node, "child_objective_node_ids", []) or []
+                )
+                child_node_dicts: list[dict[str, Any]] = []
+
+                for child_id in child_ids:
+                    child = nodes_by_id.get(child_id)
+
+                    if child is None:
+                        continue
+
+                    child_node_dicts.append(
+                        {
+                            "objective_node_id": child_id,
+                            "node_id": child_id,
+                            "label": getattr(child, "label", child_id),
+                            "description": getattr(child, "description", ""),
+                            "parent_objective_node_id": active_source_node_id,
+                        }
+                    )
+
+                if child_node_dicts:
+                    step_metadata["child_nodes"] = child_node_dicts
+                    step_metadata["v5_60_child_roster_injected"] = True
+                    step_metadata["v5_60_child_count"] = len(child_node_dicts)
+
+    if live_objective_interpretation and live_child_proposal:
+        # V5.48 / V5.60: Auto-accept proposal. No human review gate.
+        # V5.60 child roster metadata stays on the same route step.
+        proposal_parsed_text = _clean_text(live_child_proposal.get("parsed_text"))
+        proposal_ref = _clean_text(live_child_proposal.get("source_result_ref"))
+
+        step_metadata.update(
+            {
+                "v5_48_auto_accepted_proposal": True,
+                "live_seam_continuation": True,
+                "live_objective_interpretation": live_objective_interpretation,
+                "live_child_proposal": live_child_proposal,
+                "accepted_proposal_text": proposal_parsed_text,
+                "accepted_proposal_result_ref": proposal_ref,
             }
         )
 
@@ -413,8 +487,8 @@ def _scan_route_child_question_candidate(
             )
         ],
         target_refs=_agent_ref(
-            node_id=source_node_id,
-            label=source_label,
+            node_id=owner_node_id,
+            label=owner_label,
             role="asking_node",
         ),
         workflow_refs=_workflow_ref(workflow),
@@ -1029,6 +1103,7 @@ def scan_runtime_eligible_steps(
     child_question_plan: Any = None,
     child_route_execution_result: Any = None,
     live_candidate_material_by_decision_point: Optional[dict[str, Any]] = None,
+    objective_tree: Any = None,
     leaf_need_plan: Any = None,
     leaf_realization_result: Any = None,
     pending_leaf_task_ids: Optional[list[str]] = None,
@@ -1062,6 +1137,7 @@ def scan_runtime_eligible_steps(
         "child_question_plan": child_question_plan,
         "child_route_execution_result": child_route_execution_result,
         "live_candidate_material_by_decision_point": live_candidate_material_by_decision_point,
+        "objective_tree": objective_tree,
         "leaf_need_plan": leaf_need_plan,
         "leaf_realization_result": leaf_realization_result,
         "leaf_execution_result": leaf_execution_result,
@@ -1097,6 +1173,7 @@ def scan_runtime_eligible_steps(
             child_route_execution_result=child_route_execution_result,
             workflow=workflow,
             live_candidate_material_by_decision_point=live_candidate_material_by_decision_point,
+            objective_tree=objective_tree,
         ),
         _scan_realize_leaf_need_candidate(
             scan_id=cleaned_scan_id,

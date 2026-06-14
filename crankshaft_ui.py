@@ -135,6 +135,7 @@ class CrankshaftUiDemoChildQuestionPlan:
     target_node_label: str = ""
     source_node_id: str = ""
     source_node_label: str = ""
+    question_text: str = ""
 
 
 @dataclass(frozen=True)
@@ -819,12 +820,17 @@ class CrankshaftMainWindow(QMainWindow):
         )
 
         return CrankshaftUiDemoChildQuestionPlan(
-            plan_id="v5_42_4_ui_tree_owned_child_question_plan",
+            plan_id="v5_60_1_ui_character_route_question_plan",
             planned_question_count=1,
             source_node_id=source_node_id,
             source_node_label=source_node_label,
             target_node_id=target_node_id,
             target_node_label=target_node_label,
+            question_text=(
+                "Route this question to the child objective best suited to define "
+                "the protagonist's goal, pressure, wound, and arc seed for the "
+                "Story Outline."
+            ),
         )
 
     def _build_ui_demo_child_question_plan_for_node(
@@ -995,12 +1001,12 @@ class CrankshaftMainWindow(QMainWindow):
         )
 
         child_workflow = CrankshaftBootstrapWorkflow(
-            workflow_id=f"v5_57_child_workflow_{child_node_id}",
+            workflow_id=f"v5_60_child_workflow_{child_node_id}",
             tree_id=tree_id,
             source_node_id=child_node_id,
             source_node_label=child_label,
             source_agent_id=child_agent_id,
-            parent_question_id=f"v5_57_question_{parent_node_id}_to_{child_node_id}",
+            parent_question_id=f"v5_60_question_{parent_node_id}_to_{child_node_id}",
             parent_source_node_id=parent_node_id,
             parent_source_node_label=parent_label,
             parent_question_text=(
@@ -1015,6 +1021,7 @@ class CrankshaftMainWindow(QMainWindow):
             created_at=created_at,
             metadata={
                 "v5_57_slice": "V5.57",
+                "v5_60_slice": "V5.60",
                 "child_activation": True,
                 "parent_node_id": parent_node_id,
                 "parent_node_label": parent_label,
@@ -1031,17 +1038,56 @@ class CrankshaftMainWindow(QMainWindow):
         self.active_node_id = child_node_id
         self.runtime_workflow = child_workflow
 
-        # V5.57: Preserve route artifacts from step #3 so the child cycle
-        # can continue at answer_child_question instead of re-routing.
+        # V5.57: Preserve route artifacts from the parent route step so the
+        # child cycle can continue using the routed context.
         self.step_carryforward_state = replace(
             self.step_carryforward_state,
             workflow=child_workflow,
             activate_child_node_id="",
         )
 
-        self.runtime_child_question_plan = (
-            self._build_ui_demo_child_question_plan_for_node(child_node_id)
+        # V5.60.1: If this child has children, give it a semantic question
+        # seed and its full child roster will be injected by the scanner.
+        # If it has no children, treat it as the stub-answer node.
+        grandchild_nodes: list[Any] = []
+        grandchild_ids = list(
+            getattr(child_node, "child_objective_node_ids", []) or []
         )
+
+        for grandchild_id in grandchild_ids:
+            grandchild = tree.nodes_by_id.get(grandchild_id)
+
+            if grandchild is not None:
+                grandchild_nodes.append(grandchild)
+
+        if grandchild_nodes:
+            first_grandchild = grandchild_nodes[0]
+            grandchild_id = getattr(
+                first_grandchild,
+                "objective_node_id",
+                "",
+            ) or grandchild_ids[0]
+            grandchild_label = getattr(
+                first_grandchild,
+                "label",
+                grandchild_id,
+            )
+
+            self.runtime_child_question_plan = CrankshaftUiDemoChildQuestionPlan(
+                plan_id=f"v5_60_child_plan_{child_node_id}_to_{grandchild_id}",
+                planned_question_count=1,
+                source_node_id=child_node_id,
+                source_node_label=child_label,
+                target_node_id=grandchild_id,
+                target_node_label=grandchild_label,
+                question_text=(
+                    "Route this question to the child objective best suited to "
+                    "define the protagonist's external goal, pressure, wound, "
+                    "and arc seed."
+                ),
+            )
+        else:
+            self.runtime_child_question_plan = None
 
         self.status_bar.show_ready(
             f"Child activated: {child_label} — answering from {parent_label}"

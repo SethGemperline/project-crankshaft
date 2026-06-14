@@ -262,19 +262,28 @@ def _objective_tree_ref(tree: Any) -> Any:
 
 
 def _extract_target_from_proposal_text(proposal_text: str) -> str:
-    """
-    Extract the TARGET line from a V5.59 proposal response.
-
-    Returns the named child label, or empty string if not found.
-    """
     if not proposal_text:
         return ""
 
-    for line in str(proposal_text).splitlines():
-        stripped = line.strip()
+    # V5.60.4: If text looks like JSON, try to extract the response field first.
+    stripped = proposal_text.strip()
+    if stripped.startswith("{") and '"response"' in stripped:
+        import json as _json
 
-        if stripped.upper().startswith("TARGET:"):
-            return _clean_text(stripped[7:])
+        try:
+            parsed = _json.loads(stripped)
+            inner = _clean_text(parsed.get("response", ""))
+
+            if inner:
+                proposal_text = inner
+        except Exception:
+            pass
+
+    for line in proposal_text.splitlines():
+        line = line.strip()
+
+        if line.upper().startswith("TARGET:"):
+            return _clean_text(line[7:])
 
     return ""
 
@@ -307,6 +316,16 @@ def _proposal_candidate_texts(candidate: Any) -> list[str]:
         add(candidate.get("raw_response", ""))
         add(candidate.get("parsed_text", ""))
         add(candidate.get("result_summary", ""))
+
+        # V5.60.2: The parser stores the full structured provider output
+        # under source_metadata.parsed_output.raw_text. This preserves TARGET.
+        meta = candidate.get("metadata", {}) or {}
+        if isinstance(meta, dict):
+            sm = meta.get("source_metadata", {}) or {}
+            if isinstance(sm, dict):
+                po = sm.get("parsed_output", {}) or {}
+                if isinstance(po, dict):
+                    add(po.get("raw_text", ""))
 
         metadata = candidate.get("metadata", {}) or {}
 
@@ -598,21 +617,51 @@ def _make_live_candidate_material(
     raw_response = (
         _text_from_nested_dict(
             metadata,
-            "provider_result",
-            "raw_output",
+            "provider_bridge_result",
+            "response_text",
+            "raw_text",
+            "text",
+            "output",
+        )
+        or _text_from_nested_dict(
+            metadata,
+            "parsed_output",
+            "raw_text",
             "response_text",
             "text",
             "output",
         )
         or _text_from_nested_dict(
             metadata,
-            "provider_bridge_result",
-            "response_text",
+            "provider_result",
             "raw_output",
+            "response_text",
+            "raw_text",
             "text",
             "output",
         )
     )
+
+    if not raw_response:
+        # V5.60.1: provider_bridge_result may be a dataclass, not a dict.
+        # Try attribute access directly.
+        pbr = metadata.get("provider_bridge_result")
+        if pbr is not None:
+            raw_response = (
+                _clean_text(getattr(pbr, "response_text", ""))
+                or _clean_text(getattr(pbr, "raw_output", ""))
+                or _clean_text(getattr(pbr, "raw_text", ""))
+                or _clean_text(getattr(pbr, "text", ""))
+            )
+
+        if not raw_response:
+            pr = metadata.get("provider_result")
+            if pr is not None:
+                raw_response = (
+                    _clean_text(getattr(pr, "raw_output", ""))
+                    or _clean_text(getattr(pr, "response_text", ""))
+                    or _clean_text(getattr(pr, "text", ""))
+                )
 
     return CrankshaftLiveCandidateMaterial(
         decision_point=decision_point,

@@ -275,6 +275,7 @@ def run_objective_agent_runtime_one_step(
     ready_answer_consumption_result: Any = None,
     missing_owner_records: Optional[list[Any]] = None,
     live_candidate_material_by_decision_point: Optional[dict[str, Any]] = None,
+    objective_tree: Any = None,
 ) -> ObjectiveAgentRuntimeOneStepResult:
     """
     Run exactly one runtime step cycle.
@@ -312,8 +313,9 @@ def run_objective_agent_runtime_one_step(
         ready_answer_consumption_result=ready_answer_consumption_result,
         missing_owner_records=list(missing_owner_records or []),
         live_candidate_material_by_decision_point=live_candidate_material_by_decision_point,
+        objective_tree=objective_tree,
     )
-
+    
     plan = plan_next_runtime_step(
         scan_report=scan_report,
         plan_id=cleaned_plan_id,
