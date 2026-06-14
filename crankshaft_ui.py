@@ -1016,7 +1016,7 @@ class CrankshaftMainWindow(QMainWindow):
             status="bootstrapped",
             required_prerequisite_count=1,
             complete_prerequisite_count=0,
-            pending_prerequisite_count=1,
+            pending_prerequisite_count=0,    # V5.61: allow scanner to find route_child_question eligible
             ready_to_answer_uphill=False,
             created_at=created_at,
             metadata={
@@ -1040,11 +1040,26 @@ class CrankshaftMainWindow(QMainWindow):
 
         # V5.57: Preserve route artifacts from the parent route step so the
         # child cycle can continue using the routed context.
-        self.step_carryforward_state = replace(
-            self.step_carryforward_state,
+        # V5.61.1: Use make_initial_step_carryforward_state instead of replace().
+        # replace() preserves the parent's artifacts (answer_context_report,
+        # child_route_execution_result) which confuse the scanner into thinking
+        # routing is already done. Character System needs a clean slate.
+        self.step_carryforward_state = make_initial_step_carryforward_state(
             workflow=child_workflow,
-            activate_child_node_id="",
+            objective_tree=self.map_panel.tree,
         )
+
+        if self.runtime_child_question_plan is not None:
+            # V5.61.2: Inject a marker so the corpse proves the grandchild plan
+            # was active when the child workflow was activated.
+            from dataclasses import replace as dc_replace
+
+            self.step_carryforward_state = dc_replace(
+                self.step_carryforward_state,
+                warning_flags=[
+                    f'v5_61_2_grandchild_plan_set_{getattr(self.runtime_child_question_plan, "target_node_label", "unknown")}'
+                ],
+            )
 
         # V5.60.1: If this child has children, give it a semantic question
         # seed and its full child roster will be injected by the scanner.
