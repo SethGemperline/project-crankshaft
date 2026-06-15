@@ -399,6 +399,18 @@ def parse_agent_output(
             prompt_text=prompt_text,
         )
 
+        # V5.62.5: Answer synthesis is expected to reference child/leaf
+        # inputs. If a SYNTHESIS section was found and has parsed content,
+        # do not block solely because the synthesis overlaps with prompt
+        # child_results text.
+        if (
+            echo_detected
+            and normalized_step_type == CRANKSHAFT_AGENT_OUTPUT_STEP_ANSWER_SYNTHESIS
+            and section_found
+            and _clean_text(parsed_text)
+        ):
+            echo_detected = False
+
         if echo_detected:
             return _make_result(
                 step_type=normalized_step_type,
@@ -411,7 +423,7 @@ def parse_agent_output(
                 prompt_echo_detected=True,
                 blocking_flags=["provider_output_appears_to_echo_prompt"],
             )
-
+        
         return _make_result(
             step_type=normalized_step_type,
             parse_status=CRANKSHAFT_AGENT_OUTPUT_PARSE_STATUS_SUCCESS,

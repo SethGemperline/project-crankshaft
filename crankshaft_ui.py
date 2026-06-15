@@ -324,6 +324,7 @@ class CrankshaftMainWindow(QMainWindow):
         self.runtime_tree = build_default_novel_objective_tree()
         self.runtime_workflow = None
         self.runtime_child_question_plan = None
+        self.runtime_pending_leaf_task_ids: list[str] = []
         self.workflow_by_node_id: dict[str, Any] = {}
         self.active_node_id: str = ""
         self.latest_bootstrap_result = None
@@ -1101,8 +1102,20 @@ class CrankshaftMainWindow(QMainWindow):
                     "and arc seed."
                 ),
             )
+
+            # V5.62: This activated node has children, so it is not a leaf.
+            # Clear any prior leaf task IDs so they cannot leak into this node.
+            self.runtime_pending_leaf_task_ids = []
         else:
             self.runtime_child_question_plan = None
+
+            # V5.62: Leaf node — create a pending leaf task so the scanner
+            # finds execute_leaf eligible on the next step.
+            leaf_task_id = f"v5_62_leaf_{child_node_id}"
+            self.runtime_pending_leaf_task_ids = [leaf_task_id]
+            self.status_bar.show_ready(
+                f"Leaf activated: {child_label} — leaf task ready for execution"
+            )
 
         self.status_bar.show_ready(
             f"Child activated: {child_label} — answering from {parent_label}"
@@ -1332,6 +1345,7 @@ class CrankshaftMainWindow(QMainWindow):
             "registry": self.runtime_registry,
             "workflow": self.runtime_workflow,
             "child_question_plan": child_question_plan,
+            "pending_leaf_task_ids": self.runtime_pending_leaf_task_ids,
             "trace_registry": self.trace_registry,
             "handler_registry": self.handler_registry,
             **carryforward_kwargs,
@@ -1430,6 +1444,12 @@ class CrankshaftMainWindow(QMainWindow):
             workflow=self.runtime_workflow,
             child_question_plan=self.runtime_child_question_plan,
         )
+
+        # V5.62: Clear pending leaf task IDs after execute_leaf fires.
+        # The carryforward state now owns completed_leaf_task_ids for the
+        # next consume_leaf_result step.
+        if self.step_carryforward_state.last_step_type == "execute_leaf":
+            self.runtime_pending_leaf_task_ids = []
 
         if self.step_carryforward_state.workflow is not None:
             self._store_runtime_workflow(self.step_carryforward_state.workflow)

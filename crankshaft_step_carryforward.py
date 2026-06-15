@@ -1187,6 +1187,48 @@ def update_step_carryforward_after_bridge_result(
         )
         artifacts["completed_leaf_task_ids"] = [executed_leaf_id]
 
+        # V5.62.4: Write leaf execution result into LCM so the scanner
+        # can find it when injecting objective_interpretation for answer_uphill.
+        # This preserves the normal completed_leaf_task_ids path so
+        # consume_leaf_result remains eligible.
+        handler_result = _handler_result_from_one_step_result(one_step_result)
+        metadata = _metadata_from_source(handler_result)
+
+        if not metadata:
+            execution_result = getattr(one_step_result, "execution_result", None)
+            metadata = _metadata_from_source(execution_result)
+
+        if not metadata:
+            metadata = _metadata_from_source(one_step_result)
+
+        parsed_leaf_text = _clean_text(
+            _text_from_nested_dict(
+                metadata,
+                "parsed_output",
+                "raw_text",
+                "parsed_text",
+                "text",
+            )
+            or _text_from_nested_dict(
+                metadata,
+                "provider_bridge_result",
+                "response_text",
+                "raw_text",
+            )
+            or _clean_text(metadata.get("parsed_leaf_output", ""))
+        )
+
+        if parsed_leaf_text:
+            live_candidate_material["leaf_execution"] = CrankshaftLiveCandidateMaterial(
+                decision_point="leaf_execution",
+                source_step_type=step_type,
+                source_result_ref=result_ref,
+                parsed_text=parsed_leaf_text,
+                raw_response=parsed_leaf_text,
+                owner_node_id=owner_node_id,
+                owner_node_label=owner_label,
+            )
+
     elif step_type == OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_LEAF_RESULT:
         artifacts["leaf_consumption_result"] = CrankshaftCarryforwardArtifact(
             artifact_kind="leaf_consumption_result",
@@ -1199,6 +1241,30 @@ def update_step_carryforward_after_bridge_result(
             target_node_id=owner_node_id,
             target_node_label=owner_label,
         )
+
+        # V5.62: Leaf consumed — node is now ready to synthesize uphill.
+        updated_workflow = _workflow_with_updates(
+            updated_workflow,
+            ready_to_answer_uphill=True,
+        )
+
+        # V5.62: Inject leaf result as child_results for synthesis prompt.
+        leaf_execution = live_candidate_material.get("leaf_execution")
+
+        if isinstance(leaf_execution, dict):
+            leaf_result_text = _clean_text(leaf_execution.get("parsed_text", ""))
+        else:
+            leaf_result_text = _clean_text(
+                getattr(leaf_execution, "parsed_text", "")
+            )
+
+        if leaf_result_text:
+            live_candidate_material["child_results"] = [
+                {
+                    "node_label": owner_label,
+                    "summary": leaf_result_text,
+                }
+            ]
 
     else:
         warning_flags.append(f"carryforward_unmapped_step_type:{step_type}")

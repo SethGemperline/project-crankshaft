@@ -960,6 +960,35 @@ def _scan_answer_uphill_candidate(
             "v5_49_synthesis_candidate_injected": True,
         }
 
+    # V5.62.2: Leaf node fallback.
+    # If no objective_interpretation exists, leaf nodes can use their
+    # leaf_execution result as the interpretation candidate for synthesis.
+    if not synthesis_metadata and live_candidate_material_by_decision_point:
+        leaf_candidate = _live_candidate_material_payload(
+            live_candidate_material_by_decision_point,
+            "leaf_execution",
+        )
+
+        if leaf_candidate:
+            leaf_text = _clean_text(
+                getattr(leaf_candidate, "parsed_text", "")
+                or (
+                    leaf_candidate.get("parsed_text")
+                    if isinstance(leaf_candidate, dict)
+                    else ""
+                )
+            )
+
+            if leaf_text:
+                synthesis_metadata = {
+                    "live_objective_interpretation": {
+                        "parsed_text": leaf_text,
+                    },
+                    "objective_interpretation": leaf_text,
+                    "objective_interpretation_result_ref": "live_leaf_execution_result",
+                    "v5_62_leaf_interpretation_injected": True,
+                }
+
     child_results = _live_candidate_material_payload(
         live_candidate_material_by_decision_point,
         "child_results",
@@ -975,6 +1004,34 @@ def _scan_answer_uphill_candidate(
     if child_results:
         synthesis_metadata["child_results"] = child_results
         synthesis_metadata["v5_50_child_results_injected"] = True
+
+    # V5.62.2: Also inject leaf execution result as child_results if present
+    # and child_results not already populated.
+    if not child_results and live_candidate_material_by_decision_point:
+        leaf_candidate = _live_candidate_material_payload(
+            live_candidate_material_by_decision_point,
+            "leaf_execution",
+        )
+
+        if leaf_candidate:
+            leaf_text = _clean_text(
+                getattr(leaf_candidate, "parsed_text", "")
+                or (
+                    leaf_candidate.get("parsed_text")
+                    if isinstance(leaf_candidate, dict)
+                    else ""
+                )
+            )
+
+            if leaf_text:
+                child_results = [
+                    {
+                        "node_label": "leaf result",
+                        "summary": leaf_text,
+                    }
+                ]
+                synthesis_metadata["child_results"] = child_results
+                synthesis_metadata["v5_62_leaf_child_results_injected"] = True
 
     return make_objective_agent_runtime_step(
         step_id=f"{scan_id}_answer_uphill",
@@ -1006,7 +1063,6 @@ def _scan_answer_uphill_candidate(
         scanner_id=scan_id,
         metadata=synthesis_metadata,
     )
-
 
 def _scan_consume_uphill_answer_candidate(
     *,

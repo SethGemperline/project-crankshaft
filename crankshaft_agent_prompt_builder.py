@@ -306,9 +306,9 @@ def build_leaf_execution_prompt(
     """
     Build the V5.45 leaf execution prompt.
 
-    Leaf execution is intentionally full-text output. No labeled section is
-    required here because the whole qwen3 response becomes candidate leaf
-    output after V5.45.2 parsing.
+    V5.62.5: Leaf execution now disables qwen3 thinking mode and asks for
+    a LEAF: section so the model produces task content instead of merely
+    acknowledging that a pending task is being executed.
     """
 
     blockers = _common_blockers(node)
@@ -326,14 +326,18 @@ def build_leaf_execution_prompt(
 
     prompt_text = "\n".join(
         [
-            "You are a leaf agent working on a specific task within a larger objective tree.",
+            "You are a leaf agent working on a specific task. /no_think",
             "",
             f"Your objective: {_node_label(node)}",
             f"Your parent objective: {_parent_node_label(parent_node)}",
-            f"Your task: {cleaned_task}",
-            f"Context from your parent: {cleaned_context or '[no parent context provided]'}",
+            f"Your task: {cleaned_task or _node_label(node)}",
+            f"Context from your parent: {cleaned_context or '[none provided]'}",
             "",
-            "Complete your task. Produce a clear, focused response that addresses your task directly.",
+            "Do the task. Produce meaningful task content.",
+            "Do not merely say the pending task is being executed.",
+            "",
+            "Respond with LEAF: followed by your output.",
+            "LEAF: [your complete response to the task above]",
         ]
     )
 
@@ -345,7 +349,7 @@ def build_leaf_execution_prompt(
         parent_context=cleaned_context,
         expected_output_section=CRANKSHAFT_PROMPT_SECTION_FULL_TEXT,
         structured_output_required=False,
-        thinking_mode_disabled=False,
+        thinking_mode_disabled=True,
         prompt_text=prompt_text,
         warning_flags=warnings,
         blocking_flags=blockers,
