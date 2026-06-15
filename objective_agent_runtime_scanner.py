@@ -819,6 +819,12 @@ def _scan_execute_leaf_candidate(
         _text_attr(workflow, "parent_question_text")
         or ""
     )
+    organic_task = (
+        _text_attr(workflow, "accepted_proposal_text")
+        or _text_attr(workflow, "parent_question_text")
+        or leaf_task_label
+        or "Execute leaf task"
+    )
 
     return make_objective_agent_runtime_step(
         step_id=f"{scan_id}_execute_leaf",
@@ -847,9 +853,13 @@ def _scan_execute_leaf_candidate(
             may_mutate_node_metadata=True,
         ),
         metadata={
-            "task_description": leaf_task_label or "Execute leaf task",
+            "task_description": organic_task,
+            "organic_task_description": organic_task,
+            "static_leaf_label": leaf_task_label,
             "parent_context": parent_context,
+            "parent_question_text": parent_context,
             "v5_62_6_leaf_task_grounded": True,
+            "v5_65_organic_leaf_task": True,
         },
         eligible=True,
         eligibility_reason="Pending leaf tasks are available for execution.",
@@ -976,6 +986,11 @@ def _scan_answer_uphill_candidate(
         "objective_interpretation",
     )
 
+    prior_synthesis_candidate = _live_candidate_material_payload(
+        live_candidate_material_by_decision_point,
+        "prior_synthesis",
+    )
+
     synthesis_metadata: dict[str, Any] = {}
 
     if live_objective_interpretation:
@@ -991,6 +1006,17 @@ def _scan_answer_uphill_candidate(
             "v5_49_synthesis_candidate_injected": True,
         }
 
+    if prior_synthesis_candidate:
+        prior_text = _clean_text(
+            prior_synthesis_candidate.get("parsed_text")
+            or prior_synthesis_candidate.get("result_summary")
+            or prior_synthesis_candidate.get("raw_response")
+        )
+
+        if prior_text:
+            synthesis_metadata["prior_synthesis"] = prior_text
+            synthesis_metadata["v5_67_prior_synthesis_for_synthesis"] = True
+            
     # V5.62.2: Leaf node fallback.
     # If no objective_interpretation exists, leaf nodes can use their
     # leaf_execution result as the interpretation candidate for synthesis.

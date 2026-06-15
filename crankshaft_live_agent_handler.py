@@ -430,6 +430,8 @@ def _infer_leaf_task_description_from_step(step: Any) -> str:
 def _infer_parent_context_from_step(step: Any) -> str:
     return (
         _step_metadata_text(step, "parent_context")
+        or _step_metadata_text(step, "route_question_text")
+        or _step_metadata_text(step, "parent_question_text")
         or _step_metadata_text(step, "context")
         or _clean_text(getattr(step, "rationale", ""))
         or "Runtime execute_leaf step context."
@@ -716,12 +718,16 @@ def _infer_child_results_from_answer_step(step: Any) -> list[dict[str, str]]:
                     or result.get("result_summary")
                 )
             else:
-                label = _clean_text(getattr(result, "node_label", "")) or _clean_text(
-                    getattr(result, "label", "")
-                ) or f"Child result {index}"
-                text = _clean_text(getattr(result, "summary", "")) or _clean_text(
-                    getattr(result, "result_summary", "")
-                ) or _clean_text(result)
+                label = (
+                    _clean_text(getattr(result, "node_label", ""))
+                    or _clean_text(getattr(result, "label", ""))
+                    or f"Child result {index}"
+                )
+                text = (
+                    _clean_text(getattr(result, "summary", ""))
+                    or _clean_text(getattr(result, "result_summary", ""))
+                    or _clean_text(result)
+                )
 
             if text:
                 child_results.append(
@@ -730,6 +736,22 @@ def _infer_child_results_from_answer_step(step: Any) -> list[dict[str, str]]:
                         "summary": text,
                     }
                 )
+
+    if not child_results:
+        leaf_text = _step_metadata_text(step, "parsed_leaf_output")
+        leaf_label = (
+            _step_metadata_text(step, "node_label")
+            or _step_metadata_text(step, "leaf_node_label")
+            or "Leaf result"
+        )
+
+        if leaf_text:
+            child_results.append(
+                {
+                    "node_label": leaf_label,
+                    "summary": leaf_text,
+                }
+            )
 
     return child_results
 
@@ -872,7 +894,11 @@ def make_live_leaf_execution_handler(
         leaf_node = _infer_leaf_node_from_step(step)
         parent_node = _infer_parent_node_from_step(step)
         task_description = _infer_leaf_task_description_from_step(step)
-        parent_context = _infer_parent_context_from_step(step)
+        parent_context = (
+            _infer_parent_context_from_step(step)
+            or _step_metadata_text(step, "route_question_text")
+            or _step_metadata_text(step, "parent_question_text")
+        )
 
         prompt_result = build_leaf_execution_prompt(
             node=leaf_node,
@@ -1092,11 +1118,32 @@ def make_live_objective_interpretation_handler(
         parent_context = _infer_objective_parent_context_from_step(step)
         prior_synthesis = _step_metadata_text(step, "prior_synthesis") or ""
 
+        try:
+            agent_cycle_index = int(
+                _step_metadata_text(step, "cycle_index") or 0
+            )
+        except (TypeError, ValueError):
+            agent_cycle_index = 0
+
+        agent_last_assignment = (
+            _step_metadata_text(step, "local_state_summary")
+            or _step_metadata_text(step, "last_assignment")
+        )
+        agent_last_artifact_ref = _step_metadata_text(
+            step,
+            "latest_agent_artifact_ref",
+        )
+        child_nodes = _infer_child_nodes_from_route_step(step)
+
         prompt_result = build_objective_interpretation_prompt(
             node=objective_node,
             parent_node=parent_node,
             parent_context=parent_context,
             prior_synthesis=prior_synthesis,
+            agent_cycle_index=agent_cycle_index,
+            agent_last_assignment=agent_last_assignment,
+            agent_last_artifact_ref=agent_last_artifact_ref,
+            child_nodes=child_nodes,
         )
         prompt_blockers = validate_crankshaft_prompt_build_result(prompt_result)
 
@@ -1583,6 +1630,17 @@ def make_live_answer_synthesis_handler(
                 ),
             )
 
+        diagnostic_objective_node = _infer_objective_node_from_route_step(step)
+        diagnostic_parent_node = _infer_parent_node_from_route_step(step)
+        diagnostic_interpretation = _infer_objective_interpretation_from_step(step)
+        diagnostic_child_results = _infer_child_results_from_answer_step(step)
+
+        # V5.67 DIAGNOSTIC — remove after confirmed working.
+        print(f"[V5.67 synthesis handler] step_type={getattr(step, 'step_type', None)}")
+        print(f"[V5.67 synthesis handler] config.enabled={active_config.enabled}")
+        print(f"[V5.67 synthesis handler] interpretation found={bool(diagnostic_interpretation)}")
+        print(f"[V5.67 synthesis handler] child_results count={len(diagnostic_child_results)}")
+
         if not active_config.enabled:
             if fallback_handler is not None:
                 fallback_result = fallback_handler(step)
@@ -1643,10 +1701,11 @@ def make_live_answer_synthesis_handler(
                 ),
             )
 
-        objective_node = _infer_objective_node_from_route_step(step)
-        parent_node = _infer_parent_node_from_route_step(step)
-        interpretation = _infer_objective_interpretation_from_step(step)
-        child_results = _infer_child_results_from_answer_step(step)
+        objective_node = diagnostic_objective_node
+        parent_node = diagnostic_parent_node
+        interpretation = diagnostic_interpretation
+        child_results = diagnostic_child_results
+        accumulated_output = _step_metadata_text(step, "prior_synthesis") or ""
 
         if not interpretation:
             return make_runtime_step_handler_result(
@@ -1691,6 +1750,7 @@ def make_live_answer_synthesis_handler(
             parent_node=parent_node,
             objective_interpretation=interpretation,
             child_results=child_results,
+            accumulated_output=accumulated_output,
         )
         prompt_blockers = validate_crankshaft_prompt_build_result(prompt_result)
 

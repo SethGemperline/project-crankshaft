@@ -30,7 +30,7 @@ from typing import Any, Optional
 # - No organic growth.
 
 
-CRANKSHAFT_AGENT_PROMPT_BUILDER_VERSION = "v5_45_1_agent_prompt_builder"
+CRANKSHAFT_AGENT_PROMPT_BUILDER_VERSION = "v5_65_67_agent_prompt_builder"
 CRANKSHAFT_PROMPT_RECORD_KIND = "crankshaft_prompt_record"
 
 CRANKSHAFT_PROMPT_TYPE_LEAF_EXECUTION = "leaf_execution"
@@ -369,22 +369,73 @@ def build_objective_interpretation_prompt(
     parent_context: str = "",
     parent_node: Any = None,
     prior_synthesis: str = "",
+    agent_cycle_index: int = 0,
+    agent_last_assignment: str = "",
+    agent_last_artifact_ref: str = "",
+    child_nodes: Optional[list[Any]] = None,
 ) -> CrankshaftPromptBuildResult:
     """
-    Build the V5.45 objective interpretation prompt.
+    Build the V5.45/V5.66 objective interpretation prompt.
 
-    This prompt requests a labeled INTERPRETATION section and disables qwen3
-    thinking mode so V5.45.2 can parse the response predictably.
-
-    V5.64: When available, include accumulated task output so a reactivated
-    objective extends established work instead of restarting from scratch.
+    V5.66 adds a Wake Context Packet before task framing so the agent wakes
+    into identity, current state, and accumulated task output before it
+    interprets the next objective step.
     """
 
     blockers = _common_blockers(node)
     cleaned_context = _clean_text(parent_context)
     cleaned_prior = _clean_text(prior_synthesis)
+    cleaned_last_assignment = _clean_text(agent_last_assignment)
+    cleaned_artifact_ref = _clean_text(agent_last_artifact_ref)
 
-    prompt_lines = [
+    child_nodes = list(child_nodes or [])
+    child_label_list = ", ".join(
+        _node_label(child_node)
+        for child_node in child_nodes
+    ) or "[none]"
+
+    wake_lines = [
+        "=== AGENT IDENTITY ===",
+        f"You are: {_node_label(node)}",
+        f"Your role depth: {_node_depth(node)}",
+        f"Parent objective: {_parent_node_label(parent_node)}",
+        f"Your children: {child_label_list}",
+    ]
+
+    if cleaned_last_assignment or cleaned_artifact_ref or agent_cycle_index > 0:
+        wake_lines.extend(
+            [
+                "",
+                "=== CURRENT STATE ===",
+                f"Cycle: {agent_cycle_index}",
+            ]
+        )
+
+        if cleaned_last_assignment:
+            wake_lines.append(
+                f"Last assignment: {cleaned_last_assignment[:200]}"
+            )
+
+        if cleaned_artifact_ref:
+            wake_lines.append(f"Last artifact: {cleaned_artifact_ref}")
+
+    if cleaned_prior:
+        wake_lines.extend(
+            [
+                "",
+                "=== ACCUMULATED TASK OUTPUT ===",
+                cleaned_prior,
+                "",
+                "This is the current state of the task. Do not contradict or restart it.",
+                "Identify what is still missing or incomplete.",
+                "Delegate the next question to the child best positioned to address that gap.",
+                "If a prior cycle already addressed a domain, only revisit it if there is a",
+                "specific reason based on the accumulated output above.",
+            ]
+        )
+
+    prompt_lines = wake_lines + [
+        "",
         "You are an agent working on a specific objective within a larger objective tree. /no_think",
         "",
         f"Your objective: {_node_label(node)}",
@@ -392,30 +443,10 @@ def build_objective_interpretation_prompt(
         f"Your objective depth: {_node_depth(node)}",
         f"Objective description: {_node_description(node) or '[no description provided]'}",
         f"Context from above: {cleaned_context or '[no parent context provided]'}",
+        "",
+        "Respond in exactly this format:",
+        "INTERPRETATION: [what this objective means, its key challenges, and what work it may need to delegate]",
     ]
-
-    if cleaned_prior:
-        prompt_lines.extend(
-            [
-                "",
-                "ACCUMULATED TASK OUTPUT (established across prior cycles):",
-                cleaned_prior,
-                "",
-                "This is the current state of the task. Do not contradict or restart it.",
-                "Your job is to identify what is still missing or incomplete,",
-                "and delegate the next question to the child best positioned to address that gap.",
-                "If a prior cycle already addressed a domain, only revisit it if there is a",
-                "specific reason based on the accumulated output above.",
-            ]
-        )
-
-    prompt_lines.extend(
-        [
-            "",
-            "Respond in exactly this format:",
-            "INTERPRETATION: [what this objective means, its key challenges, and what work it may need to delegate]",
-        ]
-    )
 
     prompt_text = "\n".join(prompt_lines)
 
@@ -424,6 +455,7 @@ def build_objective_interpretation_prompt(
         node=node,
         parent_node=parent_node,
         parent_context=cleaned_context,
+        child_nodes=child_nodes,
         expected_output_section=CRANKSHAFT_PROMPT_SECTION_INTERPRETATION,
         structured_output_required=True,
         thinking_mode_disabled=True,
@@ -434,6 +466,13 @@ def build_objective_interpretation_prompt(
             "v5_63_1_prior_synthesis_included": bool(cleaned_prior),
             "v5_64_accumulated_output_supported": True,
             "v5_64_accumulated_output_included": bool(cleaned_prior),
+            "v5_66_wake_context_packet_supported": True,
+            "v5_66_wake_context_packet_included": True,
+            "v5_66_accumulated_output_in_wake_context": bool(cleaned_prior),
+            "agent_cycle_index": agent_cycle_index,
+            "agent_last_assignment_present": bool(cleaned_last_assignment),
+            "agent_last_artifact_ref_present": bool(cleaned_artifact_ref),
+            "child_node_count": len(child_nodes),
         },
     )
 
@@ -547,18 +586,20 @@ def build_answer_synthesis_prompt(
     objective_interpretation: str,
     child_results: list[Any],
     parent_node: Any = None,
+    accumulated_output: str = "",
 ) -> CrankshaftPromptBuildResult:
     """
-    Build the V5.45 answer synthesis prompt.
+    Build the V5.45/V5.67 answer synthesis prompt.
 
-    The output must contain a parseable SYNTHESIS section that later becomes
-    candidate uphill answer content after parsing.
+    V5.67 makes synthesis continuity-aware by showing accumulated task output
+    before the newly received child/leaf results.
     """
 
     blockers = _common_blockers(node)
     warnings: list[str] = []
 
     cleaned_interpretation = _clean_text(objective_interpretation)
+    cleaned_accumulated_output = _clean_text(accumulated_output)
 
     if not cleaned_interpretation:
         blockers.append("missing_objective_interpretation")
@@ -568,6 +609,24 @@ def build_answer_synthesis_prompt(
     if not child_result_lines:
         blockers.append("missing_child_results_for_synthesis")
 
+    result_section_lines: list[str] = []
+
+    if cleaned_accumulated_output:
+        result_section_lines.extend(
+            [
+                "WHAT HAS ALREADY BEEN BUILT (do not contradict):",
+                cleaned_accumulated_output,
+                "",
+                "WHAT YOU JUST RECEIVED FROM CHILDREN:",
+            ]
+        )
+    else:
+        result_section_lines.append("Child and leaf results you received:")
+
+    result_section_lines.append(
+        "\n".join(child_result_lines) if child_result_lines else "[no child results provided]"
+    )
+
     prompt_text = "\n".join(
         [
             "You are an agent working on a specific objective within a larger objective tree. /no_think",
@@ -576,8 +635,7 @@ def build_answer_synthesis_prompt(
             f"Your parent objective: {_parent_node_label(parent_node)}",
             f"Your interpretation of your objective: {cleaned_interpretation}",
             "",
-            "Child and leaf results you received:",
-            "\n".join(child_result_lines) if child_result_lines else "[no child results provided]",
+            *result_section_lines,
             "",
             "Respond in exactly this format:",
             "SYNTHESIS: [a coherent answer to your objective using the child and leaf results]",
@@ -596,6 +654,10 @@ def build_answer_synthesis_prompt(
         prompt_text=prompt_text,
         warning_flags=warnings,
         blocking_flags=blockers,
+        metadata={
+            "v5_67_continuity_aware_synthesis": True,
+            "v5_67_accumulated_output_included": bool(cleaned_accumulated_output),
+        },
     )
 
     return _result(
