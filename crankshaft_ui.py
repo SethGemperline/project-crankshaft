@@ -340,6 +340,8 @@ class CrankshaftMainWindow(QMainWindow):
         self.latest_parent_consumption_by_node_id = {}
         self.global_step_count: int = 0
         self.global_session_history: list[dict[str, Any]] = []
+        self.runtime_cycle_count: int = 0
+        self._last_activated_child_id: str = ""
 
         self.ollama_config = make_default_ollama_config()
         self.latest_ollama_check_result = None
@@ -765,6 +767,7 @@ class CrankshaftMainWindow(QMainWindow):
             trace_registry=self.trace_registry,
             active_node_id=self.active_node_id,
             session_history=self.global_session_history,
+            cycle_count=self.runtime_cycle_count,
         )
         self.top_bar.set_agent_count(len(self.runtime_registry.states_by_node_id))
         self.top_bar.set_step_count(self.step_carryforward_state.step_count)
@@ -857,6 +860,80 @@ class CrankshaftMainWindow(QMainWindow):
             source_node_label=node_label,
             target_node_id=getattr(node, "objective_node_id", node_id),
             target_node_label=node_label,
+        )
+    
+    def _seed_next_cycle(self) -> None:
+        """
+        V5.63: Prepare the root workflow for another bounded question cycle.
+
+        This is not organic growth yet. The UI still seeds the next question;
+        the root agent does not autonomously generate the next question.
+        """
+        tree = self.map_panel.tree
+
+        if tree is None:
+            return
+
+        root_node_id = (
+            getattr(self.runtime_workflow, "source_node_id", "")
+            or getattr(tree, "root_objective_node_id", "")
+            or ""
+        )
+        root_node = tree.nodes_by_id.get(root_node_id)
+
+        if root_node is None:
+            return
+
+        child_ids = list(getattr(root_node, "child_objective_node_ids", []) or [])
+
+        if not child_ids:
+            return
+
+        last_child = self._last_activated_child_id or ""
+        remaining = [child_id for child_id in child_ids if child_id != last_child]
+
+        if not remaining:
+            remaining = child_ids
+
+        next_child_id = remaining[0]
+        next_child = tree.nodes_by_id.get(next_child_id)
+
+        if next_child is None:
+            return
+
+        next_child_label = getattr(next_child, "label", next_child_id)
+        root_label = getattr(root_node, "label", root_node_id)
+
+        self.active_node_id = root_node_id
+        self.runtime_pending_leaf_task_ids = []
+        self.runtime_workflow = self.workflow_by_node_id.get(
+            root_node_id,
+            self.runtime_workflow,
+        )
+
+        self.step_carryforward_state = make_initial_step_carryforward_state(
+            workflow=self.runtime_workflow,
+            objective_tree=tree,
+        )
+
+        self.runtime_child_question_plan = CrankshaftUiDemoChildQuestionPlan(
+            plan_id=(
+                f"v5_63_cycle_{self.runtime_cycle_count}_plan_"
+                f"{root_node_id}_to_{next_child_id}"
+            ),
+            planned_question_count=1,
+            source_node_id=root_node_id,
+            source_node_label=root_label,
+            target_node_id=next_child_id,
+            target_node_label=next_child_label,
+            question_text=(
+                f"{root_label} should now engage {next_child_label}. "
+                "Route the next question to the most appropriate sub-objective."
+            ),
+        )
+
+        self.status_bar.show_ready(
+            f"Next cycle ready — {root_label} will ask {next_child_label}"
         )
     
     def _store_runtime_workflow(self, workflow: Any) -> None:
@@ -1037,6 +1114,7 @@ class CrankshaftMainWindow(QMainWindow):
 
         self.workflow_by_node_id[child_node_id] = child_workflow
         self.active_node_id = child_node_id
+        self._last_activated_child_id = child_node_id
         self.runtime_workflow = child_workflow
 
         # V5.57: Preserve route artifacts from the parent route step so the
@@ -1280,6 +1358,7 @@ class CrankshaftMainWindow(QMainWindow):
             trace_registry=self.trace_registry,
             active_node_id=self.active_node_id,
             session_history=self.global_session_history,
+            cycle_count=self.runtime_cycle_count,
         )
         self.diagnostic_panel.refresh_from_sources(
             tree=self.map_panel.tree,
@@ -1323,12 +1402,17 @@ class CrankshaftMainWindow(QMainWindow):
             else ""
         )
         phase = _phase_prefix_for_display(result_ref)
+        cycle_prefix = (
+            f"[Cycle {self.runtime_cycle_count}] "
+            if self.runtime_cycle_count > 0
+            else ""
+        )
 
         if node_label and result_ref:
             self.status_bar.show_ready(
-                f"{node_label} — {phase}{_short_result_label(result_ref)}"
+                f"{cycle_prefix}{node_label} — "
+                f"{phase}{_short_result_label(result_ref)}"
             )
-
     def _build_step_run_kwargs(self) -> dict[str, Any]:
         carryforward_kwargs = self.step_carryforward_state.to_bridge_kwargs()
 
@@ -1553,6 +1637,8 @@ class CrankshaftMainWindow(QMainWindow):
         self.handle_refresh_requested(check_provider_status=False)
 
         if root_cycle_complete:
+            self.runtime_cycle_count += 1
+
             if self.top_bar.is_playing():
                 self.top_bar.stop_play_for_runtime_stop("root_cycle_complete")
 
@@ -1563,10 +1649,19 @@ class CrankshaftMainWindow(QMainWindow):
             ) or node_label
 
             self.status_bar.show_ready(
-                f"Root cycle complete — {root_label}"
+                (
+                    f"Cycle {self.runtime_cycle_count} complete — {root_label}. "
+                    "Ready for next cycle."
+                )
                 if root_label
-                else "Root cycle complete."
+                else (
+                    f"Cycle {self.runtime_cycle_count} complete — "
+                    "ready for next cycle."
+                )
             )
+
+            self._seed_next_cycle()
+            self.handle_refresh_requested(check_provider_status=False)
             return
 
         if pause_report_reached:

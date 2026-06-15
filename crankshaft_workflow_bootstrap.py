@@ -287,8 +287,8 @@ def _make_workflow(
         parent_source_node_id=root_id,
         parent_source_node_label=root_label,
         parent_question_text=(
-            f"Delegate the first bounded child question from "
-            f"{root_label} to {child_label}."
+            f"Begin the first cycle. {root_label} should assess its objective "
+            "and choose which child to engage first."
         ),
         strategy_decision="route_child_question",
         status="bootstrapped",
@@ -331,11 +331,10 @@ def _make_child_question_plan(
         target_node_label=child_label,
         parent_question_id=f"v5_42_1_bootstrap_question_{root_id}_to_{child_id}",
         question_text=(
-            "Route this first bootstrapped child question to the child objective "
-            "best suited to define the protagonist's external goal, pressure, "
-            "wound, opposition relationship, and arc seed for the Story Outline. "
-            "Choose from the available child roster; do not assume the fallback "
-            f"target {child_label} is correct unless it is the best semantic match."
+            f"You are {root_label}. Review your objective and child roster. "
+            "Choose the child objective best positioned to advance the overall goal. "
+            "Route the first question to that child. Do not default to a specific "
+            "child — select based on what the objective most needs right now."
         ),
         created_at=created_at,
         metadata={

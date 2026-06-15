@@ -86,6 +86,7 @@ AGENT_STATUS_ROLE = Qt.ItemDataRole.UserRole + 1
 PHASE_TEXT_ROLE = Qt.ItemDataRole.UserRole + 2
 STAGE_TEXT_ROLE = Qt.ItemDataRole.UserRole + 3
 IS_ACTIVE_ROLE = Qt.ItemDataRole.UserRole + 4
+DEPTH_ROLE = Qt.ItemDataRole.UserRole + 5
 
 
 @dataclass(frozen=True)
@@ -548,13 +549,28 @@ class CrankshaftNodeRowDelegate(QStyledItemDelegate):
             agent_status,
             self.ACCENT_COLORS[AGENT_STATUS_NO_AGENT],
         )
+
+        depth = index.data(DEPTH_ROLE) or 0
+
+        try:
+            depth = max(0, int(depth))
+        except (TypeError, ValueError):
+            depth = 0
+
+        base_color = QColor(accent_color)
+
+        if depth > 0:
+            h, s, v, a = base_color.getHsvF()
+            v = min(1.0, v + depth * 0.08)
+            base_color.setHsvF(h, s, v, a)
+
         bar_rect = QRect(
             option.rect.left(),
             option.rect.top() + 2,
             4,
             option.rect.height() - 4,
         )
-        painter.fillRect(bar_rect, QBrush(QColor(accent_color)))
+        painter.fillRect(bar_rect, QBrush(base_color))
 
         font = QFont("Segoe UI", 9)
         font.setBold(is_active)
@@ -695,6 +711,7 @@ class CrankshaftObjectiveAgentMapPanel(QFrame):
         self.trace_registry = trace_registry
         self.selected_node_id = ""
         self.active_node_id = ""
+        self.cycle_count: int = 0
         self.session_history_by_node_id: dict[str, list[dict[str, Any]]] = {}
 
         layout = QVBoxLayout()
@@ -740,6 +757,7 @@ class CrankshaftObjectiveAgentMapPanel(QFrame):
         trace_registry: Optional[CrankshaftTraceRegistry] = None,
         active_node_id: str = "",
         session_history: Optional[list[dict[str, Any]]] = None,
+        cycle_count: int = 0,
     ) -> None:
         if tree is not None:
             self.tree = tree
@@ -754,6 +772,12 @@ class CrankshaftObjectiveAgentMapPanel(QFrame):
             self.trace_registry = trace_registry
 
         self.active_node_id = _clean_text(active_node_id)
+
+        try:
+            self.cycle_count = max(0, int(cycle_count))
+        except (TypeError, ValueError):
+            self.cycle_count = 0
+
         self.session_history_by_node_id = _index_session_history(
             list(session_history or [])
         )
@@ -797,7 +821,10 @@ class CrankshaftObjectiveAgentMapPanel(QFrame):
                     phase_text,
                 ]
             )
-            item.setData(0, Qt.ItemDataRole.UserRole, node_id)
+            item.setData(0, NODE_ID_ROLE, node_id)
+            item.setData(0, AGENT_STATUS_ROLE, record.agent_status)
+            item.setData(0, DEPTH_ROLE, record.depth)
+            item.setData(0, IS_ACTIVE_ROLE, node_id == self.active_node_id)
             item.setToolTip(0, f"{record.label}\n{node_id}")
             item.setToolTip(1, f"Agent status: {_status_label(record.agent_status)}")
             item.setToolTip(
@@ -839,10 +866,17 @@ class CrankshaftObjectiveAgentMapPanel(QFrame):
         self.tree_widget.setColumnWidth(2, 190)
         self.tree_widget.setColumnWidth(3, 130)
 
+        cycle_str = (
+            f" | Cycle {self.cycle_count}"
+            if self.cycle_count > 0
+            else ""
+        )
+
         self.summary_label.setText(
             f"Tree: {_tree_label(self.tree) or 'Untitled'} | "
             f"Nodes: {len(nodes)} | "
             f"Selected: {self.selected_node_id or 'none'}"
+            f"{cycle_str}"
         )
 
     def _emit_selected_node(self) -> None:
@@ -859,10 +893,17 @@ class CrankshaftObjectiveAgentMapPanel(QFrame):
             return
 
         self.selected_node_id = node_id
+        cycle_str = (
+            f" | Cycle {self.cycle_count}"
+            if self.cycle_count > 0
+            else ""
+        )
+
         self.summary_label.setText(
             f"Tree: {_tree_label(self.tree) or 'Untitled'} | "
             f"Nodes: {len(_tree_nodes_by_id(self.tree))} | "
             f"Selected: {node_id}"
+            f"{cycle_str}"
         )
         self.node_selected.emit(node_id)
 
