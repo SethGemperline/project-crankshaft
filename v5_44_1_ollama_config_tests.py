@@ -71,8 +71,8 @@ def test_v5_44_1_default_config_uses_qwen3_and_is_disabled() -> None:
     assert config.host == CRANKSHAFT_OLLAMA_DEFAULT_HOST
     assert config.model == CRANKSHAFT_OLLAMA_DEFAULT_MODEL
     assert config.model == "qwen3"
-    assert config.timeout_seconds == 120.0
-    assert config.timeout_ms == 120000
+    assert config.timeout_seconds == 180.0
+    assert config.timeout_ms == 180000
     assert config.enabled is False
 
     assert config.local_only is True

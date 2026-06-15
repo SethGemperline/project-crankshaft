@@ -164,6 +164,10 @@ class CrankshaftStepCarryforwardState:
     # the routed child as the independent workflow owner.
     activate_child_node_id: str = ""
 
+    # V5.67.2: proposal text that travels with the activation signal.
+    # Extracted from child_proposal candidate before it is cleared.
+    activate_child_proposal_text: str = ""
+
     artifacts_by_input_name: dict[str, Any] = field(default_factory=dict)
     live_candidate_material_by_decision_point: dict[str, CrankshaftLiveCandidateMaterial] = field(
         default_factory=dict
@@ -287,6 +291,34 @@ def _extract_target_from_proposal_text(proposal_text: str) -> str:
 
     return ""
 
+def _extract_proposal_body(proposal_text: str) -> str:
+    """
+    Extract the PROPOSAL: line content from a raw proposal response.
+    Mirrors _extract_target_from_proposal_text but reads PROPOSAL: not TARGET:.
+    """
+    if not proposal_text:
+        return ""
+
+    stripped = proposal_text.strip()
+    if stripped.startswith("{") and '"response"' in stripped:
+        import json as _json
+
+        try:
+            parsed = _json.loads(stripped)
+            inner = _clean_text(parsed.get("response", ""))
+
+            if inner:
+                proposal_text = inner
+        except Exception:
+            pass
+
+    for line in proposal_text.splitlines():
+        line = line.strip()
+
+        if line.upper().startswith("PROPOSAL:"):
+            return _clean_text(line[9:])
+
+    return ""
 
 def _proposal_candidate_texts(candidate: Any) -> list[str]:
     """
@@ -750,6 +782,7 @@ def update_step_carryforward_after_bridge_result(
         workflow=updated_workflow,
     )
     activate_child_node_id = ""
+    activate_child_proposal_text = ""
 
     warning_flags = list(state.warning_flags)
     blocking_flags = list(state.blocking_flags)
@@ -909,9 +942,20 @@ def update_step_carryforward_after_bridge_result(
             # V5.49: Keep objective_interpretation alive because answer_uphill
             # synthesis still needs it after the deterministic route/stub chain.
             # Only child_proposal is no longer needed after route completion.
+
+            # V5.67.2: Capture the PROPOSAL body before clearing the candidate.
+            # The UI consumes this alongside activate_child_node_id when it
+            # builds the child workflow's parent_question_text.
+            for proposal_text in _proposal_candidate_texts(proposal_candidate):
+                activate_child_proposal_text = _extract_proposal_body(proposal_text)
+
+                if activate_child_proposal_text:
+                    break
+
             live_candidate_material.pop("child_proposal", None)
 
-            # V5.57: Signal UI to activate the routed child workflow owner.
+            # V5.57/V5.67.2: Signal UI to activate the routed child workflow
+            # owner, carrying the accepted proposal text on the same boundary.
             activate_child_node_id = route_target_node_id
     elif step_type == OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ANSWER_CHILD_QUESTION:
         artifacts["child_answer_result"] = CrankshaftCarryforwardArtifact(
@@ -1153,6 +1197,7 @@ def update_step_carryforward_after_bridge_result(
             propagate_to_parent_node_id=parent_node_id,
             completed_child_synthesis=child_synthesis_text,
             activate_child_node_id="",
+            activate_child_proposal_text="",
             artifacts_by_input_name=artifacts,
             live_candidate_material_by_decision_point=live_candidate_material,
             workflow=updated_workflow,
@@ -1275,6 +1320,7 @@ def update_step_carryforward_after_bridge_result(
         last_result_ref=result_ref,
         last_owner_node_id=owner_node_id,
         activate_child_node_id=activate_child_node_id,
+        activate_child_proposal_text=activate_child_proposal_text,
         artifacts_by_input_name=artifacts,
         live_candidate_material_by_decision_point=live_candidate_material,
         workflow=updated_workflow,

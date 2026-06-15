@@ -87,7 +87,7 @@ from PyQt6.QtWidgets import (
 
 CRANKSHAFT_UI_VERSION = "v5_41_2_pyqt6_application_shell"
 CRANKSHAFT_UI_WINDOW_TITLE = "Project Crankshaft — V5.41.6 Thin Visibility"
-CRANKSHAFT_UI_LIVE_PROVIDER_TIMEOUT_SECONDS = 120.0
+CRANKSHAFT_UI_LIVE_PROVIDER_TIMEOUT_SECONDS = 180.0
 
 def _phase_prefix_for_display(result_ref: str) -> str:
     r = str(result_ref or "")
@@ -688,7 +688,7 @@ class CrankshaftMainWindow(QMainWindow):
             return
 
         self.status_bar.show_blocked(
-            "Live provider enabled with 120s live provider timeout, but Ollama is not ready. "
+            "Live provider enabled with 180s live provider timeout, but Ollama is not ready. "
             "Check local Ollama/model status."
         )
 
@@ -1069,7 +1069,74 @@ class CrankshaftMainWindow(QMainWindow):
             live_candidate_material_by_decision_point=live_candidate_material,
         )
 
-    def _activate_child_node(self, child_node_id: str) -> None:
+    def _latest_accepted_proposal_text(self) -> str:
+        live_candidate_material = (
+            getattr(
+                self.step_carryforward_state,
+                "live_candidate_material_by_decision_point",
+                {},
+            )
+            or {}
+        )
+
+        child_proposal = live_candidate_material.get("child_proposal")
+
+        if child_proposal is not None:
+            proposal_text = (
+                getattr(child_proposal, "parsed_text", "")
+                or getattr(child_proposal, "result_summary", "")
+                or getattr(child_proposal, "raw_response", "")
+            )
+
+            if not proposal_text and isinstance(child_proposal, dict):
+                proposal_text = (
+                    child_proposal.get("accepted_proposal_text")
+                    or child_proposal.get("parsed_text")
+                    or child_proposal.get("result_summary")
+                    or child_proposal.get("raw_response")
+                    or ""
+                )
+
+                metadata = child_proposal.get("metadata", {}) or {}
+                if not proposal_text and isinstance(metadata, dict):
+                    proposal_text = (
+                        metadata.get("accepted_proposal_text")
+                        or metadata.get("child_proposal")
+                        or ""
+                    )
+
+            proposal_text = str(proposal_text or "").strip()
+
+            if proposal_text:
+                return proposal_text
+
+        latest_bridge_result = getattr(self, "latest_bridge_result", None)
+        loop_report = getattr(latest_bridge_result, "loop_run_report", None)
+        one_step_results = list(getattr(loop_report, "one_step_results", []) or [])
+
+        if one_step_results:
+            execution_result = getattr(one_step_results[-1], "execution_result", None)
+            handler_result = getattr(execution_result, "handler_result", None)
+            handler_metadata = getattr(handler_result, "metadata", {}) or {}
+
+            if isinstance(handler_metadata, dict):
+                proposal_text = (
+                    handler_metadata.get("accepted_proposal_text")
+                    or handler_metadata.get("child_proposal")
+                    or ""
+                )
+                proposal_text = str(proposal_text or "").strip()
+
+                if proposal_text:
+                    return proposal_text
+
+        return ""
+
+    def _activate_child_node(
+        self,
+        child_node_id: str,
+        proposal_text: str = "",
+    ) -> None:
         tree = self.map_panel.tree
 
         if tree is None or child_node_id not in tree.nodes_by_id:
@@ -1103,6 +1170,15 @@ class CrankshaftMainWindow(QMainWindow):
             or f"objective_agent_{child_node_id}"
         )
 
+        accepted_proposal_text = (
+            str(proposal_text or "").strip()
+            or self._latest_accepted_proposal_text()
+        )
+        child_parent_question_text = (
+            accepted_proposal_text
+            or f"Answer the routed question from {parent_label}."
+        )
+
         child_workflow = CrankshaftBootstrapWorkflow(
             workflow_id=f"v5_60_child_workflow_{child_node_id}",
             tree_id=tree_id,
@@ -1112,9 +1188,7 @@ class CrankshaftMainWindow(QMainWindow):
             parent_question_id=f"v5_60_question_{parent_node_id}_to_{child_node_id}",
             parent_source_node_id=parent_node_id,
             parent_source_node_label=parent_label,
-            parent_question_text=(
-                f"Answer the routed question from {parent_label}."
-            ),
+            parent_question_text=child_parent_question_text,
             strategy_decision="route_child_question",
             status="bootstrapped",
             required_prerequisite_count=1,
@@ -1130,6 +1204,12 @@ class CrankshaftMainWindow(QMainWindow):
                 "parent_node_label": parent_label,
                 "questions_move_downward": True,
                 "answers_and_artifacts_move_upward": True,
+                "v5_65_organic_proposal_in_child_workflow": bool(accepted_proposal_text),
+                "v5_65_parent_question_text_source": (
+                    "live_proposal"
+                    if accepted_proposal_text
+                    else "generic_fallback"
+                ),
             },
         )
 
@@ -1725,7 +1805,18 @@ class CrankshaftMainWindow(QMainWindow):
         # V5.57: Step #3 still belongs to the parent in history. After it is
         # recorded, switch active workflow ownership down to the routed child.
         if child_activation_id:
-            self._activate_child_node(child_activation_id)
+            activation_proposal_text = (
+                getattr(
+                    self.step_carryforward_state,
+                    "activate_child_proposal_text",
+                    "",
+                )
+                or ""
+            )
+            self._activate_child_node(
+                child_activation_id,
+                proposal_text=activation_proposal_text,
+            )
 
         self.handle_refresh_requested(check_provider_status=False)
 
