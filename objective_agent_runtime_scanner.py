@@ -794,6 +794,15 @@ def _scan_execute_leaf_candidate(
     if _bool_attr(leaf_execution_result, "executed"):
         return None
 
+    leaf_task_label = (
+        _text_attr(workflow, "source_node_label")
+        or "Pending leaf task"
+    )
+    parent_context = (
+        _text_attr(workflow, "parent_question_text")
+        or ""
+    )
+
     return make_objective_agent_runtime_step(
         step_id=f"{scan_id}_execute_leaf",
         step_type=OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_EXECUTE_LEAF,
@@ -804,7 +813,7 @@ def _scan_execute_leaf_candidate(
             make_runtime_step_ref(
                 ref_type="leaf_task",
                 ref_id=leaf_task_id,
-                label="Pending leaf task",
+                label=leaf_task_label,
             )
             for leaf_task_id in pending_leaf_task_ids
         ],
@@ -820,6 +829,11 @@ def _scan_execute_leaf_candidate(
             may_mutate_leaf_registry=True,
             may_mutate_node_metadata=True,
         ),
+        metadata={
+            "task_description": leaf_task_label or "Execute leaf task",
+            "parent_context": parent_context,
+            "v5_62_6_leaf_task_grounded": True,
+        },
         eligible=True,
         eligibility_reason="Pending leaf tasks are available for execution.",
         priority=65,
