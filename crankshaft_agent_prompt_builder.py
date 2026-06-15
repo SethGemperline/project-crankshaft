@@ -333,7 +333,7 @@ def build_leaf_execution_prompt(
             f"Your task: {cleaned_task or _node_label(node)}",
             f"Context from your parent: {cleaned_context or '[none provided]'}",
             "",
-            "Do the task. Produce meaningful task content.",
+            "Complete your task. Produce meaningful task content.",
             "Do not merely say the pending task is being executed.",
             "",
             "Respond with LEAF: followed by your output.",
@@ -368,31 +368,53 @@ def build_objective_interpretation_prompt(
     node: Any,
     parent_context: str = "",
     parent_node: Any = None,
+    prior_synthesis: str = "",
 ) -> CrankshaftPromptBuildResult:
     """
     Build the V5.45 objective interpretation prompt.
 
     This prompt requests a labeled INTERPRETATION section and disables qwen3
     thinking mode so V5.45.2 can parse the response predictably.
+
+    V5.63.1: When available, include the root's prior synthesis so a
+    reactivated objective can decide what it needs next using accumulated
+    context rather than waking cold.
     """
 
     blockers = _common_blockers(node)
     cleaned_context = _clean_text(parent_context)
+    cleaned_prior = _clean_text(prior_synthesis)
 
-    prompt_text = "\n".join(
+    prompt_lines = [
+        "You are an agent working on a specific objective within a larger objective tree. /no_think",
+        "",
+        f"Your objective: {_node_label(node)}",
+        f"Your parent objective: {_parent_node_label(parent_node)}",
+        f"Your objective depth: {_node_depth(node)}",
+        f"Objective description: {_node_description(node) or '[no description provided]'}",
+        f"Context from above: {cleaned_context or '[no parent context provided]'}",
+    ]
+
+    if cleaned_prior:
+        prompt_lines.extend(
+            [
+                "",
+                "Your prior synthesis from the last cycle:",
+                cleaned_prior,
+                "",
+                "Use this prior synthesis to decide what the objective most needs next.",
+            ]
+        )
+
+    prompt_lines.extend(
         [
-            "You are an agent working on a specific objective within a larger objective tree. /no_think",
-            "",
-            f"Your objective: {_node_label(node)}",
-            f"Your parent objective: {_parent_node_label(parent_node)}",
-            f"Your objective depth: {_node_depth(node)}",
-            f"Objective description: {_node_description(node) or '[no description provided]'}",
-            f"Context from above: {cleaned_context or '[no parent context provided]'}",
             "",
             "Respond in exactly this format:",
             "INTERPRETATION: [what this objective means, its key challenges, and what work it may need to delegate]",
         ]
     )
+
+    prompt_text = "\n".join(prompt_lines)
 
     prompt_record = _record(
         prompt_type=CRANKSHAFT_PROMPT_TYPE_OBJECTIVE_INTERPRETATION,
@@ -404,6 +426,10 @@ def build_objective_interpretation_prompt(
         thinking_mode_disabled=True,
         prompt_text=prompt_text,
         blocking_flags=blockers,
+        metadata={
+            "v5_63_1_prior_synthesis_supported": True,
+            "v5_63_1_prior_synthesis_included": bool(cleaned_prior),
+        },
     )
 
     return _result(
@@ -411,7 +437,6 @@ def build_objective_interpretation_prompt(
         prompt_record=prompt_record,
         blocking_flags=blockers,
     )
-
 
 def build_child_proposal_prompt(
     *,

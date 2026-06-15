@@ -12,6 +12,7 @@ from crankshaft_runtime_bridge import (
     run_crankshaft_one_step,
 )
 from crankshaft_step_carryforward import (
+    CrankshaftLiveCandidateMaterial,
     make_initial_step_carryforward_state,
     update_step_carryforward_after_bridge_result,
 )
@@ -341,6 +342,7 @@ class CrankshaftMainWindow(QMainWindow):
         self.global_step_count: int = 0
         self.global_session_history: list[dict[str, Any]] = []
         self.runtime_cycle_count: int = 0
+        self.runtime_prior_root_synthesis: str = ""
         self._last_activated_child_id: str = ""
 
         self.ollama_config = make_default_ollama_config()
@@ -915,6 +917,30 @@ class CrankshaftMainWindow(QMainWindow):
             workflow=self.runtime_workflow,
             objective_tree=tree,
         )
+
+        # V5.63.1: Inject prior root synthesis so the next interpretation
+        # prompt can see what the root already concluded.
+        if self.runtime_prior_root_synthesis:
+            live_candidate_material = dict(
+                self.step_carryforward_state.live_candidate_material_by_decision_point
+            )
+            live_candidate_material["prior_synthesis"] = CrankshaftLiveCandidateMaterial(
+                decision_point="prior_synthesis",
+                owner_node_id=root_node_id,
+                owner_node_label=root_label,
+                source_step_type="answer_uphill",
+                source_result_ref="live_answer_synthesis_result",
+                parsed_text=self.runtime_prior_root_synthesis,
+                raw_response=self.runtime_prior_root_synthesis,
+                metadata={
+                    "v5_63_1_prior_root_synthesis": True,
+                    "injected_for_next_cycle": True,
+                },
+            )
+            self.step_carryforward_state = replace(
+                self.step_carryforward_state,
+                live_candidate_material_by_decision_point=live_candidate_material,
+            )
 
         self.runtime_child_question_plan = CrankshaftUiDemoChildQuestionPlan(
             plan_id=(
@@ -1529,6 +1555,59 @@ class CrankshaftMainWindow(QMainWindow):
             child_question_plan=self.runtime_child_question_plan,
         )
 
+        # V5.63.1: Capture root synthesis for use in the next cycle.
+        cf_workflow = (
+            self.step_carryforward_state.workflow
+            if self.step_carryforward_state is not None
+            else None
+        )
+        cf_source_node_id = (
+            getattr(cf_workflow, "source_node_id", "")
+            if cf_workflow is not None
+            else ""
+        )
+        cf_parent_source_node_id = (
+            getattr(cf_workflow, "parent_source_node_id", "")
+            if cf_workflow is not None
+            else ""
+        )
+        tree_root_node_id = (
+            getattr(self.map_panel.tree, "root_objective_node_id", "")
+            if self.map_panel.tree is not None
+            else ""
+        )
+        is_root_node = (
+            cf_workflow is not None
+            and bool(cf_source_node_id)
+            and (
+                cf_source_node_id == cf_parent_source_node_id
+                or cf_source_node_id == tree_root_node_id
+            )
+        )
+
+        if (
+            is_root_node
+            and getattr(result, "last_result_ref", "") == "live_answer_synthesis_result"
+        ):
+            live_candidate_material = (
+                self.step_carryforward_state.live_candidate_material_by_decision_point
+            )
+            synthesis_candidate = live_candidate_material.get("answer_synthesis")
+
+            if synthesis_candidate is not None:
+                synthesis_text = (
+                    getattr(synthesis_candidate, "parsed_text", "")
+                    or (
+                        synthesis_candidate.get("parsed_text")
+                        if isinstance(synthesis_candidate, dict)
+                        else ""
+                    )
+                )
+                synthesis_text = str(synthesis_text or "").strip()
+
+                if synthesis_text:
+                    self.runtime_prior_root_synthesis = synthesis_text
+
         # V5.62: Clear pending leaf task IDs after execute_leaf fires.
         # The carryforward state now owns completed_leaf_task_ids for the
         # next consume_leaf_result step.
@@ -1639,8 +1718,9 @@ class CrankshaftMainWindow(QMainWindow):
         if root_cycle_complete:
             self.runtime_cycle_count += 1
 
-            if self.top_bar.is_playing():
-                self.top_bar.stop_play_for_runtime_stop("root_cycle_complete")
+            # V5.63.1: Do not stop Play on cycle completion.
+            # _seed_next_cycle prepares the next question, and Play continues
+            # naturally unless a true blocker or pause condition appears.
 
             root_label = (
                 getattr(self.step_carryforward_state.workflow, "source_node_label", "")

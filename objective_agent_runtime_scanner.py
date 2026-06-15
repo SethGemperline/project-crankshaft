@@ -376,6 +376,10 @@ def _scan_route_child_question_candidate(
         live_candidate_material_by_decision_point,
         "child_proposal",
     )
+    prior_synthesis_candidate = _live_candidate_material_payload(
+        live_candidate_material_by_decision_point,
+        "prior_synthesis",
+    )
 
     step_metadata: dict[str, Any] = {
         "node_id": owner_node_id,
@@ -391,6 +395,19 @@ def _scan_route_child_question_candidate(
         step_metadata["route_question_text"] = route_question_text
         step_metadata["parent_context"] = route_question_text
         step_metadata["v5_60_1_semantic_route_question_seed"] = True
+
+    # V5.63.1: Inject prior synthesis as context for the interpretation
+    # prompt so the agent knows what it already concluded.
+    if prior_synthesis_candidate:
+        prior_text = _clean_text(
+            prior_synthesis_candidate.get("parsed_text")
+            or prior_synthesis_candidate.get("result_summary")
+            or prior_synthesis_candidate.get("raw_response")
+        )
+
+        if prior_text:
+            step_metadata["prior_synthesis"] = prior_text
+            step_metadata["v5_63_1_prior_synthesis_injected"] = True
 
     if live_objective_interpretation:
         parsed_text = _clean_text(live_objective_interpretation.get("parsed_text"))

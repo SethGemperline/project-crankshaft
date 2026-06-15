@@ -1090,11 +1090,13 @@ def make_live_objective_interpretation_handler(
             fallback_parent_node=_infer_parent_node_from_route_step(step),
         )
         parent_context = _infer_objective_parent_context_from_step(step)
+        prior_synthesis = _step_metadata_text(step, "prior_synthesis") or ""
 
         prompt_result = build_objective_interpretation_prompt(
             node=objective_node,
             parent_node=parent_node,
             parent_context=parent_context,
+            prior_synthesis=prior_synthesis,
         )
         prompt_blockers = validate_crankshaft_prompt_build_result(prompt_result)
 

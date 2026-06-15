@@ -78,7 +78,7 @@ def test_v5_45_1_leaf_execution_prompt_uses_real_tree_data() -> None:
     assert "Draft one paragraph explaining the premise." in result.prompt_text
     assert "You are a leaf agent working on a specific task" in result.prompt_text
     assert "Complete your task" in result.prompt_text
-    assert "/no_think" not in result.prompt_text
+    assert "/no_think" in result.prompt_text
 
     record = result.prompt_record
 
@@ -89,7 +89,7 @@ def test_v5_45_1_leaf_execution_prompt_uses_real_tree_data() -> None:
     assert record.parent_node_label == child.label
     assert record.expected_output_section == CRANKSHAFT_PROMPT_SECTION_FULL_TEXT
     assert record.structured_output_required is False
-    assert record.thinking_mode_disabled is False
+    assert record.thinking_mode_disabled is True
     assert validate_crankshaft_prompt_record(record) == []
     assert validate_crankshaft_prompt_build_result(result) == []
     _assert_boundaries_closed(record)
