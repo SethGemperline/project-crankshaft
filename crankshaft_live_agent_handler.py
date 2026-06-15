@@ -1354,8 +1354,10 @@ def make_live_child_proposal_handler(
 
         objective_node = _infer_objective_node_from_route_step(step)
         parent_node = _infer_parent_node_from_route_step(step)
+        parent_context = _infer_objective_parent_context_from_step(step)
         interpretation = _infer_objective_interpretation_from_step(step)
         child_nodes = _infer_child_nodes_from_route_step(step)
+        prior_synthesis = _step_metadata_text(step, "prior_synthesis") or ""
 
         if not interpretation:
             return make_runtime_step_handler_result(
@@ -1380,8 +1382,10 @@ def make_live_child_proposal_handler(
         prompt_result = build_child_proposal_prompt(
             node=objective_node,
             parent_node=parent_node,
+            parent_context=parent_context,
             interpretation=interpretation,
             child_nodes=child_nodes,
+            prior_synthesis=prior_synthesis,
         )
         prompt_blockers = validate_crankshaft_prompt_build_result(prompt_result)
 

@@ -342,7 +342,7 @@ class CrankshaftMainWindow(QMainWindow):
         self.global_step_count: int = 0
         self.global_session_history: list[dict[str, Any]] = []
         self.runtime_cycle_count: int = 0
-        self.runtime_prior_root_synthesis: str = ""
+        self.runtime_accumulated_output: str = ""   # V5.64: appends across cycles
         self._last_activated_child_id: str = ""
 
         self.ollama_config = make_default_ollama_config()
@@ -866,7 +866,7 @@ class CrankshaftMainWindow(QMainWindow):
     
     def _seed_next_cycle(self) -> None:
         """
-        V5.63: Prepare the root workflow for another bounded question cycle.
+        V5.63/V5.64: Prepare the root workflow for another bounded question cycle.
 
         This is not organic growth yet. The UI still seeds the next question;
         the root agent does not autonomously generate the next question.
@@ -918,9 +918,7 @@ class CrankshaftMainWindow(QMainWindow):
             objective_tree=tree,
         )
 
-        # V5.63.1: Inject prior root synthesis so the next interpretation
-        # prompt can see what the root already concluded.
-        if self.runtime_prior_root_synthesis:
+        if self.runtime_accumulated_output:
             live_candidate_material = dict(
                 self.step_carryforward_state.live_candidate_material_by_decision_point
             )
@@ -930,11 +928,12 @@ class CrankshaftMainWindow(QMainWindow):
                 owner_node_label=root_label,
                 source_step_type="answer_uphill",
                 source_result_ref="live_answer_synthesis_result",
-                parsed_text=self.runtime_prior_root_synthesis,
-                raw_response=self.runtime_prior_root_synthesis,
+                parsed_text=self.runtime_accumulated_output,
+                raw_response=self.runtime_accumulated_output,
                 metadata={
-                    "v5_63_1_prior_root_synthesis": True,
+                    "v5_64_accumulated_output": True,
                     "injected_for_next_cycle": True,
+                    "max_chars": 2000,
                 },
             )
             self.step_carryforward_state = replace(
@@ -1606,7 +1605,22 @@ class CrankshaftMainWindow(QMainWindow):
                 synthesis_text = str(synthesis_text or "").strip()
 
                 if synthesis_text:
-                    self.runtime_prior_root_synthesis = synthesis_text
+                    cycle_entry = (
+                        f"[Cycle {self.runtime_cycle_count} output]\n{synthesis_text}"
+                    )
+                    combined = (
+                        self.runtime_accumulated_output + "\n\n" + cycle_entry
+                        if self.runtime_accumulated_output
+                        else cycle_entry
+                    )
+
+                    if len(combined) > 2000:
+                        combined = combined[-2000:]
+                        first_newline = combined.find("\n")
+                        if first_newline > 0:
+                            combined = combined[first_newline:].lstrip()
+
+                    self.runtime_accumulated_output = combined
 
         # V5.62: Clear pending leaf task IDs after execute_leaf fires.
         # The carryforward state now owns completed_leaf_task_ids for the

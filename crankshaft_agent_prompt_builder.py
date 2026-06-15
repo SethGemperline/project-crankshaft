@@ -376,9 +376,8 @@ def build_objective_interpretation_prompt(
     This prompt requests a labeled INTERPRETATION section and disables qwen3
     thinking mode so V5.45.2 can parse the response predictably.
 
-    V5.63.1: When available, include the root's prior synthesis so a
-    reactivated objective can decide what it needs next using accumulated
-    context rather than waking cold.
+    V5.64: When available, include accumulated task output so a reactivated
+    objective extends established work instead of restarting from scratch.
     """
 
     blockers = _common_blockers(node)
@@ -399,10 +398,14 @@ def build_objective_interpretation_prompt(
         prompt_lines.extend(
             [
                 "",
-                "Your prior synthesis from the last cycle:",
+                "ACCUMULATED TASK OUTPUT (established across prior cycles):",
                 cleaned_prior,
                 "",
-                "Use this prior synthesis to decide what the objective most needs next.",
+                "This is the current state of the task. Do not contradict or restart it.",
+                "Your job is to identify what is still missing or incomplete,",
+                "and delegate the next question to the child best positioned to address that gap.",
+                "If a prior cycle already addressed a domain, only revisit it if there is a",
+                "specific reason based on the accumulated output above.",
             ]
         )
 
@@ -429,6 +432,8 @@ def build_objective_interpretation_prompt(
         metadata={
             "v5_63_1_prior_synthesis_supported": True,
             "v5_63_1_prior_synthesis_included": bool(cleaned_prior),
+            "v5_64_accumulated_output_supported": True,
+            "v5_64_accumulated_output_included": bool(cleaned_prior),
         },
     )
 
@@ -443,19 +448,26 @@ def build_child_proposal_prompt(
     node: Any,
     interpretation: str,
     child_nodes: list[Any],
+    parent_context: str = "",
     parent_node: Any = None,
+    prior_synthesis: str = "",
 ) -> CrankshaftPromptBuildResult:
     """
     Build the V5.45/V5.59 child proposal prompt.
 
     V5.59 adds routing intelligence:
     qwen3 must name the child node that should receive the downhill question.
+
+    V5.64 adds accumulated output so proposal routing extends established
+    task output instead of restarting from a cold objective interpretation.
     """
 
     blockers = _common_blockers(node)
     warnings: list[str] = []
 
+    cleaned_context = _clean_text(parent_context)
     cleaned_interpretation = _clean_text(interpretation)
+    cleaned_prior = _clean_text(prior_synthesis)
 
     if not cleaned_interpretation:
         blockers.append("missing_objective_interpretation")
@@ -466,17 +478,32 @@ def build_child_proposal_prompt(
     if not child_lines:
         warnings.append("missing_child_nodes_for_proposal")
 
-    prompt_text = "\n".join(
+    proposal_lines = [
+        "You are an agent working on a specific objective within a larger objective tree. /no_think",
+        "",
+        f"Your objective: {_node_label(node)}",
+        f"Your parent objective: {_parent_node_label(parent_node)}",
+        f"Context from above: {cleaned_context or '[no parent context provided]'}",
+        f"Your interpretation of your objective: {cleaned_interpretation}",
+        "",
+        "Your child nodes:",
+        "Choose the most appropriate one for your current question.",
+        "\n".join(child_lines) if child_lines else "[no child nodes provided]",
+    ]
+
+    if cleaned_prior:
+        proposal_lines.extend(
+            [
+                "",
+                "ACCUMULATED TASK OUTPUT (what has been established so far):",
+                cleaned_prior,
+                "",
+                "Choose the child that best addresses what is still missing from the above.",
+            ]
+        )
+
+    proposal_lines.extend(
         [
-            "You are an agent working on a specific objective within a larger objective tree. /no_think",
-            "",
-            f"Your objective: {_node_label(node)}",
-            f"Your parent objective: {_parent_node_label(parent_node)}",
-            f"Your interpretation of your objective: {cleaned_interpretation}",
-            "",
-            "Your child nodes:",
-            "Choose the most appropriate one for your current question.",
-            "\n".join(child_lines) if child_lines else "[no child nodes provided]",
             "",
             "Respond in exactly this format:",
             "TARGET: [exact name of the child node from the list above that should receive this question]",
@@ -484,10 +511,13 @@ def build_child_proposal_prompt(
         ]
     )
 
+    prompt_text = "\n".join(proposal_lines)
+
     prompt_record = _record(
         prompt_type=CRANKSHAFT_PROMPT_TYPE_CHILD_PROPOSAL,
         node=node,
         parent_node=parent_node,
+        parent_context=cleaned_context,
         objective_interpretation=cleaned_interpretation,
         child_nodes=child_nodes,
         expected_output_section=CRANKSHAFT_PROMPT_SECTION_PROPOSAL,
@@ -499,6 +529,8 @@ def build_child_proposal_prompt(
         metadata={
             "v5_59_routing_intelligence_prompt": True,
             "requires_target_line": True,
+            "v5_64_accumulated_output_supported": True,
+            "v5_64_accumulated_output_included": bool(cleaned_prior),
         },
     )
 
