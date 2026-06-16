@@ -196,6 +196,41 @@ def _child_result_lines(child_results: list[Any]) -> list[str]:
 
     return lines
 
+def _episodic_index_lines(episodic_index: Optional[list[Any]]) -> list[str]:
+    lines: list[str] = []
+
+    for index, episode in enumerate(list(episodic_index or []), start=1):
+        if isinstance(episode, dict):
+            cycle = _clean_text(
+                episode.get("cycle")
+                or episode.get("cycle_index")
+                or index - 1
+            )
+            label = _clean_text(
+                episode.get("node_label")
+                or episode.get("label")
+                or episode.get("node_id")
+                or "root"
+            )
+            summary = _clean_text(
+                episode.get("summary")
+                or episode.get("synthesis")
+                or episode.get("output")
+            )
+        else:
+            cycle = str(index - 1)
+            label = "root"
+            summary = _clean_text(episode)
+
+        if not summary:
+            continue
+
+        if len(summary) > 350:
+            summary = summary[:350].rstrip() + "..."
+
+        lines.append(f"- Cycle {cycle} ({label}): {summary}")
+
+    return lines
 
 def _record(
     *,
@@ -369,6 +404,7 @@ def build_objective_interpretation_prompt(
     parent_context: str = "",
     parent_node: Any = None,
     prior_synthesis: str = "",
+    episodic_index: Optional[list[Any]] = None,
     agent_cycle_index: int = 0,
     agent_last_assignment: str = "",
     agent_last_artifact_ref: str = "",
@@ -387,6 +423,7 @@ def build_objective_interpretation_prompt(
     cleaned_prior = _clean_text(prior_synthesis)
     cleaned_last_assignment = _clean_text(agent_last_assignment)
     cleaned_artifact_ref = _clean_text(agent_last_artifact_ref)
+    episodic_lines = _episodic_index_lines(episodic_index)
 
     child_nodes = list(child_nodes or [])
     child_label_list = ", ".join(
@@ -418,6 +455,18 @@ def build_objective_interpretation_prompt(
 
         if cleaned_artifact_ref:
             wake_lines.append(f"Last artifact: {cleaned_artifact_ref}")
+
+    if episodic_lines:
+        wake_lines.extend(
+            [
+                "",
+                "=== PRIOR CYCLES ===",
+                *episodic_lines,
+                "",
+                "Use this compact index to understand what prior cycles already built.",
+                "Then use the accumulated task output as the detailed current state.",
+            ]
+        )
 
     if cleaned_prior:
         wake_lines.extend(
@@ -469,6 +518,9 @@ def build_objective_interpretation_prompt(
             "v5_66_wake_context_packet_supported": True,
             "v5_66_wake_context_packet_included": True,
             "v5_66_accumulated_output_in_wake_context": bool(cleaned_prior),
+            "v5_68_pre_a_episodic_index_supported": True,
+            "v5_68_pre_a_episodic_index_included": bool(episodic_lines),
+            "v5_68_pre_a_episodic_index_count": len(episodic_lines),
             "agent_cycle_index": agent_cycle_index,
             "agent_last_assignment_present": bool(cleaned_last_assignment),
             "agent_last_artifact_ref_present": bool(cleaned_artifact_ref),

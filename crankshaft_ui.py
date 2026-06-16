@@ -344,6 +344,7 @@ class CrankshaftMainWindow(QMainWindow):
         self.runtime_cycle_count: int = 0
         self.runtime_accumulated_output: str = ""   # V5.64: appends across cycles
         self.runtime_accumulated_output_capture_metadata: dict[str, Any] = {}
+        self.runtime_cycle_index: list[dict[str, Any]] = []
         self._last_activated_child_id: str = ""
 
         self.ollama_config = make_default_ollama_config()
@@ -722,6 +723,7 @@ class CrankshaftMainWindow(QMainWindow):
                 "runtime_accumulated_output_capture_metadata": dict(
                     self.runtime_accumulated_output_capture_metadata
                 ),
+                "runtime_cycle_index": list(self.runtime_cycle_index),
             },
             global_session_history=self.global_session_history,
             global_step_count=self.global_step_count,
@@ -940,6 +942,40 @@ class CrankshaftMainWindow(QMainWindow):
                     "v5_64_accumulated_output": True,
                     "injected_for_next_cycle": True,
                     "max_chars": 2000,
+                },
+            )
+            self.step_carryforward_state = replace(
+                self.step_carryforward_state,
+                live_candidate_material_by_decision_point=live_candidate_material,
+            )
+
+        if self.runtime_cycle_index:
+            episodic_index = list(self.runtime_cycle_index)
+            episodic_index_text = "\n".join(
+                (
+                    f"Cycle {episode.get('cycle', index)} — "
+                    f"{episode.get('node_label', 'root')}: "
+                    f"{episode.get('summary', '')}"
+                ).strip()
+                for index, episode in enumerate(episodic_index)
+            )
+
+            live_candidate_material = dict(
+                self.step_carryforward_state.live_candidate_material_by_decision_point
+            )
+            live_candidate_material["episodic_index_candidate"] = CrankshaftLiveCandidateMaterial(
+                decision_point="episodic_index_candidate",
+                owner_node_id=root_node_id,
+                owner_node_label=root_label,
+                source_step_type="answer_uphill",
+                source_result_ref="live_answer_synthesis_result",
+                parsed_text=episodic_index_text,
+                raw_response=episodic_index_text,
+                metadata={
+                    "v5_68_pre_a_episodic_index": True,
+                    "injected_for_next_cycle": True,
+                    "episodic_index": episodic_index,
+                    "episode_count": len(episodic_index),
                 },
             )
             self.step_carryforward_state = replace(
@@ -1702,6 +1738,28 @@ class CrankshaftMainWindow(QMainWindow):
                         "captured_result_ref": getattr(result, "last_result_ref", ""),
                         "synthesis_text_present": True,
                     }
+
+                    captured_node = (
+                        self.map_panel.tree.nodes_by_id.get(display_node_id)
+                        if self.map_panel.tree is not None
+                        else None
+                    )
+                    captured_node_label = (
+                        getattr(captured_node, "label", "")
+                        if captured_node is not None
+                        else ""
+                    ) or display_node_id or "root"
+
+                    self.runtime_cycle_index.append(
+                        {
+                            "cycle": self.runtime_cycle_count,
+                            "node_id": display_node_id,
+                            "node_label": captured_node_label,
+                            "result_ref": getattr(result, "last_result_ref", ""),
+                            "summary": synthesis_text[:700],
+                            "v5_68_pre_a_episode_summary": True,
+                        }
+                    )
 
         # V5.62: Clear pending leaf task IDs after execute_leaf fires.
         # The carryforward state now owns completed_leaf_task_ids for the

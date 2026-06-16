@@ -335,6 +335,18 @@ def _step_metadata_text(step: Any, key: str, fallback: str = "") -> str:
 
     return _clean_text(metadata.get(key, fallback))
 
+def _step_metadata_list(step: Any, key: str) -> list[Any]:
+    metadata = getattr(step, "metadata", {}) or {}
+
+    if not isinstance(metadata, dict):
+        return []
+
+    value = metadata.get(key)
+
+    if isinstance(value, list):
+        return list(value)
+
+    return []
 
 def _infer_leaf_node_from_step(step: Any) -> _LivePromptNode:
     target_ref = _first_ref(getattr(step, "target_refs", []))
@@ -1117,6 +1129,7 @@ def make_live_objective_interpretation_handler(
         )
         parent_context = _infer_objective_parent_context_from_step(step)
         prior_synthesis = _step_metadata_text(step, "prior_synthesis") or ""
+        episodic_index = _step_metadata_list(step, "episodic_index")
 
         try:
             agent_cycle_index = int(
@@ -1140,6 +1153,7 @@ def make_live_objective_interpretation_handler(
             parent_node=parent_node,
             parent_context=parent_context,
             prior_synthesis=prior_synthesis,
+            episodic_index=episodic_index,
             agent_cycle_index=agent_cycle_index,
             agent_last_assignment=agent_last_assignment,
             agent_last_artifact_ref=agent_last_artifact_ref,
@@ -1176,6 +1190,7 @@ def make_live_objective_interpretation_handler(
                 "node_label": objective_node.label,
                 "parent_node_id": getattr(parent_node, "objective_node_id", ""),
                 "parent_node_label": getattr(parent_node, "label", ""),
+                "episodic_index_count": len(episodic_index),
             },
             prompt_ref=(
                 f"{_clean_text(getattr(step, 'step_id', 'live_interpretation'))}"

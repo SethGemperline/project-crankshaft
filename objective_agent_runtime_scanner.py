@@ -380,6 +380,10 @@ def _scan_route_child_question_candidate(
         live_candidate_material_by_decision_point,
         "prior_synthesis",
     )
+    episodic_index_candidate = _live_candidate_material_payload(
+        live_candidate_material_by_decision_point,
+        "episodic_index_candidate",
+    )
 
     step_metadata: dict[str, Any] = {
         "node_id": owner_node_id,
@@ -408,6 +412,22 @@ def _scan_route_child_question_candidate(
         if prior_text:
             step_metadata["prior_synthesis"] = prior_text
             step_metadata["v5_63_1_prior_synthesis_injected"] = True
+
+    # V5.68-pre-A: Inject compact prior-cycle index for the wake context.
+    if episodic_index_candidate:
+        episodic_metadata = episodic_index_candidate.get("metadata", {}) or {}
+        episodic_index = []
+
+        if isinstance(episodic_metadata, dict):
+            raw_episodic_index = episodic_metadata.get("episodic_index") or []
+
+            if isinstance(raw_episodic_index, list):
+                episodic_index = list(raw_episodic_index)
+
+        if episodic_index:
+            step_metadata["episodic_index"] = episodic_index
+            step_metadata["v5_68_pre_a_episodic_index_injected"] = True
+            step_metadata["v5_68_pre_a_episodic_index_count"] = len(episodic_index)
 
     if live_objective_interpretation:
         parsed_text = _clean_text(live_objective_interpretation.get("parsed_text"))
