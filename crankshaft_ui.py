@@ -343,6 +343,7 @@ class CrankshaftMainWindow(QMainWindow):
         self.global_session_history: list[dict[str, Any]] = []
         self.runtime_cycle_count: int = 0
         self.runtime_accumulated_output: str = ""   # V5.64: appends across cycles
+        self.runtime_accumulated_output_capture_metadata: dict[str, Any] = {}
         self._last_activated_child_id: str = ""
 
         self.ollama_config = make_default_ollama_config()
@@ -716,6 +717,11 @@ class CrankshaftMainWindow(QMainWindow):
                 "ui_version": CRANKSHAFT_UI_VERSION,
                 "selected_node_id": getattr(self.map_panel, "selected_node_id", ""),
                 "global_step_count": self.global_step_count,
+                "runtime_cycle_count": self.runtime_cycle_count,
+                "runtime_accumulated_output": self.runtime_accumulated_output,
+                "runtime_accumulated_output_capture_metadata": dict(
+                    self.runtime_accumulated_output_capture_metadata
+                ),
             },
             global_session_history=self.global_session_history,
             global_step_count=self.global_step_count,
@@ -1634,40 +1640,27 @@ class CrankshaftMainWindow(QMainWindow):
             child_question_plan=self.runtime_child_question_plan,
         )
 
-        # V5.63.1: Capture root synthesis for use in the next cycle.
-        cf_workflow = (
-            self.step_carryforward_state.workflow
-            if self.step_carryforward_state is not None
-            else None
-        )
-        cf_source_node_id = (
-            getattr(cf_workflow, "source_node_id", "")
-            if cf_workflow is not None
-            else ""
-        )
-        cf_parent_source_node_id = (
-            getattr(cf_workflow, "parent_source_node_id", "")
-            if cf_workflow is not None
-            else ""
-        )
+        # V5.67.3: Capture root synthesis for use in the next cycle.
+        # Use the node actually responsible for this completed step, not the
+        # active carryforward workflow owner. During uphill propagation, the
+        # carryforward workflow can still be owned by a child while the step
+        # being recorded is the root's live_answer_synthesis_result.
         tree_root_node_id = (
             getattr(self.map_panel.tree, "root_objective_node_id", "")
             if self.map_panel.tree is not None
             else ""
         )
-        is_root_node = (
-            cf_workflow is not None
-            and bool(cf_source_node_id)
-            and (
-                cf_source_node_id == cf_parent_source_node_id
-                or cf_source_node_id == tree_root_node_id
-            )
+        display_node_id = (
+            self.step_carryforward_state.last_owner_node_id
+            or self._current_runtime_display_node_id()
+        )
+        is_root_synthesis = (
+            bool(display_node_id)
+            and display_node_id == tree_root_node_id
+            and getattr(result, "last_result_ref", "") == "live_answer_synthesis_result"
         )
 
-        if (
-            is_root_node
-            and getattr(result, "last_result_ref", "") == "live_answer_synthesis_result"
-        ):
+        if is_root_synthesis:
             live_candidate_material = (
                 self.step_carryforward_state.live_candidate_material_by_decision_point
             )
@@ -1701,6 +1694,14 @@ class CrankshaftMainWindow(QMainWindow):
                             combined = combined[first_newline:].lstrip()
 
                     self.runtime_accumulated_output = combined
+                    self.runtime_accumulated_output_capture_metadata = {
+                        "v5_67_3_root_detection_fixed": True,
+                        "captured_cycle": str(self.runtime_cycle_count),
+                        "captured_node_id": display_node_id,
+                        "tree_root_node_id": tree_root_node_id,
+                        "captured_result_ref": getattr(result, "last_result_ref", ""),
+                        "synthesis_text_present": True,
+                    }
 
         # V5.62: Clear pending leaf task IDs after execute_leaf fires.
         # The carryforward state now owns completed_leaf_task_ids for the
