@@ -7,7 +7,9 @@ from objective_agent_runtime_step import (
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ANSWER_CHILD_QUESTION,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ANSWER_UPHILL,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_COMPLETE_CHILD_QUESTION_PREREQUISITE,
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_COMPOUND_ARTIFACT,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_CHILD_ANSWER,
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_COMPOUND_ARTIFACT,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_LEAF_RESULT,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_UPHILL_ANSWER,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_EXECUTE_LEAF,
@@ -15,7 +17,6 @@ from objective_agent_runtime_step import (
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ROLL_PREREQUISITE_READINESS,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ROUTE_CHILD_QUESTION,
 )
-
 
 # ============================================================
 # PROJECT CRANKSHAFT V5.43.1 / V5.47.1 / V5.47.2
@@ -43,6 +44,9 @@ from objective_agent_runtime_step import (
 CRANKSHAFT_STEP_CARRYFORWARD_VERSION = "v5_43_1_step_carryforward"
 CRANKSHAFT_STEP_CARRYFORWARD_KIND = "crankshaft_step_carryforward"
 
+# V5.68: Sequential spread compound artifact cap.
+SPREAD_COMPOUND_ARTIFACT_CAP = 800
+
 
 CARRYFORWARD_INPUT_BY_STEP_TYPE: dict[str, str] = {
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ROUTE_CHILD_QUESTION: (
@@ -64,6 +68,10 @@ CARRYFORWARD_INPUT_BY_STEP_TYPE: dict[str, str] = {
     ),
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_EXECUTE_LEAF: "leaf_execution_result",
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_LEAF_RESULT: "leaf_consumption_result",
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_COMPOUND_ARTIFACT: "compound_artifact_result",
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_COMPOUND_ARTIFACT: (
+        "compound_artifact_consumption_result"
+    ),
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_PAUSE_REPORT: "",
 }
 
@@ -76,6 +84,8 @@ BRIDGE_CARRYFORWARD_INPUT_NAMES = [
     "leaf_execution_result",
     "completed_leaf_task_ids",
     "leaf_consumption_result",
+    "compound_artifact_result",
+    "compound_artifact_consumption_result",
     "answer_context_report",
     "child_answer_result",
     "child_answer_consumption_result",
@@ -167,6 +177,14 @@ class CrankshaftStepCarryforwardState:
     # V5.67.2: proposal text that travels with the activation signal.
     # Extracted from child_proposal candidate before it is cleared.
     activate_child_proposal_text: str = ""
+
+    # V5.68: Sequential spread system state.
+    # Empty routing mode means the normal single-child path is active.
+    spread_routing_mode: str = ""
+    spread_target_children: list[str] = field(default_factory=list)
+    spread_completed_children: list[str] = field(default_factory=list)
+    spread_compound_artifact: str = ""
+    spread_cycle_complete: bool = False
 
     artifacts_by_input_name: dict[str, Any] = field(default_factory=dict)
     live_candidate_material_by_decision_point: dict[str, CrankshaftLiveCandidateMaterial] = field(
@@ -291,6 +309,76 @@ def _extract_target_from_proposal_text(proposal_text: str) -> str:
 
     return ""
 
+def _extract_spread_targets_from_proposal(proposal_text: str) -> list[str]:
+    """
+    Extract all TARGET: lines from a proposal response.
+
+    One TARGET means the existing single-child path remains active.
+    Multiple TARGET lines activate V5.68 sequential spread mode.
+    """
+    if not proposal_text:
+        return []
+
+    stripped = proposal_text.strip()
+    if stripped.startswith("{") and '"response"' in stripped:
+        import json as _json
+
+        try:
+            parsed = _json.loads(stripped)
+            inner = _clean_text(parsed.get("response", ""))
+
+            if inner:
+                proposal_text = inner
+        except Exception:
+            pass
+
+    targets: list[str] = []
+
+    for line in proposal_text.splitlines():
+        line = line.strip()
+
+        if line.upper().startswith("TARGET:"):
+            target = _clean_text(line[7:])
+
+            if target:
+                targets.append(target)
+
+    return targets
+
+
+def _node_label_by_id(tree: Any, node_id: str, fallback: str = "") -> str:
+    if tree is None or not node_id:
+        return fallback
+
+    nodes_by_id = getattr(tree, "nodes_by_id", {}) or {}
+
+    if not isinstance(nodes_by_id, dict):
+        return fallback
+
+    node = nodes_by_id.get(node_id)
+
+    if node is None:
+        return fallback
+
+    return _clean_text(getattr(node, "label", fallback)) or fallback
+
+
+def _build_next_child_proposal(
+    compound_artifact: str,
+    child_label: str,
+) -> str:
+    cleaned_compound = _clean_text(compound_artifact)
+    cleaned_child_label = _clean_text(child_label)
+
+    if cleaned_compound:
+        return (
+            "Here is what has been established so far: "
+            f"{cleaned_compound}. "
+            f"Now address: {cleaned_child_label}."
+        )
+
+    return f"Now address: {cleaned_child_label}."
+
 def _extract_proposal_body(proposal_text: str) -> str:
     """
     Extract the PROPOSAL: line content from a raw proposal response.
@@ -324,8 +412,10 @@ def _proposal_candidate_texts(candidate: Any) -> list[str]:
     """
     Return possible text fields from child_proposal candidate material.
 
-    V5.59 prefers raw_response because the parser may extract only PROPOSAL
-    into parsed_text, which would drop the TARGET line.
+    V5.68.1: Spread routing needs the fullest raw proposal text available.
+    The parser may extract only the first PROPOSAL body into parsed_text,
+    which drops later TARGET lines. Therefore, prefer raw_response and
+    nested source_metadata raw fields before parsed_text.
     """
     texts: list[str] = []
 
@@ -335,53 +425,90 @@ def _proposal_candidate_texts(candidate: Any) -> list[str]:
         if cleaned and cleaned not in texts:
             texts.append(cleaned)
 
+    def add_from_mapping(mapping: Any) -> None:
+        if not isinstance(mapping, dict):
+            return
+
+        for text_key in [
+            "raw_response",
+            "raw_text",
+            "response_text",
+            "raw_output",
+            "text",
+            "output",
+            "result",
+            "parsed_text",
+            "result_summary",
+        ]:
+            add(mapping.get(text_key, ""))
+
+    def add_from_object(obj: Any) -> None:
+        if obj is None:
+            return
+
+        for text_key in [
+            "raw_response",
+            "raw_text",
+            "response_text",
+            "raw_output",
+            "text",
+            "output",
+            "result",
+            "parsed_text",
+            "result_summary",
+        ]:
+            add(getattr(obj, text_key, ""))
+
     if candidate is None:
         return texts
 
-    if hasattr(candidate, "raw_response"):
-        add(getattr(candidate, "raw_response", ""))
+    # Prefer full raw candidate surfaces first.
+    add_from_object(candidate)
 
-    if hasattr(candidate, "parsed_text"):
-        add(getattr(candidate, "parsed_text", ""))
+    metadata = {}
 
     if isinstance(candidate, dict):
-        add(candidate.get("raw_response", ""))
-        add(candidate.get("parsed_text", ""))
-        add(candidate.get("result_summary", ""))
-
-        # V5.60.2: The parser stores the full structured provider output
-        # under source_metadata.parsed_output.raw_text. This preserves TARGET.
-        meta = candidate.get("metadata", {}) or {}
-        if isinstance(meta, dict):
-            sm = meta.get("source_metadata", {}) or {}
-            if isinstance(sm, dict):
-                po = sm.get("parsed_output", {}) or {}
-                if isinstance(po, dict):
-                    add(po.get("raw_text", ""))
-
+        add_from_mapping(candidate)
         metadata = candidate.get("metadata", {}) or {}
+    else:
+        metadata = getattr(candidate, "metadata", {}) or {}
 
-        if isinstance(metadata, dict):
-            source_metadata = metadata.get("source_metadata", {}) or {}
+    if isinstance(metadata, dict):
+        add_from_mapping(metadata)
 
-            if isinstance(source_metadata, dict):
-                for nested_key in [
-                    "provider_result",
-                    "provider_bridge_result",
-                    "parsed_output",
-                ]:
-                    nested = source_metadata.get(nested_key, {}) or {}
+        source_metadata = metadata.get("source_metadata", {}) or {}
 
-                    if isinstance(nested, dict):
-                        for text_key in [
-                            "raw_output",
-                            "response_text",
-                            "parsed_text",
-                            "text",
-                            "output",
-                            "result",
-                        ]:
-                            add(nested.get(text_key, ""))
+        if isinstance(source_metadata, dict):
+            # These are the most important V5.68.1 recovery paths.
+            # They preserve every TARGET line from the provider response.
+            for nested_key in [
+                "parsed_output",
+                "provider_bridge_result",
+                "provider_result",
+                "prompt_record",
+            ]:
+                add_from_mapping(source_metadata.get(nested_key, {}) or {})
+
+            provider_bridge_result = source_metadata.get("provider_bridge_result")
+            provider_result = source_metadata.get("provider_result")
+
+            add_from_object(provider_bridge_result)
+            add_from_object(provider_result)
+
+            # Some provider envelopes store the Ollama JSON string as raw_output.
+            # _extract_spread_targets_from_proposal can unwrap {"response": "..."}.
+            for nested_key in [
+                "parsed_output",
+                "provider_bridge_result",
+                "provider_result",
+            ]:
+                nested = source_metadata.get(nested_key, {}) or {}
+
+                if isinstance(nested, dict):
+                    add_from_mapping(nested)
+
+                    nested_metadata = nested.get("metadata", {}) or {}
+                    add_from_mapping(nested_metadata)
 
     add(candidate if isinstance(candidate, str) else "")
 
@@ -784,6 +911,12 @@ def update_step_carryforward_after_bridge_result(
     activate_child_node_id = ""
     activate_child_proposal_text = ""
 
+    spread_routing_mode = state.spread_routing_mode
+    spread_target_children = list(state.spread_target_children)
+    spread_completed_children = list(state.spread_completed_children)
+    spread_compound_artifact = state.spread_compound_artifact
+    spread_cycle_complete = state.spread_cycle_complete
+
     warning_flags = list(state.warning_flags)
     blocking_flags = list(state.blocking_flags)
 
@@ -825,6 +958,11 @@ def update_step_carryforward_after_bridge_result(
             last_step_type=step_type,
             last_result_ref=result_ref,
             last_owner_node_id=owner_node_id,
+            spread_routing_mode=spread_routing_mode,
+            spread_target_children=spread_target_children,
+            spread_completed_children=spread_completed_children,
+            spread_compound_artifact=spread_compound_artifact,
+            spread_cycle_complete=spread_cycle_complete,
             artifacts_by_input_name=artifacts,
             live_candidate_material_by_decision_point=live_candidate_material,
             workflow=updated_workflow,
@@ -853,24 +991,65 @@ def update_step_carryforward_after_bridge_result(
             _clean_text(getattr(child_question_plan, "target_node_label", ""))
             or owner_label
         )
+        route_parent_node_id = (
+            _clean_text(getattr(child_question_plan, "source_node_id", ""))
+            or _clean_text(_workflow_value(updated_workflow, "source_node_id", ""))
+            or owner_node_id
+        )
 
         # V5.59: Try to override with qwen3-chosen TARGET from the child
         # proposal response. Routing intelligence is additive and never
         # blocking; unmatched names fall back to the existing child plan.
         proposal_candidate = live_candidate_material.get("child_proposal")
         named_target = ""
+        spread_target_labels: list[str] = []
+        spread_target_node_ids: list[str] = []
 
         for proposal_text in _proposal_candidate_texts(proposal_candidate):
-            named_target = _extract_target_from_proposal_text(proposal_text)
+            candidate_named_target = _extract_target_from_proposal_text(
+                proposal_text
+            )
+            candidate_spread_target_labels = _extract_spread_targets_from_proposal(
+                proposal_text
+            )
 
-            if named_target:
+            if candidate_named_target and not named_target:
+                named_target = candidate_named_target
+
+            if len(candidate_spread_target_labels) > len(spread_target_labels):
+                spread_target_labels = list(candidate_spread_target_labels)
+
+            if len(spread_target_labels) > 1:
                 break
+
+        if len(spread_target_labels) > 1:
+            for target_label in spread_target_labels:
+                matched_spread_id = _find_child_node_id_by_label(
+                    target_label=target_label,
+                    tree=state.objective_tree,
+                    parent_node_id=route_parent_node_id,
+                )
+
+                if (
+                    matched_spread_id
+                    and matched_spread_id not in spread_target_node_ids
+                ):
+                    spread_target_node_ids.append(matched_spread_id)
+
+            if len(spread_target_node_ids) > 1:
+                route_target_node_id = spread_target_node_ids[0]
+                route_target_node_label = _node_label_by_id(
+                    state.objective_tree,
+                    route_target_node_id,
+                    route_target_node_label,
+                )
+                warning_flags.append("v5_68_sequential_spread_targets_detected")
 
         if named_target:
             matched_id = _find_child_node_id_by_label(
                 target_label=named_target,
                 tree=state.objective_tree,
-                parent_node_id=owner_node_id,
+                parent_node_id=route_parent_node_id,
             )
 
             if matched_id:
@@ -911,6 +1090,7 @@ def update_step_carryforward_after_bridge_result(
                 "v5_43_slice": "V5.43.1",
                 "v5_57_child_activation_target": True,
                 "v5_59_routing_intelligence_target": True,
+                "v5_68_route_parent_node_id": route_parent_node_id,
                 "target_node_id": route_target_node_id,
                 "target_node_label": route_target_node_label,
                 "next_expected_step_type": (
@@ -933,6 +1113,7 @@ def update_step_carryforward_after_bridge_result(
                 "derived_from_result_ref": result_ref,
                 "carryforward_support_artifact": True,
                 "v5_59_routing_intelligence_target": True,
+                "v5_68_route_parent_node_id": route_parent_node_id,
                 "target_node_id": route_target_node_id,
                 "target_node_label": route_target_node_label,
             },
@@ -953,6 +1134,27 @@ def update_step_carryforward_after_bridge_result(
                     break
 
             live_candidate_material.pop("child_proposal", None)
+
+            # V5.68: Multiple TARGET lines activate sequential spread mode.
+            # A single target preserves the existing single-child path.
+            if len(spread_target_node_ids) > 1:
+                spread_routing_mode = "sequential"
+                spread_target_children = list(spread_target_node_ids)
+                spread_completed_children = []
+                spread_compound_artifact = ""
+                spread_cycle_complete = False
+                route_target_node_id = spread_target_node_ids[0]
+                route_target_node_label = _node_label_by_id(
+                    state.objective_tree,
+                    route_target_node_id,
+                    route_target_node_label,
+                )
+            else:
+                spread_routing_mode = ""
+                spread_target_children = []
+                spread_completed_children = []
+                spread_compound_artifact = ""
+                spread_cycle_complete = False
 
             # V5.57/V5.67.2: Signal UI to activate the routed child workflow
             # owner, carrying the accepted proposal text on the same boundary.
@@ -1181,6 +1383,40 @@ def update_step_carryforward_after_bridge_result(
         if is_root_node:
             parent_node_id = ""
 
+        # V5.68: Advance sequential spread state after a child answer is
+        # consumed. This preserves single-child behavior when no spread is
+        # active.
+        if spread_routing_mode == "sequential" and spread_target_children:
+            just_completed = owner_node_id
+
+            if just_completed and just_completed not in spread_completed_children:
+                spread_completed_children = spread_completed_children + [
+                    just_completed
+                ]
+
+            remaining_children = [
+                child_id
+                for child_id in spread_target_children
+                if child_id not in spread_completed_children
+            ]
+
+            if remaining_children:
+                activate_child_node_id = remaining_children[0]
+                next_child_label = _node_label_by_id(
+                    state.objective_tree,
+                    activate_child_node_id,
+                    activate_child_node_id,
+                )
+                activate_child_proposal_text = _build_next_child_proposal(
+                    spread_compound_artifact,
+                    next_child_label,
+                )
+                spread_cycle_complete = False
+            else:
+                activate_child_node_id = ""
+                activate_child_proposal_text = ""
+                spread_cycle_complete = True
+
         # V5.51: Reset per-cycle artifacts and candidate material.
         artifacts = {}
         live_candidate_material = {}
@@ -1196,8 +1432,13 @@ def update_step_carryforward_after_bridge_result(
             last_owner_node_id=owner_node_id,
             propagate_to_parent_node_id=parent_node_id,
             completed_child_synthesis=child_synthesis_text,
-            activate_child_node_id="",
-            activate_child_proposal_text="",
+            activate_child_node_id=activate_child_node_id,
+            activate_child_proposal_text=activate_child_proposal_text,
+            spread_routing_mode=spread_routing_mode,
+            spread_target_children=spread_target_children,
+            spread_completed_children=spread_completed_children,
+            spread_compound_artifact=spread_compound_artifact,
+            spread_cycle_complete=spread_cycle_complete,
             artifacts_by_input_name=artifacts,
             live_candidate_material_by_decision_point=live_candidate_material,
             workflow=updated_workflow,
@@ -1274,6 +1515,60 @@ def update_step_carryforward_after_bridge_result(
                 owner_node_label=owner_label,
             )
 
+    elif step_type == OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_COMPOUND_ARTIFACT:
+        handler_result = _handler_result_from_one_step_result(one_step_result)
+        handler_metadata = _metadata_from_source(handler_result)
+        compound_text = _clean_text(
+            handler_metadata.get("compound_artifact_text", "")
+        )
+
+        artifacts["compound_artifact_result"] = CrankshaftCarryforwardArtifact(
+            artifact_kind="compound_artifact_result",
+            result_id=result_id,
+            source_step_type=step_type,
+            executed=True,
+            asking_node_id=owner_node_id,
+            asking_node_label=owner_label,
+            target_node_id=owner_node_id,
+            target_node_label=owner_label,
+            metadata={
+                "v5_68_compound_artifact_result": True,
+                "compound_artifact_text": compound_text,
+                "next_expected_step_type": (
+                    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_COMPOUND_ARTIFACT
+                ),
+            },
+        )
+
+    elif step_type == OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_COMPOUND_ARTIFACT:
+        compound_result = artifacts.get("compound_artifact_result")
+        compound_metadata = _metadata_from_source(compound_result)
+        new_compound_text = _clean_text(
+            compound_metadata.get("compound_artifact_text", "")
+        )
+
+        if new_compound_text:
+            spread_compound_artifact = new_compound_text[
+                :SPREAD_COMPOUND_ARTIFACT_CAP
+            ]
+
+        artifacts["compound_artifact_consumption_result"] = (
+            CrankshaftCarryforwardArtifact(
+                artifact_kind="compound_artifact_consumption_result",
+                result_id=result_id,
+                source_step_type=step_type,
+                consumed=True,
+                asking_node_id=owner_node_id,
+                asking_node_label=owner_label,
+                target_node_id=owner_node_id,
+                target_node_label=owner_label,
+                metadata={
+                    "v5_68_compound_artifact_consumed": True,
+                    "compound_artifact_len": len(spread_compound_artifact),
+                },
+            )
+        )
+
     elif step_type == OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_LEAF_RESULT:
         artifacts["leaf_consumption_result"] = CrankshaftCarryforwardArtifact(
             artifact_kind="leaf_consumption_result",
@@ -1321,6 +1616,11 @@ def update_step_carryforward_after_bridge_result(
         last_owner_node_id=owner_node_id,
         activate_child_node_id=activate_child_node_id,
         activate_child_proposal_text=activate_child_proposal_text,
+        spread_routing_mode=spread_routing_mode,
+        spread_target_children=spread_target_children,
+        spread_completed_children=spread_completed_children,
+        spread_compound_artifact=spread_compound_artifact,
+        spread_cycle_complete=spread_cycle_complete,
         artifacts_by_input_name=artifacts,
         live_candidate_material_by_decision_point=live_candidate_material,
         workflow=updated_workflow,

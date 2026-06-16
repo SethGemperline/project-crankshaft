@@ -100,7 +100,7 @@ def test_runtime_step_types_cover_v5_25_candidate_actions() -> None:
     assert OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_SURFACE_MISSING_OWNER in OBJECTIVE_AGENT_RUNTIME_STEP_TYPES
     assert OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_PAUSE_REPORT in OBJECTIVE_AGENT_RUNTIME_STEP_TYPES
 
-    assert len(OBJECTIVE_AGENT_RUNTIME_STEP_TYPES) == 12
+    assert len(OBJECTIVE_AGENT_RUNTIME_STEP_TYPES) == 14
 
     print("PASS: runtime_step_types_cover_v5_25_candidate_actions")
     print()

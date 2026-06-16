@@ -9,7 +9,9 @@ from objective_agent_runtime_step import (
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ANSWER_CHILD_QUESTION,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ANSWER_UPHILL,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_COMPLETE_CHILD_QUESTION_PREREQUISITE,
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_COMPOUND_ARTIFACT,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_CHILD_ANSWER,
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_COMPOUND_ARTIFACT,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_LEAF_RESULT,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_UPHILL_ANSWER,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_EXECUTE_LEAF,
@@ -936,6 +938,110 @@ def _scan_consume_leaf_result_candidate(
         scanner_id=scan_id,
     )
 
+def _scan_compound_artifact_candidate(
+    *,
+    scan_id: str,
+    spread_routing_mode: str,
+    spread_compound_artifact: str,
+    latest_child_result_text: str,
+    compound_artifact_result: Any,
+    workflow: Any,
+) -> Optional[ObjectiveAgentRuntimeStep]:
+    cleaned_mode = _clean_text(spread_routing_mode)
+
+    # V5.68: Parallel is recognized but not implemented yet.
+    # Treat it as sequential at this boundary so it cannot crash or block.
+    if cleaned_mode == "parallel":
+        cleaned_mode = "sequential"
+
+    if cleaned_mode != "sequential":
+        return None
+
+    cleaned_child_result = _clean_text(latest_child_result_text)
+
+    if not cleaned_child_result:
+        return None
+
+    if _bool_attr(compound_artifact_result, "executed"):
+        return None
+
+    return make_objective_agent_runtime_step(
+        step_id=f"{scan_id}_compound_artifact",
+        step_type=OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_COMPOUND_ARTIFACT,
+        status=OBJECTIVE_AGENT_RUNTIME_STEP_STATUS_ELIGIBLE,
+        title="Generate compound artifact from child results",
+        rationale="Sequential spread: new child result available for integration.",
+        metadata={
+            "spread_routing_mode": cleaned_mode,
+            "spread_compound_artifact": _clean_text(spread_compound_artifact),
+            "latest_child_result_text": cleaned_child_result,
+            "node_label": _text_attr(workflow, "source_node_label"),
+            "node_id": _text_attr(workflow, "source_node_id"),
+            "completed_child_label": _text_attr(workflow, "source_node_label"),
+            "v5_68_compound_artifact_step": True,
+        },
+        workflow_refs=_workflow_ref(workflow),
+        expected_mutation=make_runtime_step_expected_mutation(
+            mutation_kind="compound_artifact",
+            mutation_summary="Parent integrates child result into compound artifact.",
+            expected_result_ref="live_compound_artifact_result",
+            expected_completion_signal="compound_artifact_complete",
+        ),
+        boundary=make_runtime_step_boundary(),
+        eligible=True,
+        eligibility_reason="Sequential spread child result ready to compound.",
+        priority=65,
+        scanner_id=scan_id,
+        warning_flags=(
+            ["v5_68_parallel_mode_fell_back_to_sequential"]
+            if _clean_text(spread_routing_mode) == "parallel"
+            else []
+        ),
+    )
+
+
+def _scan_consume_compound_artifact_candidate(
+    *,
+    scan_id: str,
+    compound_artifact_result: Any,
+    compound_artifact_consumption_result: Any,
+    workflow: Any,
+) -> Optional[ObjectiveAgentRuntimeStep]:
+    if not _artifact_present(compound_artifact_result):
+        return None
+
+    if not _bool_attr(compound_artifact_result, "executed"):
+        return None
+
+    if _bool_attr(compound_artifact_consumption_result, "consumed"):
+        return None
+
+    return make_objective_agent_runtime_step(
+        step_id=f"{scan_id}_consume_compound_artifact",
+        step_type=OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_COMPOUND_ARTIFACT,
+        status=OBJECTIVE_AGENT_RUNTIME_STEP_STATUS_ELIGIBLE,
+        title="Consume compound artifact",
+        rationale="Sequential spread compound artifact is ready to update carryforward state.",
+        source_refs=[
+            make_runtime_step_ref(
+                ref_type="compound_artifact_result",
+                ref_id=_text_attr(compound_artifact_result, "result_id"),
+                label="Compound artifact result",
+            )
+        ],
+        workflow_refs=_workflow_ref(workflow),
+        expected_mutation=make_runtime_step_expected_mutation(
+            mutation_kind="consume_compound_artifact",
+            mutation_summary="Consume compound artifact into spread carryforward state.",
+            expected_result_ref="compound_artifact_consumption_result",
+            expected_completion_signal="compound_artifact_consumed",
+        ),
+        boundary=make_runtime_step_boundary(),
+        eligible=True,
+        eligibility_reason="Compound artifact result is pending carryforward consumption.",
+        priority=64,
+        scanner_id=scan_id,
+    )
 
 def _scan_roll_prerequisite_readiness_candidate(
     *,
@@ -1243,6 +1349,11 @@ def scan_runtime_eligible_steps(
     leaf_execution_result: Any = None,
     completed_leaf_task_ids: Optional[list[str]] = None,
     leaf_consumption_result: Any = None,
+    spread_routing_mode: str = "",
+    spread_compound_artifact: str = "",
+    latest_child_result_text: str = "",
+    compound_artifact_result: Any = None,
+    compound_artifact_consumption_result: Any = None,
     answer_context_report: Any = None,
     child_answer_result: Any = None,
     child_answer_consumption_result: Any = None,
@@ -1275,6 +1386,8 @@ def scan_runtime_eligible_steps(
         "leaf_realization_result": leaf_realization_result,
         "leaf_execution_result": leaf_execution_result,
         "leaf_consumption_result": leaf_consumption_result,
+        "compound_artifact_result": compound_artifact_result,
+        "compound_artifact_consumption_result": compound_artifact_consumption_result,
         "answer_context_report": answer_context_report,
         "child_answer_result": child_answer_result,
         "child_answer_consumption_result": child_answer_consumption_result,
@@ -1295,6 +1408,15 @@ def scan_runtime_eligible_steps(
 
     if completed_leaf_task_ids:
         inspected.append("completed_leaf_task_ids")
+
+    if spread_routing_mode:
+        inspected.append("spread_routing_mode")
+
+    if spread_compound_artifact:
+        inspected.append("spread_compound_artifact")
+
+    if latest_child_result_text:
+        inspected.append("latest_child_result_text")
 
     if missing_owner_records:
         inspected.append("missing_owner_records")
@@ -1342,6 +1464,20 @@ def scan_runtime_eligible_steps(
             scan_id=cleaned_scan_id,
             completed_leaf_task_ids=list(completed_leaf_task_ids or []),
             leaf_consumption_result=leaf_consumption_result,
+            workflow=workflow,
+        ),
+        _scan_compound_artifact_candidate(
+            scan_id=cleaned_scan_id,
+            spread_routing_mode=spread_routing_mode,
+            spread_compound_artifact=spread_compound_artifact,
+            latest_child_result_text=latest_child_result_text,
+            compound_artifact_result=compound_artifact_result,
+            workflow=workflow,
+        ),
+        _scan_consume_compound_artifact_candidate(
+            scan_id=cleaned_scan_id,
+            compound_artifact_result=compound_artifact_result,
+            compound_artifact_consumption_result=compound_artifact_consumption_result,
             workflow=workflow,
         ),
         _scan_roll_prerequisite_readiness_candidate(
@@ -1627,7 +1763,7 @@ def objective_agent_runtime_scanner_boundary_summary() -> list[str]:
     return [
         "V5.25.2 scans known runtime artifacts and returns eligible RuntimeStep candidates.",
         "It uses the V5.25.1 RuntimeStep contract.",
-        "It can identify candidate steps for child-question routing, child answering, child answer consumption, child-question prerequisite completion, leaf realization, leaf execution, leaf result consumption, readiness rollup, uphill answer, uphill answer consumption, missing-owner reporting, and pause reporting.",
+        "It can identify candidate steps for child-question routing, child answering, child answer consumption, child-question prerequisite completion, leaf realization, leaf execution, leaf result consumption, compound artifact build/consumption, readiness rollup, uphill answer, uphill answer consumption, missing-owner reporting, and pause reporting.",
         "It does not choose the next step.",
         "It does not execute any step.",
         "It does not run a loop.",

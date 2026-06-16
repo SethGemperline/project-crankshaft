@@ -345,6 +345,7 @@ class CrankshaftMainWindow(QMainWindow):
         self.runtime_accumulated_output: str = ""   # V5.64: appends across cycles
         self.runtime_accumulated_output_capture_metadata: dict[str, Any] = {}
         self.runtime_cycle_index: list[dict[str, Any]] = []
+        self.latest_spread_child_result_text: str = ""
         self._last_activated_child_id: str = ""
 
         self.ollama_config = make_default_ollama_config()
@@ -724,6 +725,38 @@ class CrankshaftMainWindow(QMainWindow):
                     self.runtime_accumulated_output_capture_metadata
                 ),
                 "runtime_cycle_index": list(self.runtime_cycle_index),
+                "spread_routing_mode": getattr(
+                    self.step_carryforward_state,
+                    "spread_routing_mode",
+                    "",
+                ),
+                "spread_target_children": list(
+                    getattr(
+                        self.step_carryforward_state,
+                        "spread_target_children",
+                        [],
+                    )
+                    or []
+                ),
+                "spread_completed_children": list(
+                    getattr(
+                        self.step_carryforward_state,
+                        "spread_completed_children",
+                        [],
+                    )
+                    or []
+                ),
+                "spread_compound_artifact": getattr(
+                    self.step_carryforward_state,
+                    "spread_compound_artifact",
+                    "",
+                ),
+                "spread_cycle_complete": getattr(
+                    self.step_carryforward_state,
+                    "spread_cycle_complete",
+                    False,
+                ),
+                "latest_spread_child_result_text": self.latest_spread_child_result_text,
             },
             global_session_history=self.global_session_history,
             global_step_count=self.global_step_count,
@@ -1178,6 +1211,7 @@ class CrankshaftMainWindow(QMainWindow):
         self,
         child_node_id: str,
         proposal_text: str = "",
+        spread_state: Optional[dict[str, Any]] = None,
     ) -> None:
         tree = self.map_panel.tree
 
@@ -1274,6 +1308,8 @@ class CrankshaftMainWindow(QMainWindow):
             workflow=child_workflow,
             objective_tree=self.map_panel.tree,
         )
+        self._apply_spread_state_snapshot(spread_state)
+        self.latest_spread_child_result_text = ""
 
         if self.runtime_child_question_plan is not None:
             # V5.61.2: Inject a marker so the corpse proves the grandchild plan
@@ -1351,6 +1387,7 @@ class CrankshaftMainWindow(QMainWindow):
         parent_node_id: str,
         child_synthesis: str,
         child_node_id: str = "",
+        spread_state: Optional[dict[str, Any]] = None,
     ) -> None:
         tree = self.map_panel.tree
 
@@ -1410,6 +1447,7 @@ class CrankshaftMainWindow(QMainWindow):
             workflow=parent_workflow,
             objective_tree=self.map_panel.tree,
         )
+        self._apply_spread_state_snapshot(spread_state)
         # V5.52: The propagated parent already has a completed child result.
         # Do not pass a child-question plan into the scanner, or route_child_question
         # remains eligible and wins priority over answer_uphill.
@@ -1430,6 +1468,7 @@ class CrankshaftMainWindow(QMainWindow):
         parent_node_id: str,
         child_synthesis: str,
         child_node_id: str = "",
+        spread_state: Optional[dict[str, Any]] = None,
     ) -> None:
         parent_workflow = self.workflow_by_node_id.get(parent_node_id)
 
@@ -1438,6 +1477,7 @@ class CrankshaftMainWindow(QMainWindow):
                 parent_node_id,
                 child_synthesis,
                 child_node_id=child_node_id,
+                spread_state=spread_state,
             )
             return
 
@@ -1464,6 +1504,7 @@ class CrankshaftMainWindow(QMainWindow):
             workflow=parent_workflow,
             objective_tree=self.map_panel.tree,
         )
+        self._apply_spread_state_snapshot(spread_state)
         # V5.52b / V5.57: The restored parent already has a completed child
         # result. Do not restore a child-question plan.
         self.runtime_child_question_plan = None
@@ -1489,6 +1530,172 @@ class CrankshaftMainWindow(QMainWindow):
         self.status_bar.show_ready(
             f"Parent restored: {parent_label}"
         )
+
+    def _spread_state_snapshot(self) -> dict[str, Any]:
+        state = self.step_carryforward_state
+
+        return {
+            "spread_routing_mode": getattr(state, "spread_routing_mode", ""),
+            "spread_target_children": list(
+                getattr(state, "spread_target_children", []) or []
+            ),
+            "spread_completed_children": list(
+                getattr(state, "spread_completed_children", []) or []
+            ),
+            "spread_compound_artifact": getattr(
+                state,
+                "spread_compound_artifact",
+                "",
+            ),
+            "spread_cycle_complete": bool(
+                getattr(state, "spread_cycle_complete", False)
+            ),
+        }
+
+    def _apply_spread_state_snapshot(
+        self,
+        spread_state: Optional[dict[str, Any]],
+    ) -> None:
+        if not spread_state or self.step_carryforward_state is None:
+            return
+
+        self.step_carryforward_state = replace(
+            self.step_carryforward_state,
+            spread_routing_mode=str(spread_state.get("spread_routing_mode", "") or ""),
+            spread_target_children=list(
+                spread_state.get("spread_target_children", []) or []
+            ),
+            spread_completed_children=list(
+                spread_state.get("spread_completed_children", []) or []
+            ),
+            spread_compound_artifact=str(
+                spread_state.get("spread_compound_artifact", "") or ""
+            ),
+            spread_cycle_complete=bool(
+                spread_state.get("spread_cycle_complete", False)
+            ),
+        )
+
+    def _spread_followup_proposal_text(self, child_node_id: str) -> str:
+        tree = self.map_panel.tree
+        child_node = (
+            tree.nodes_by_id.get(child_node_id)
+            if tree is not None and child_node_id
+            else None
+        )
+        child_label = (
+            getattr(child_node, "label", "")
+            if child_node is not None
+            else ""
+        ) or child_node_id or "next child"
+
+        compound = str(
+            getattr(
+                self.step_carryforward_state,
+                "spread_compound_artifact",
+                "",
+            )
+            or ""
+        ).strip()
+
+        if compound:
+            return (
+                "Here is the compound artifact established so far: "
+                f"{compound}\n\n"
+                f"Now continue the sequential spread by addressing {child_label}."
+            )
+
+        return f"Continue the sequential spread by addressing {child_label}."
+
+    def _inject_compound_artifact_for_synthesis(self) -> None:
+        compound = str(
+            getattr(
+                self.step_carryforward_state,
+                "spread_compound_artifact",
+                "",
+            )
+            or ""
+        ).strip()
+
+        if not compound:
+            return
+
+        workflow = self.step_carryforward_state.workflow or self.runtime_workflow
+        owner_node_id = getattr(workflow, "source_node_id", "") or self.active_node_id
+        owner_node_label = getattr(workflow, "source_node_label", "") or owner_node_id
+
+        live_candidate_material = dict(
+            self.step_carryforward_state.live_candidate_material_by_decision_point
+        )
+
+        live_candidate_material["compound_artifact"] = CrankshaftLiveCandidateMaterial(
+            decision_point="compound_artifact",
+            owner_node_id=owner_node_id,
+            owner_node_label=owner_node_label,
+            source_step_type="consume_compound_artifact",
+            source_result_ref="compound_artifact_consumption_result",
+            parsed_text=compound,
+            raw_response=compound,
+            metadata={
+                "v5_68_compound_artifact_for_synthesis": True,
+                "compound_artifact_len": len(compound),
+            },
+        )
+
+        # Reuse the existing answer_synthesis child_results path so the
+        # scanner and synthesis handler do not need a second special case.
+        live_candidate_material["child_results"] = [
+            {
+                "node_label": "Compound artifact",
+                "summary": compound,
+                "v5_68_compound_artifact_child_result": True,
+            }
+        ]
+
+        self.step_carryforward_state = replace(
+            self.step_carryforward_state,
+            live_candidate_material_by_decision_point=live_candidate_material,
+            spread_cycle_complete=True,
+        )
+
+        self.runtime_child_question_plan = None
+        self.runtime_pending_leaf_task_ids = []
+        self.latest_spread_child_result_text = ""
+
+    def _activate_next_spread_child_after_compound(self) -> bool:
+        if self.step_carryforward_state.last_step_type != "consume_compound_artifact":
+            return False
+
+        if getattr(self.step_carryforward_state, "spread_routing_mode", "") != "sequential":
+            return False
+
+        target_children = list(
+            getattr(self.step_carryforward_state, "spread_target_children", []) or []
+        )
+        completed_children = list(
+            getattr(self.step_carryforward_state, "spread_completed_children", []) or []
+        )
+
+        remaining_children = [
+            child_id
+            for child_id in target_children
+            if child_id not in completed_children
+        ]
+
+        if remaining_children:
+            spread_state = self._spread_state_snapshot()
+            next_child_id = remaining_children[0]
+            proposal_text = self._spread_followup_proposal_text(next_child_id)
+            self.latest_spread_child_result_text = ""
+            self._activate_child_node(
+                next_child_id,
+                proposal_text=proposal_text,
+                spread_state=spread_state,
+            )
+            return True
+
+        self._inject_compound_artifact_for_synthesis()
+        return False
 
     def _current_runtime_display_node_id(self) -> str:
         selected_node_id = getattr(self.map_panel, "selected_node_id", "") or ""
@@ -1579,6 +1786,17 @@ class CrankshaftMainWindow(QMainWindow):
             "pending_leaf_task_ids": self.runtime_pending_leaf_task_ids,
             "trace_registry": self.trace_registry,
             "handler_registry": self.handler_registry,
+            "spread_routing_mode": getattr(
+                self.step_carryforward_state,
+                "spread_routing_mode",
+                "",
+            ),
+            "spread_compound_artifact": getattr(
+                self.step_carryforward_state,
+                "spread_compound_artifact",
+                "",
+            ),
+            "latest_child_result_text": self.latest_spread_child_result_text,
             **carryforward_kwargs,
         }
 
@@ -1782,6 +2000,18 @@ class CrankshaftMainWindow(QMainWindow):
         child_activation_id = (
             self.step_carryforward_state.activate_child_node_id or ""
         )
+        spread_state = self._spread_state_snapshot()
+        spread_child_result_ready = (
+            getattr(self.step_carryforward_state, "spread_routing_mode", "") == "sequential"
+            and self.step_carryforward_state.last_step_type == "consume_uphill_answer"
+            and bool(child_synthesis)
+        )
+
+        if spread_child_result_ready:
+            self.latest_spread_child_result_text = child_synthesis
+            # Do not jump directly to the next spread child yet.
+            # The parent must first run compound_artifact + consume_compound_artifact.
+            child_activation_id = ""
 
         root_cycle_complete = (
             self.step_carryforward_state.last_step_type == "consume_uphill_answer"
@@ -1794,12 +2024,14 @@ class CrankshaftMainWindow(QMainWindow):
                     parent_id,
                     child_synthesis,
                     child_node_id=completed_child_node_id,
+                    spread_state=spread_state,
                 )
             else:
                 self._activate_parent_node(
                     parent_id,
                     child_synthesis,
                     child_node_id=completed_child_node_id,
+                    spread_state=spread_state,
                 )
 
         self.top_bar.set_step_count(self.step_carryforward_state.step_count)
@@ -1861,9 +2093,11 @@ class CrankshaftMainWindow(QMainWindow):
                 }
             )
 
+        spread_child_activated = self._activate_next_spread_child_after_compound()
+
         # V5.57: Step #3 still belongs to the parent in history. After it is
         # recorded, switch active workflow ownership down to the routed child.
-        if child_activation_id:
+        if child_activation_id and not spread_child_activated:
             activation_proposal_text = (
                 getattr(
                     self.step_carryforward_state,
@@ -1875,6 +2109,7 @@ class CrankshaftMainWindow(QMainWindow):
             self._activate_child_node(
                 child_activation_id,
                 proposal_text=activation_proposal_text,
+                spread_state=spread_state,
             )
 
         self.handle_refresh_requested(check_provider_status=False)

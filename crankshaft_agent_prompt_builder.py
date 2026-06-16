@@ -30,13 +30,14 @@ from typing import Any, Optional
 # - No organic growth.
 
 
-CRANKSHAFT_AGENT_PROMPT_BUILDER_VERSION = "v5_65_67_agent_prompt_builder"
+CRANKSHAFT_AGENT_PROMPT_BUILDER_VERSION = "v5_68_agent_prompt_builder"
 CRANKSHAFT_PROMPT_RECORD_KIND = "crankshaft_prompt_record"
 
 CRANKSHAFT_PROMPT_TYPE_LEAF_EXECUTION = "leaf_execution"
 CRANKSHAFT_PROMPT_TYPE_OBJECTIVE_INTERPRETATION = "objective_interpretation"
 CRANKSHAFT_PROMPT_TYPE_CHILD_PROPOSAL = "child_proposal"
 CRANKSHAFT_PROMPT_TYPE_ANSWER_SYNTHESIS = "answer_synthesis"
+CRANKSHAFT_PROMPT_TYPE_COMPOUND_ARTIFACT = "compound_artifact"
 
 CRANKSHAFT_PROMPT_SECTION_INTERPRETATION = "INTERPRETATION"
 CRANKSHAFT_PROMPT_SECTION_PROPOSAL = "PROPOSAL"
@@ -542,15 +543,21 @@ def build_child_proposal_prompt(
     parent_context: str = "",
     parent_node: Any = None,
     prior_synthesis: str = "",
+    spread_eligible: bool = False,
+    episodic_index: Optional[list[Any]] = None,
 ) -> CrankshaftPromptBuildResult:
     """
-    Build the V5.45/V5.59 child proposal prompt.
+    Build the V5.45/V5.59/V5.68 child proposal prompt.
 
     V5.59 adds routing intelligence:
     qwen3 must name the child node that should receive the downhill question.
 
     V5.64 adds accumulated output so proposal routing extends established
     task output instead of restarting from a cold objective interpretation.
+
+    V5.68 adds sequential spread awareness. When spread_eligible is true,
+    the model may return multiple TARGET/PROPOSAL pairs in the order the
+    children should be engaged. Single-child behavior remains valid.
     """
 
     blockers = _common_blockers(node)
@@ -559,6 +566,7 @@ def build_child_proposal_prompt(
     cleaned_context = _clean_text(parent_context)
     cleaned_interpretation = _clean_text(interpretation)
     cleaned_prior = _clean_text(prior_synthesis)
+    episodic_lines = _episodic_index_lines(episodic_index)
 
     if not cleaned_interpretation:
         blockers.append("missing_objective_interpretation")
@@ -578,9 +586,20 @@ def build_child_proposal_prompt(
         f"Your interpretation of your objective: {cleaned_interpretation}",
         "",
         "Your child nodes:",
-        "Choose the most appropriate one for your current question.",
+        "Choose the most appropriate child or children for your current question.",
         "\n".join(child_lines) if child_lines else "[no child nodes provided]",
     ]
+
+    if episodic_lines:
+        proposal_lines.extend(
+            [
+                "",
+                "PRIOR CYCLES:",
+                *episodic_lines,
+                "",
+                "Use this compact index to avoid repeating work already completed.",
+            ]
+        )
 
     if cleaned_prior:
         proposal_lines.extend(
@@ -589,18 +608,39 @@ def build_child_proposal_prompt(
                 "ACCUMULATED TASK OUTPUT (what has been established so far):",
                 cleaned_prior,
                 "",
-                "Choose the child that best addresses what is still missing from the above.",
+                "Choose the child or children that best address what is still missing from the above.",
             ]
         )
 
-    proposal_lines.extend(
-        [
-            "",
-            "Respond in exactly this format:",
-            "TARGET: [exact name of the child node from the list above that should receive this question]",
-            "PROPOSAL: [one specific task or question to send to that child]",
-        ]
-    )
+    if spread_eligible:
+        proposal_lines.extend(
+            [
+                "",
+                "Respond in exactly this format:",
+                "If this objective needs only one child right now, respond with one TARGET/PROPOSAL pair:",
+                "TARGET: [exact name of the child node from the list above that should receive this question]",
+                "PROPOSAL: [one specific task or question to send to that child]",
+                "",
+                "If this objective needs multiple children addressed in sequence, list them in order:",
+                "TARGET: [first child]",
+                "PROPOSAL: [task for first child]",
+                "TARGET: [second child]",
+                "PROPOSAL: [task for second child]",
+                "(and so on, in the order they should be engaged)",
+                "ROUTING_MODE: sequential",
+                "",
+                "Only use multiple TARGET/PROPOSAL pairs when the children need to build on each other sequentially.",
+            ]
+        )
+    else:
+        proposal_lines.extend(
+            [
+                "",
+                "Respond in exactly this format:",
+                "TARGET: [exact name of the child node from the list above that should receive this question]",
+                "PROPOSAL: [one specific task or question to send to that child]",
+            ]
+        )
 
     prompt_text = "\n".join(proposal_lines)
 
@@ -622,6 +662,15 @@ def build_child_proposal_prompt(
             "requires_target_line": True,
             "v5_64_accumulated_output_supported": True,
             "v5_64_accumulated_output_included": bool(cleaned_prior),
+            "v5_68_spread_eligible": bool(spread_eligible),
+            "v5_68_spread_mode": (
+                "sequential"
+                if spread_eligible
+                else ""
+            ),
+            "v5_68_multi_target_prompt_supported": True,
+            "v5_68_episodic_index_available_for_proposal": bool(episodic_lines),
+            "v5_68_episodic_index_count_for_proposal": len(episodic_lines),
         },
     )
 
@@ -719,6 +768,97 @@ def build_answer_synthesis_prompt(
         blocking_flags=blockers,
     )
 
+def build_compound_artifact_prompt(
+    *,
+    node: Any,
+    parent_node: Any = None,
+    prior_compound_artifact: str = "",
+    new_child_result: str = "",
+    child_label: str = "",
+    distillation_cap: int = 800,
+) -> CrankshaftPromptBuildResult:
+    """
+    Build a V5.68 compound artifact prompt.
+
+    The compound artifact integrates a new child result into the current
+    spread-cycle artifact. It must distill rather than concatenate, because
+    this text becomes context for the next sequential child and may also be
+    used for uphill synthesis.
+    """
+
+    blockers = _common_blockers(node)
+    warnings: list[str] = []
+
+    cleaned_prior = _clean_text(prior_compound_artifact)
+    cleaned_child_result = _clean_text(new_child_result)
+    cleaned_child_label = _clean_text(child_label)
+    safe_cap = max(1, int(distillation_cap or 800))
+
+    if not cleaned_child_result:
+        blockers.append("missing_child_result_for_compound_artifact")
+
+    prompt_lines = [
+        "You are integrating child results for a parent agent. /no_think",
+        "",
+        f"Parent objective: {_node_label(node)}",
+        f"Parent of this objective: {_parent_node_label(parent_node)}",
+        "",
+    ]
+
+    if cleaned_prior:
+        prompt_lines.extend(
+            [
+                "WHAT HAS BEEN BUILT SO FAR:",
+                cleaned_prior,
+                "",
+            ]
+        )
+
+    prompt_lines.extend(
+        [
+            f"NEW RESULT FROM {cleaned_child_label.upper() or 'CHILD'}:",
+            cleaned_child_result or "[no child result provided]",
+            "",
+            "Produce a single integrated artifact that combines everything above.",
+            f"Your output must be no longer than {safe_cap} characters.",
+            "Distill, do not concatenate. Keep what matters, compress what does not.",
+            "Write only the integrated artifact text. No headers, no labels.",
+        ]
+    )
+
+    prompt_text = "\n".join(prompt_lines)
+
+    prompt_record = _record(
+        prompt_type=CRANKSHAFT_PROMPT_TYPE_COMPOUND_ARTIFACT,
+        node=node,
+        parent_node=parent_node,
+        child_results=[
+            {
+                "node_label": cleaned_child_label or "Child",
+                "summary": cleaned_child_result,
+            }
+        ],
+        expected_output_section=CRANKSHAFT_PROMPT_SECTION_FULL_TEXT,
+        structured_output_required=False,
+        thinking_mode_disabled=True,
+        prompt_text=prompt_text,
+        warning_flags=warnings,
+        blocking_flags=blockers,
+        metadata={
+            "v5_68_compound_artifact_prompt": True,
+            "distillation_cap": safe_cap,
+            "child_label": cleaned_child_label,
+            "prior_compound_artifact_len": len(cleaned_prior),
+            "new_child_result_len": len(cleaned_child_result),
+        },
+    )
+
+    return _result(
+        prompt_text=prompt_text,
+        prompt_record=prompt_record,
+        warning_flags=warnings,
+        blocking_flags=blockers,
+    )
 
 def validate_crankshaft_prompt_record(
     record: Optional[CrankshaftPromptRecord],

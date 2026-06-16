@@ -17,6 +17,7 @@ from crankshaft_agent_prompt_builder import (
     CrankshaftPromptBuildResult,
     build_answer_synthesis_prompt,
     build_child_proposal_prompt,
+    build_compound_artifact_prompt,
     build_leaf_execution_prompt,
     build_objective_interpretation_prompt,
     validate_crankshaft_prompt_build_result,
@@ -37,6 +38,7 @@ from objective_agent_runtime_executor import (
 )
 from objective_agent_runtime_step import (
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ANSWER_UPHILL,
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_COMPOUND_ARTIFACT,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_EXECUTE_LEAF,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ROUTE_CHILD_QUESTION,
 )
@@ -91,6 +93,12 @@ CRANKSHAFT_LIVE_ANSWER_SYNTHESIS_HANDLER_ID = (
 )
 CRANKSHAFT_LIVE_ANSWER_SYNTHESIS_RESULT_REF = "live_answer_synthesis_result"
 CRANKSHAFT_LIVE_ANSWER_SYNTHESIS_BLOCKED_REF = "live_answer_synthesis_blocked"
+
+CRANKSHAFT_LIVE_COMPOUND_ARTIFACT_HANDLER_ID = (
+    "v5_68_live_compound_artifact_handler"
+)
+CRANKSHAFT_LIVE_COMPOUND_ARTIFACT_RESULT_REF = "live_compound_artifact_result"
+CRANKSHAFT_LIVE_COMPOUND_ARTIFACT_BLOCKED_REF = "live_compound_artifact_blocked"
 
 LiveFallbackHandler = Callable[[Any], ObjectiveAgentRuntimeStepHandlerResult]
 
@@ -347,6 +355,43 @@ def _step_metadata_list(step: Any, key: str) -> list[Any]:
         return list(value)
 
     return []
+
+def _provider_bridge_text(bridge_result: Any) -> str:
+    for candidate in [
+        bridge_result,
+        getattr(bridge_result, "provider_result", None),
+    ]:
+        if candidate is None:
+            continue
+
+        for field_name in [
+            "response_text",
+            "raw_output",
+            "raw_text",
+            "text",
+            "output",
+            "result",
+        ]:
+            text = _clean_text(getattr(candidate, field_name, ""))
+
+            if text:
+                return text
+
+        if isinstance(candidate, dict):
+            for field_name in [
+                "response_text",
+                "raw_output",
+                "raw_text",
+                "text",
+                "output",
+                "result",
+            ]:
+                text = _clean_text(candidate.get(field_name, ""))
+
+                if text:
+                    return text
+
+    return ""
 
 def _infer_leaf_node_from_step(step: Any) -> _LivePromptNode:
     target_ref = _first_ref(getattr(step, "target_refs", []))
@@ -1420,6 +1465,14 @@ def make_live_child_proposal_handler(
         interpretation = _infer_objective_interpretation_from_step(step)
         child_nodes = _infer_child_nodes_from_route_step(step)
         prior_synthesis = _step_metadata_text(step, "prior_synthesis") or ""
+        episodic_index = _step_metadata_list(step, "episodic_index")
+
+        # V5.68: spread is only eligible when this node has multiple children
+        # and the runtime has accumulated prior output to extend.
+        spread_eligible = (
+            len(list(child_nodes or [])) >= 2
+            and bool(prior_synthesis)
+        )
 
         if not interpretation:
             return make_runtime_step_handler_result(
@@ -1448,6 +1501,8 @@ def make_live_child_proposal_handler(
             interpretation=interpretation,
             child_nodes=child_nodes,
             prior_synthesis=prior_synthesis,
+            spread_eligible=spread_eligible,
+            episodic_index=episodic_index,
         )
         prompt_blockers = validate_crankshaft_prompt_build_result(prompt_result)
 
@@ -1481,6 +1536,8 @@ def make_live_child_proposal_handler(
                 "parent_node_id": getattr(parent_node, "objective_node_id", ""),
                 "parent_node_label": getattr(parent_node, "label", ""),
                 "child_node_count": len(child_nodes),
+                "spread_eligible": spread_eligible,
+                "episodic_index_count": len(episodic_index),
             },
             prompt_ref=(
                 f"{_clean_text(getattr(step, 'step_id', 'live_child_proposal'))}"
@@ -1603,6 +1660,13 @@ def make_live_child_proposal_handler(
                     "answer_synthesis_deferred_to_v5_45_6": True,
                     "no_new_backbone_stage": True,
                     "child_node_labels": [child.label for child in child_nodes],
+                    "v5_68_spread_eligible": spread_eligible,
+                    "v5_68_spread_mode": (
+                        "sequential"
+                        if spread_eligible
+                        else ""
+                    ),
+                    "v5_68_episodic_index_count": len(episodic_index),
                 },
             ),
         )
@@ -1920,6 +1984,298 @@ def make_live_answer_synthesis_handler(
         )
 
     return handler
+
+def make_live_compound_artifact_handler(
+    *,
+    config: Optional[CrankshaftOllamaConfig] = None,
+    fallback_handler: Optional[LiveFallbackHandler] = None,
+    transport: Optional[ProviderGenerateTransport] = None,
+    model_check_transport: Optional[ProviderModelCheckTransport] = None,
+) -> ObjectiveAgentRuntimeStepHandler:
+    """
+    Build an executor-compatible compound_artifact handler.
+
+    V5.68 sequential spread uses this after a child result returns so the
+    parent can distill that result into the current compound artifact before
+    routing to the next child.
+    """
+
+    active_config = config or make_default_ollama_config()
+
+    def handler(step: Any) -> ObjectiveAgentRuntimeStepHandlerResult:
+        if _clean_text(getattr(step, "step_type", "")) != OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_COMPOUND_ARTIFACT:
+            return make_runtime_step_handler_result(
+                handler_id=CRANKSHAFT_LIVE_COMPOUND_ARTIFACT_HANDLER_ID,
+                succeeded=False,
+                result_ref=CRANKSHAFT_LIVE_COMPOUND_ARTIFACT_BLOCKED_REF,
+                result_summary=(
+                    "Live compound artifact handler received a "
+                    "non-compound_artifact step."
+                ),
+                called_live_provider=False,
+                blocking_flags=["live_compound_artifact_wrong_step_type"],
+                metadata=_metadata_payload(
+                    extra={
+                        "v5_45_decision_point": "compound_artifact",
+                        "blocked_reason": "wrong_step_type",
+                    },
+                ),
+            )
+
+        if not active_config.enabled:
+            if fallback_handler is not None:
+                fallback_result = fallback_handler(step)
+
+                metadata = dict(getattr(fallback_result, "metadata", {}) or {})
+                metadata["v5_68_live_handler_delegated_to_stub"] = True
+                metadata["live_provider_enabled"] = False
+                metadata["compound_artifact_deferred"] = True
+
+                return make_runtime_step_handler_result(
+                    handler_id=getattr(
+                        fallback_result,
+                        "handler_id",
+                        "v5_68_fallback_compound_artifact_stub_handler",
+                    ),
+                    succeeded=bool(getattr(fallback_result, "succeeded", False)),
+                    result_ref=_clean_text(getattr(fallback_result, "result_ref", "")),
+                    result_summary=_clean_text(
+                        getattr(fallback_result, "result_summary", "")
+                    ),
+                    mutated_agent_registry=bool(
+                        getattr(fallback_result, "mutated_agent_registry", False)
+                    ),
+                    mutated_leaf_registry=bool(
+                        getattr(fallback_result, "mutated_leaf_registry", False)
+                    ),
+                    mutated_workflow=bool(
+                        getattr(fallback_result, "mutated_workflow", False)
+                    ),
+                    mutated_node_metadata=bool(
+                        getattr(fallback_result, "mutated_node_metadata", False)
+                    ),
+                    created_runtime_tasks=False,
+                    mutated_runtime_topology=False,
+                    mutated_objective_tree_structure=False,
+                    started_recursive_execution=False,
+                    called_live_provider=False,
+                    routed_or_controlled_judgment=False,
+                    warning_flags=list(getattr(fallback_result, "warning_flags", []) or []),
+                    blocking_flags=list(getattr(fallback_result, "blocking_flags", []) or []),
+                    metadata=metadata,
+                )
+
+            return make_runtime_step_handler_result(
+                handler_id=CRANKSHAFT_LIVE_COMPOUND_ARTIFACT_HANDLER_ID,
+                succeeded=False,
+                result_ref=CRANKSHAFT_LIVE_COMPOUND_ARTIFACT_BLOCKED_REF,
+                result_summary=(
+                    "Live provider disabled and no fallback compound artifact "
+                    "handler was supplied."
+                ),
+                called_live_provider=False,
+                blocking_flags=["live_provider_disabled_no_fallback_handler"],
+                metadata=_metadata_payload(
+                    extra={
+                        "v5_45_decision_point": "compound_artifact",
+                        "blocked_reason": "live_provider_disabled_no_fallback_handler",
+                    },
+                ),
+            )
+
+        objective_node = _infer_objective_node_from_route_step(step)
+        parent_node = _infer_parent_node_from_route_step(step)
+        prior_compound = (
+            _step_metadata_text(step, "spread_compound_artifact")
+            or ""
+        )
+        child_result = (
+            _step_metadata_text(step, "latest_child_result_text")
+            or ""
+        )
+        child_label = (
+            _step_metadata_text(step, "completed_child_label")
+            or _step_metadata_text(step, "node_label")
+            or "Child"
+        )
+
+        if not child_result:
+            return make_runtime_step_handler_result(
+                handler_id=CRANKSHAFT_LIVE_COMPOUND_ARTIFACT_HANDLER_ID,
+                succeeded=False,
+                result_ref=CRANKSHAFT_LIVE_COMPOUND_ARTIFACT_BLOCKED_REF,
+                result_summary="Live compound artifact requires a child result.",
+                called_live_provider=False,
+                blocking_flags=["missing_child_result_for_compound_artifact"],
+                metadata=_metadata_payload(
+                    extra={
+                        "v5_45_decision_point": "compound_artifact",
+                        "blocked_reason": "missing_child_result_for_compound_artifact",
+                        "step_metadata_keys": sorted(
+                            list((getattr(step, "metadata", {}) or {}).keys())
+                            if isinstance(getattr(step, "metadata", {}) or {}, dict)
+                            else []
+                        ),
+                    },
+                ),
+            )
+
+        prompt_result = build_compound_artifact_prompt(
+            node=objective_node,
+            parent_node=parent_node,
+            prior_compound_artifact=prior_compound,
+            new_child_result=child_result,
+            child_label=child_label,
+            distillation_cap=800,
+        )
+        prompt_blockers = validate_crankshaft_prompt_build_result(prompt_result)
+
+        if prompt_blockers:
+            return make_runtime_step_handler_result(
+                handler_id=CRANKSHAFT_LIVE_COMPOUND_ARTIFACT_HANDLER_ID,
+                succeeded=False,
+                result_ref=CRANKSHAFT_LIVE_COMPOUND_ARTIFACT_BLOCKED_REF,
+                result_summary="Live compound artifact prompt build failed.",
+                called_live_provider=False,
+                blocking_flags=[f"prompt:{flag}" for flag in prompt_blockers],
+                warning_flags=list(prompt_result.warning_flags),
+                metadata=_metadata_payload(
+                    prompt_result=prompt_result,
+                    extra={
+                        "v5_45_decision_point": "compound_artifact",
+                        "blocked_reason": "prompt_build_failed",
+                    },
+                ),
+            )
+
+        bridge_result = call_provider_bridge(
+            prompt=prompt_result.prompt_text,
+            config=active_config,
+            context={
+                "v5_45_decision_point": "compound_artifact",
+                "step_type": OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_COMPOUND_ARTIFACT,
+                "step_id": _clean_text(getattr(step, "step_id", "")),
+                "node_id": objective_node.objective_node_id,
+                "node_label": objective_node.label,
+                "parent_node_id": getattr(parent_node, "objective_node_id", ""),
+                "parent_node_label": getattr(parent_node, "label", ""),
+                "prior_compound_artifact_len": len(prior_compound),
+                "new_child_result_len": len(child_result),
+                "distillation_cap": 800,
+            },
+            prompt_ref=(
+                f"{_clean_text(getattr(step, 'step_id', 'live_compound_artifact'))}"
+                "_compound_prompt"
+            ),
+            output_ref=(
+                f"{_clean_text(getattr(step, 'step_id', 'live_compound_artifact'))}"
+                "_compound_output"
+            ),
+            transport=transport,
+            model_check_transport=model_check_transport,
+        )
+        bridge_blockers = validate_provider_bridge_result(bridge_result)
+
+        if bridge_blockers:
+            return make_runtime_step_handler_result(
+                handler_id=CRANKSHAFT_LIVE_COMPOUND_ARTIFACT_HANDLER_ID,
+                succeeded=False,
+                result_ref=CRANKSHAFT_LIVE_COMPOUND_ARTIFACT_BLOCKED_REF,
+                result_summary="Provider bridge result failed validation.",
+                called_live_provider=bool(bridge_result.live_provider_used),
+                blocking_flags=[
+                    f"bridge_validation:{flag}"
+                    for flag in bridge_blockers
+                ],
+                warning_flags=list(bridge_result.warning_flags),
+                metadata=_metadata_payload(
+                    prompt_result=prompt_result,
+                    provider_bridge_result=bridge_result,
+                    extra={
+                        "v5_45_decision_point": "compound_artifact",
+                        "blocked_reason": "provider_bridge_validation_failed",
+                    },
+                ),
+            )
+
+        if bridge_result.status != CRANKSHAFT_PROVIDER_BRIDGE_STATUS_SUCCESS:
+            return make_runtime_step_handler_result(
+                handler_id=CRANKSHAFT_LIVE_COMPOUND_ARTIFACT_HANDLER_ID,
+                succeeded=False,
+                result_ref=CRANKSHAFT_LIVE_COMPOUND_ARTIFACT_BLOCKED_REF,
+                result_summary=f"Provider bridge returned {bridge_result.status}.",
+                called_live_provider=bool(bridge_result.live_provider_used),
+                blocking_flags=[
+                    f"provider_bridge_status:{bridge_result.status}",
+                    *list(bridge_result.blocking_flags),
+                ],
+                warning_flags=list(bridge_result.warning_flags),
+                metadata=_metadata_payload(
+                    prompt_result=prompt_result,
+                    provider_bridge_result=bridge_result,
+                    extra={
+                        "v5_45_decision_point": "compound_artifact",
+                        "blocked_reason": "provider_bridge_non_success",
+                    },
+                ),
+            )
+
+        compound_text = _provider_bridge_text(bridge_result)[:800]
+
+        if not compound_text:
+            return make_runtime_step_handler_result(
+                handler_id=CRANKSHAFT_LIVE_COMPOUND_ARTIFACT_HANDLER_ID,
+                succeeded=False,
+                result_ref=CRANKSHAFT_LIVE_COMPOUND_ARTIFACT_BLOCKED_REF,
+                result_summary="Provider returned no compound artifact text.",
+                called_live_provider=bool(bridge_result.live_provider_used),
+                blocking_flags=["empty_compound_artifact_output"],
+                warning_flags=list(bridge_result.warning_flags),
+                metadata=_metadata_payload(
+                    prompt_result=prompt_result,
+                    provider_bridge_result=bridge_result,
+                    extra={
+                        "v5_45_decision_point": "compound_artifact",
+                        "blocked_reason": "empty_compound_artifact_output",
+                    },
+                ),
+            )
+
+        return make_runtime_step_handler_result(
+            handler_id=CRANKSHAFT_LIVE_COMPOUND_ARTIFACT_HANDLER_ID,
+            succeeded=True,
+            result_ref=CRANKSHAFT_LIVE_COMPOUND_ARTIFACT_RESULT_REF,
+            result_summary=compound_text,
+            mutated_workflow=True,
+            called_live_provider=bool(bridge_result.live_provider_used),
+            created_runtime_tasks=False,
+            mutated_runtime_topology=False,
+            mutated_objective_tree_structure=False,
+            started_recursive_execution=False,
+            routed_or_controlled_judgment=False,
+            warning_flags=[
+                *list(prompt_result.warning_flags),
+                *list(bridge_result.warning_flags),
+            ],
+            blocking_flags=[],
+            metadata=_metadata_payload(
+                prompt_result=prompt_result,
+                provider_bridge_result=bridge_result,
+                extra={
+                    "v5_45_decision_point": "compound_artifact",
+                    "live_compound_artifact_result_ref": (
+                        CRANKSHAFT_LIVE_COMPOUND_ARTIFACT_RESULT_REF
+                    ),
+                    "compound_artifact_text": compound_text,
+                    "v5_68_compound_artifact_result": True,
+                    "distillation_cap": 800,
+                    "compound_artifact_len": len(compound_text),
+                },
+            ),
+        )
+
+    return handler
+
 
 def build_live_leaf_execution_handler_report(
     *,
