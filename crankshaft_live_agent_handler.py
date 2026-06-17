@@ -1478,25 +1478,6 @@ def make_live_child_proposal_handler(
         prior_synthesis = _step_metadata_text(step, "prior_synthesis") or ""
         episodic_index = _step_metadata_list(step, "episodic_index")
 
-        # V5.68.3 DIAGNOSTIC — remove after confirmed working.
-        _step_meta = getattr(step, "metadata", {}) or {}
-        print(
-            f"[V5.68.3 child_nodes] from _infer: "
-            f"{len(list(child_nodes or []))}"
-        )
-        print(
-            f"[V5.68.3 child_nodes] step.metadata keys: "
-            f"{list(_step_meta.keys())[:15] if isinstance(_step_meta, dict) else []}"
-        )
-        print(
-            f"[V5.68.3 child_nodes] v5_60_injected: "
-            f"{_step_meta.get('v5_60_child_roster_injected') if isinstance(_step_meta, dict) else None}"
-        )
-        print(
-            f"[V5.68.3 child_nodes] raw count in meta: "
-            f"{len(_step_meta.get('child_nodes', [])) if isinstance(_step_meta, dict) else 0}"
-        )
-
         # V5.68.3: Spread is eligible whenever the node has 2+ children.
         # Prior synthesis is NOT required — spread should work from cycle 1.
         # The point of spread is to build coherence on the first pass,
@@ -1742,12 +1723,6 @@ def make_live_answer_synthesis_handler(
         diagnostic_parent_node = _infer_parent_node_from_route_step(step)
         diagnostic_interpretation = _infer_objective_interpretation_from_step(step)
         diagnostic_child_results = _infer_child_results_from_answer_step(step)
-
-        # V5.67 DIAGNOSTIC — remove after confirmed working.
-        print(f"[V5.67 synthesis handler] step_type={getattr(step, 'step_type', None)}")
-        print(f"[V5.67 synthesis handler] config.enabled={active_config.enabled}")
-        print(f"[V5.67 synthesis handler] interpretation found={bool(diagnostic_interpretation)}")
-        print(f"[V5.67 synthesis handler] child_results count={len(diagnostic_child_results)}")
 
         if not active_config.enabled:
             if fallback_handler is not None:
