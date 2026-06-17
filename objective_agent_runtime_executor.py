@@ -326,6 +326,23 @@ def _handler_result_is_v5_62_live_leaf_execution(
         and handler_result.called_live_provider is True
     )
 
+def _handler_result_is_v5_68_live_compound_artifact(
+    *,
+    step: ObjectiveAgentRuntimeStep,
+    handler_result: ObjectiveAgentRuntimeStepHandlerResult,
+) -> bool:
+    metadata = getattr(handler_result, "metadata", {}) or {}
+
+    if not isinstance(metadata, dict):
+        return False
+
+    return bool(
+        step.step_type == "compound_artifact"
+        and metadata.get("v5_45_decision_point") == "compound_artifact"
+        and metadata.get("v5_68_compound_artifact_result") is True
+        and handler_result.called_live_provider is True
+    )
+
 def _validate_handler_result_against_boundaries(
     *,
     step: ObjectiveAgentRuntimeStep,
@@ -366,12 +383,20 @@ def _validate_handler_result_against_boundaries(
         )
     )
 
+    v5_68_live_compound_artifact = (
+        _handler_result_is_v5_68_live_compound_artifact(
+            step=step,
+            handler_result=handler_result,
+        )
+    )
+
     if (
         handler_result.called_live_provider
         and not getattr(step.boundary, "may_call_live_provider", False)
         and not v5_46_live_route_child_question
         and not v5_50_live_answer_synthesis
         and not v5_62_live_leaf_execution
+        and not v5_68_live_compound_artifact
     ):
         blockers.append("handler_called_live_provider")
         blockers.append("handler_called_live_provider_without_step_permission")
@@ -391,6 +416,7 @@ def _validate_handler_result_against_boundaries(
         and not v5_46_live_route_child_question
         and not v5_50_live_answer_synthesis
         and not v5_62_live_leaf_execution
+        and not v5_68_live_compound_artifact
     ):
         blockers.append("handler_mutated_workflow_without_step_permission")
 

@@ -39,6 +39,7 @@ from objective_agent_runtime_executor import (
 from objective_agent_runtime_step import (
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ANSWER_UPHILL,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_COMPOUND_ARTIFACT,
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_COMPOUND_ARTIFACT,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_EXECUTE_LEAF,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ROUTE_CHILD_QUESTION,
 )
@@ -99,6 +100,16 @@ CRANKSHAFT_LIVE_COMPOUND_ARTIFACT_HANDLER_ID = (
 )
 CRANKSHAFT_LIVE_COMPOUND_ARTIFACT_RESULT_REF = "live_compound_artifact_result"
 CRANKSHAFT_LIVE_COMPOUND_ARTIFACT_BLOCKED_REF = "live_compound_artifact_blocked"
+
+CRANKSHAFT_CONSUME_COMPOUND_ARTIFACT_HANDLER_ID = (
+    "v5_68_consume_compound_artifact_handler"
+)
+CRANKSHAFT_CONSUME_COMPOUND_ARTIFACT_RESULT_REF = (
+    "compound_artifact_consumption_result"
+)
+CRANKSHAFT_CONSUME_COMPOUND_ARTIFACT_BLOCKED_REF = (
+    "compound_artifact_consumption_blocked"
+)
 
 LiveFallbackHandler = Callable[[Any], ObjectiveAgentRuntimeStepHandlerResult]
 
@@ -1467,12 +1478,30 @@ def make_live_child_proposal_handler(
         prior_synthesis = _step_metadata_text(step, "prior_synthesis") or ""
         episodic_index = _step_metadata_list(step, "episodic_index")
 
-        # V5.68: spread is only eligible when this node has multiple children
-        # and the runtime has accumulated prior output to extend.
-        spread_eligible = (
-            len(list(child_nodes or [])) >= 2
-            and bool(prior_synthesis)
+        # V5.68.3 DIAGNOSTIC — remove after confirmed working.
+        _step_meta = getattr(step, "metadata", {}) or {}
+        print(
+            f"[V5.68.3 child_nodes] from _infer: "
+            f"{len(list(child_nodes or []))}"
         )
+        print(
+            f"[V5.68.3 child_nodes] step.metadata keys: "
+            f"{list(_step_meta.keys())[:15] if isinstance(_step_meta, dict) else []}"
+        )
+        print(
+            f"[V5.68.3 child_nodes] v5_60_injected: "
+            f"{_step_meta.get('v5_60_child_roster_injected') if isinstance(_step_meta, dict) else None}"
+        )
+        print(
+            f"[V5.68.3 child_nodes] raw count in meta: "
+            f"{len(_step_meta.get('child_nodes', [])) if isinstance(_step_meta, dict) else 0}"
+        )
+
+        # V5.68.3: Spread is eligible whenever the node has 2+ children.
+        # Prior synthesis is NOT required — spread should work from cycle 1.
+        # The point of spread is to build coherence on the first pass,
+        # not only to extend prior work.
+        spread_eligible = len(list(child_nodes or [])) >= 2
 
         if not interpretation:
             return make_runtime_step_handler_result(
@@ -2246,7 +2275,7 @@ def make_live_compound_artifact_handler(
             succeeded=True,
             result_ref=CRANKSHAFT_LIVE_COMPOUND_ARTIFACT_RESULT_REF,
             result_summary=compound_text,
-            mutated_workflow=True,
+            mutated_workflow=False,
             called_live_provider=bool(bridge_result.live_provider_used),
             created_runtime_tasks=False,
             mutated_runtime_topology=False,
@@ -2276,6 +2305,66 @@ def make_live_compound_artifact_handler(
 
     return handler
 
+def make_deterministic_consume_compound_artifact_handler() -> ObjectiveAgentRuntimeStepHandler:
+    """
+    Build an executor-compatible consume_compound_artifact handler.
+
+    V5.68 carryforward performs the trusted spread-state update. This handler
+    exists so the runtime executor/trace layer can mark the deterministic
+    consume step as executed instead of blocking on a missing handler.
+    """
+
+    def handler(step: Any) -> ObjectiveAgentRuntimeStepHandlerResult:
+        if _clean_text(getattr(step, "step_type", "")) != OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_COMPOUND_ARTIFACT:
+            return make_runtime_step_handler_result(
+                handler_id=CRANKSHAFT_CONSUME_COMPOUND_ARTIFACT_HANDLER_ID,
+                succeeded=False,
+                result_ref=CRANKSHAFT_CONSUME_COMPOUND_ARTIFACT_BLOCKED_REF,
+                result_summary=(
+                    "Consume compound artifact handler received a "
+                    "non-consume_compound_artifact step."
+                ),
+                called_live_provider=False,
+                blocking_flags=["consume_compound_artifact_wrong_step_type"],
+                metadata={
+                    "created_by": CRANKSHAFT_LIVE_AGENT_HANDLER_VERSION,
+                    "v5_68_decision_point": "consume_compound_artifact",
+                    "blocked_reason": "wrong_step_type",
+                },
+            )
+
+        return make_runtime_step_handler_result(
+            handler_id=CRANKSHAFT_CONSUME_COMPOUND_ARTIFACT_HANDLER_ID,
+            succeeded=True,
+            result_ref=CRANKSHAFT_CONSUME_COMPOUND_ARTIFACT_RESULT_REF,
+            result_summary=(
+                "Deterministic stub consumed one compound artifact result "
+                "into sequential spread carryforward state."
+            ),
+            mutated_agent_registry=False,
+            mutated_leaf_registry=False,
+            mutated_workflow=False,
+            mutated_node_metadata=False,
+            created_runtime_tasks=False,
+            mutated_runtime_topology=False,
+            mutated_objective_tree_structure=False,
+            started_recursive_execution=False,
+            called_live_provider=False,
+            routed_or_controlled_judgment=False,
+            warning_flags=[],
+            blocking_flags=[],
+            metadata={
+                "created_by": CRANKSHAFT_LIVE_AGENT_HANDLER_VERSION,
+                "v5_68_decision_point": "consume_compound_artifact",
+                "v5_68_consume_compound_artifact_result": True,
+                "consumed": True,
+                "compound_artifact_consumed": True,
+                "candidate_material_only": False,
+                "trusted_state_update_performed_by_carryforward": True,
+            },
+        )
+
+    return handler
 
 def build_live_leaf_execution_handler_report(
     *,

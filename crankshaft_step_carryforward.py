@@ -1150,11 +1150,16 @@ def update_step_carryforward_after_bridge_result(
                     route_target_node_label,
                 )
             else:
-                spread_routing_mode = ""
-                spread_target_children = []
-                spread_completed_children = []
-                spread_compound_artifact = ""
-                spread_cycle_complete = False
+                # V5.68.4: A nested child may route internally while a
+                # higher-level sequential spread is still active. Do not let
+                # an ordinary single-child internal route wipe the parent
+                # spread plan.
+                if spread_routing_mode != "sequential":
+                    spread_routing_mode = ""
+                    spread_target_children = []
+                    spread_completed_children = []
+                    spread_compound_artifact = ""
+                    spread_cycle_complete = False
 
             # V5.57/V5.67.2: Signal UI to activate the routed child workflow
             # owner, carrying the accepted proposal text on the same boundary.
@@ -1389,33 +1394,38 @@ def update_step_carryforward_after_bridge_result(
         if spread_routing_mode == "sequential" and spread_target_children:
             just_completed = owner_node_id
 
-            if just_completed and just_completed not in spread_completed_children:
-                spread_completed_children = spread_completed_children + [
-                    just_completed
+            # V5.68.4: Nested grandchildren also answer uphill while a spread
+            # is active, but they are not spread targets. Only the completion
+            # of an actual spread target should advance spread_completed_children
+            # or prepare the next spread child.
+            if just_completed in spread_target_children:
+                if just_completed not in spread_completed_children:
+                    spread_completed_children = spread_completed_children + [
+                        just_completed
+                    ]
+
+                remaining_children = [
+                    child_id
+                    for child_id in spread_target_children
+                    if child_id not in spread_completed_children
                 ]
 
-            remaining_children = [
-                child_id
-                for child_id in spread_target_children
-                if child_id not in spread_completed_children
-            ]
-
-            if remaining_children:
-                activate_child_node_id = remaining_children[0]
-                next_child_label = _node_label_by_id(
-                    state.objective_tree,
-                    activate_child_node_id,
-                    activate_child_node_id,
-                )
-                activate_child_proposal_text = _build_next_child_proposal(
-                    spread_compound_artifact,
-                    next_child_label,
-                )
-                spread_cycle_complete = False
-            else:
-                activate_child_node_id = ""
-                activate_child_proposal_text = ""
-                spread_cycle_complete = True
+                if remaining_children:
+                    activate_child_node_id = remaining_children[0]
+                    next_child_label = _node_label_by_id(
+                        state.objective_tree,
+                        activate_child_node_id,
+                        activate_child_node_id,
+                    )
+                    activate_child_proposal_text = _build_next_child_proposal(
+                        spread_compound_artifact,
+                        next_child_label,
+                    )
+                    spread_cycle_complete = False
+                else:
+                    activate_child_node_id = ""
+                    activate_child_proposal_text = ""
+                    spread_cycle_complete = True
 
         # V5.51: Reset per-cycle artifacts and candidate material.
         artifacts = {}

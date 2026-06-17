@@ -987,6 +987,10 @@ def _scan_compound_artifact_candidate(
             expected_result_ref="live_compound_artifact_result",
             expected_completion_signal="compound_artifact_complete",
         ),
+        # V5.68.6: Keep the scanner step contract validation-safe.
+        # Live-provider permission for this handler must be handled at the
+        # executor/live-handler seam, not by putting may_call_live_provider=True
+        # on the scanner-created RuntimeStep, because V5.25.1 validation blocks it.
         boundary=make_runtime_step_boundary(),
         eligible=True,
         eligibility_reason="Sequential spread child result ready to compound.",
@@ -1090,6 +1094,27 @@ def _scan_roll_prerequisite_readiness_candidate(
         scanner_id=scan_id,
     )
 
+def _spread_waiting_for_compound_artifact(
+    *,
+    spread_routing_mode: str,
+    latest_child_result_text: str,
+    compound_artifact_consumption_result: Any,
+) -> bool:
+    cleaned_mode = _clean_text(spread_routing_mode)
+
+    if cleaned_mode == "parallel":
+        cleaned_mode = "sequential"
+
+    if cleaned_mode != "sequential":
+        return False
+
+    if not _clean_text(latest_child_result_text):
+        return False
+
+    if _bool_attr(compound_artifact_consumption_result, "consumed"):
+        return False
+
+    return True
 
 def _scan_answer_uphill_candidate(
     *,
@@ -1097,6 +1122,9 @@ def _scan_answer_uphill_candidate(
     workflow: Any,
     ready_answer_result: Any,
     live_candidate_material_by_decision_point: Optional[dict[str, Any]] = None,
+    spread_routing_mode: str = "",
+    latest_child_result_text: str = "",
+    compound_artifact_consumption_result: Any = None,
 ) -> Optional[ObjectiveAgentRuntimeStep]:
     if not _artifact_present(workflow):
         return None
@@ -1105,6 +1133,16 @@ def _scan_answer_uphill_candidate(
         return None
 
     if _bool_attr(ready_answer_result, "built"):
+        return None
+
+    # V5.68.6: A parent cannot synthesize uphill while a sequential spread
+    # child result is waiting to be compounded. The expected next step is:
+    # compound_artifact -> consume_compound_artifact -> next spread child.
+    if _spread_waiting_for_compound_artifact(
+        spread_routing_mode=spread_routing_mode,
+        latest_child_result_text=latest_child_result_text,
+        compound_artifact_consumption_result=compound_artifact_consumption_result,
+    ):
         return None
 
     live_objective_interpretation = _live_candidate_material_payload(
@@ -1490,6 +1528,9 @@ def scan_runtime_eligible_steps(
             workflow=workflow,
             ready_answer_result=ready_answer_result,
             live_candidate_material_by_decision_point=live_candidate_material_by_decision_point,
+            spread_routing_mode=spread_routing_mode,
+            latest_child_result_text=latest_child_result_text,
+            compound_artifact_consumption_result=compound_artifact_consumption_result,
         ),
         _scan_consume_uphill_answer_candidate(
             scan_id=cleaned_scan_id,

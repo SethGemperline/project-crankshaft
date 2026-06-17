@@ -2001,10 +2001,19 @@ class CrankshaftMainWindow(QMainWindow):
             self.step_carryforward_state.activate_child_node_id or ""
         )
         spread_state = self._spread_state_snapshot()
+        spread_target_children = list(
+            getattr(
+                self.step_carryforward_state,
+                "spread_target_children",
+                [],
+            )
+            or []
+        )
         spread_child_result_ready = (
             getattr(self.step_carryforward_state, "spread_routing_mode", "") == "sequential"
             and self.step_carryforward_state.last_step_type == "consume_uphill_answer"
             and bool(child_synthesis)
+            and completed_child_node_id in spread_target_children
         )
 
         if spread_child_result_ready:

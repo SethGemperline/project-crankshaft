@@ -4,6 +4,8 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Optional
 
 from crankshaft_live_agent_handler import (
+    CRANKSHAFT_CONSUME_COMPOUND_ARTIFACT_HANDLER_ID,
+    CRANKSHAFT_CONSUME_COMPOUND_ARTIFACT_RESULT_REF,
     CRANKSHAFT_LIVE_ANSWER_SYNTHESIS_HANDLER_ID,
     CRANKSHAFT_LIVE_ANSWER_SYNTHESIS_RESULT_REF,
     CRANKSHAFT_LIVE_CHILD_PROPOSAL_HANDLER_ID,
@@ -14,6 +16,7 @@ from crankshaft_live_agent_handler import (
     CRANKSHAFT_LIVE_LEAF_EXECUTION_RESULT_REF,
     CRANKSHAFT_LIVE_OBJECTIVE_INTERPRETATION_HANDLER_ID,
     CRANKSHAFT_LIVE_OBJECTIVE_INTERPRETATION_RESULT_REF,
+    make_deterministic_consume_compound_artifact_handler,
     make_live_answer_synthesis_handler,
     make_live_child_proposal_handler,
     make_live_compound_artifact_handler,
@@ -33,6 +36,7 @@ from objective_agent_runtime_handler_registry import (
 from objective_agent_runtime_step import (
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ANSWER_UPHILL,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_COMPOUND_ARTIFACT,
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_COMPOUND_ARTIFACT,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_EXECUTE_LEAF,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ROUTE_CHILD_QUESTION,
 )
@@ -81,6 +85,7 @@ class CrankshaftLiveHandlerRegistryReport:
     wraps_route_child_question: bool
     wraps_answer_uphill: bool
     wraps_compound_artifact: bool = False
+    wraps_consume_compound_artifact: bool = False
 
     base_stub_registry_preserved: bool = True
     fallback_to_stub_when_disabled: bool = True
@@ -307,6 +312,28 @@ def make_crankshaft_live_handler_registry(
         },
     )
 
+    registry = register_runtime_step_handler_direct(
+        registry=registry,
+        step_type=OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_COMPOUND_ARTIFACT,
+        handler_id=CRANKSHAFT_CONSUME_COMPOUND_ARTIFACT_HANDLER_ID,
+        handler=make_deterministic_consume_compound_artifact_handler(),
+        description=(
+            "V5.68 deterministic consume_compound_artifact handler. Marks "
+            "compound artifact consumption complete after carryforward updates "
+            "sequential spread state."
+        ),
+        expected_result_ref=CRANKSHAFT_CONSUME_COMPOUND_ARTIFACT_RESULT_REF,
+        enabled=True,
+        may_mutate_workflow=False,
+        metadata={
+            "v5_68_slice": "V5.68.7",
+            "v5_68_consume_compound_artifact_handler_registered": True,
+            "live_provider_enabled": False,
+            "provider_call_deferred_until_step_execution": False,
+            "deterministic_consume_handler": True,
+        },
+    )
+
     return registry
 
 
@@ -364,10 +391,21 @@ def build_live_handler_registry_report(
             ].handler_id
             == CRANKSHAFT_LIVE_COMPOUND_ARTIFACT_HANDLER_ID
         ),
+        wraps_consume_compound_artifact=(
+            registrations.get(
+                OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_COMPOUND_ARTIFACT
+            )
+            is not None
+            and registrations[
+                OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_COMPOUND_ARTIFACT
+            ].handler_id
+            == CRANKSHAFT_CONSUME_COMPOUND_ARTIFACT_HANDLER_ID
+        ),
         blocking_flags=blockers,
         metadata={
             "v5_45_slice": "V5.45.9",
             "v5_68_compound_artifact_registered": True,
+            "v5_68_consume_compound_artifact_registered": True,
             "provider_call_deferred_until_step_execution": True,
             "registry_construction_calls_live_provider": False,
         },
@@ -394,6 +432,9 @@ def validate_live_handler_registry_report(
         "wraps_route_child_question": report.wraps_route_child_question,
         "wraps_answer_uphill": report.wraps_answer_uphill,
         "wraps_compound_artifact": report.wraps_compound_artifact,
+        "wraps_consume_compound_artifact": (
+            report.wraps_consume_compound_artifact
+        ),
         "base_stub_registry_preserved": report.base_stub_registry_preserved,
         "fallback_to_stub_when_disabled": report.fallback_to_stub_when_disabled,
         "provider_calls_deferred_to_handlers": report.provider_calls_deferred_to_handlers,

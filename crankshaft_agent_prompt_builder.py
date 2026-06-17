@@ -616,20 +616,24 @@ def build_child_proposal_prompt(
         proposal_lines.extend(
             [
                 "",
-                "Respond in exactly this format:",
-                "If this objective needs only one child right now, respond with one TARGET/PROPOSAL pair:",
-                "TARGET: [exact name of the child node from the list above that should receive this question]",
-                "PROPOSAL: [one specific task or question to send to that child]",
+                "V5.68 SEQUENTIAL SPREAD MODE IS ACTIVE.",
+                "You have multiple available child nodes.",
+                "For this proof slice, you MUST choose at least two different child nodes.",
+                "Do not choose only one child unless the child list contains only one child.",
+                "Use exact child node names from the list above.",
+                "Do not add list numbers before TARGET names.",
                 "",
-                "If this objective needs multiple children addressed in sequence, list them in order:",
-                "TARGET: [first child]",
-                "PROPOSAL: [task for first child]",
-                "TARGET: [second child]",
-                "PROPOSAL: [task for second child]",
-                "(and so on, in the order they should be engaged)",
+                "Respond in exactly this format:",
+                "TARGET: [exact name of the first child node]",
+                "PROPOSAL: [specific task or question for the first child]",
+                "",
+                "TARGET: [exact name of the second child node]",
+                "PROPOSAL: [specific task or question for the second child, informed by why it should follow the first]",
+                "",
+                "You may add more TARGET/PROPOSAL pairs if useful.",
                 "ROUTING_MODE: sequential",
                 "",
-                "Only use multiple TARGET/PROPOSAL pairs when the children need to build on each other sequentially.",
+                "The children will be engaged one at a time. The parent will compound the first result before activating the next child.",
             ]
         )
     else:
@@ -669,6 +673,12 @@ def build_child_proposal_prompt(
                 else ""
             ),
             "v5_68_multi_target_prompt_supported": True,
+            "v5_68_3_prompt_pressure_active": bool(spread_eligible),
+            "v5_68_3_minimum_target_count": (
+                2
+                if spread_eligible
+                else 1
+            ),
             "v5_68_episodic_index_available_for_proposal": bool(episodic_lines),
             "v5_68_episodic_index_count_for_proposal": len(episodic_lines),
         },
