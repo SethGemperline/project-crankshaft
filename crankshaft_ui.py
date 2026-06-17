@@ -1908,11 +1908,58 @@ class CrankshaftMainWindow(QMainWindow):
             self.step_carryforward_state.last_owner_node_id
             or self._current_runtime_display_node_id()
         )
+        # V5.68.4: Extended root synthesis detection for spread cycles.
+        # last_owner_node_id may lag behind in spread cycles — also check
+        # the latest bridge result node metadata directly.
+        _bridge_node_id = (
+            getattr(result, "node_id", "")
+            or getattr(result, "owner_node_id", "")
+            or getattr(getattr(result, "selected_step", None), "node_id", "")
+            or getattr(getattr(result, "selected_step", None), "owner_node_id", "")
+            or ""
+        )
         is_root_synthesis = (
             bool(display_node_id)
             and display_node_id == tree_root_node_id
             and getattr(result, "last_result_ref", "") == "live_answer_synthesis_result"
+        ) or (
+            bool(_bridge_node_id)
+            and _bridge_node_id == tree_root_node_id
+            and getattr(result, "last_result_ref", "") == "live_answer_synthesis_result"
         )
+
+        # V5.68.4 fallback: if carryforward ownership lagged and the bridge
+        # result does not expose node metadata, use the most recent recorded
+        # answer_uphill history entry.
+        if (
+            not is_root_synthesis
+            and getattr(result, "last_result_ref", "") == "live_answer_synthesis_result"
+        ):
+            _history = (
+                getattr(self.runtime_history_state, "entries", [])
+                if hasattr(self, "runtime_history_state")
+                else []
+            )
+            _last_synthesis = next(
+                (
+                    e for e in reversed(list(_history or []))
+                    if (
+                        e.get("step_type", "") if isinstance(e, dict)
+                        else getattr(e, "step_type", "")
+                    ) == "answer_uphill"
+                ),
+                None,
+            )
+
+            if _last_synthesis is not None:
+                _hist_node_id = (
+                    _last_synthesis.get("node_id", "")
+                    if isinstance(_last_synthesis, dict)
+                    else getattr(_last_synthesis, "node_id", "")
+                )
+                if _hist_node_id == tree_root_node_id:
+                    is_root_synthesis = True
+                    display_node_id = _hist_node_id
 
         if is_root_synthesis:
             live_candidate_material = (

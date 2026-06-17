@@ -616,24 +616,22 @@ def build_child_proposal_prompt(
         proposal_lines.extend(
             [
                 "",
-                "V5.68 SEQUENTIAL SPREAD MODE IS ACTIVE.",
-                "You have multiple available child nodes.",
-                "For this proof slice, you MUST choose at least two different child nodes.",
-                "Do not choose only one child unless the child list contains only one child.",
-                "Use exact child node names from the list above.",
-                "Do not add list numbers before TARGET names.",
+                "You may route to one child or to multiple children in sequence.",
+                "Choose based on what your current question actually requires.",
                 "",
-                "Respond in exactly this format:",
-                "TARGET: [exact name of the first child node]",
-                "PROPOSAL: [specific task or question for the first child]",
+                "If the question needs only one domain addressed right now:",
+                "TARGET: [child name]",
+                "PROPOSAL: [task for that child]",
                 "",
-                "TARGET: [exact name of the second child node]",
-                "PROPOSAL: [specific task or question for the second child, informed by why it should follow the first]",
-                "",
-                "You may add more TARGET/PROPOSAL pairs if useful.",
+                "If the question benefits from multiple children building on each other:",
+                "TARGET: [first child]",
+                "PROPOSAL: [task for first child]",
+                "TARGET: [second child]",
+                "PROPOSAL: [task for second child, informed by what the first will produce]",
                 "ROUTING_MODE: sequential",
                 "",
-                "The children will be engaged one at a time. The parent will compound the first result before activating the next child.",
+                "Do not spread unless the question genuinely requires it.",
+                "Single-child routing is correct when one domain covers the need.",
             ]
         )
     else:
@@ -673,12 +671,8 @@ def build_child_proposal_prompt(
                 else ""
             ),
             "v5_68_multi_target_prompt_supported": True,
-            "v5_68_3_prompt_pressure_active": bool(spread_eligible),
-            "v5_68_3_minimum_target_count": (
-                2
-                if spread_eligible
-                else 1
-            ),
+            "v5_68_4_spread_pressure_removed": True,
+            "v5_68_4_autonomous_spread_decision": True,
             "v5_68_episodic_index_available_for_proposal": bool(episodic_lines),
             "v5_68_episodic_index_count_for_proposal": len(episodic_lines),
         },
@@ -829,10 +823,14 @@ def build_compound_artifact_prompt(
             f"NEW RESULT FROM {cleaned_child_label.upper() or 'CHILD'}:",
             cleaned_child_result or "[no child result provided]",
             "",
-            "Produce a single integrated artifact that combines everything above.",
+            "Integrate these into a single artifact that faithfully preserves",
+            "the specific content from both — names, decisions, and details matter.",
+            "Do not replace specific content with general themes.",
+            "If the new result introduces something specific (a character name, a plot decision,",
+            "a setting detail), carry it forward exactly — do not abstract it.",
             f"Your output must be no longer than {safe_cap} characters.",
-            "Distill, do not concatenate. Keep what matters, compress what does not.",
-            "Write only the integrated artifact text. No headers, no labels.",
+            "Compress length, not specificity. Keep what is concrete, trim what repeats.",
+            "Write only the integrated artifact text. No headers, no labels, no preamble.",
         ]
     )
 
@@ -856,6 +854,7 @@ def build_compound_artifact_prompt(
         blocking_flags=blockers,
         metadata={
             "v5_68_compound_artifact_prompt": True,
+            "v5_68_4_fidelity_instruction_added": True,
             "distillation_cap": safe_cap,
             "child_label": cleaned_child_label,
             "prior_compound_artifact_len": len(cleaned_prior),
