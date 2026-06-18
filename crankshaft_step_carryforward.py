@@ -178,6 +178,10 @@ class CrankshaftStepCarryforwardState:
     # Extracted from child_proposal candidate before it is cleared.
     activate_child_proposal_text: str = ""
 
+    # V5.69: diagnostic explanation for why this routing was chosen.
+    # Candidate material only; not trusted state and not required for routing.
+    activate_child_routing_reason: str = ""
+
     # V5.68: Sequential spread system state.
     # Empty routing mode means the normal single-child path is active.
     spread_routing_mode: str = ""
@@ -378,6 +382,37 @@ def _build_next_child_proposal(
         )
 
     return f"Now address: {cleaned_child_label}."
+
+def _extract_routing_reason_from_proposal_text(proposal_text: str) -> str:
+    """
+    Extract ROUTING_REASON from a raw child proposal response.
+
+    V5.69: This is diagnostic material only. Missing routing reason should not
+    block routing or alter target selection.
+    """
+    if not proposal_text:
+        return ""
+
+    stripped = proposal_text.strip()
+    if stripped.startswith("{") and '"response"' in stripped:
+        import json as _json
+
+        try:
+            parsed = _json.loads(stripped)
+            inner = _clean_text(parsed.get("response", ""))
+
+            if inner:
+                proposal_text = inner
+        except Exception:
+            pass
+
+    for line in proposal_text.splitlines():
+        line = line.strip()
+
+        if line.upper().startswith("ROUTING_REASON:"):
+            return _clean_text(line[15:])
+
+    return ""
 
 def _extract_proposal_body(proposal_text: str) -> str:
     """
@@ -910,6 +945,7 @@ def update_step_carryforward_after_bridge_result(
     )
     activate_child_node_id = ""
     activate_child_proposal_text = ""
+    activate_child_routing_reason = ""
 
     spread_routing_mode = state.spread_routing_mode
     spread_target_children = list(state.spread_target_children)
@@ -1091,6 +1127,8 @@ def update_step_carryforward_after_bridge_result(
                 "v5_57_child_activation_target": True,
                 "v5_59_routing_intelligence_target": True,
                 "v5_68_route_parent_node_id": route_parent_node_id,
+                "v5_69_routing_reason": activate_child_routing_reason,
+                "v5_69_routing_reason_present": bool(activate_child_routing_reason),
                 "target_node_id": route_target_node_id,
                 "target_node_label": route_target_node_label,
                 "next_expected_step_type": (
@@ -1127,7 +1165,14 @@ def update_step_carryforward_after_bridge_result(
             # V5.67.2: Capture the PROPOSAL body before clearing the candidate.
             # The UI consumes this alongside activate_child_node_id when it
             # builds the child workflow's parent_question_text.
+            #
+            # V5.69: Also capture ROUTING_REASON as diagnostic material.
             for proposal_text in _proposal_candidate_texts(proposal_candidate):
+                if not activate_child_routing_reason:
+                    activate_child_routing_reason = (
+                        _extract_routing_reason_from_proposal_text(proposal_text)
+                    )
+
                 activate_child_proposal_text = _extract_proposal_body(proposal_text)
 
                 if activate_child_proposal_text:
@@ -1394,10 +1439,10 @@ def update_step_carryforward_after_bridge_result(
         if spread_routing_mode == "sequential" and spread_target_children:
             just_completed = owner_node_id
 
-            # V5.68.4: Nested grandchildren also answer uphill while a spread
-            # is active, but they are not spread targets. Only the completion
-            # of an actual spread target should advance spread_completed_children
-            # or prepare the next spread child.
+            # V5.70B containment: nested grandchildren also answer uphill while
+            # a higher-level spread is active, but they are not spread targets.
+            # Only an actual spread target may advance spread_completed_children
+            # or activate the next spread child.
             if just_completed in spread_target_children:
                 if just_completed not in spread_completed_children:
                     spread_completed_children = spread_completed_children + [
@@ -1426,6 +1471,10 @@ def update_step_carryforward_after_bridge_result(
                     activate_child_node_id = ""
                     activate_child_proposal_text = ""
                     spread_cycle_complete = True
+            else:
+                warning_flags.append(
+                    f"v5_70b_ignored_nested_non_spread_completion_{just_completed}"
+                )
 
         # V5.51: Reset per-cycle artifacts and candidate material.
         artifacts = {}
@@ -1444,6 +1493,7 @@ def update_step_carryforward_after_bridge_result(
             completed_child_synthesis=child_synthesis_text,
             activate_child_node_id=activate_child_node_id,
             activate_child_proposal_text=activate_child_proposal_text,
+            activate_child_routing_reason=activate_child_routing_reason,
             spread_routing_mode=spread_routing_mode,
             spread_target_children=spread_target_children,
             spread_completed_children=spread_completed_children,
@@ -1626,6 +1676,7 @@ def update_step_carryforward_after_bridge_result(
         last_owner_node_id=owner_node_id,
         activate_child_node_id=activate_child_node_id,
         activate_child_proposal_text=activate_child_proposal_text,
+        activate_child_routing_reason=activate_child_routing_reason,
         spread_routing_mode=spread_routing_mode,
         spread_target_children=spread_target_children,
         spread_completed_children=spread_completed_children,

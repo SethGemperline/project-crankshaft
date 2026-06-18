@@ -30,7 +30,7 @@ from typing import Any, Optional
 # - No organic growth.
 
 
-CRANKSHAFT_AGENT_PROMPT_BUILDER_VERSION = "v5_68_agent_prompt_builder"
+CRANKSHAFT_AGENT_PROMPT_BUILDER_VERSION = "v5_70_agent_prompt_builder"
 CRANKSHAFT_PROMPT_RECORD_KIND = "crankshaft_prompt_record"
 
 CRANKSHAFT_PROMPT_TYPE_LEAF_EXECUTION = "leaf_execution"
@@ -196,6 +196,84 @@ def _child_result_lines(child_results: list[Any]) -> list[str]:
             lines.append(f"{index}. {label}: [empty result summary]")
 
     return lines
+
+def _is_root_like_authority_node(node: Any, parent_node: Any) -> bool:
+    """
+    V5.70.1: Some runtime wake-context seams represent the root workflow with
+    the same label as both node and parent, and may report depth 1. Treat that
+    as root-like for domain authority wording without changing tree/runtime
+    state.
+    """
+    label = _node_label(node)
+    parent_label = _parent_node_label(parent_node)
+
+    return (
+        _node_depth(node) == 0
+        or parent_label == NO_PARENT_OBJECTIVE_LABEL
+        or bool(label and parent_label and label == parent_label)
+    )
+
+
+def _domain_authority_lines(
+    node: Any,
+    parent_node: Any,
+    child_nodes: list[Any],
+) -> list[str]:
+    """
+    Assemble a compact domain authority statement for the wake context packet.
+
+    V5.70: Reads from existing node fields only. No new storage, no tree
+    mutation, no runtime topology mutation, and no trusted-state mutation.
+    """
+    label = _node_label(node)
+    description = _node_description(node)
+    depth = _node_depth(node)
+    parent_label = _parent_node_label(parent_node)
+    child_nodes = list(child_nodes or [])
+
+    lines = ["=== DOMAIN AUTHORITY ==="]
+
+    if not child_nodes:
+        lines.append(f"You own: {label}")
+
+        if description:
+            lines.append(f"Scope: {description}")
+
+        lines.append("You execute this task directly. You do not delegate.")
+        lines.append("Produce concrete output. Do not pass through.")
+    elif _is_root_like_authority_node(node, parent_node):
+        lines.append(f"You own: the complete objective — {label}")
+
+        child_domains = ", ".join(
+            _node_label(child_node)
+            for child_node in child_nodes[:5]
+        ) or "[none]"
+
+        lines.append(f"Your children cover: {child_domains}")
+        lines.append("You decide: overall direction, delegation priorities, and final synthesis.")
+        lines.append("You do not execute tasks directly — you direct and integrate.")
+    else:
+        lines.append(f"You own: {label}")
+
+        if description:
+            lines.append(f"Scope: {description}")
+
+        child_domains = ", ".join(
+            (
+                f"{_node_label(child_node)} ({_node_description(child_node)})"
+                if _node_description(child_node)
+                else _node_label(child_node)
+            )
+            for child_node in child_nodes[:5]
+        ) or "[none]"
+
+        lines.append(f"Your children cover: {child_domains}")
+        lines.append(f"You decide: how to decompose {label} and how to integrate what your children produce.")
+        lines.append(f"You do not decide what belongs outside {label}.")
+        lines.append("When your children return results, apply your domain judgment before synthesizing uphill.")
+
+    return lines
+
 
 def _episodic_index_lines(episodic_index: Optional[list[Any]]) -> list[str]:
     lines: list[str] = []
@@ -410,6 +488,7 @@ def build_objective_interpretation_prompt(
     agent_last_assignment: str = "",
     agent_last_artifact_ref: str = "",
     child_nodes: Optional[list[Any]] = None,
+    include_domain_authority: bool = True,
 ) -> CrankshaftPromptBuildResult:
     """
     Build the V5.45/V5.66 objective interpretation prompt.
@@ -417,6 +496,9 @@ def build_objective_interpretation_prompt(
     V5.66 adds a Wake Context Packet before task framing so the agent wakes
     into identity, current state, and accumulated task output before it
     interprets the next objective step.
+
+    V5.70 adds a Domain Authority block so the agent understands what it owns,
+    what it can decide, and what its children cover.
     """
 
     blockers = _common_blockers(node)
@@ -439,6 +521,14 @@ def build_objective_interpretation_prompt(
         f"Parent objective: {_parent_node_label(parent_node)}",
         f"Your children: {child_label_list}",
     ]
+
+    if include_domain_authority:
+        wake_lines.extend(
+            [
+                "",
+                *_domain_authority_lines(node, parent_node, child_nodes),
+            ]
+        )
 
     if cleaned_last_assignment or cleaned_artifact_ref or agent_cycle_index > 0:
         wake_lines.extend(
@@ -519,6 +609,14 @@ def build_objective_interpretation_prompt(
             "v5_66_wake_context_packet_supported": True,
             "v5_66_wake_context_packet_included": True,
             "v5_66_accumulated_output_in_wake_context": bool(cleaned_prior),
+            "v5_70_domain_authority_supported": True,
+            "v5_70_domain_authority_included": bool(include_domain_authority),
+            "v5_70_node_is_leaf": not bool(child_nodes),
+            "v5_70_node_is_root": _is_root_like_authority_node(node, parent_node),
+            "v5_70_node_is_middle": (
+                bool(child_nodes)
+                and not _is_root_like_authority_node(node, parent_node)
+            ),
             "v5_68_pre_a_episodic_index_supported": True,
             "v5_68_pre_a_episodic_index_included": bool(episodic_lines),
             "v5_68_pre_a_episodic_index_count": len(episodic_lines),
@@ -544,6 +642,7 @@ def build_child_proposal_prompt(
     parent_node: Any = None,
     prior_synthesis: str = "",
     spread_eligible: bool = False,
+    spread_decision_scaffold: bool = True,
     episodic_index: Optional[list[Any]] = None,
 ) -> CrankshaftPromptBuildResult:
     """
@@ -613,6 +712,22 @@ def build_child_proposal_prompt(
         )
 
     if spread_eligible:
+        if spread_decision_scaffold:
+            proposal_lines.extend(
+                [
+                    "",
+                    "Before choosing your routing, answer these three questions:",
+                    "1. DOMAIN COVERAGE: Does this question require input from one child domain or multiple?",
+                    "2. SEQUENTIAL DEPENDENCY: Would the second child's answer change based on what the first produces?",
+                    "3. COMPLETENESS: Can one child fully address this question, or does a complete answer need multiple domains?",
+                    "",
+                    'Route single if Q1 is "one domain".',
+                    'Route spread (sequential) if Q2 and Q3 are both "yes".',
+                    "",
+                    "Include your reasoning as ROUTING_REASON: [brief explanation] before your TARGET lines.",
+                ]
+            )
+
         proposal_lines.extend(
             [
                 "",
@@ -620,10 +735,12 @@ def build_child_proposal_prompt(
                 "Choose based on what your current question actually requires.",
                 "",
                 "If the question needs only one domain addressed right now:",
+                "ROUTING_REASON: [why single-child routing is sufficient]",
                 "TARGET: [child name]",
                 "PROPOSAL: [task for that child]",
                 "",
                 "If the question benefits from multiple children building on each other:",
+                "ROUTING_REASON: [why sequential routing is justified]",
                 "TARGET: [first child]",
                 "PROPOSAL: [task for first child]",
                 "TARGET: [second child]",
@@ -673,6 +790,10 @@ def build_child_proposal_prompt(
             "v5_68_multi_target_prompt_supported": True,
             "v5_68_4_spread_pressure_removed": True,
             "v5_68_4_autonomous_spread_decision": True,
+            "v5_69_spread_decision_scaffold": True,
+            "v5_69_spread_decision_scaffold_included": bool(
+                spread_eligible and spread_decision_scaffold
+            ),
             "v5_68_episodic_index_available_for_proposal": bool(episodic_lines),
             "v5_68_episodic_index_count_for_proposal": len(episodic_lines),
         },
@@ -692,12 +813,17 @@ def build_answer_synthesis_prompt(
     child_results: list[Any],
     parent_node: Any = None,
     accumulated_output: str = "",
+    is_middle_node: bool = False,
+    domain_label: str = "",
 ) -> CrankshaftPromptBuildResult:
     """
-    Build the V5.45/V5.67 answer synthesis prompt.
+    Build the V5.45/V5.67/V5.70 answer synthesis prompt.
 
     V5.67 makes synthesis continuity-aware by showing accumulated task output
     before the newly received child/leaf results.
+
+    V5.70 Part B asks middle nodes to state domain judgment before
+    synthesizing uphill, without adding a new runtime step type.
     """
 
     blockers = _common_blockers(node)
@@ -732,6 +858,30 @@ def build_answer_synthesis_prompt(
         "\n".join(child_result_lines) if child_result_lines else "[no child results provided]"
     )
 
+    response_format_lines = [""]
+
+    if is_middle_node:
+        response_format_lines.extend(
+            [
+                f"You are the {domain_label or _node_label(node)} domain manager.",
+                "Before synthesizing, state your domain judgment:",
+                "— What do these child results mean for your domain specifically?",
+                "— Is there anything your children produced that conflicts, needs clarification, or is outside scope?",
+                "— What does your domain authority add beyond what your children said?",
+                "",
+                "Respond in exactly this format:",
+                "JUDGMENT: [your domain assessment — 1-3 sentences]",
+                "SYNTHESIS: [your integrated answer using child results and your judgment]",
+            ]
+        )
+    else:
+        response_format_lines.extend(
+            [
+                "Respond in exactly this format:",
+                "SYNTHESIS: [a coherent answer to your objective using the child and leaf results]",
+            ]
+        )
+
     prompt_text = "\n".join(
         [
             "You are an agent working on a specific objective within a larger objective tree. /no_think",
@@ -741,9 +891,7 @@ def build_answer_synthesis_prompt(
             f"Your interpretation of your objective: {cleaned_interpretation}",
             "",
             *result_section_lines,
-            "",
-            "Respond in exactly this format:",
-            "SYNTHESIS: [a coherent answer to your objective using the child and leaf results]",
+            *response_format_lines,
         ]
     )
 
@@ -762,6 +910,8 @@ def build_answer_synthesis_prompt(
         metadata={
             "v5_67_continuity_aware_synthesis": True,
             "v5_67_accumulated_output_included": bool(cleaned_accumulated_output),
+            "v5_70_post_child_judgment": bool(is_middle_node),
+            "v5_70_domain_label": domain_label or _node_label(node),
         },
     )
 

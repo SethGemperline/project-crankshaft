@@ -367,6 +367,42 @@ def _step_metadata_list(step: Any, key: str) -> list[Any]:
 
     return []
 
+def _extract_prefixed_line_text(raw_text: str, prefix: str) -> str:
+    """
+    Extract a single prefixed line from provider text.
+
+    Handles normal plain-text responses and Ollama-style JSON strings whose
+    useful model output is stored under "response".
+    """
+    cleaned_text = _clean_text(raw_text)
+
+    if not cleaned_text:
+        return ""
+
+    stripped = cleaned_text.strip()
+
+    if stripped.startswith("{") and '"response"' in stripped:
+        import json as _json
+
+        try:
+            parsed = _json.loads(stripped)
+            inner = _clean_text(parsed.get("response", ""))
+
+            if inner:
+                cleaned_text = inner
+        except Exception:
+            pass
+
+    expected_prefix = prefix.upper()
+
+    for line in cleaned_text.splitlines():
+        stripped_line = line.strip()
+
+        if stripped_line.upper().startswith(expected_prefix):
+            return _clean_text(stripped_line[len(prefix):])
+
+    return ""
+
 def _provider_bridge_text(bridge_result: Any) -> str:
     for candidate in [
         bridge_result,
@@ -1637,6 +1673,16 @@ def make_live_child_proposal_handler(
                     },
                 ),
             )
+        
+        raw_child_proposal_response = (
+            _provider_bridge_text(bridge_result)
+            or _clean_text(getattr(parsed_output, "raw_text", ""))
+            or parsed_output.parsed_text
+        )
+        routing_reason = _extract_prefixed_line_text(
+            raw_child_proposal_response,
+            "ROUTING_REASON:",
+        )
 
         return make_runtime_step_handler_result(
             handler_id=CRANKSHAFT_LIVE_CHILD_PROPOSAL_HANDLER_ID,
@@ -1676,6 +1722,8 @@ def make_live_child_proposal_handler(
                         if spread_eligible
                         else ""
                     ),
+                    "v5_69_routing_reason": routing_reason,
+                    "v5_69_routing_reason_present": bool(routing_reason),
                     "v5_68_episodic_index_count": len(episodic_index),
                 },
             ),
@@ -1828,12 +1876,56 @@ def make_live_answer_synthesis_handler(
                 ),
             )
 
+        node_depth = int(
+            _step_metadata_text(step, "node_depth")
+            or _clean_text(getattr(objective_node, "depth", 0))
+            or 0
+        )
+        domain_label = _clean_text(getattr(objective_node, "label", ""))
+        parent_node_id = _clean_text(getattr(parent_node, "objective_node_id", ""))
+        interpretation_text = _clean_text(interpretation)
+
+        child_node_ids = list(
+            getattr(objective_node, "child_objective_node_ids", []) or []
+        )
+
+        # V5.70 Part B: In live answer_uphill seams, objective_node is often a
+        # lightweight _LivePromptNode inferred from the step, so it may not carry
+        # child_objective_node_ids.
+        #
+        # Root answer synthesis is represented by the bootstrap workflow parent.
+        # Middle-node synthesis is represented by child workflow parents. Do not
+        # use parent label equality here because this seam often reports the
+        # workflow label as the same label as the current node.
+        is_root_like_synthesis_node = parent_node_id.startswith(
+            "v5_56_bootstrap_workflow_"
+        )
+        is_leaf_like_synthesis_node = (
+            domain_label.startswith("Draft ")
+            or interpretation_text.upper().startswith("LEAF:")
+        )
+
+        is_middle_node = (
+            node_depth > 0
+            and bool(child_results)
+            and not is_root_like_synthesis_node
+            and not is_leaf_like_synthesis_node
+        )
+
+        is_middle_node = (
+            node_depth > 0
+            and bool(child_results)
+            and not is_root_like_synthesis_node
+            and not domain_label.startswith("Draft ")
+        )
+
         prompt_result = build_answer_synthesis_prompt(
             node=objective_node,
             parent_node=parent_node,
             objective_interpretation=interpretation,
             child_results=child_results,
-            accumulated_output=accumulated_output,
+            is_middle_node=is_middle_node,
+            domain_label=domain_label,
         )
         prompt_blockers = validate_crankshaft_prompt_build_result(prompt_result)
 
@@ -1953,12 +2045,31 @@ def make_live_answer_synthesis_handler(
                     },
                 ),
             )
+        
+        raw_answer_synthesis_response = (
+            _provider_bridge_text(bridge_result)
+            or _clean_text(getattr(parsed_output, "raw_text", ""))
+            or parsed_output.parsed_text
+        )
+        domain_judgment_text = _extract_prefixed_line_text(
+            raw_answer_synthesis_response,
+            "JUDGMENT:",
+        )
+        synthesis_text = _extract_prefixed_line_text(
+            raw_answer_synthesis_response,
+            "SYNTHESIS:",
+        )
+        answer_synthesis_text = (
+            synthesis_text
+            or parsed_output.parsed_text
+            or _clean_text(raw_answer_synthesis_response)
+        )
 
         return make_runtime_step_handler_result(
             handler_id=CRANKSHAFT_LIVE_ANSWER_SYNTHESIS_HANDLER_ID,
             succeeded=True,
             result_ref=CRANKSHAFT_LIVE_ANSWER_SYNTHESIS_RESULT_REF,
-            result_summary=parsed_output.parsed_text,
+            result_summary=answer_synthesis_text,
             mutated_workflow=True,
             called_live_provider=bool(bridge_result.live_provider_used),
             created_runtime_tasks=False,
@@ -1981,7 +2092,11 @@ def make_live_answer_synthesis_handler(
                     "live_answer_synthesis_result_ref": CRANKSHAFT_LIVE_ANSWER_SYNTHESIS_RESULT_REF,
                     "objective_interpretation": interpretation,
                     "child_results": list(child_results),
-                    "answer_synthesis": parsed_output.parsed_text,
+                    "answer_synthesis": answer_synthesis_text,
+                    "domain_judgment_text": domain_judgment_text,
+                    "v5_70_judgment_present": bool(domain_judgment_text),
+                    "v5_70_is_middle_node": bool(is_middle_node),
+                    "v5_70_domain_label": domain_label,
                     "synthesis_ready_for_uphill_packet": True,
                 },
             ),
