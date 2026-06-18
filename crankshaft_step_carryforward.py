@@ -7,8 +7,10 @@ from objective_agent_runtime_step import (
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ANSWER_CHILD_QUESTION,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ANSWER_UPHILL,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_COMPLETE_CHILD_QUESTION_PREREQUISITE,
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_COHERENCE_REVIEW,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_COMPOUND_ARTIFACT,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_CHILD_ANSWER,
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_COHERENCE_REVIEW,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_COMPOUND_ARTIFACT,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_LEAF_RESULT,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_UPHILL_ANSWER,
@@ -72,6 +74,10 @@ CARRYFORWARD_INPUT_BY_STEP_TYPE: dict[str, str] = {
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_COMPOUND_ARTIFACT: (
         "compound_artifact_consumption_result"
     ),
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_COHERENCE_REVIEW: "coherence_review_result",
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_COHERENCE_REVIEW: (
+        "coherence_review_consumption_result"
+    ),
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_PAUSE_REPORT: "",
 }
 
@@ -86,6 +92,8 @@ BRIDGE_CARRYFORWARD_INPUT_NAMES = [
     "leaf_consumption_result",
     "compound_artifact_result",
     "compound_artifact_consumption_result",
+    "coherence_review_result",
+    "coherence_review_consumption_result",
     "answer_context_report",
     "child_answer_result",
     "child_answer_consumption_result",
@@ -189,6 +197,15 @@ class CrankshaftStepCarryforwardState:
     spread_completed_children: list[str] = field(default_factory=list)
     spread_compound_artifact: str = ""
     spread_cycle_complete: bool = False
+
+    # V5.71: Parallel spread state.
+    # Parallel children activate together, return independently, and are
+    # reviewed together before parent synthesis.
+    parallel_pending_children: list[str] = field(default_factory=list)
+    parallel_completed_children: list[str] = field(default_factory=list)
+    parallel_results_by_child: dict[str, str] = field(default_factory=dict)
+    parallel_coherence_conflicts: list[str] = field(default_factory=list)
+    parallel_cycle_complete: bool = False
 
     artifacts_by_input_name: dict[str, Any] = field(default_factory=dict)
     live_candidate_material_by_decision_point: dict[str, CrankshaftLiveCandidateMaterial] = field(
@@ -349,6 +366,92 @@ def _extract_spread_targets_from_proposal(proposal_text: str) -> list[str]:
 
     return targets
 
+def _extract_routing_mode_from_proposal(proposal_text: str) -> str:
+    """
+    Extract ROUTING_MODE from a proposal response.
+
+    V5.71: Returns "parallel", "sequential", or "".
+    Empty means the existing sequential/default behavior remains in control.
+    """
+    if not proposal_text:
+        return ""
+
+    stripped = proposal_text.strip()
+    if stripped.startswith("{") and '"response"' in stripped:
+        import json as _json
+
+        try:
+            parsed = _json.loads(stripped)
+            inner = _clean_text(parsed.get("response", ""))
+
+            if inner:
+                proposal_text = inner
+        except Exception:
+            pass
+
+    for line in proposal_text.splitlines():
+        line = line.strip()
+
+        if line.upper().startswith("ROUTING_MODE:"):
+            mode = _clean_text(line[13:]).lower()
+
+            if mode in {"parallel", "sequential"}:
+                return mode
+
+    return ""
+
+
+def _build_parallel_child_proposal(
+    child_node_id: str,
+    full_proposal_text: str,
+) -> str:
+    """
+    Extract the PROPOSAL line for one child from a multi-target proposal.
+
+    V5.71: During parallel spread, each child receives its own task text
+    from the parent's accepted proposal. If no exact proposal can be
+    recovered, return a safe generic parallel-domain instruction.
+    """
+    if not full_proposal_text:
+        return "Address your domain for the parallel spread cycle."
+
+    stripped = full_proposal_text.strip()
+    if stripped.startswith("{") and '"response"' in stripped:
+        import json as _json
+
+        try:
+            parsed = _json.loads(stripped)
+            inner = _clean_text(parsed.get("response", ""))
+
+            if inner:
+                full_proposal_text = inner
+        except Exception:
+            pass
+
+    child_node_id_lower = _clean_text(child_node_id).lower()
+    found_target = False
+
+    for line in full_proposal_text.splitlines():
+        stripped_line = line.strip()
+
+        if stripped_line.upper().startswith("TARGET:"):
+            target_value = _clean_text(stripped_line[7:]).lower()
+            found_target = bool(
+                child_node_id_lower
+                and (
+                    child_node_id_lower in target_value
+                    or target_value in child_node_id_lower
+                )
+            )
+            continue
+
+        if found_target and stripped_line.upper().startswith("PROPOSAL:"):
+            proposal = _clean_text(stripped_line[9:])
+
+            if proposal:
+                return proposal
+
+    return "Address your domain for the parallel spread cycle."
 
 def _node_label_by_id(tree: Any, node_id: str, fallback: str = "") -> str:
     if tree is None or not node_id:
@@ -953,6 +1056,12 @@ def update_step_carryforward_after_bridge_result(
     spread_compound_artifact = state.spread_compound_artifact
     spread_cycle_complete = state.spread_cycle_complete
 
+    parallel_pending_children = list(state.parallel_pending_children)
+    parallel_completed_children = list(state.parallel_completed_children)
+    parallel_results_by_child = dict(state.parallel_results_by_child)
+    parallel_coherence_conflicts = list(state.parallel_coherence_conflicts)
+    parallel_cycle_complete = state.parallel_cycle_complete
+
     warning_flags = list(state.warning_flags)
     blocking_flags = list(state.blocking_flags)
 
@@ -999,6 +1108,11 @@ def update_step_carryforward_after_bridge_result(
             spread_completed_children=spread_completed_children,
             spread_compound_artifact=spread_compound_artifact,
             spread_cycle_complete=spread_cycle_complete,
+            parallel_pending_children=parallel_pending_children,
+            parallel_completed_children=parallel_completed_children,
+            parallel_results_by_child=parallel_results_by_child,
+            parallel_coherence_conflicts=parallel_coherence_conflicts,
+            parallel_cycle_complete=parallel_cycle_complete,
             artifacts_by_input_name=artifacts,
             live_candidate_material_by_decision_point=live_candidate_material,
             workflow=updated_workflow,
@@ -1040,6 +1154,8 @@ def update_step_carryforward_after_bridge_result(
         named_target = ""
         spread_target_labels: list[str] = []
         spread_target_node_ids: list[str] = []
+        spread_routing_mode_from_proposal = ""
+        spread_full_proposal_text = ""
 
         for proposal_text in _proposal_candidate_texts(proposal_candidate):
             candidate_named_target = _extract_target_from_proposal_text(
@@ -1048,12 +1164,19 @@ def update_step_carryforward_after_bridge_result(
             candidate_spread_target_labels = _extract_spread_targets_from_proposal(
                 proposal_text
             )
+            candidate_routing_mode = _extract_routing_mode_from_proposal(
+                proposal_text
+            )
 
             if candidate_named_target and not named_target:
                 named_target = candidate_named_target
 
+            if candidate_routing_mode and not spread_routing_mode_from_proposal:
+                spread_routing_mode_from_proposal = candidate_routing_mode
+
             if len(candidate_spread_target_labels) > len(spread_target_labels):
                 spread_target_labels = list(candidate_spread_target_labels)
+                spread_full_proposal_text = proposal_text
 
             if len(spread_target_labels) > 1:
                 break
@@ -1180,14 +1303,49 @@ def update_step_carryforward_after_bridge_result(
 
             live_candidate_material.pop("child_proposal", None)
 
-            # V5.68: Multiple TARGET lines activate sequential spread mode.
-            # A single target preserves the existing single-child path.
-            if len(spread_target_node_ids) > 1:
+            # V5.68/V5.71: Multiple TARGET lines activate spread mode.
+            # V5.71 recognizes ROUTING_MODE: parallel, but default/missing
+            # routing mode remains sequential for backward compatibility.
+            if (
+                len(spread_target_node_ids) > 1
+                and spread_routing_mode_from_proposal == "parallel"
+            ):
+                spread_routing_mode = "parallel"
+                spread_target_children = list(spread_target_node_ids)
+                spread_completed_children = []
+                spread_compound_artifact = ""
+                spread_cycle_complete = False
+
+                parallel_pending_children = list(spread_target_node_ids)
+                parallel_completed_children = []
+                parallel_results_by_child = {}
+                parallel_coherence_conflicts = []
+                parallel_cycle_complete = False
+
+                route_target_node_id = spread_target_node_ids[0]
+                route_target_node_label = _node_label_by_id(
+                    state.objective_tree,
+                    route_target_node_id,
+                    route_target_node_label,
+                )
+                activate_child_proposal_text = _build_parallel_child_proposal(
+                    route_target_node_id,
+                    spread_full_proposal_text,
+                )
+                warning_flags.append("v5_71_parallel_spread_targets_detected")
+            elif len(spread_target_node_ids) > 1:
                 spread_routing_mode = "sequential"
                 spread_target_children = list(spread_target_node_ids)
                 spread_completed_children = []
                 spread_compound_artifact = ""
                 spread_cycle_complete = False
+
+                parallel_pending_children = []
+                parallel_completed_children = []
+                parallel_results_by_child = {}
+                parallel_coherence_conflicts = []
+                parallel_cycle_complete = False
+
                 route_target_node_id = spread_target_node_ids[0]
                 route_target_node_label = _node_label_by_id(
                     state.objective_tree,
@@ -1199,12 +1357,17 @@ def update_step_carryforward_after_bridge_result(
                 # higher-level sequential spread is still active. Do not let
                 # an ordinary single-child internal route wipe the parent
                 # spread plan.
-                if spread_routing_mode != "sequential":
+                if spread_routing_mode not in {"sequential", "parallel"}:
                     spread_routing_mode = ""
                     spread_target_children = []
                     spread_completed_children = []
                     spread_compound_artifact = ""
                     spread_cycle_complete = False
+                    parallel_pending_children = []
+                    parallel_completed_children = []
+                    parallel_results_by_child = {}
+                    parallel_coherence_conflicts = []
+                    parallel_cycle_complete = False
 
             # V5.57/V5.67.2: Signal UI to activate the routed child workflow
             # owner, carrying the accepted proposal text on the same boundary.
@@ -1476,6 +1639,35 @@ def update_step_carryforward_after_bridge_result(
                     f"v5_70b_ignored_nested_non_spread_completion_{just_completed}"
                 )
 
+        # V5.71: Advance parallel spread state after a direct parallel target
+        # answer is consumed. Nested grandchildren may also answer uphill while
+        # a parallel spread is active, but only actual parallel target children
+        # may move from pending to completed.
+        if spread_routing_mode == "parallel" and parallel_pending_children:
+            just_completed = owner_node_id
+
+            if just_completed in spread_target_children:
+                result_text = _clean_text(child_synthesis_text)[:600]
+                parallel_results_by_child = dict(parallel_results_by_child)
+                parallel_results_by_child[just_completed] = result_text
+
+                parallel_pending_children = [
+                    child_id
+                    for child_id in parallel_pending_children
+                    if child_id != just_completed
+                ]
+
+                if just_completed not in parallel_completed_children:
+                    parallel_completed_children = parallel_completed_children + [
+                        just_completed
+                    ]
+
+                parallel_cycle_complete = not bool(parallel_pending_children)
+            else:
+                warning_flags.append(
+                    f"v5_71_ignored_non_parallel_target_completion_{just_completed}"
+                )
+
         # V5.51: Reset per-cycle artifacts and candidate material.
         artifacts = {}
         live_candidate_material = {}
@@ -1499,6 +1691,11 @@ def update_step_carryforward_after_bridge_result(
             spread_completed_children=spread_completed_children,
             spread_compound_artifact=spread_compound_artifact,
             spread_cycle_complete=spread_cycle_complete,
+            parallel_pending_children=parallel_pending_children,
+            parallel_completed_children=parallel_completed_children,
+            parallel_results_by_child=parallel_results_by_child,
+            parallel_coherence_conflicts=parallel_coherence_conflicts,
+            parallel_cycle_complete=parallel_cycle_complete,
             artifacts_by_input_name=artifacts,
             live_candidate_material_by_decision_point=live_candidate_material,
             workflow=updated_workflow,
@@ -1629,6 +1826,107 @@ def update_step_carryforward_after_bridge_result(
             )
         )
 
+    elif step_type == OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_COHERENCE_REVIEW:
+        handler_result = _handler_result_from_one_step_result(one_step_result)
+        handler_metadata = _metadata_from_source(handler_result)
+
+        coherence_status = _clean_text(
+            handler_metadata.get("coherence_status", "")
+        )
+        conflicts_text = _clean_text(
+            handler_metadata.get("conflicts_text", "")
+        )
+        gaps_text = _clean_text(
+            handler_metadata.get("gaps_text", "")
+        )
+        judgment_text = (
+            _clean_text(handler_metadata.get("coherence_judgment", ""))
+            or _clean_text(getattr(handler_result, "result_summary", ""))
+        )
+        has_conflicts = bool(handler_metadata.get("has_conflicts", False))
+
+        if has_conflicts and conflicts_text and conflicts_text.upper() != "NONE":
+            parallel_coherence_conflicts = [conflicts_text]
+        else:
+            parallel_coherence_conflicts = []
+
+        artifacts["coherence_review_result"] = CrankshaftCarryforwardArtifact(
+            artifact_kind="coherence_review_result",
+            result_id=result_id,
+            source_step_type=step_type,
+            executed=True,
+            asking_node_id=owner_node_id,
+            asking_node_label=owner_label,
+            target_node_id=owner_node_id,
+            target_node_label=owner_label,
+            metadata={
+                "v5_71_coherence_review_result": True,
+                "coherence_status": coherence_status,
+                "conflicts_text": conflicts_text,
+                "gaps_text": gaps_text,
+                "coherence_judgment": judgment_text,
+                "has_conflicts": has_conflicts,
+                "parallel_child_count": len(parallel_results_by_child),
+                "next_expected_step_type": (
+                    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_COHERENCE_REVIEW
+                ),
+            },
+        )
+
+    elif step_type == OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_COHERENCE_REVIEW:
+        coherence_result = artifacts.get("coherence_review_result")
+        coherence_metadata = _metadata_from_source(coherence_result)
+
+        judgment_text = _clean_text(
+            coherence_metadata.get("coherence_judgment", "")
+        )
+        conflicts_text = _clean_text(
+            coherence_metadata.get("conflicts_text", "")
+        )
+        has_conflicts = bool(coherence_metadata.get("has_conflicts", False))
+
+        if has_conflicts and conflicts_text and conflicts_text.upper() != "NONE":
+            parallel_coherence_conflicts = [conflicts_text]
+
+        artifacts["coherence_review_consumption_result"] = (
+            CrankshaftCarryforwardArtifact(
+                artifact_kind="coherence_review_consumption_result",
+                result_id=result_id,
+                source_step_type=step_type,
+                consumed=True,
+                asking_node_id=owner_node_id,
+                asking_node_label=owner_label,
+                target_node_id=owner_node_id,
+                target_node_label=owner_label,
+                metadata={
+                    "v5_71_coherence_review_consumed": True,
+                    "coherence_judgment": judgment_text,
+                    "has_conflicts": has_conflicts,
+                    "conflict_count": len(parallel_coherence_conflicts),
+                },
+            )
+        )
+
+        if judgment_text:
+            live_candidate_material["coherence_review_judgment"] = (
+                CrankshaftLiveCandidateMaterial(
+                    decision_point="coherence_review_judgment",
+                    owner_node_id=owner_node_id,
+                    owner_node_label=owner_label,
+                    source_step_type=step_type,
+                    source_result_ref=result_id,
+                    parsed_text=judgment_text,
+                    raw_response=judgment_text,
+                    metadata={
+                        "v5_71_coherence_review_for_synthesis": True,
+                        "has_conflicts": has_conflicts,
+                        "parallel_coherence_conflicts": list(
+                            parallel_coherence_conflicts
+                        ),
+                    },
+                )
+            )
+
     elif step_type == OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_LEAF_RESULT:
         artifacts["leaf_consumption_result"] = CrankshaftCarryforwardArtifact(
             artifact_kind="leaf_consumption_result",
@@ -1682,6 +1980,11 @@ def update_step_carryforward_after_bridge_result(
         spread_completed_children=spread_completed_children,
         spread_compound_artifact=spread_compound_artifact,
         spread_cycle_complete=spread_cycle_complete,
+        parallel_pending_children=parallel_pending_children,
+        parallel_completed_children=parallel_completed_children,
+        parallel_results_by_child=parallel_results_by_child,
+        parallel_coherence_conflicts=parallel_coherence_conflicts,
+        parallel_cycle_complete=parallel_cycle_complete,
         artifacts_by_input_name=artifacts,
         live_candidate_material_by_decision_point=live_candidate_material,
         workflow=updated_workflow,

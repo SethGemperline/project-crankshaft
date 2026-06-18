@@ -4,21 +4,27 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Optional
 
 from crankshaft_live_agent_handler import (
+    CRANKSHAFT_CONSUME_COHERENCE_REVIEW_HANDLER_ID,
+    CRANKSHAFT_CONSUME_COHERENCE_REVIEW_RESULT_REF,
     CRANKSHAFT_CONSUME_COMPOUND_ARTIFACT_HANDLER_ID,
     CRANKSHAFT_CONSUME_COMPOUND_ARTIFACT_RESULT_REF,
     CRANKSHAFT_LIVE_ANSWER_SYNTHESIS_HANDLER_ID,
     CRANKSHAFT_LIVE_ANSWER_SYNTHESIS_RESULT_REF,
     CRANKSHAFT_LIVE_CHILD_PROPOSAL_HANDLER_ID,
     CRANKSHAFT_LIVE_CHILD_PROPOSAL_RESULT_REF,
+    CRANKSHAFT_LIVE_COHERENCE_REVIEW_HANDLER_ID,
+    CRANKSHAFT_LIVE_COHERENCE_REVIEW_RESULT_REF,
     CRANKSHAFT_LIVE_COMPOUND_ARTIFACT_HANDLER_ID,
     CRANKSHAFT_LIVE_COMPOUND_ARTIFACT_RESULT_REF,
     CRANKSHAFT_LIVE_LEAF_EXECUTION_HANDLER_ID,
     CRANKSHAFT_LIVE_LEAF_EXECUTION_RESULT_REF,
     CRANKSHAFT_LIVE_OBJECTIVE_INTERPRETATION_HANDLER_ID,
     CRANKSHAFT_LIVE_OBJECTIVE_INTERPRETATION_RESULT_REF,
+    make_deterministic_consume_coherence_review_handler,
     make_deterministic_consume_compound_artifact_handler,
     make_live_answer_synthesis_handler,
     make_live_child_proposal_handler,
+    make_live_coherence_review_handler,
     make_live_compound_artifact_handler,
     make_live_leaf_execution_handler,
     make_live_objective_interpretation_handler,
@@ -35,7 +41,9 @@ from objective_agent_runtime_handler_registry import (
 )
 from objective_agent_runtime_step import (
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ANSWER_UPHILL,
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_COHERENCE_REVIEW,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_COMPOUND_ARTIFACT,
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_COHERENCE_REVIEW,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_COMPOUND_ARTIFACT,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_EXECUTE_LEAF,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ROUTE_CHILD_QUESTION,
@@ -86,6 +94,8 @@ class CrankshaftLiveHandlerRegistryReport:
     wraps_answer_uphill: bool
     wraps_compound_artifact: bool = False
     wraps_consume_compound_artifact: bool = False
+    wraps_coherence_review: bool = False
+    wraps_consume_coherence_review: bool = False
 
     base_stub_registry_preserved: bool = True
     fallback_to_stub_when_disabled: bool = True
@@ -334,6 +344,55 @@ def make_crankshaft_live_handler_registry(
         },
     )
 
+    registry = register_runtime_step_handler_direct(
+        registry=registry,
+        step_type=OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_COHERENCE_REVIEW,
+        handler_id=CRANKSHAFT_LIVE_COHERENCE_REVIEW_HANDLER_ID,
+        handler=make_live_coherence_review_handler(
+            config=active_config,
+            fallback_handler=None,
+            transport=transport,
+            model_check_transport=model_check_transport,
+        ),
+        description=(
+            "V5.71 live coherence_review handler. Reviews returned parallel "
+            "child results before parent synthesis."
+        ),
+        expected_result_ref=CRANKSHAFT_LIVE_COHERENCE_REVIEW_RESULT_REF,
+        enabled=True,
+        may_mutate_workflow=False,
+        metadata={
+            "v5_71_slice": "V5.71",
+            "v5_45_live_handler_registry": True,
+            "v5_71_coherence_review_handler_registered": True,
+            "live_provider_enabled": bool(active_config.enabled),
+            "fallback_to_stub_when_disabled": False,
+            "provider_call_deferred_until_step_execution": True,
+        },
+    )
+
+    registry = register_runtime_step_handler_direct(
+        registry=registry,
+        step_type=OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_COHERENCE_REVIEW,
+        handler_id=CRANKSHAFT_CONSUME_COHERENCE_REVIEW_HANDLER_ID,
+        handler=make_deterministic_consume_coherence_review_handler(),
+        description=(
+            "V5.71 deterministic consume_coherence_review handler. Marks "
+            "coherence review consumption complete after carryforward updates "
+            "parallel spread state."
+        ),
+        expected_result_ref=CRANKSHAFT_CONSUME_COHERENCE_REVIEW_RESULT_REF,
+        enabled=True,
+        may_mutate_workflow=False,
+        metadata={
+            "v5_71_slice": "V5.71",
+            "v5_71_consume_coherence_review_handler_registered": True,
+            "live_provider_enabled": False,
+            "provider_call_deferred_until_step_execution": False,
+            "deterministic_consume_handler": True,
+        },
+    )
+
     return registry
 
 
@@ -401,11 +460,31 @@ def build_live_handler_registry_report(
             ].handler_id
             == CRANKSHAFT_CONSUME_COMPOUND_ARTIFACT_HANDLER_ID
         ),
+        wraps_coherence_review=(
+            registrations.get(OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_COHERENCE_REVIEW)
+            is not None
+            and registrations[
+                OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_COHERENCE_REVIEW
+            ].handler_id
+            == CRANKSHAFT_LIVE_COHERENCE_REVIEW_HANDLER_ID
+        ),
+        wraps_consume_coherence_review=(
+            registrations.get(
+                OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_COHERENCE_REVIEW
+            )
+            is not None
+            and registrations[
+                OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_COHERENCE_REVIEW
+            ].handler_id
+            == CRANKSHAFT_CONSUME_COHERENCE_REVIEW_HANDLER_ID
+        ),
         blocking_flags=blockers,
         metadata={
             "v5_45_slice": "V5.45.9",
             "v5_68_compound_artifact_registered": True,
             "v5_68_consume_compound_artifact_registered": True,
+            "v5_71_coherence_review_registered": True,
+            "v5_71_consume_coherence_review_registered": True,
             "provider_call_deferred_until_step_execution": True,
             "registry_construction_calls_live_provider": False,
         },
@@ -434,6 +513,10 @@ def validate_live_handler_registry_report(
         "wraps_compound_artifact": report.wraps_compound_artifact,
         "wraps_consume_compound_artifact": (
             report.wraps_consume_compound_artifact
+        ),
+        "wraps_coherence_review": report.wraps_coherence_review,
+        "wraps_consume_coherence_review": (
+            report.wraps_consume_coherence_review
         ),
         "base_stub_registry_preserved": report.base_stub_registry_preserved,
         "fallback_to_stub_when_disabled": report.fallback_to_stub_when_disabled,

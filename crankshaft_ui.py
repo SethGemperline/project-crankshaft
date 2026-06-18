@@ -13,6 +13,7 @@ from crankshaft_runtime_bridge import (
 )
 from crankshaft_step_carryforward import (
     CrankshaftLiveCandidateMaterial,
+    _build_parallel_child_proposal,
     make_initial_step_carryforward_state,
     update_step_carryforward_after_bridge_result,
 )
@@ -757,6 +758,43 @@ class CrankshaftMainWindow(QMainWindow):
                     False,
                 ),
                 "latest_spread_child_result_text": self.latest_spread_child_result_text,
+                "parallel_pending_children": list(
+                    getattr(
+                        self.step_carryforward_state,
+                        "parallel_pending_children",
+                        [],
+                    )
+                    or []
+                ),
+                "parallel_completed_children": list(
+                    getattr(
+                        self.step_carryforward_state,
+                        "parallel_completed_children",
+                        [],
+                    )
+                    or []
+                ),
+                "parallel_results_by_child": dict(
+                    getattr(
+                        self.step_carryforward_state,
+                        "parallel_results_by_child",
+                        {},
+                    )
+                    or {}
+                ),
+                "parallel_coherence_conflicts": list(
+                    getattr(
+                        self.step_carryforward_state,
+                        "parallel_coherence_conflicts",
+                        [],
+                    )
+                    or []
+                ),
+                "parallel_cycle_complete": getattr(
+                    self.step_carryforward_state,
+                    "parallel_cycle_complete",
+                    False,
+                ),
             },
             global_session_history=self.global_session_history,
             global_step_count=self.global_step_count,
@@ -1532,36 +1570,88 @@ class CrankshaftMainWindow(QMainWindow):
         )
 
     def _spread_state_snapshot(self) -> dict[str, Any]:
-        state = self.step_carryforward_state
-
         return {
-            "spread_routing_mode": getattr(state, "spread_routing_mode", ""),
+            "spread_routing_mode": getattr(
+                self.step_carryforward_state,
+                "spread_routing_mode",
+                "",
+            ),
             "spread_target_children": list(
-                getattr(state, "spread_target_children", []) or []
+                getattr(
+                    self.step_carryforward_state,
+                    "spread_target_children",
+                    [],
+                )
+                or []
             ),
             "spread_completed_children": list(
-                getattr(state, "spread_completed_children", []) or []
+                getattr(
+                    self.step_carryforward_state,
+                    "spread_completed_children",
+                    [],
+                )
+                or []
             ),
             "spread_compound_artifact": getattr(
-                state,
+                self.step_carryforward_state,
                 "spread_compound_artifact",
                 "",
             ),
-            "spread_cycle_complete": bool(
-                getattr(state, "spread_cycle_complete", False)
+            "spread_cycle_complete": getattr(
+                self.step_carryforward_state,
+                "spread_cycle_complete",
+                False,
+            ),
+            "parallel_pending_children": list(
+                getattr(
+                    self.step_carryforward_state,
+                    "parallel_pending_children",
+                    [],
+                )
+                or []
+            ),
+            "parallel_completed_children": list(
+                getattr(
+                    self.step_carryforward_state,
+                    "parallel_completed_children",
+                    [],
+                )
+                or []
+            ),
+            "parallel_results_by_child": dict(
+                getattr(
+                    self.step_carryforward_state,
+                    "parallel_results_by_child",
+                    {},
+                )
+                or {}
+            ),
+            "parallel_coherence_conflicts": list(
+                getattr(
+                    self.step_carryforward_state,
+                    "parallel_coherence_conflicts",
+                    [],
+                )
+                or []
+            ),
+            "parallel_cycle_complete": bool(
+                getattr(
+                    self.step_carryforward_state,
+                    "parallel_cycle_complete",
+                    False,
+                )
             ),
         }
 
-    def _apply_spread_state_snapshot(
-        self,
-        spread_state: Optional[dict[str, Any]],
-    ) -> None:
-        if not spread_state or self.step_carryforward_state is None:
+    def _apply_spread_state_snapshot(self, spread_state: Optional[dict[str, Any]]) -> None:
+        if not spread_state:
             return
 
         self.step_carryforward_state = replace(
             self.step_carryforward_state,
-            spread_routing_mode=str(spread_state.get("spread_routing_mode", "") or ""),
+            spread_routing_mode=str(
+                spread_state.get("spread_routing_mode", "") or ""
+            ),
             spread_target_children=list(
                 spread_state.get("spread_target_children", []) or []
             ),
@@ -1573,6 +1663,21 @@ class CrankshaftMainWindow(QMainWindow):
             ),
             spread_cycle_complete=bool(
                 spread_state.get("spread_cycle_complete", False)
+            ),
+            parallel_pending_children=list(
+                spread_state.get("parallel_pending_children", []) or []
+            ),
+            parallel_completed_children=list(
+                spread_state.get("parallel_completed_children", []) or []
+            ),
+            parallel_results_by_child=dict(
+                spread_state.get("parallel_results_by_child", {}) or {}
+            ),
+            parallel_coherence_conflicts=list(
+                spread_state.get("parallel_coherence_conflicts", []) or []
+            ),
+            parallel_cycle_complete=bool(
+                spread_state.get("parallel_cycle_complete", False)
             ),
         )
 
@@ -1606,6 +1711,60 @@ class CrankshaftMainWindow(QMainWindow):
             )
 
         return f"Continue the sequential spread by addressing {child_label}."
+    
+    def _activate_remaining_parallel_children_after_first(
+        self,
+        *,
+        first_child_id: str,
+        spread_state: dict[str, Any],
+        full_proposal_text: str,
+    ) -> bool:
+        if not spread_state:
+            return False
+
+        if str(spread_state.get("spread_routing_mode", "") or "") != "parallel":
+            return False
+
+        pending_children = list(spread_state.get("parallel_pending_children", []) or [])
+        target_children = list(spread_state.get("spread_target_children", []) or [])
+        completed_children = list(
+            spread_state.get("parallel_completed_children", []) or []
+        )
+
+        # V5.71.10a: Only the initial activation of a direct parallel target
+        # may fan out sibling workflows. Nested internal routes under a
+        # parallel child must not re-trigger top-level parallel batch activation.
+        if first_child_id not in pending_children:
+            return False
+
+        if target_children and first_child_id not in target_children:
+            return False
+
+        if len(pending_children) <= 1:
+            return False
+
+        activated_any = False
+
+        for parallel_child_id in pending_children:
+            if parallel_child_id == first_child_id:
+                continue
+
+            if parallel_child_id in completed_children:
+                continue
+
+            proposal_text = _build_parallel_child_proposal(
+                parallel_child_id,
+                full_proposal_text,
+            )
+
+            self._activate_child_node(
+                parallel_child_id,
+                proposal_text=proposal_text,
+                spread_state=spread_state,
+            )
+            activated_any = True
+
+        return activated_any
 
     def _inject_compound_artifact_for_synthesis(self) -> None:
         compound = str(
@@ -1661,6 +1820,69 @@ class CrankshaftMainWindow(QMainWindow):
         self.runtime_child_question_plan = None
         self.runtime_pending_leaf_task_ids = []
         self.latest_spread_child_result_text = ""
+
+
+    def _inject_coherence_review_for_synthesis(self) -> None:
+        coherence_result = self.step_carryforward_state.artifacts_by_input_name.get(
+            "coherence_review_result"
+        )
+
+        if coherence_result is None:
+            return
+
+        coherence_metadata = getattr(coherence_result, "metadata", {}) or {}
+
+        if not isinstance(coherence_metadata, dict):
+            return
+
+        judgment = str(
+            coherence_metadata.get("coherence_judgment", "") or ""
+        ).strip()
+
+        if not judgment:
+            return
+
+        workflow = self.step_carryforward_state.workflow or self.runtime_workflow
+        owner_node_id = getattr(workflow, "source_node_id", "") or self.active_node_id
+        owner_node_label = getattr(workflow, "source_node_label", "") or owner_node_id
+
+        live_candidate_material = dict(
+            self.step_carryforward_state.live_candidate_material_by_decision_point
+        )
+
+        live_candidate_material["coherence_review_judgment"] = (
+            CrankshaftLiveCandidateMaterial(
+                decision_point="coherence_review_judgment",
+                owner_node_id=owner_node_id,
+                owner_node_label=owner_node_label,
+                source_step_type="consume_coherence_review",
+                source_result_ref="coherence_review_consumption_result",
+                parsed_text=judgment,
+                raw_response=judgment,
+                metadata={
+                    "v5_71_coherence_review_for_synthesis": True,
+                    "has_conflicts": bool(
+                        coherence_metadata.get("has_conflicts", False)
+                    ),
+                    "parallel_coherence_conflicts": list(
+                        getattr(
+                            self.step_carryforward_state,
+                            "parallel_coherence_conflicts",
+                            [],
+                        )
+                        or []
+                    ),
+                },
+            )
+        )
+
+        self.step_carryforward_state = replace(
+            self.step_carryforward_state,
+            live_candidate_material_by_decision_point=live_candidate_material,
+        )
+
+        self.runtime_child_question_plan = None
+        self.runtime_pending_leaf_task_ids = []
 
     def _activate_next_spread_child_after_compound(self) -> bool:
         if self.step_carryforward_state.last_step_type != "consume_compound_artifact":
@@ -1791,12 +2013,51 @@ class CrankshaftMainWindow(QMainWindow):
                 "spread_routing_mode",
                 "",
             ),
+            "spread_target_children": list(
+                getattr(
+                    self.step_carryforward_state,
+                    "spread_target_children",
+                    [],
+                )
+                or []
+            ),
             "spread_compound_artifact": getattr(
                 self.step_carryforward_state,
                 "spread_compound_artifact",
                 "",
             ),
             "latest_child_result_text": self.latest_spread_child_result_text,
+            "parallel_pending_children": list(
+                getattr(
+                    self.step_carryforward_state,
+                    "parallel_pending_children",
+                    [],
+                )
+                or []
+            ),
+            "parallel_completed_children": list(
+                getattr(
+                    self.step_carryforward_state,
+                    "parallel_completed_children",
+                    [],
+                )
+                or []
+            ),
+            "parallel_results_by_child": dict(
+                getattr(
+                    self.step_carryforward_state,
+                    "parallel_results_by_child",
+                    {},
+                )
+                or {}
+            ),
+            "parallel_cycle_complete": bool(
+                getattr(
+                    self.step_carryforward_state,
+                    "parallel_cycle_complete",
+                    False,
+                )
+            ),
             **carryforward_kwargs,
         }
 
@@ -2149,6 +2410,9 @@ class CrankshaftMainWindow(QMainWindow):
                 }
             )
 
+        if self.step_carryforward_state.last_step_type == "consume_coherence_review":
+            self._inject_coherence_review_for_synthesis()
+
         spread_child_activated = self._activate_next_spread_child_after_compound()
 
         # V5.57: Step #3 still belongs to the parent in history. After it is
@@ -2166,6 +2430,16 @@ class CrankshaftMainWindow(QMainWindow):
                 child_activation_id,
                 proposal_text=activation_proposal_text,
                 spread_state=spread_state,
+            )
+
+            # V5.71: Parallel spread activates the first child through the
+            # existing single-child path, then immediately creates workflows
+            # for the remaining pending parallel children from the same parent
+            # spread snapshot.
+            self._activate_remaining_parallel_children_after_first(
+                first_child_id=child_activation_id,
+                spread_state=spread_state,
+                full_proposal_text=activation_proposal_text,
             )
 
         self.handle_refresh_requested(check_provider_status=False)

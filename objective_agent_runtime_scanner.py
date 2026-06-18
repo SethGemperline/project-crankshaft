@@ -9,8 +9,10 @@ from objective_agent_runtime_step import (
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ANSWER_CHILD_QUESTION,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ANSWER_UPHILL,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_COMPLETE_CHILD_QUESTION_PREREQUISITE,
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_COHERENCE_REVIEW,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_COMPOUND_ARTIFACT,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_CHILD_ANSWER,
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_COHERENCE_REVIEW,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_COMPOUND_ARTIFACT,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_LEAF_RESULT,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_UPHILL_ANSWER,
@@ -949,11 +951,6 @@ def _scan_compound_artifact_candidate(
 ) -> Optional[ObjectiveAgentRuntimeStep]:
     cleaned_mode = _clean_text(spread_routing_mode)
 
-    # V5.68: Parallel is recognized but not implemented yet.
-    # Treat it as sequential at this boundary so it cannot crash or block.
-    if cleaned_mode == "parallel":
-        cleaned_mode = "sequential"
-
     if cleaned_mode != "sequential":
         return None
 
@@ -996,13 +993,109 @@ def _scan_compound_artifact_candidate(
         eligibility_reason="Sequential spread child result ready to compound.",
         priority=65,
         scanner_id=scan_id,
-        warning_flags=(
-            ["v5_68_parallel_mode_fell_back_to_sequential"]
-            if _clean_text(spread_routing_mode) == "parallel"
-            else []
-        ),
     )
 
+def _scan_coherence_review_candidate(
+    *,
+    scan_id: str,
+    spread_routing_mode: str,
+    parallel_cycle_complete: bool,
+    parallel_results_by_child: dict[str, str],
+    coherence_review_result: Any,
+    coherence_review_consumption_result: Any,
+    workflow: Any,
+) -> Optional[ObjectiveAgentRuntimeStep]:
+    if _clean_text(spread_routing_mode) != "parallel":
+        return None
+
+    if not parallel_cycle_complete:
+        return None
+
+    if not parallel_results_by_child:
+        return None
+
+    if _artifact_present(coherence_review_result):
+        return None
+
+    if _artifact_present(coherence_review_consumption_result):
+        return None
+
+    return make_objective_agent_runtime_step(
+        step_id=f"{scan_id}_coherence_review",
+        step_type=OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_COHERENCE_REVIEW,
+        status=OBJECTIVE_AGENT_RUNTIME_STEP_STATUS_ELIGIBLE,
+        title="Coherence review of parallel child results",
+        rationale="All parallel children returned — reviewing for consistency.",
+        metadata={
+            "parallel_results_by_child": dict(parallel_results_by_child),
+            "parallel_child_count": len(parallel_results_by_child),
+            "node_label": _text_attr(workflow, "source_node_label"),
+            "node_id": _text_attr(workflow, "source_node_id"),
+            "v5_71_coherence_review_step": True,
+        },
+        workflow_refs=_workflow_ref(workflow),
+        expected_mutation=make_runtime_step_expected_mutation(
+            mutation_kind="coherence_review",
+            mutation_summary="Parent reviews parallel child results for coherence.",
+            expected_result_ref="live_coherence_review_result",
+            expected_completion_signal="coherence_review_complete",
+        ),
+        # V5.71: Keep scanner step validation-safe. Live-provider permission
+        # for coherence_review is granted at the executor/live-handler seam,
+        # matching the existing compound_artifact pattern.
+        boundary=make_runtime_step_boundary(),
+        eligible=True,
+        eligibility_reason="All parallel children returned.",
+        priority=65,
+        scanner_id=scan_id,
+    )
+
+
+def _scan_consume_coherence_review_candidate(
+    *,
+    scan_id: str,
+    coherence_review_result: Any,
+    coherence_review_consumption_result: Any,
+    workflow: Any,
+) -> Optional[ObjectiveAgentRuntimeStep]:
+    if not _artifact_present(coherence_review_result):
+        return None
+
+    if not _bool_attr(coherence_review_result, "executed"):
+        return None
+
+    if _bool_attr(coherence_review_consumption_result, "consumed"):
+        return None
+
+    return make_objective_agent_runtime_step(
+        step_id=f"{scan_id}_consume_coherence_review",
+        step_type=OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_COHERENCE_REVIEW,
+        status=OBJECTIVE_AGENT_RUNTIME_STEP_STATUS_ELIGIBLE,
+        title="Consume coherence review",
+        rationale="Parallel spread coherence review is ready for synthesis.",
+        source_refs=[
+            make_runtime_step_ref(
+                ref_type="coherence_review_result",
+                ref_id=_text_attr(coherence_review_result, "result_id"),
+                label="Coherence review result",
+            )
+        ],
+        workflow_refs=_workflow_ref(workflow),
+        expected_mutation=make_runtime_step_expected_mutation(
+            mutation_kind="consume_coherence_review",
+            mutation_summary="Consume coherence review before parent synthesis.",
+            expected_result_ref="coherence_review_consumption_result",
+            expected_completion_signal="coherence_review_consumed",
+        ),
+        metadata={
+            "v5_71_consume_coherence_review": True,
+        },
+        boundary=make_runtime_step_boundary(),
+        eligible=True,
+        eligibility_reason="Coherence review result is pending carryforward consumption.",
+        priority=64,
+        scanner_id=scan_id,
+    )
 
 def _scan_consume_compound_artifact_candidate(
     *,
@@ -1094,6 +1187,59 @@ def _scan_roll_prerequisite_readiness_candidate(
         scanner_id=scan_id,
     )
 
+def _workflow_is_inside_parallel_target_branch(
+    *,
+    workflow: Any,
+    objective_tree: Any,
+    parallel_target_children: Optional[list[str]] = None,
+    parallel_pending_children: Optional[list[str]] = None,
+) -> bool:
+    current_node_id = _text_attr(workflow, "source_node_id")
+
+    if not current_node_id:
+        return False
+
+    target_ids = set(parallel_target_children or []) | set(
+        parallel_pending_children or []
+    )
+
+    if not target_ids:
+        return False
+
+    if current_node_id in target_ids:
+        return True
+
+    parent_source_node_id = _text_attr(workflow, "parent_source_node_id")
+
+    if parent_source_node_id in target_ids:
+        return True
+
+    nodes_by_id = getattr(objective_tree, "nodes_by_id", {}) or {}
+
+    if not isinstance(nodes_by_id, dict):
+        return False
+
+    visited: set[str] = set()
+    cursor = current_node_id
+
+    while cursor and cursor not in visited:
+        visited.add(cursor)
+
+        if cursor in target_ids:
+            return True
+
+        node = nodes_by_id.get(cursor)
+
+        if node is None:
+            return False
+
+        cursor = (
+            _text_attr(node, "parent_objective_node_id")
+            or _text_attr(node, "parent_node_id")
+        )
+
+    return False
+
 def _spread_waiting_for_compound_artifact(
     *,
     spread_routing_mode: str,
@@ -1101,9 +1247,6 @@ def _spread_waiting_for_compound_artifact(
     compound_artifact_consumption_result: Any,
 ) -> bool:
     cleaned_mode = _clean_text(spread_routing_mode)
-
-    if cleaned_mode == "parallel":
-        cleaned_mode = "sequential"
 
     if cleaned_mode != "sequential":
         return False
@@ -1125,6 +1268,10 @@ def _scan_answer_uphill_candidate(
     spread_routing_mode: str = "",
     latest_child_result_text: str = "",
     compound_artifact_consumption_result: Any = None,
+    parallel_target_children: Optional[list[str]] = None,
+    parallel_pending_children: Optional[list[str]] = None,
+    objective_tree: Any = None,
+    coherence_review_consumption_result: Any = None,
 ) -> Optional[ObjectiveAgentRuntimeStep]:
     if not _artifact_present(workflow):
         return None
@@ -1145,6 +1292,25 @@ def _scan_answer_uphill_candidate(
     ):
         return None
 
+    # V5.71.10b: Only the parallel coordinator is blocked while parallel
+    # children are pending or while coherence review is not consumed.
+    # Direct target branches and their nested descendants must still be able
+    # to answer uphill so pending children can actually complete.
+    if _clean_text(spread_routing_mode) == "parallel":
+        inside_parallel_branch = _workflow_is_inside_parallel_target_branch(
+            workflow=workflow,
+            objective_tree=objective_tree,
+            parallel_target_children=parallel_target_children,
+            parallel_pending_children=parallel_pending_children,
+        )
+
+        if not inside_parallel_branch:
+            if parallel_pending_children:
+                return None
+
+            if not _artifact_present(coherence_review_consumption_result):
+                return None
+
     live_objective_interpretation = _live_candidate_material_payload(
         live_candidate_material_by_decision_point,
         "objective_interpretation",
@@ -1153,6 +1319,10 @@ def _scan_answer_uphill_candidate(
     prior_synthesis_candidate = _live_candidate_material_payload(
         live_candidate_material_by_decision_point,
         "prior_synthesis",
+    )
+    coherence_review_candidate = _live_candidate_material_payload(
+        live_candidate_material_by_decision_point,
+        "coherence_review_judgment",
     )
 
     synthesis_metadata: dict[str, Any] = {}
@@ -1180,6 +1350,17 @@ def _scan_answer_uphill_candidate(
         if prior_text:
             synthesis_metadata["prior_synthesis"] = prior_text
             synthesis_metadata["v5_67_prior_synthesis_for_synthesis"] = True
+
+    if coherence_review_candidate:
+        coherence_judgment = _clean_text(
+            coherence_review_candidate.get("parsed_text")
+            or coherence_review_candidate.get("result_summary")
+            or coherence_review_candidate.get("raw_response")
+        )
+
+        if coherence_judgment:
+            synthesis_metadata["coherence_judgment"] = coherence_judgment
+            synthesis_metadata["v5_71_coherence_judgment_for_synthesis"] = True
             
     # V5.62.2: Leaf node fallback.
     # If no objective_interpretation exists, leaf nodes can use their
@@ -1388,10 +1569,17 @@ def scan_runtime_eligible_steps(
     completed_leaf_task_ids: Optional[list[str]] = None,
     leaf_consumption_result: Any = None,
     spread_routing_mode: str = "",
+    spread_target_children: Optional[list[str]] = None,
     spread_compound_artifact: str = "",
     latest_child_result_text: str = "",
     compound_artifact_result: Any = None,
     compound_artifact_consumption_result: Any = None,
+    parallel_pending_children: Optional[list[str]] = None,
+    parallel_completed_children: Optional[list[str]] = None,
+    parallel_results_by_child: Optional[dict[str, str]] = None,
+    parallel_cycle_complete: bool = False,
+    coherence_review_result: Any = None,
+    coherence_review_consumption_result: Any = None,
     answer_context_report: Any = None,
     child_answer_result: Any = None,
     child_answer_consumption_result: Any = None,
@@ -1426,6 +1614,12 @@ def scan_runtime_eligible_steps(
         "leaf_consumption_result": leaf_consumption_result,
         "compound_artifact_result": compound_artifact_result,
         "compound_artifact_consumption_result": compound_artifact_consumption_result,
+        "spread_target_children": list(spread_target_children or []),
+        "parallel_pending_children": list(parallel_pending_children or []),
+        "parallel_completed_children": list(parallel_completed_children or []),
+        "parallel_results_by_child": dict(parallel_results_by_child or {}),
+        "coherence_review_result": coherence_review_result,
+        "coherence_review_consumption_result": coherence_review_consumption_result,
         "answer_context_report": answer_context_report,
         "child_answer_result": child_answer_result,
         "child_answer_consumption_result": child_answer_consumption_result,
@@ -1450,11 +1644,26 @@ def scan_runtime_eligible_steps(
     if spread_routing_mode:
         inspected.append("spread_routing_mode")
 
+    if spread_target_children:
+        inspected.append("spread_target_children")
+
     if spread_compound_artifact:
         inspected.append("spread_compound_artifact")
 
     if latest_child_result_text:
         inspected.append("latest_child_result_text")
+
+    if parallel_pending_children:
+        inspected.append("parallel_pending_children")
+
+    if parallel_completed_children:
+        inspected.append("parallel_completed_children")
+
+    if parallel_results_by_child:
+        inspected.append("parallel_results_by_child")
+
+    if parallel_cycle_complete:
+        inspected.append("parallel_cycle_complete")
 
     if missing_owner_records:
         inspected.append("missing_owner_records")
@@ -1518,6 +1727,21 @@ def scan_runtime_eligible_steps(
             compound_artifact_consumption_result=compound_artifact_consumption_result,
             workflow=workflow,
         ),
+        _scan_coherence_review_candidate(
+            scan_id=cleaned_scan_id,
+            spread_routing_mode=spread_routing_mode,
+            parallel_cycle_complete=bool(parallel_cycle_complete),
+            parallel_results_by_child=dict(parallel_results_by_child or {}),
+            coherence_review_result=coherence_review_result,
+            coherence_review_consumption_result=coherence_review_consumption_result,
+            workflow=workflow,
+        ),
+        _scan_consume_coherence_review_candidate(
+            scan_id=cleaned_scan_id,
+            coherence_review_result=coherence_review_result,
+            coherence_review_consumption_result=coherence_review_consumption_result,
+            workflow=workflow,
+        ),
         _scan_roll_prerequisite_readiness_candidate(
             scan_id=cleaned_scan_id,
             workflow=workflow,
@@ -1531,6 +1755,10 @@ def scan_runtime_eligible_steps(
             spread_routing_mode=spread_routing_mode,
             latest_child_result_text=latest_child_result_text,
             compound_artifact_consumption_result=compound_artifact_consumption_result,
+            parallel_target_children=list(spread_target_children or []),
+            parallel_pending_children=list(parallel_pending_children or []),
+            objective_tree=objective_tree,
+            coherence_review_consumption_result=coherence_review_consumption_result,
         ),
         _scan_consume_uphill_answer_candidate(
             scan_id=cleaned_scan_id,

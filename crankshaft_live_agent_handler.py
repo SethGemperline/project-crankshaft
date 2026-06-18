@@ -18,6 +18,7 @@ from crankshaft_agent_prompt_builder import (
     build_answer_synthesis_prompt,
     build_child_proposal_prompt,
     build_compound_artifact_prompt,
+    build_coherence_review_prompt,
     build_leaf_execution_prompt,
     build_objective_interpretation_prompt,
     validate_crankshaft_prompt_build_result,
@@ -38,7 +39,9 @@ from objective_agent_runtime_executor import (
 )
 from objective_agent_runtime_step import (
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ANSWER_UPHILL,
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_COHERENCE_REVIEW,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_COMPOUND_ARTIFACT,
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_COHERENCE_REVIEW,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_COMPOUND_ARTIFACT,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_EXECUTE_LEAF,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ROUTE_CHILD_QUESTION,
@@ -109,6 +112,22 @@ CRANKSHAFT_CONSUME_COMPOUND_ARTIFACT_RESULT_REF = (
 )
 CRANKSHAFT_CONSUME_COMPOUND_ARTIFACT_BLOCKED_REF = (
     "compound_artifact_consumption_blocked"
+)
+
+CRANKSHAFT_LIVE_COHERENCE_REVIEW_HANDLER_ID = (
+    "v5_71_live_coherence_review_handler"
+)
+CRANKSHAFT_LIVE_COHERENCE_REVIEW_RESULT_REF = "live_coherence_review_result"
+CRANKSHAFT_LIVE_COHERENCE_REVIEW_BLOCKED_REF = "live_coherence_review_blocked"
+
+CRANKSHAFT_CONSUME_COHERENCE_REVIEW_HANDLER_ID = (
+    "v5_71_consume_coherence_review_handler"
+)
+CRANKSHAFT_CONSUME_COHERENCE_REVIEW_RESULT_REF = (
+    "coherence_review_consumption_result"
+)
+CRANKSHAFT_CONSUME_COHERENCE_REVIEW_BLOCKED_REF = (
+    "coherence_review_consumption_blocked"
 )
 
 LiveFallbackHandler = Callable[[Any], ObjectiveAgentRuntimeStepHandlerResult]
@@ -366,6 +385,19 @@ def _step_metadata_list(step: Any, key: str) -> list[Any]:
         return list(value)
 
     return []
+
+def _step_metadata_dict(step: Any, key: str) -> dict[str, Any]:
+    metadata = getattr(step, "metadata", {}) or {}
+
+    if not isinstance(metadata, dict):
+        return {}
+
+    value = metadata.get(key)
+
+    if isinstance(value, dict):
+        return dict(value)
+
+    return {}
 
 def _extract_prefixed_line_text(raw_text: str, prefix: str) -> str:
     """
@@ -1837,6 +1869,9 @@ def make_live_answer_synthesis_handler(
         interpretation = diagnostic_interpretation
         child_results = diagnostic_child_results
         accumulated_output = _step_metadata_text(step, "prior_synthesis") or ""
+        parallel_coherence_review = (
+            _step_metadata_text(step, "coherence_judgment") or ""
+        )
 
         if not interpretation:
             return make_runtime_step_handler_result(
@@ -1924,8 +1959,10 @@ def make_live_answer_synthesis_handler(
             parent_node=parent_node,
             objective_interpretation=interpretation,
             child_results=child_results,
+            accumulated_output=accumulated_output,
             is_middle_node=is_middle_node,
             domain_label=domain_label,
+            parallel_coherence_review=parallel_coherence_review,
         )
         prompt_blockers = validate_crankshaft_prompt_build_result(prompt_result)
 
@@ -2097,6 +2134,10 @@ def make_live_answer_synthesis_handler(
                     "v5_70_judgment_present": bool(domain_judgment_text),
                     "v5_70_is_middle_node": bool(is_middle_node),
                     "v5_70_domain_label": domain_label,
+                    "v5_71_parallel_coherence_review": parallel_coherence_review,
+                    "v5_71_parallel_coherence_review_present": bool(
+                        parallel_coherence_review
+                    ),
                     "synthesis_ready_for_uphill_packet": True,
                 },
             ),
@@ -2395,6 +2436,280 @@ def make_live_compound_artifact_handler(
 
     return handler
 
+def make_live_coherence_review_handler(
+    *,
+    config: Optional[CrankshaftOllamaConfig] = None,
+    fallback_handler: Optional[LiveFallbackHandler] = None,
+    transport: Optional[ProviderGenerateTransport] = None,
+    model_check_transport: Optional[ProviderModelCheckTransport] = None,
+) -> ObjectiveAgentRuntimeStepHandler:
+    """
+    Build an executor-compatible coherence_review handler.
+
+    V5.71 parallel spread uses this after all parallel children return so the
+    parent can review their combined results before uphill synthesis.
+    """
+    active_config = config or make_default_ollama_config()
+
+    def handler(step: Any) -> ObjectiveAgentRuntimeStepHandlerResult:
+        if _clean_text(getattr(step, "step_type", "")) != OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_COHERENCE_REVIEW:
+            return make_runtime_step_handler_result(
+                handler_id=CRANKSHAFT_LIVE_COHERENCE_REVIEW_HANDLER_ID,
+                succeeded=False,
+                result_ref=CRANKSHAFT_LIVE_COHERENCE_REVIEW_BLOCKED_REF,
+                result_summary=(
+                    "Live coherence review handler received a "
+                    "non-coherence_review step."
+                ),
+                called_live_provider=False,
+                blocking_flags=["live_coherence_review_wrong_step_type"],
+                metadata=_metadata_payload(
+                    extra={
+                        "v5_45_decision_point": "coherence_review",
+                        "blocked_reason": "wrong_step_type",
+                    },
+                ),
+            )
+
+        if not active_config.enabled:
+            if fallback_handler is not None:
+                fallback_result = fallback_handler(step)
+
+                metadata = dict(getattr(fallback_result, "metadata", {}) or {})
+                metadata["v5_71_live_handler_delegated_to_stub"] = True
+                metadata["live_provider_enabled"] = False
+                metadata["coherence_review_deferred"] = True
+
+                return make_runtime_step_handler_result(
+                    handler_id=getattr(
+                        fallback_result,
+                        "handler_id",
+                        "v5_71_fallback_coherence_review_stub_handler",
+                    ),
+                    succeeded=bool(getattr(fallback_result, "succeeded", False)),
+                    result_ref=_clean_text(getattr(fallback_result, "result_ref", "")),
+                    result_summary=_clean_text(
+                        getattr(fallback_result, "result_summary", "")
+                    ),
+                    mutated_agent_registry=bool(
+                        getattr(fallback_result, "mutated_agent_registry", False)
+                    ),
+                    mutated_leaf_registry=bool(
+                        getattr(fallback_result, "mutated_leaf_registry", False)
+                    ),
+                    mutated_workflow=bool(
+                        getattr(fallback_result, "mutated_workflow", False)
+                    ),
+                    mutated_node_metadata=bool(
+                        getattr(fallback_result, "mutated_node_metadata", False)
+                    ),
+                    created_runtime_tasks=False,
+                    mutated_runtime_topology=False,
+                    mutated_objective_tree_structure=False,
+                    started_recursive_execution=False,
+                    called_live_provider=False,
+                    routed_or_controlled_judgment=False,
+                    warning_flags=list(getattr(fallback_result, "warning_flags", []) or []),
+                    blocking_flags=list(getattr(fallback_result, "blocking_flags", []) or []),
+                    metadata=metadata,
+                )
+
+            return make_runtime_step_handler_result(
+                handler_id=CRANKSHAFT_LIVE_COHERENCE_REVIEW_HANDLER_ID,
+                succeeded=False,
+                result_ref=CRANKSHAFT_LIVE_COHERENCE_REVIEW_BLOCKED_REF,
+                result_summary=(
+                    "Live provider disabled and no fallback coherence review "
+                    "handler was supplied."
+                ),
+                called_live_provider=False,
+                blocking_flags=["live_provider_disabled_no_fallback_handler"],
+                metadata=_metadata_payload(
+                    extra={
+                        "v5_45_decision_point": "coherence_review",
+                        "blocked_reason": "live_provider_disabled_no_fallback_handler",
+                    },
+                ),
+            )
+
+        objective_node = _infer_objective_node_from_route_step(step)
+        parent_node = _infer_parent_node_from_route_step(step)
+        parallel_results_by_child = _step_metadata_dict(
+            step,
+            "parallel_results_by_child",
+        )
+        domain_label = (
+            _step_metadata_text(step, "node_label")
+            or _clean_text(getattr(objective_node, "label", ""))
+        )
+
+        prompt_result = build_coherence_review_prompt(
+            node=objective_node,
+            parent_node=parent_node,
+            parallel_results_by_child=parallel_results_by_child,
+            domain_label=domain_label,
+        )
+        prompt_blockers = validate_crankshaft_prompt_build_result(prompt_result)
+
+        if prompt_blockers:
+            return make_runtime_step_handler_result(
+                handler_id=CRANKSHAFT_LIVE_COHERENCE_REVIEW_HANDLER_ID,
+                succeeded=False,
+                result_ref=CRANKSHAFT_LIVE_COHERENCE_REVIEW_BLOCKED_REF,
+                result_summary="Live coherence review prompt build failed.",
+                called_live_provider=False,
+                blocking_flags=[f"prompt:{flag}" for flag in prompt_blockers],
+                warning_flags=list(prompt_result.warning_flags),
+                metadata=_metadata_payload(
+                    prompt_result=prompt_result,
+                    extra={
+                        "v5_45_decision_point": "coherence_review",
+                        "blocked_reason": "prompt_build_failed",
+                    },
+                ),
+            )
+
+        bridge_result = call_provider_bridge(
+            prompt=prompt_result.prompt_text,
+            config=active_config,
+            context={
+                "v5_45_decision_point": "coherence_review",
+                "step_type": OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_COHERENCE_REVIEW,
+                "step_id": _clean_text(getattr(step, "step_id", "")),
+                "node_id": objective_node.objective_node_id,
+                "node_label": objective_node.label,
+                "parent_node_id": getattr(parent_node, "objective_node_id", ""),
+                "parent_node_label": getattr(parent_node, "label", ""),
+                "parallel_child_count": len(parallel_results_by_child),
+            },
+            prompt_ref=(
+                f"{_clean_text(getattr(step, 'step_id', 'live_coherence_review'))}"
+                "_coherence_review_prompt"
+            ),
+            output_ref=(
+                f"{_clean_text(getattr(step, 'step_id', 'live_coherence_review'))}"
+                "_coherence_review_output"
+            ),
+            transport=transport,
+            model_check_transport=model_check_transport,
+        )
+        bridge_blockers = validate_provider_bridge_result(bridge_result)
+
+        if bridge_blockers:
+            return make_runtime_step_handler_result(
+                handler_id=CRANKSHAFT_LIVE_COHERENCE_REVIEW_HANDLER_ID,
+                succeeded=False,
+                result_ref=CRANKSHAFT_LIVE_COHERENCE_REVIEW_BLOCKED_REF,
+                result_summary="Provider bridge result failed validation.",
+                called_live_provider=bool(bridge_result.live_provider_used),
+                blocking_flags=[
+                    f"bridge_validation:{flag}"
+                    for flag in bridge_blockers
+                ],
+                warning_flags=list(bridge_result.warning_flags),
+                metadata=_metadata_payload(
+                    prompt_result=prompt_result,
+                    provider_bridge_result=bridge_result,
+                    extra={
+                        "v5_45_decision_point": "coherence_review",
+                        "blocked_reason": "provider_bridge_validation_failed",
+                    },
+                ),
+            )
+
+        if bridge_result.status != CRANKSHAFT_PROVIDER_BRIDGE_STATUS_SUCCESS:
+            return make_runtime_step_handler_result(
+                handler_id=CRANKSHAFT_LIVE_COHERENCE_REVIEW_HANDLER_ID,
+                succeeded=False,
+                result_ref=CRANKSHAFT_LIVE_COHERENCE_REVIEW_BLOCKED_REF,
+                result_summary=f"Provider bridge returned {bridge_result.status}.",
+                called_live_provider=bool(bridge_result.live_provider_used),
+                blocking_flags=[
+                    f"provider_bridge_status:{bridge_result.status}",
+                    *list(bridge_result.blocking_flags),
+                ],
+                warning_flags=list(bridge_result.warning_flags),
+                metadata=_metadata_payload(
+                    prompt_result=prompt_result,
+                    provider_bridge_result=bridge_result,
+                    extra={
+                        "v5_45_decision_point": "coherence_review",
+                        "blocked_reason": "provider_bridge_non_success",
+                    },
+                ),
+            )
+
+        raw_response = _provider_bridge_text(bridge_result)
+        coherence_status = _extract_prefixed_line_text(
+            raw_response,
+            "COHERENCE:",
+        )
+        conflicts_text = _extract_prefixed_line_text(
+            raw_response,
+            "CONFLICTS:",
+        )
+        gaps_text = _extract_prefixed_line_text(
+            raw_response,
+            "GAPS:",
+        )
+        judgment_text = _extract_prefixed_line_text(
+            raw_response,
+            "JUDGMENT:",
+        )
+
+        has_conflicts = bool(
+            coherence_status.upper() == "CONFLICTS_DETECTED"
+            or (
+                conflicts_text
+                and conflicts_text.upper() != "NONE"
+            )
+        )
+
+        result_summary = (
+            judgment_text
+            or _clean_text(raw_response)
+            or "Coherence review completed."
+        )
+
+        return make_runtime_step_handler_result(
+            handler_id=CRANKSHAFT_LIVE_COHERENCE_REVIEW_HANDLER_ID,
+            succeeded=True,
+            result_ref=CRANKSHAFT_LIVE_COHERENCE_REVIEW_RESULT_REF,
+            result_summary=result_summary,
+            mutated_workflow=False,
+            called_live_provider=bool(bridge_result.live_provider_used),
+            created_runtime_tasks=False,
+            mutated_runtime_topology=False,
+            mutated_objective_tree_structure=False,
+            started_recursive_execution=False,
+            routed_or_controlled_judgment=False,
+            warning_flags=[
+                *list(prompt_result.warning_flags),
+                *list(bridge_result.warning_flags),
+            ],
+            blocking_flags=[],
+            metadata=_metadata_payload(
+                prompt_result=prompt_result,
+                provider_bridge_result=bridge_result,
+                extra={
+                    "v5_45_decision_point": "coherence_review",
+                    "live_coherence_review_result_ref": (
+                        CRANKSHAFT_LIVE_COHERENCE_REVIEW_RESULT_REF
+                    ),
+                    "coherence_status": coherence_status,
+                    "conflicts_text": conflicts_text,
+                    "gaps_text": gaps_text,
+                    "coherence_judgment": result_summary,
+                    "has_conflicts": has_conflicts,
+                    "v5_71_coherence_review_result": True,
+                    "v5_71_conflicts_detected": has_conflicts,
+                    "parallel_child_count": len(parallel_results_by_child),
+                },
+            ),
+        )
+
+    return handler
+
 def make_deterministic_consume_compound_artifact_handler() -> ObjectiveAgentRuntimeStepHandler:
     """
     Build an executor-compatible consume_compound_artifact handler.
@@ -2451,6 +2766,64 @@ def make_deterministic_consume_compound_artifact_handler() -> ObjectiveAgentRunt
                 "compound_artifact_consumed": True,
                 "candidate_material_only": False,
                 "trusted_state_update_performed_by_carryforward": True,
+            },
+        )
+
+    return handler
+
+def make_deterministic_consume_coherence_review_handler() -> ObjectiveAgentRuntimeStepHandler:
+    """
+    Build an executor-compatible consume_coherence_review handler.
+
+    V5.71 carryforward performs the trusted coherence-review consumption update.
+    This handler exists so the runtime executor/trace layer can mark the
+    deterministic consume step as executed instead of blocking on a missing
+    handler.
+    """
+    def handler(step: Any) -> ObjectiveAgentRuntimeStepHandlerResult:
+        if _clean_text(getattr(step, "step_type", "")) != OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_COHERENCE_REVIEW:
+            return make_runtime_step_handler_result(
+                handler_id=CRANKSHAFT_CONSUME_COHERENCE_REVIEW_HANDLER_ID,
+                succeeded=False,
+                result_ref=CRANKSHAFT_CONSUME_COHERENCE_REVIEW_BLOCKED_REF,
+                result_summary=(
+                    "Consume coherence review handler received a "
+                    "non-consume_coherence_review step."
+                ),
+                called_live_provider=False,
+                blocking_flags=["consume_coherence_review_wrong_step_type"],
+                metadata={
+                    "created_by": CRANKSHAFT_LIVE_AGENT_HANDLER_VERSION,
+                    "v5_71_decision_point": "consume_coherence_review",
+                    "blocked_reason": "wrong_step_type",
+                },
+            )
+
+        return make_runtime_step_handler_result(
+            handler_id=CRANKSHAFT_CONSUME_COHERENCE_REVIEW_HANDLER_ID,
+            succeeded=True,
+            result_ref=CRANKSHAFT_CONSUME_COHERENCE_REVIEW_RESULT_REF,
+            result_summary=(
+                "Deterministic stub consumed one coherence review result "
+                "into parallel spread carryforward state."
+            ),
+            mutated_agent_registry=False,
+            mutated_leaf_registry=False,
+            mutated_workflow=False,
+            mutated_node_metadata=False,
+            created_runtime_tasks=False,
+            mutated_runtime_topology=False,
+            mutated_objective_tree_structure=False,
+            started_recursive_execution=False,
+            called_live_provider=False,
+            routed_or_controlled_judgment=False,
+            warning_flags=[],
+            blocking_flags=[],
+            metadata={
+                "created_by": CRANKSHAFT_LIVE_AGENT_HANDLER_VERSION,
+                "v5_71_decision_point": "consume_coherence_review",
+                "deterministic_consume_handler": True,
+                "coherence_review_consumed": True,
             },
         )
 

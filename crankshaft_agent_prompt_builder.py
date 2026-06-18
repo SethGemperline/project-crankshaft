@@ -30,7 +30,7 @@ from typing import Any, Optional
 # - No organic growth.
 
 
-CRANKSHAFT_AGENT_PROMPT_BUILDER_VERSION = "v5_70_agent_prompt_builder"
+CRANKSHAFT_AGENT_PROMPT_BUILDER_VERSION = "v5_71_agent_prompt_builder"
 CRANKSHAFT_PROMPT_RECORD_KIND = "crankshaft_prompt_record"
 
 CRANKSHAFT_PROMPT_TYPE_LEAF_EXECUTION = "leaf_execution"
@@ -38,6 +38,7 @@ CRANKSHAFT_PROMPT_TYPE_OBJECTIVE_INTERPRETATION = "objective_interpretation"
 CRANKSHAFT_PROMPT_TYPE_CHILD_PROPOSAL = "child_proposal"
 CRANKSHAFT_PROMPT_TYPE_ANSWER_SYNTHESIS = "answer_synthesis"
 CRANKSHAFT_PROMPT_TYPE_COMPOUND_ARTIFACT = "compound_artifact"
+CRANKSHAFT_PROMPT_TYPE_COHERENCE_REVIEW = "coherence_review"
 
 CRANKSHAFT_PROMPT_SECTION_INTERPRETATION = "INTERPRETATION"
 CRANKSHAFT_PROMPT_SECTION_PROPOSAL = "PROPOSAL"
@@ -643,6 +644,7 @@ def build_child_proposal_prompt(
     prior_synthesis: str = "",
     spread_eligible: bool = False,
     spread_decision_scaffold: bool = True,
+    force_parallel_for_proof: bool = False,
     episodic_index: Optional[list[Any]] = None,
 ) -> CrankshaftPromptBuildResult:
     """
@@ -751,6 +753,24 @@ def build_child_proposal_prompt(
                 "Single-child routing is correct when one domain covers the need.",
             ]
         )
+
+        if force_parallel_for_proof:
+            proposal_lines.extend(
+                [
+                    "",
+                    "TEMPORARY V5.71 PROOF MODE:",
+                    "For this proof run only, choose at least two child targets if two or more are available.",
+                    "Use ROUTING_MODE: parallel, not ROUTING_MODE: sequential.",
+                    "",
+                    "Proof response format:",
+                    "ROUTING_REASON: [why these domains should answer in parallel]",
+                    "TARGET: [first child]",
+                    "PROPOSAL: [task for first child]",
+                    "TARGET: [second child]",
+                    "PROPOSAL: [task for second child]",
+                    "ROUTING_MODE: parallel",
+                ]
+            )
     else:
         proposal_lines.extend(
             [
@@ -794,6 +814,7 @@ def build_child_proposal_prompt(
             "v5_69_spread_decision_scaffold_included": bool(
                 spread_eligible and spread_decision_scaffold
             ),
+            "v5_71_force_parallel_for_proof": bool(force_parallel_for_proof),
             "v5_68_episodic_index_available_for_proposal": bool(episodic_lines),
             "v5_68_episodic_index_count_for_proposal": len(episodic_lines),
         },
@@ -815,6 +836,7 @@ def build_answer_synthesis_prompt(
     accumulated_output: str = "",
     is_middle_node: bool = False,
     domain_label: str = "",
+    parallel_coherence_review: str = "",
 ) -> CrankshaftPromptBuildResult:
     """
     Build the V5.45/V5.67/V5.70 answer synthesis prompt.
@@ -824,6 +846,9 @@ def build_answer_synthesis_prompt(
 
     V5.70 Part B asks middle nodes to state domain judgment before
     synthesizing uphill, without adding a new runtime step type.
+
+    V5.71 can inject a consumed parallel coherence review judgment before
+    parallel child results are synthesized uphill.
     """
 
     blockers = _common_blockers(node)
@@ -831,6 +856,7 @@ def build_answer_synthesis_prompt(
 
     cleaned_interpretation = _clean_text(objective_interpretation)
     cleaned_accumulated_output = _clean_text(accumulated_output)
+    cleaned_parallel_coherence_review = _clean_text(parallel_coherence_review)
 
     if not cleaned_interpretation:
         blockers.append("missing_objective_interpretation")
@@ -848,9 +874,20 @@ def build_answer_synthesis_prompt(
                 "WHAT HAS ALREADY BEEN BUILT (do not contradict):",
                 cleaned_accumulated_output,
                 "",
-                "WHAT YOU JUST RECEIVED FROM CHILDREN:",
             ]
         )
+
+    if cleaned_parallel_coherence_review:
+        result_section_lines.extend(
+            [
+                "COHERENCE REVIEW JUDGMENT:",
+                cleaned_parallel_coherence_review,
+                "",
+                "PARALLEL CHILD RESULTS:",
+            ]
+        )
+    elif cleaned_accumulated_output:
+        result_section_lines.append("WHAT YOU JUST RECEIVED FROM CHILDREN:")
     else:
         result_section_lines.append("Child and leaf results you received:")
 
@@ -912,6 +949,10 @@ def build_answer_synthesis_prompt(
             "v5_67_accumulated_output_included": bool(cleaned_accumulated_output),
             "v5_70_post_child_judgment": bool(is_middle_node),
             "v5_70_domain_label": domain_label or _node_label(node),
+            "v5_71_parallel_coherence_review_supported": True,
+            "v5_71_parallel_coherence_review_included": bool(
+                cleaned_parallel_coherence_review
+            ),
         },
     )
 
@@ -1009,6 +1050,98 @@ def build_compound_artifact_prompt(
             "child_label": cleaned_child_label,
             "prior_compound_artifact_len": len(cleaned_prior),
             "new_child_result_len": len(cleaned_child_result),
+        },
+    )
+
+    return _result(
+        prompt_text=prompt_text,
+        prompt_record=prompt_record,
+        warning_flags=warnings,
+        blocking_flags=blockers,
+    )
+
+def build_coherence_review_prompt(
+    *,
+    node: Any,
+    parent_node: Any = None,
+    parallel_results_by_child: dict[str, str],
+    domain_label: str = "",
+) -> CrankshaftPromptBuildResult:
+    """
+    Build a V5.71 coherence review prompt.
+
+    The parent reviews all parallel child results for consistency before
+    synthesis. Conflicts are flagged for later correction-loop work, but do
+    not block synthesis in V5.71.
+    """
+    blockers = _common_blockers(node)
+    warnings: list[str] = []
+
+    cleaned_results = {
+        _clean_text(child_id): _clean_text(result_text)
+        for child_id, result_text in dict(parallel_results_by_child or {}).items()
+        if _clean_text(child_id) and _clean_text(result_text)
+    }
+
+    if not cleaned_results:
+        blockers.append("missing_parallel_results_for_coherence_review")
+
+    label = _clean_text(domain_label) or _node_label(node)
+
+    results_section: list[str] = []
+
+    for child_id, result_text in cleaned_results.items():
+        results_section.append(f"CHILD {child_id}:")
+        results_section.append(result_text[:400])
+        results_section.append("")
+
+    prompt_lines = [
+        f"You are the {label} domain manager reviewing parallel child results. /no_think",
+        f"Objective under review: {_node_label(node)}",
+        f"Parent objective: {_parent_node_label(parent_node)}",
+        "",
+        "The following children completed their tasks in parallel:",
+        "",
+        *results_section,
+        "Review these results for coherence within your domain.",
+        "Check: do these results contradict each other?",
+        "Check: does any result fall outside the scope of your domain?",
+        "Check: are there gaps that none of the children addressed?",
+        "",
+        "Respond in exactly this format:",
+        "COHERENCE: CONSISTENT or CONFLICTS_DETECTED",
+        "CONFLICTS: [list any conflicts found, or NONE]",
+        "GAPS: [list any gaps found, or NONE]",
+        "JUDGMENT: [1-3 sentences on what the combined results establish for your domain]",
+    ]
+
+    prompt_text = "\n".join(prompt_lines)
+
+    child_results = [
+        {
+            "node_label": child_id,
+            "summary": result_text,
+        }
+        for child_id, result_text in cleaned_results.items()
+    ]
+
+    prompt_record = _record(
+        prompt_type=CRANKSHAFT_PROMPT_TYPE_COHERENCE_REVIEW,
+        node=node,
+        parent_node=parent_node,
+        child_results=child_results,
+        expected_output_section=CRANKSHAFT_PROMPT_SECTION_FULL_TEXT,
+        structured_output_required=True,
+        thinking_mode_disabled=True,
+        prompt_text=prompt_text,
+        warning_flags=warnings,
+        blocking_flags=blockers,
+        metadata={
+            "v5_71_coherence_review_prompt": True,
+            "parallel_child_count": len(cleaned_results),
+            "domain_label": label,
+            "conflicts_flagged_not_resolved": True,
+            "correction_loop_deferred_to_v5_73": True,
         },
     )
 
