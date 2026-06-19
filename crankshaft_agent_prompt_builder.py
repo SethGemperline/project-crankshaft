@@ -312,6 +312,56 @@ def _episodic_index_lines(episodic_index: Optional[list[Any]]) -> list[str]:
 
     return lines
 
+def _coverage_map_lines(
+    child_nodes: list[Any],
+    episodic_index: Optional[list[Any]],
+) -> list[str]:
+    """
+    V5.72.1: Derive a per-child contribution map from the episodic index.
+    Read-only. No new storage. Assembled at prompt-build time.
+    """
+    if not child_nodes:
+        return []
+
+    child_labels = [_node_label(child) for child in child_nodes]
+    contributions: dict[str, list[str]] = {label: [] for label in child_labels}
+
+    for episode in list(episodic_index or []):
+        if not isinstance(episode, dict):
+            continue
+
+        ep_label = _clean_text(
+            episode.get("node_label") or episode.get("label") or ""
+        )
+
+        raw_cycle = episode.get("cycle")
+        if raw_cycle is None or raw_cycle == "":
+            raw_cycle = episode.get("cycle_index")
+
+        ep_cycle = _clean_text(raw_cycle)
+
+        if ep_label in contributions and ep_cycle:
+            contributions[ep_label].append(ep_cycle)
+
+    lines: list[str] = ["=== CHILD COVERAGE ==="]
+
+    for label in child_labels:
+        cycles = contributions[label]
+
+        if cycles:
+            cycle_str = ", ".join(str(c) for c in cycles[:6])
+            lines.append(f"- {label}: contributed in cycles {cycle_str}")
+        else:
+            lines.append(f"- {label}: NOT YET ADDRESSED")
+
+    lines.append("")
+    lines.append(
+        "Route toward children marked NOT YET ADDRESSED unless you have "
+        "specific reason to revisit a child that already contributed."
+    )
+
+    return lines
+
 def _record(
     *,
     prompt_type: str,
@@ -508,6 +558,7 @@ def build_objective_interpretation_prompt(
     cleaned_last_assignment = _clean_text(agent_last_assignment)
     cleaned_artifact_ref = _clean_text(agent_last_artifact_ref)
     episodic_lines = _episodic_index_lines(episodic_index)
+    coverage_lines: list[str] = []
 
     child_nodes = list(child_nodes or [])
     child_label_list = ", ".join(
@@ -559,6 +610,12 @@ def build_objective_interpretation_prompt(
                 "Then use the accumulated task output as the detailed current state.",
             ]
         )
+
+    if episodic_lines and child_nodes:
+        coverage_lines = _coverage_map_lines(child_nodes, episodic_index)
+
+        if coverage_lines:
+            wake_lines.extend(["", *coverage_lines])
 
     if cleaned_prior:
         wake_lines.extend(
@@ -621,6 +678,9 @@ def build_objective_interpretation_prompt(
             "v5_68_pre_a_episodic_index_supported": True,
             "v5_68_pre_a_episodic_index_included": bool(episodic_lines),
             "v5_68_pre_a_episodic_index_count": len(episodic_lines),
+            "v5_72_1_coverage_map_supported": True,
+            "v5_72_1_coverage_map_included": bool(coverage_lines),
+            "v5_72_1_child_count_in_coverage_map": len(child_nodes),
             "agent_cycle_index": agent_cycle_index,
             "agent_last_assignment_present": bool(cleaned_last_assignment),
             "agent_last_artifact_ref_present": bool(cleaned_artifact_ref),
@@ -668,6 +728,7 @@ def build_child_proposal_prompt(
     cleaned_interpretation = _clean_text(interpretation)
     cleaned_prior = _clean_text(prior_synthesis)
     episodic_lines = _episodic_index_lines(episodic_index)
+    coverage_lines: list[str] = []
 
     if not cleaned_interpretation:
         blockers.append("missing_objective_interpretation")
@@ -701,6 +762,12 @@ def build_child_proposal_prompt(
                 "Use this compact index to avoid repeating work already completed.",
             ]
         )
+
+    if episodic_lines and child_nodes:
+        coverage_lines = _coverage_map_lines(child_nodes, episodic_index)
+
+        if coverage_lines:
+            proposal_lines.extend(["", *coverage_lines])
 
     if cleaned_prior:
         proposal_lines.extend(
@@ -834,6 +901,9 @@ def build_child_proposal_prompt(
             "v5_71_force_parallel_for_proof": bool(force_parallel_for_proof),
             "v5_68_episodic_index_available_for_proposal": bool(episodic_lines),
             "v5_68_episodic_index_count_for_proposal": len(episodic_lines),
+            "v5_72_1_coverage_map_supported": True,
+            "v5_72_1_coverage_map_included": bool(coverage_lines),
+            "v5_72_1_child_count_in_coverage_map": len(child_nodes),
         },
     )
 
@@ -941,15 +1011,22 @@ def build_answer_synthesis_prompt(
         response_format_lines.extend(
             [
                 "",
-                "After writing your SYNTHESIS, evaluate whether the accumulated work so far",
-                "represents a satisfying deliverable for the root objective.",
-                "Consider whether the essential elements have been addressed, whether the",
-                "output is coherent and substantially complete, and whether significant",
-                "gaps still require further cycles.",
+                "After writing your SYNTHESIS, evaluate whether the work so far",
+                "represents a complete and satisfying deliverable for the root objective.",
+                "",
+                "COMPLETE: YES is only appropriate when ALL of the following are true:",
+                "1. At least two distinct child domains have contributed to the accumulated output.",
+                "2. This is not the first synthesis cycle (there is prior accumulated output above).",
+                "3. The accumulated output coherently addresses the root objective, not just",
+                "   one partial aspect of it.",
+                "",
+                "If any of the above conditions is not met, respond COMPLETE: NO.",
+                "Signaling COMPLETE: YES prematurely stops the run before the tree has",
+                "been adequately covered.",
                 "",
                 "Add after your SYNTHESIS:",
                 "COMPLETE: YES or NO",
-                "COMPLETION_REASON: [one sentence explaining your assessment]",
+                "COMPLETION_REASON: [one sentence — which conditions are met or not met]",
             ]
         )
 
@@ -988,6 +1065,7 @@ def build_answer_synthesis_prompt(
                 cleaned_parallel_coherence_review
             ),
             "v5_72_completion_evaluation": bool(is_root),
+            "v5_72_1_completion_threshold_tightened": bool(is_root),
         },
     )
 

@@ -1436,6 +1436,11 @@ def make_live_objective_interpretation_handler(
                     "candidate_material_only": True,
                     "child_proposal_deferred_to_v5_45_5": True,
                     "no_new_backbone_stage": True,
+                    "v5_72_1_coverage_map_supported": True,
+                    "v5_72_1_coverage_map_included": bool(
+                        episodic_index and child_nodes
+                    ),
+                    "v5_72_1_child_count_in_coverage_map": len(child_nodes),
                 },
             ),
         )
@@ -1759,6 +1764,11 @@ def make_live_child_proposal_handler(
                     "v5_69_routing_reason": routing_reason,
                     "v5_69_routing_reason_present": bool(routing_reason),
                     "v5_68_episodic_index_count": len(episodic_index),
+                    "v5_72_1_coverage_map_supported": True,
+                    "v5_72_1_coverage_map_included": bool(
+                        episodic_index and child_nodes
+                    ),
+                    "v5_72_1_child_count_in_coverage_map": len(child_nodes),
                 },
             ),
         )
@@ -2158,6 +2168,7 @@ def make_live_answer_synthesis_handler(
                     ),
                     "v5_72_completion_evaluation_present": bool(is_root_node),
                     "v5_72_completion_text": completion_text,
+                    "v5_72_1_completion_threshold_tightened": bool(is_root_node),
                     "loop_complete": bool(loop_complete),
                     "loop_complete_reason": completion_reason,
                     "synthesis_ready_for_uphill_packet": True,
