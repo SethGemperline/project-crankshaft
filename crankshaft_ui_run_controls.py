@@ -5,11 +5,13 @@ from typing import Any, Optional
 
 from PyQt6.QtCore import QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
+    QCheckBox,
     QFrame,
     QHBoxLayout,
     QLabel,
     QPushButton,
     QSizePolicy,
+    QSpinBox,
     QWidget,
 )
 
@@ -167,6 +169,21 @@ class CrankshaftRunControlsBar(QFrame):
         self.step_count_label = QLabel("Steps: 0")
         self.step_count_label.setObjectName("crankshaft_step_count_label")
 
+        self.step_limit_label = QLabel("Step limit:")
+        self.step_limit_label.setObjectName("crankshaft_step_limit_label")
+
+        self.step_limit_spinbox = QSpinBox()
+        self.step_limit_spinbox.setObjectName("crankshaft_step_limit_spinbox")
+        self.step_limit_spinbox.setRange(10, 500)
+        self.step_limit_spinbox.setValue(50)
+        self.step_limit_spinbox.setFixedWidth(72)
+
+        self.step_limit_enabled_checkbox = QCheckBox("Enable step limit")
+        self.step_limit_enabled_checkbox.setObjectName(
+            "crankshaft_step_limit_enabled_checkbox"
+        )
+        self.step_limit_enabled_checkbox.setChecked(True)
+
         self.agent_count_label = QLabel("Agents: 0")
         self.agent_count_label.setObjectName("crankshaft_agent_count_label")
 
@@ -177,6 +194,9 @@ class CrankshaftRunControlsBar(QFrame):
         layout.addWidget(self.refresh_button)
         layout.addWidget(self.clock_label)
         layout.addWidget(self.step_count_label)
+        layout.addWidget(self.step_limit_label)
+        layout.addWidget(self.step_limit_spinbox)
+        layout.addWidget(self.step_limit_enabled_checkbox)
         layout.addWidget(self.agent_count_label)
 
         self.setLayout(layout)
@@ -220,6 +240,12 @@ class CrankshaftRunControlsBar(QFrame):
 
     def increment_step_count(self) -> None:
         self.set_step_count(self.step_count + 1)
+
+    def get_step_limit(self) -> int:
+        return int(self.step_limit_spinbox.value())
+
+    def is_step_limit_enabled(self) -> bool:
+        return bool(self.step_limit_enabled_checkbox.isChecked())
 
     def set_step_available(self, available: bool) -> None:
         self.step_button.setEnabled(bool(available))
@@ -400,6 +426,9 @@ class CrankshaftRunControlsBar(QFrame):
                 "next_milestone": "V5.43 visibility expansion",
                 "v5_46_slice": "V5.46.2",
                 "adaptive_live_provider_interval_ms": self.live_provider_interval_ms,
+                "v5_72_step_limit_control": True,
+                "v5_72_step_limit_enabled": self.is_step_limit_enabled(),
+                "v5_72_step_limit_value": self.get_step_limit(),
             },
         )
 

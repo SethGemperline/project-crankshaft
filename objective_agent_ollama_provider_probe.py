@@ -96,7 +96,7 @@ class ObjectiveAgentOllamaProviderProbeAdapterConfig:
     base_url: str = "http://localhost:11434"
     endpoint: str = "/api/generate"
     model_name: str = ""
-    timeout_ms: int = 120000
+    timeout_ms: int = 300000
     max_output_chars: int = 4000
 
     stream: bool = False
@@ -164,7 +164,7 @@ def make_ollama_provider_probe_adapter_config(
     base_url: str = "http://localhost:11434",
     endpoint: str = "/api/generate",
     model_name: str = "",
-    timeout_ms: int = 120000,
+    timeout_ms: int = 300000,
     max_output_chars: int = 4000,
     stream: bool = False,
     request_format: str = "",

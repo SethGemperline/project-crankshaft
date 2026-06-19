@@ -1754,6 +1754,8 @@ def make_live_child_proposal_handler(
                         if spread_eligible
                         else ""
                     ),
+                    "v5_72_independence_question_added": bool(spread_eligible),
+                    "v5_72_parallel_routing_eligible": bool(spread_eligible),
                     "v5_69_routing_reason": routing_reason,
                     "v5_69_routing_reason_present": bool(routing_reason),
                     "v5_68_episodic_index_count": len(episodic_index),
@@ -1935,6 +1937,8 @@ def make_live_answer_synthesis_handler(
         is_root_like_synthesis_node = parent_node_id.startswith(
             "v5_56_bootstrap_workflow_"
         )
+        is_root_node = bool(is_root_like_synthesis_node or node_depth == 0)
+
         is_leaf_like_synthesis_node = (
             domain_label.startswith("Draft ")
             or interpretation_text.upper().startswith("LEAF:")
@@ -1961,6 +1965,7 @@ def make_live_answer_synthesis_handler(
             child_results=child_results,
             accumulated_output=accumulated_output,
             is_middle_node=is_middle_node,
+            is_root=is_root_node,
             domain_label=domain_label,
             parallel_coherence_review=parallel_coherence_review,
         )
@@ -2096,6 +2101,19 @@ def make_live_answer_synthesis_handler(
             raw_answer_synthesis_response,
             "SYNTHESIS:",
         )
+        completion_text = _extract_prefixed_line_text(
+            raw_answer_synthesis_response,
+            "COMPLETE:",
+        )
+        completion_reason = _extract_prefixed_line_text(
+            raw_answer_synthesis_response,
+            "COMPLETION_REASON:",
+        )
+        loop_complete = bool(
+            is_root_node
+            and completion_text.upper().startswith("YES")
+        )
+
         answer_synthesis_text = (
             synthesis_text
             or parsed_output.parsed_text
@@ -2138,6 +2156,10 @@ def make_live_answer_synthesis_handler(
                     "v5_71_parallel_coherence_review_present": bool(
                         parallel_coherence_review
                     ),
+                    "v5_72_completion_evaluation_present": bool(is_root_node),
+                    "v5_72_completion_text": completion_text,
+                    "loop_complete": bool(loop_complete),
+                    "loop_complete_reason": completion_reason,
                     "synthesis_ready_for_uphill_packet": True,
                 },
             ),

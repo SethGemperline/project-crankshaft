@@ -207,6 +207,10 @@ class CrankshaftStepCarryforwardState:
     parallel_coherence_conflicts: list[str] = field(default_factory=list)
     parallel_cycle_complete: bool = False
 
+    # V5.72: Root synthesis can signal that the overall loop is complete.
+    loop_complete: bool = False
+    loop_complete_reason: str = ""
+
     artifacts_by_input_name: dict[str, Any] = field(default_factory=dict)
     live_candidate_material_by_decision_point: dict[str, CrankshaftLiveCandidateMaterial] = field(
         default_factory=dict
@@ -1062,6 +1066,11 @@ def update_step_carryforward_after_bridge_result(
     parallel_coherence_conflicts = list(state.parallel_coherence_conflicts)
     parallel_cycle_complete = state.parallel_cycle_complete
 
+    loop_complete = bool(getattr(state, "loop_complete", False))
+    loop_complete_reason = _clean_text(
+        getattr(state, "loop_complete_reason", "")
+    )
+
     warning_flags = list(state.warning_flags)
     blocking_flags = list(state.blocking_flags)
 
@@ -1113,6 +1122,8 @@ def update_step_carryforward_after_bridge_result(
             parallel_results_by_child=parallel_results_by_child,
             parallel_coherence_conflicts=parallel_coherence_conflicts,
             parallel_cycle_complete=parallel_cycle_complete,
+            loop_complete=loop_complete,
+            loop_complete_reason=loop_complete_reason,
             artifacts_by_input_name=artifacts,
             live_candidate_material_by_decision_point=live_candidate_material,
             workflow=updated_workflow,
@@ -1536,6 +1547,13 @@ def update_step_carryforward_after_bridge_result(
                             "source_result_ref": result_ref,
                         },
                     )
+                )
+
+            if bool(handler_metadata.get("loop_complete", False)):
+                loop_complete = True
+                loop_complete_reason = (
+                    _clean_text(handler_metadata.get("loop_complete_reason"))
+                    or "Root signaled completion."
                 )
 
         if result_ref and (
@@ -1985,6 +2003,8 @@ def update_step_carryforward_after_bridge_result(
         parallel_results_by_child=parallel_results_by_child,
         parallel_coherence_conflicts=parallel_coherence_conflicts,
         parallel_cycle_complete=parallel_cycle_complete,
+        loop_complete=loop_complete,
+        loop_complete_reason=loop_complete_reason,
         artifacts_by_input_name=artifacts,
         live_candidate_material_by_decision_point=live_candidate_material,
         workflow=updated_workflow,

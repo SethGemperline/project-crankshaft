@@ -30,7 +30,7 @@ from typing import Any, Optional
 # - No organic growth.
 
 
-CRANKSHAFT_AGENT_PROMPT_BUILDER_VERSION = "v5_71_agent_prompt_builder"
+CRANKSHAFT_AGENT_PROMPT_BUILDER_VERSION = "v5_72_agent_prompt_builder"
 CRANKSHAFT_PROMPT_RECORD_KIND = "crankshaft_prompt_record"
 
 CRANKSHAFT_PROMPT_TYPE_LEAF_EXECUTION = "leaf_execution"
@@ -718,22 +718,25 @@ def build_child_proposal_prompt(
             proposal_lines.extend(
                 [
                     "",
-                    "Before choosing your routing, answer these three questions:",
-                    "1. DOMAIN COVERAGE: Does this question require input from one child domain or multiple?",
-                    "2. SEQUENTIAL DEPENDENCY: Would the second child's answer change based on what the first produces?",
-                    "3. COMPLETENESS: Can one child fully address this question, or does a complete answer need multiple domains?",
+                    "Before choosing your routing, answer these four questions:",
+                    "1. DOMAIN COVERAGE: Does this question require one child domain or multiple?",
+                    "2. SEQUENTIAL DEPENDENCY: Would a second child's answer change based on what the first produces?",
+                    "3. COMPLETENESS: Can one child fully address this, or does a complete answer need multiple domains?",
+                    "4. INDEPENDENCE: Can the required children work simultaneously, each without needing the others' results?",
                     "",
                     'Route single if Q1 is "one domain".',
-                    'Route spread (sequential) if Q2 and Q3 are both "yes".',
+                    'Route sequential spread if Q2 and Q3 are both "yes" (children need to build on each other).',
+                    'Route parallel spread if Q3 is "yes" AND Q4 is "yes" (children are independent).',
+                    'If Q4 is "no", route sequential spread.',
                     "",
                     "Include your reasoning as ROUTING_REASON: [brief explanation] before your TARGET lines.",
+                    "",
                 ]
             )
-
         proposal_lines.extend(
             [
                 "",
-                "You may route to one child or to multiple children in sequence.",
+                "You may route to one child or to multiple children.",
                 "Choose based on what your current question actually requires.",
                 "",
                 "If the question needs only one domain addressed right now:",
@@ -747,7 +750,17 @@ def build_child_proposal_prompt(
                 "PROPOSAL: [task for first child]",
                 "TARGET: [second child]",
                 "PROPOSAL: [task for second child, informed by what the first will produce]",
-                "ROUTING_MODE: sequential",
+                "",
+                "If the question needs multiple independent child domains at the same time:",
+                "ROUTING_REASON: [why parallel routing is justified]",
+                "TARGET: [first child]",
+                "PROPOSAL: [task for first child]",
+                "TARGET: [second child]",
+                "PROPOSAL: [task for second child]",
+                "",
+                "If routing sequential: add ROUTING_MODE: sequential after the last TARGET/PROPOSAL pair.",
+                "If routing parallel: add ROUTING_MODE: parallel after the last TARGET/PROPOSAL pair.",
+                "Omit ROUTING_MODE if routing single.",
                 "",
                 "Do not spread unless the question genuinely requires it.",
                 "Single-child routing is correct when one domain covers the need.",
@@ -814,6 +827,10 @@ def build_child_proposal_prompt(
             "v5_69_spread_decision_scaffold_included": bool(
                 spread_eligible and spread_decision_scaffold
             ),
+            "v5_72_independence_question_added": bool(
+                spread_eligible and spread_decision_scaffold
+            ),
+            "v5_72_parallel_routing_eligible": bool(spread_eligible),
             "v5_71_force_parallel_for_proof": bool(force_parallel_for_proof),
             "v5_68_episodic_index_available_for_proposal": bool(episodic_lines),
             "v5_68_episodic_index_count_for_proposal": len(episodic_lines),
@@ -835,6 +852,7 @@ def build_answer_synthesis_prompt(
     parent_node: Any = None,
     accumulated_output: str = "",
     is_middle_node: bool = False,
+    is_root: bool = False,
     domain_label: str = "",
     parallel_coherence_review: str = "",
 ) -> CrankshaftPromptBuildResult:
@@ -919,6 +937,22 @@ def build_answer_synthesis_prompt(
             ]
         )
 
+    if is_root:
+        response_format_lines.extend(
+            [
+                "",
+                "After writing your SYNTHESIS, evaluate whether the accumulated work so far",
+                "represents a satisfying deliverable for the root objective.",
+                "Consider whether the essential elements have been addressed, whether the",
+                "output is coherent and substantially complete, and whether significant",
+                "gaps still require further cycles.",
+                "",
+                "Add after your SYNTHESIS:",
+                "COMPLETE: YES or NO",
+                "COMPLETION_REASON: [one sentence explaining your assessment]",
+            ]
+        )
+
     prompt_text = "\n".join(
         [
             "You are an agent working on a specific objective within a larger objective tree. /no_think",
@@ -953,6 +987,7 @@ def build_answer_synthesis_prompt(
             "v5_71_parallel_coherence_review_included": bool(
                 cleaned_parallel_coherence_review
             ),
+            "v5_72_completion_evaluation": bool(is_root),
         },
     )
 

@@ -88,7 +88,7 @@ from PyQt6.QtWidgets import (
 
 CRANKSHAFT_UI_VERSION = "v5_41_2_pyqt6_application_shell"
 CRANKSHAFT_UI_WINDOW_TITLE = "Project Crankshaft — V5.41.6 Thin Visibility"
-CRANKSHAFT_UI_LIVE_PROVIDER_TIMEOUT_SECONDS = 180.0
+CRANKSHAFT_UI_LIVE_PROVIDER_TIMEOUT_SECONDS = 300.0
 
 def _phase_prefix_for_display(result_ref: str) -> str:
     r = str(result_ref or "")
@@ -341,6 +341,9 @@ class CrankshaftMainWindow(QMainWindow):
         self.latest_trace_by_node_id = {}
         self.latest_parent_consumption_by_node_id = {}
         self.global_step_count: int = 0
+        self.runtime_step_limit: int = 50  # V5.72: pause after this many steps
+        self.runtime_step_limit_enabled: bool = True
+        self.runtime_step_limit_last_pause_threshold: int = 0
         self.global_session_history: list[dict[str, Any]] = []
         self.runtime_cycle_count: int = 0
         self.runtime_accumulated_output: str = ""   # V5.64: appends across cycles
@@ -692,7 +695,7 @@ class CrankshaftMainWindow(QMainWindow):
             return
 
         self.status_bar.show_blocked(
-            "Live provider enabled with 180s live provider timeout, but Ollama is not ready. "
+            "Live provider enabled with 300s live provider timeout, but Ollama is not ready. "
             "Check local Ollama/model status."
         )
 
@@ -720,7 +723,19 @@ class CrankshaftMainWindow(QMainWindow):
                 "ui_version": CRANKSHAFT_UI_VERSION,
                 "selected_node_id": getattr(self.map_panel, "selected_node_id", ""),
                 "global_step_count": self.global_step_count,
+                "runtime_step_limit": self.runtime_step_limit,
+                "runtime_step_limit_enabled": self.runtime_step_limit_enabled,
                 "runtime_cycle_count": self.runtime_cycle_count,
+                "loop_complete": getattr(
+                    self.step_carryforward_state,
+                    "loop_complete",
+                    False,
+                ),
+                "loop_complete_reason": getattr(
+                    self.step_carryforward_state,
+                    "loop_complete_reason",
+                    "",
+                ),
                 "runtime_accumulated_output": self.runtime_accumulated_output,
                 "runtime_accumulated_output_capture_metadata": dict(
                     self.runtime_accumulated_output_capture_metadata
@@ -2061,6 +2076,48 @@ class CrankshaftMainWindow(QMainWindow):
             **carryforward_kwargs,
         }
 
+    def _sync_runtime_step_limit_from_controls(self) -> None:
+        get_step_limit = getattr(self.top_bar, "get_step_limit", None)
+        is_step_limit_enabled = getattr(
+            self.top_bar,
+            "is_step_limit_enabled",
+            None,
+        )
+
+        if callable(get_step_limit):
+            self.runtime_step_limit = int(get_step_limit())
+
+        if callable(is_step_limit_enabled):
+            self.runtime_step_limit_enabled = bool(is_step_limit_enabled())
+
+    def _pause_for_runtime_step_limit_if_needed(self) -> bool:
+        self._sync_runtime_step_limit_from_controls()
+
+        if not self.runtime_step_limit_enabled:
+            return False
+
+        if self.runtime_step_limit <= 0:
+            return False
+
+        if self.global_step_count < self.runtime_step_limit:
+            return False
+
+        # Pause once per configured threshold. This lets the operator resume
+        # after the limit pause without immediately re-pausing on every later
+        # step unless they change the threshold.
+        if self.runtime_step_limit_last_pause_threshold == self.runtime_step_limit:
+            return False
+
+        self.runtime_step_limit_last_pause_threshold = self.runtime_step_limit
+        self.top_bar.stop_play_for_runtime_stop("paused")
+
+        message = (
+            f"Step limit reached ({self.global_step_count} steps). "
+            "Paused. Save corpse or resume."
+        )
+        self.status_bar.show_paused(message)
+        return True
+
     def _set_live_call_running(self, running: bool) -> None:
         self.live_call_running = bool(running)
 
@@ -2122,6 +2179,8 @@ class CrankshaftMainWindow(QMainWindow):
     def handle_step_requested(self) -> None:
         if self.live_call_running:
             return
+
+        self._sync_runtime_step_limit_from_controls()
 
         # V5.53.1: Do not re-bootstrap merely because child_question_plan is None.
         # Parent-synthesis handoff intentionally clears runtime_child_question_plan
@@ -2444,6 +2503,26 @@ class CrankshaftMainWindow(QMainWindow):
 
         self.handle_refresh_requested(check_provider_status=False)
 
+        if getattr(self.step_carryforward_state, "loop_complete", False):
+            loop_reason = str(
+                getattr(
+                    self.step_carryforward_state,
+                    "loop_complete_reason",
+                    "",
+                )
+                or "Root signaled completion."
+            ).strip()
+
+            self.top_bar.stop_play_for_runtime_stop("paused")
+            self.status_bar.show_paused(
+                f"Run complete: {loop_reason} Save corpse to review output."
+            )
+            print(
+                f"[V5.72 loop-stop] Complete after {self.global_step_count} steps."
+            )
+            print(f"[V5.72 loop-stop] Reason: {loop_reason}")
+            return
+
         if root_cycle_complete:
             self.runtime_cycle_count += 1
 
@@ -2469,8 +2548,36 @@ class CrankshaftMainWindow(QMainWindow):
                 )
             )
 
+            if getattr(self.step_carryforward_state, "loop_complete", False):
+                loop_reason = str(
+                    getattr(
+                        self.step_carryforward_state,
+                        "loop_complete_reason",
+                        "",
+                    )
+                    or "Root signaled completion."
+                ).strip()
+
+                self.top_bar.stop_play_for_runtime_stop("paused")
+                self.handle_refresh_requested(check_provider_status=False)
+                self.status_bar.show_paused(
+                    f"Run complete: {loop_reason} Save corpse to review output."
+                )
+                print(
+                    f"[V5.72 loop-stop] Complete after {self.global_step_count} steps."
+                )
+                print(f"[V5.72 loop-stop] Reason: {loop_reason}")
+                return
+
             self._seed_next_cycle()
             self.handle_refresh_requested(check_provider_status=False)
+
+            if self._pause_for_runtime_step_limit_if_needed():
+                return
+
+            return
+
+        if self._pause_for_runtime_step_limit_if_needed():
             return
 
         if pause_report_reached:

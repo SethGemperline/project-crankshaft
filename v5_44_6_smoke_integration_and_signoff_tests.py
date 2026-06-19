@@ -209,7 +209,7 @@ def test_v5_44_6_config_defaults_and_model_check_are_safe() -> None:
     assert config.model == CRANKSHAFT_OLLAMA_DEFAULT_MODEL
     assert config.model == "qwen3"
     assert config.enabled is False
-    assert config.timeout_ms == 180000
+    assert config.timeout_ms == 300000
     assert config.local_only is True
     assert config.cloud_dependency is False
     assert config.external_api_calls_allowed is False
