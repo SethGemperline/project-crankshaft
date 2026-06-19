@@ -1254,6 +1254,10 @@ def make_live_objective_interpretation_handler(
         parent_context = _infer_objective_parent_context_from_step(step)
         prior_synthesis = _step_metadata_text(step, "prior_synthesis") or ""
         episodic_index = _step_metadata_list(step, "episodic_index")
+        child_contribution_index = _step_metadata_list(
+            step,
+            "child_contribution_index",
+        )
 
         try:
             agent_cycle_index = int(
@@ -1278,6 +1282,7 @@ def make_live_objective_interpretation_handler(
             parent_context=parent_context,
             prior_synthesis=prior_synthesis,
             episodic_index=episodic_index,
+            child_contribution_index=child_contribution_index,
             agent_cycle_index=agent_cycle_index,
             agent_last_assignment=agent_last_assignment,
             agent_last_artifact_ref=agent_last_artifact_ref,
@@ -1315,6 +1320,7 @@ def make_live_objective_interpretation_handler(
                 "parent_node_id": getattr(parent_node, "objective_node_id", ""),
                 "parent_node_label": getattr(parent_node, "label", ""),
                 "episodic_index_count": len(episodic_index),
+                "child_contribution_count": len(child_contribution_index),
             },
             prompt_ref=(
                 f"{_clean_text(getattr(step, 'step_id', 'live_interpretation'))}"
@@ -1438,9 +1444,20 @@ def make_live_objective_interpretation_handler(
                     "no_new_backbone_stage": True,
                     "v5_72_1_coverage_map_supported": True,
                     "v5_72_1_coverage_map_included": bool(
-                        episodic_index and child_nodes
+                        (episodic_index or child_contribution_index)
+                        and child_nodes
                     ),
                     "v5_72_1_child_count_in_coverage_map": len(child_nodes),
+                    "v5_73_child_contribution_index_supported": True,
+                    "v5_73_child_contribution_index_used": bool(
+                        child_contribution_index
+                    ),
+                    "v5_73_child_contribution_count": len(
+                        child_contribution_index
+                    ),
+                    "v5_73_coverage_map_truthful": bool(
+                        child_contribution_index
+                    ),
                 },
             ),
         )
@@ -1550,6 +1567,10 @@ def make_live_child_proposal_handler(
         child_nodes = _infer_child_nodes_from_route_step(step)
         prior_synthesis = _step_metadata_text(step, "prior_synthesis") or ""
         episodic_index = _step_metadata_list(step, "episodic_index")
+        child_contribution_index = _step_metadata_list(
+            step,
+            "child_contribution_index",
+        )
 
         # V5.68.3: Spread is eligible whenever the node has 2+ children.
         # Prior synthesis is NOT required — spread should work from cycle 1.
@@ -1586,6 +1607,7 @@ def make_live_child_proposal_handler(
             prior_synthesis=prior_synthesis,
             spread_eligible=spread_eligible,
             episodic_index=episodic_index,
+            child_contribution_index=child_contribution_index,
         )
         prompt_blockers = validate_crankshaft_prompt_build_result(prompt_result)
 
@@ -1621,6 +1643,7 @@ def make_live_child_proposal_handler(
                 "child_node_count": len(child_nodes),
                 "spread_eligible": spread_eligible,
                 "episodic_index_count": len(episodic_index),
+                "child_contribution_count": len(child_contribution_index),
             },
             prompt_ref=(
                 f"{_clean_text(getattr(step, 'step_id', 'live_child_proposal'))}"
@@ -1766,9 +1789,20 @@ def make_live_child_proposal_handler(
                     "v5_68_episodic_index_count": len(episodic_index),
                     "v5_72_1_coverage_map_supported": True,
                     "v5_72_1_coverage_map_included": bool(
-                        episodic_index and child_nodes
+                        (episodic_index or child_contribution_index)
+                        and child_nodes
                     ),
                     "v5_72_1_child_count_in_coverage_map": len(child_nodes),
+                    "v5_73_child_contribution_index_supported": True,
+                    "v5_73_child_contribution_index_used": bool(
+                        child_contribution_index
+                    ),
+                    "v5_73_child_contribution_count": len(
+                        child_contribution_index
+                    ),
+                    "v5_73_coverage_map_truthful": bool(
+                        child_contribution_index
+                    ),
                 },
             ),
         )

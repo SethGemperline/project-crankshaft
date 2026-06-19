@@ -418,9 +418,12 @@ def _scan_route_child_question_candidate(
             step_metadata["v5_63_1_prior_synthesis_injected"] = True
 
     # V5.68-pre-A: Inject compact prior-cycle index for the wake context.
+    # V5.73: Also pass through trusted child contribution records so the
+    # coverage map can become truthful instead of relying on root-only episodes.
     if episodic_index_candidate:
         episodic_metadata = episodic_index_candidate.get("metadata", {}) or {}
-        episodic_index = []
+        episodic_index: list[Any] = []
+        child_contribution_index: list[Any] = []
 
         if isinstance(episodic_metadata, dict):
             raw_episodic_index = episodic_metadata.get("episodic_index") or []
@@ -428,10 +431,24 @@ def _scan_route_child_question_candidate(
             if isinstance(raw_episodic_index, list):
                 episodic_index = list(raw_episodic_index)
 
+            raw_child_contribution_index = (
+                episodic_metadata.get("child_contribution_index") or []
+            )
+
+            if isinstance(raw_child_contribution_index, list):
+                child_contribution_index = list(raw_child_contribution_index)
+
         if episodic_index:
             step_metadata["episodic_index"] = episodic_index
             step_metadata["v5_68_pre_a_episodic_index_injected"] = True
             step_metadata["v5_68_pre_a_episodic_index_count"] = len(episodic_index)
+
+        if child_contribution_index:
+            step_metadata["child_contribution_index"] = child_contribution_index
+            step_metadata["v5_73_child_contribution_index_injected"] = True
+            step_metadata["v5_73_child_contribution_count"] = len(
+                child_contribution_index
+            )
 
     if live_objective_interpretation:
         parsed_text = _clean_text(live_objective_interpretation.get("parsed_text"))

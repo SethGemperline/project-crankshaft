@@ -312,13 +312,32 @@ def _episodic_index_lines(episodic_index: Optional[list[Any]]) -> list[str]:
 
     return lines
 
+def _trusted_child_contribution_records(
+    child_contribution_index: Optional[list[dict[str, Any]]],
+) -> list[dict[str, Any]]:
+    trusted: list[dict[str, Any]] = []
+
+    for entry in list(child_contribution_index or []):
+        if not isinstance(entry, dict):
+            continue
+
+        if not entry.get("v5_73_child_contribution"):
+            continue
+
+        trusted.append(dict(entry))
+
+    return trusted
+
+
 def _coverage_map_lines(
     child_nodes: list[Any],
     episodic_index: Optional[list[Any]],
+    child_contribution_index: Optional[list[dict[str, Any]]] = None,
 ) -> list[str]:
     """
-    V5.72.1: Derive a per-child contribution map from the episodic index.
-    Read-only. No new storage. Assembled at prompt-build time.
+    V5.73: Derive a per-child contribution map from trusted child contribution
+    records when available. Fall back to the old episodic-index inference only
+    when no trusted contribution records exist.
     """
     if not child_nodes:
         return []
@@ -326,22 +345,37 @@ def _coverage_map_lines(
     child_labels = [_node_label(child) for child in child_nodes]
     contributions: dict[str, list[str]] = {label: [] for label in child_labels}
 
-    for episode in list(episodic_index or []):
-        if not isinstance(episode, dict):
-            continue
+    trusted = _trusted_child_contribution_records(child_contribution_index)
 
-        ep_label = _clean_text(
-            episode.get("node_label") or episode.get("label") or ""
-        )
+    if trusted:
+        for entry in trusted:
+            label = _clean_text(entry.get("contributing_child_label") or "")
 
-        raw_cycle = episode.get("cycle")
-        if raw_cycle is None or raw_cycle == "":
-            raw_cycle = episode.get("cycle_index")
+            raw_cycle = entry.get("contribution_cycle")
+            if raw_cycle is None or raw_cycle == "":
+                raw_cycle = entry.get("cycle")
 
-        ep_cycle = _clean_text(raw_cycle)
+            cycle = "" if raw_cycle is None or raw_cycle == "" else str(raw_cycle).strip()
 
-        if ep_label in contributions and ep_cycle:
-            contributions[ep_label].append(ep_cycle)
+            if label in contributions and cycle:
+                contributions[label].append(cycle)
+    else:
+        for episode in list(episodic_index or []):
+            if not isinstance(episode, dict):
+                continue
+
+            ep_label = _clean_text(
+                episode.get("node_label") or episode.get("label") or ""
+            )
+
+            raw_cycle = episode.get("cycle")
+            if raw_cycle is None or raw_cycle == "":
+                raw_cycle = episode.get("cycle_index")
+
+            ep_cycle = "" if raw_cycle is None or raw_cycle == "" else str(raw_cycle).strip()
+
+            if ep_label in contributions and ep_cycle:
+                contributions[ep_label].append(ep_cycle)
 
     lines: list[str] = ["=== CHILD COVERAGE ==="]
 
@@ -535,6 +569,7 @@ def build_objective_interpretation_prompt(
     parent_node: Any = None,
     prior_synthesis: str = "",
     episodic_index: Optional[list[Any]] = None,
+    child_contribution_index: Optional[list[dict[str, Any]]] = None,
     agent_cycle_index: int = 0,
     agent_last_assignment: str = "",
     agent_last_artifact_ref: str = "",
@@ -558,6 +593,9 @@ def build_objective_interpretation_prompt(
     cleaned_last_assignment = _clean_text(agent_last_assignment)
     cleaned_artifact_ref = _clean_text(agent_last_artifact_ref)
     episodic_lines = _episodic_index_lines(episodic_index)
+    trusted_child_contributions = _trusted_child_contribution_records(
+        child_contribution_index
+    )
     coverage_lines: list[str] = []
 
     child_nodes = list(child_nodes or [])
@@ -611,8 +649,12 @@ def build_objective_interpretation_prompt(
             ]
         )
 
-    if episodic_lines and child_nodes:
-        coverage_lines = _coverage_map_lines(child_nodes, episodic_index)
+    if child_nodes and (episodic_lines or trusted_child_contributions):
+        coverage_lines = _coverage_map_lines(
+            child_nodes,
+            episodic_index,
+            child_contribution_index,
+        )
 
         if coverage_lines:
             wake_lines.extend(["", *coverage_lines])
@@ -681,6 +723,10 @@ def build_objective_interpretation_prompt(
             "v5_72_1_coverage_map_supported": True,
             "v5_72_1_coverage_map_included": bool(coverage_lines),
             "v5_72_1_child_count_in_coverage_map": len(child_nodes),
+            "v5_73_child_contribution_index_supported": True,
+            "v5_73_child_contribution_index_used": bool(trusted_child_contributions),
+            "v5_73_child_contribution_count": len(trusted_child_contributions),
+            "v5_73_coverage_map_truthful": bool(trusted_child_contributions),
             "agent_cycle_index": agent_cycle_index,
             "agent_last_assignment_present": bool(cleaned_last_assignment),
             "agent_last_artifact_ref_present": bool(cleaned_artifact_ref),
@@ -706,6 +752,7 @@ def build_child_proposal_prompt(
     spread_decision_scaffold: bool = True,
     force_parallel_for_proof: bool = False,
     episodic_index: Optional[list[Any]] = None,
+    child_contribution_index: Optional[list[dict[str, Any]]] = None,
 ) -> CrankshaftPromptBuildResult:
     """
     Build the V5.45/V5.59/V5.68 child proposal prompt.
@@ -728,6 +775,9 @@ def build_child_proposal_prompt(
     cleaned_interpretation = _clean_text(interpretation)
     cleaned_prior = _clean_text(prior_synthesis)
     episodic_lines = _episodic_index_lines(episodic_index)
+    trusted_child_contributions = _trusted_child_contribution_records(
+        child_contribution_index
+    )
     coverage_lines: list[str] = []
 
     if not cleaned_interpretation:
@@ -763,8 +813,12 @@ def build_child_proposal_prompt(
             ]
         )
 
-    if episodic_lines and child_nodes:
-        coverage_lines = _coverage_map_lines(child_nodes, episodic_index)
+    if child_nodes and (episodic_lines or trusted_child_contributions):
+        coverage_lines = _coverage_map_lines(
+            child_nodes,
+            episodic_index,
+            child_contribution_index,
+        )
 
         if coverage_lines:
             proposal_lines.extend(["", *coverage_lines])
@@ -904,6 +958,10 @@ def build_child_proposal_prompt(
             "v5_72_1_coverage_map_supported": True,
             "v5_72_1_coverage_map_included": bool(coverage_lines),
             "v5_72_1_child_count_in_coverage_map": len(child_nodes),
+            "v5_73_child_contribution_index_supported": True,
+            "v5_73_child_contribution_index_used": bool(trusted_child_contributions),
+            "v5_73_child_contribution_count": len(trusted_child_contributions),
+            "v5_73_coverage_map_truthful": bool(trusted_child_contributions),
         },
     )
 

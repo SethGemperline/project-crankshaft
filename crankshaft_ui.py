@@ -349,6 +349,7 @@ class CrankshaftMainWindow(QMainWindow):
         self.runtime_accumulated_output: str = ""   # V5.64: appends across cycles
         self.runtime_accumulated_output_capture_metadata: dict[str, Any] = {}
         self.runtime_cycle_index: list[dict[str, Any]] = []
+        self.child_contribution_index: list[dict[str, Any]] = []
         self.latest_spread_child_result_text: str = ""
         self._last_activated_child_id: str = ""
 
@@ -741,6 +742,8 @@ class CrankshaftMainWindow(QMainWindow):
                     self.runtime_accumulated_output_capture_metadata
                 ),
                 "runtime_cycle_index": list(self.runtime_cycle_index),
+                "child_contribution_index": list(self.child_contribution_index),
+                "child_contribution_count": len(self.child_contribution_index),
                 "spread_routing_mode": getattr(
                     self.step_carryforward_state,
                     "spread_routing_mode",
@@ -1062,6 +1065,8 @@ class CrankshaftMainWindow(QMainWindow):
                     "injected_for_next_cycle": True,
                     "episodic_index": episodic_index,
                     "episode_count": len(episodic_index),
+                    "child_contribution_index": list(self.child_contribution_index),
+                    "child_contribution_count": len(self.child_contribution_index),
                 },
             )
             self.step_carryforward_state = replace(
@@ -1780,6 +1785,99 @@ class CrankshaftMainWindow(QMainWindow):
             activated_any = True
 
         return activated_any
+    
+    def _record_child_contribution_after_consumption(self, result: Any) -> None:
+        """
+        V5.73: Record truthful child-domain contribution facts for coverage maps.
+
+        This is UI-owned because the UI has access to the ObjectiveTree for
+        label resolution. It does not mutate the tree, topology, scanner,
+        carryforward schema, or runtime step types.
+        """
+        if result is None:
+            return
+
+        if self.step_carryforward_state.last_step_type != "consume_uphill_answer":
+            return
+
+        completed_child_node_id = (
+            self.step_carryforward_state.last_owner_node_id or ""
+        )
+
+        if not completed_child_node_id:
+            return
+
+        tree = self.map_panel.tree
+
+        tree_root_node_id = (
+            getattr(tree, "root_objective_node_id", "")
+            if tree is not None
+            else ""
+        )
+
+        if completed_child_node_id == tree_root_node_id:
+            return
+
+        child_synthesis = (
+            self.step_carryforward_state.completed_child_synthesis or ""
+        )
+
+        if not str(child_synthesis or "").strip():
+            return
+
+        parent_id = (
+            self.step_carryforward_state.propagate_to_parent_node_id or ""
+        )
+        spread_mode = str(
+            getattr(self.step_carryforward_state, "spread_routing_mode", "")
+            or ""
+        ).strip()
+
+        if not parent_id and not spread_mode:
+            return
+
+        if spread_mode == "sequential":
+            absorbed_by = "compound_artifact"
+        elif spread_mode == "parallel":
+            absorbed_by = "parallel_consumption"
+        else:
+            absorbed_by = "root_synthesis"
+
+        source_result_ref = str(getattr(result, "last_result_ref", "") or "")
+
+        contrib_node = (
+            tree.nodes_by_id.get(completed_child_node_id)
+            if tree is not None
+            else None
+        )
+        contrib_label = (
+            getattr(contrib_node, "label", "")
+            if contrib_node is not None
+            else ""
+        ) or completed_child_node_id
+
+        contribution_entry = {
+            "contributing_child_node_id": completed_child_node_id,
+            "contributing_child_label": contrib_label,
+            "contribution_cycle": self.runtime_cycle_count,
+            "absorbed_by": absorbed_by,
+            "source_result_ref": source_result_ref,
+            "v5_73_child_contribution": True,
+        }
+
+        for existing in list(self.child_contribution_index or []):
+            if not isinstance(existing, dict):
+                continue
+
+            if (
+                existing.get("contributing_child_node_id") == completed_child_node_id
+                and existing.get("contribution_cycle") == self.runtime_cycle_count
+                and existing.get("absorbed_by") == absorbed_by
+                and existing.get("source_result_ref") == source_result_ref
+            ):
+                return
+
+        self.child_contribution_index.append(contribution_entry)
 
     def _inject_compound_artifact_for_synthesis(self) -> None:
         compound = str(
@@ -2388,6 +2486,8 @@ class CrankshaftMainWindow(QMainWindow):
             # Do not jump directly to the next spread child yet.
             # The parent must first run compound_artifact + consume_compound_artifact.
             child_activation_id = ""
+
+        self._record_child_contribution_after_consumption(result)
 
         root_cycle_complete = (
             self.step_carryforward_state.last_step_type == "consume_uphill_answer"
