@@ -891,6 +891,80 @@ def _infer_child_results_from_answer_step(step: Any) -> list[dict[str, str]]:
 
     return child_results
 
+def _infer_child_nodes_from_answer_step(step: Any) -> list[_LivePromptNode]:
+    """
+    V5.74: Strictly extract child nodes for answer synthesis coverage.
+
+    Unlike _infer_child_nodes_from_route_step, this helper does not fabricate
+    a fallback child node. If the answer_uphill step does not carry real
+    child-node data, return an empty list so root coverage injection skips
+    gracefully.
+    """
+    child_nodes: list[_LivePromptNode] = []
+
+    raw_child_nodes = getattr(step, "child_nodes", None)
+
+    if raw_child_nodes is None:
+        metadata = getattr(step, "metadata", {}) or {}
+
+        if isinstance(metadata, dict):
+            raw_child_nodes = metadata.get("child_nodes")
+
+    if not raw_child_nodes:
+        return []
+
+    for index, child in enumerate(list(raw_child_nodes), start=1):
+        if isinstance(child, dict):
+            child_nodes.append(
+                _LivePromptNode(
+                    objective_node_id=_clean_text(
+                        child.get("objective_node_id")
+                        or child.get("node_id")
+                        or child.get("id")
+                        or f"child_node_{index}"
+                    ),
+                    label=_clean_text(
+                        child.get("label")
+                        or child.get("node_label")
+                        or f"Child Node {index}"
+                    ),
+                    description=_clean_text(child.get("description")),
+                    parent_objective_node_id=_clean_text(
+                        child.get("parent_objective_node_id")
+                        or child.get("parent_node_id")
+                    ),
+                    depth=2,
+                    metadata={
+                        "created_by": CRANKSHAFT_LIVE_AGENT_HANDLER_VERSION,
+                        "derived_from_answer_step_child_nodes": True,
+                    },
+                )
+            )
+        else:
+            child_nodes.append(
+                _LivePromptNode(
+                    objective_node_id=_clean_text(
+                        getattr(child, "objective_node_id", "")
+                    )
+                    or _clean_text(getattr(child, "node_id", ""))
+                    or f"child_node_{index}",
+                    label=_clean_text(getattr(child, "label", ""))
+                    or _clean_text(getattr(child, "node_label", ""))
+                    or f"Child Node {index}",
+                    description=_clean_text(getattr(child, "description", "")),
+                    parent_objective_node_id=_clean_text(
+                        getattr(child, "parent_objective_node_id", "")
+                    ),
+                    depth=2,
+                    metadata={
+                        "created_by": CRANKSHAFT_LIVE_AGENT_HANDLER_VERSION,
+                        "derived_from_answer_step_child_nodes": True,
+                    },
+                )
+            )
+
+    return child_nodes
+
 def _metadata_payload(
     *,
     prompt_result: Optional[CrankshaftPromptBuildResult] = None,
@@ -1918,7 +1992,11 @@ def make_live_answer_synthesis_handler(
         parallel_coherence_review = (
             _step_metadata_text(step, "coherence_judgment") or ""
         )
-
+        child_nodes = _infer_child_nodes_from_answer_step(step)
+        child_contribution_index = _step_metadata_list(
+            step,
+            "child_contribution_index",
+        )
         if not interpretation:
             return make_runtime_step_handler_result(
                 handler_id=CRANKSHAFT_LIVE_ANSWER_SYNTHESIS_HANDLER_ID,
@@ -2012,6 +2090,8 @@ def make_live_answer_synthesis_handler(
             is_root=is_root_node,
             domain_label=domain_label,
             parallel_coherence_review=parallel_coherence_review,
+            child_nodes=child_nodes,
+            child_contribution_index=child_contribution_index,
         )
         prompt_blockers = validate_crankshaft_prompt_build_result(prompt_result)
 
@@ -2203,6 +2283,17 @@ def make_live_answer_synthesis_handler(
                     "v5_72_completion_evaluation_present": bool(is_root_node),
                     "v5_72_completion_text": completion_text,
                     "v5_72_1_completion_threshold_tightened": bool(is_root_node),
+                    "v5_74_completion_semantics_updated": bool(is_root_node),
+                    "v5_74_coverage_signal_used": bool(
+                        getattr(
+                            prompt_result.prompt_record,
+                            "metadata",
+                            {},
+                        ).get("v5_74_coverage_signal_used")
+                    ),
+                    "v5_74_child_contribution_count_at_synthesis": len(
+                        child_contribution_index
+                    ),
                     "loop_complete": bool(loop_complete),
                     "loop_complete_reason": completion_reason,
                     "synthesis_ready_for_uphill_packet": True,

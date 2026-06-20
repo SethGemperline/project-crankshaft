@@ -1094,6 +1094,123 @@ class CrankshaftMainWindow(QMainWindow):
             f"Next cycle ready — {root_label} will ask {next_child_label}"
         )
     
+    def _inject_coverage_index_for_answer_synthesis(self) -> None:
+        """
+        V5.74.2 local repair:
+        Seed trusted root synthesis context before root answer_uphill scans.
+
+        Root answer synthesis needs two separate pieces of state:
+        - child_contribution_index / child_nodes coverage state, so completion
+          can know which child domains contributed.
+        - runtime_accumulated_output as prior_synthesis, so the model can see
+          the actual accumulated work instead of only the latest child packet.
+        """
+        if self.step_carryforward_state is None:
+            return
+
+        workflow = self.step_carryforward_state.workflow or self.runtime_workflow
+
+        if workflow is None:
+            return
+
+        if not bool(getattr(workflow, "ready_to_answer_uphill", False)):
+            return
+
+        tree = self.map_panel.tree
+
+        if tree is None:
+            return
+
+        root_node_id = getattr(tree, "root_objective_node_id", "") or ""
+        owner_node_id = (
+            getattr(workflow, "source_node_id", "")
+            or self.active_node_id
+            or ""
+        )
+
+        if not root_node_id or owner_node_id != root_node_id:
+            return
+
+        child_contribution_index = list(self.child_contribution_index or [])
+        accumulated_output = str(self.runtime_accumulated_output or "").strip()
+
+        if not child_contribution_index and not accumulated_output:
+            return
+
+        owner_node = tree.nodes_by_id.get(owner_node_id)
+        owner_label = (
+            getattr(owner_node, "label", "")
+            if owner_node is not None
+            else ""
+        ) or getattr(workflow, "source_node_label", "") or owner_node_id
+
+        live_candidate_material = dict(
+            self.step_carryforward_state.live_candidate_material_by_decision_point
+        )
+
+        if accumulated_output:
+            live_candidate_material["prior_synthesis"] = CrankshaftLiveCandidateMaterial(
+                decision_point="prior_synthesis",
+                owner_node_id=owner_node_id,
+                owner_node_label=owner_label,
+                source_step_type="answer_uphill",
+                source_result_ref="v5_74_2_answer_synthesis_accumulated_output_seed",
+                parsed_text=accumulated_output,
+                raw_response=accumulated_output,
+                metadata={
+                    "v5_74_2_answer_synthesis_accumulated_output_seed": True,
+                    "v5_67_prior_synthesis_for_synthesis": True,
+                    "injected_for_answer_synthesis": True,
+                    "accumulated_output_len": len(accumulated_output),
+                },
+            )
+
+        if child_contribution_index:
+            episodic_index = list(self.runtime_cycle_index or [])
+
+            if episodic_index:
+                episodic_index_text = "\n".join(
+                    (
+                        f"Cycle {episode.get('cycle', index)} — "
+                        f"{episode.get('node_label', 'root')}: "
+                        f"{episode.get('summary', '')}"
+                    ).strip()
+                    for index, episode in enumerate(episodic_index)
+                    if isinstance(episode, dict)
+                )
+            else:
+                episodic_index_text = "\n".join(
+                    (
+                        f"{entry.get('contributing_child_label', 'child')} "
+                        f"contributed via {entry.get('absorbed_by', 'unknown')}"
+                    ).strip()
+                    for entry in child_contribution_index
+                    if isinstance(entry, dict)
+                )
+
+            live_candidate_material["episodic_index_candidate"] = CrankshaftLiveCandidateMaterial(
+                decision_point="episodic_index_candidate",
+                owner_node_id=owner_node_id,
+                owner_node_label=owner_label,
+                source_step_type="answer_uphill",
+                source_result_ref="v5_74_1_answer_synthesis_coverage_seed",
+                parsed_text=episodic_index_text,
+                raw_response=episodic_index_text,
+                metadata={
+                    "v5_74_1_answer_synthesis_coverage_seed": True,
+                    "injected_for_answer_synthesis": True,
+                    "episodic_index": episodic_index,
+                    "episode_count": len(episodic_index),
+                    "child_contribution_index": child_contribution_index,
+                    "child_contribution_count": len(child_contribution_index),
+                },
+            )
+
+        self.step_carryforward_state = replace(
+            self.step_carryforward_state,
+            live_candidate_material_by_decision_point=live_candidate_material,
+        )
+
     def _store_runtime_workflow(self, workflow: Any) -> None:
         if workflow is None:
             return
@@ -2103,6 +2220,8 @@ class CrankshaftMainWindow(QMainWindow):
                 f"{phase}{_short_result_label(result_ref)}"
             )
     def _build_step_run_kwargs(self) -> dict[str, Any]:
+        self._inject_coverage_index_for_answer_synthesis()
+
         carryforward_kwargs = self.step_carryforward_state.to_bridge_kwargs()
 
         child_question_plan = self.runtime_child_question_plan

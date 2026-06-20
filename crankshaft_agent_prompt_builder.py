@@ -388,10 +388,29 @@ def _coverage_map_lines(
         else:
             lines.append(f"- {label}: NOT YET ADDRESSED")
 
-    lines.append("")
     lines.append(
-        "Route toward children marked NOT YET ADDRESSED unless you have "
-        "specific reason to revisit a child that already contributed."
+        "Treat this CHILD COVERAGE block as trusted machine state. Do not contradict it."
+    )
+    lines.append(
+        "A child marked contributed is addressed even if its result is not repeated below."
+    )
+    lines.append(
+        "Do not infer addressed/not-addressed status from the child results section; "
+        "that section may contain only the latest packet."
+    )
+
+    lines.append("")
+    lines.extend(
+        [
+            "Unaddressed children take routing priority. If any child is marked "
+            "NOT YET ADDRESSED, route there first.",
+            "If exactly one child is marked NOT YET ADDRESSED, route directly to "
+            "that child.",
+            "Do not revisit a contributed child while any child remains "
+            "NOT YET ADDRESSED.",
+            "Completed children may only be revisited after every child domain "
+            "has contribution records.",
+        ]
     )
 
     return lines
@@ -983,6 +1002,8 @@ def build_answer_synthesis_prompt(
     is_root: bool = False,
     domain_label: str = "",
     parallel_coherence_review: str = "",
+    child_nodes: Optional[list[Any]] = None,
+    child_contribution_index: Optional[list[dict[str, Any]]] = None,
 ) -> CrankshaftPromptBuildResult:
     """
     Build the V5.45/V5.67/V5.70 answer synthesis prompt.
@@ -995,6 +1016,8 @@ def build_answer_synthesis_prompt(
 
     V5.71 can inject a consumed parallel coherence review judgment before
     parallel child results are synthesized uphill.
+
+    V5.74 adds trusted child coverage to root synthesis completion semantics.
     """
 
     blockers = _common_blockers(node)
@@ -1003,6 +1026,9 @@ def build_answer_synthesis_prompt(
     cleaned_interpretation = _clean_text(objective_interpretation)
     cleaned_accumulated_output = _clean_text(accumulated_output)
     cleaned_parallel_coherence_review = _clean_text(parallel_coherence_review)
+    child_nodes = list(child_nodes or [])
+    child_contribution_index = list(child_contribution_index or [])
+    root_coverage_lines: list[str] = []
 
     if not cleaned_interpretation:
         blockers.append("missing_objective_interpretation")
@@ -1022,6 +1048,22 @@ def build_answer_synthesis_prompt(
                 "",
             ]
         )
+
+    if is_root:
+        root_coverage_lines = _coverage_map_lines(
+            child_nodes=child_nodes,
+            episodic_index=None,
+            child_contribution_index=child_contribution_index,
+        )
+
+        if root_coverage_lines:
+            result_section_lines.extend(
+                [
+                    "",
+                    *root_coverage_lines,
+                    "",
+                ]
+            )
 
     if cleaned_parallel_coherence_review:
         result_section_lines.extend(
@@ -1073,18 +1115,23 @@ def build_answer_synthesis_prompt(
                 "represents a complete and satisfying deliverable for the root objective.",
                 "",
                 "COMPLETE: YES is only appropriate when ALL of the following are true:",
-                "1. At least two distinct child domains have contributed to the accumulated output.",
-                "2. This is not the first synthesis cycle (there is prior accumulated output above).",
-                "3. The accumulated output coherently addresses the root objective, not just",
-                "   one partial aspect of it.",
+                "1. At least two distinct child domains have contributed to the",
+                "   accumulated output.",
+            "2. All child domains have contribution records — the CHILD COVERAGE block above shows no",
+            "   domains marked NOT YET ADDRESSED. There is no optional-domain exception. If any child",
+            "   is NOT YET ADDRESSED, the answer is COMPLETE: NO regardless of whether that domain",
+            "   seems optional for this particular objective. Coverage must be complete.",
+                "3. The accumulated output coherently addresses the root objective,",
+                "   not just one partial aspect of it.",
                 "",
                 "If any of the above conditions is not met, respond COMPLETE: NO.",
-                "Signaling COMPLETE: YES prematurely stops the run before the tree has",
-                "been adequately covered.",
+                "Signaling COMPLETE: YES prematurely stops the run before all required",
+                "child domains have contributed.",
                 "",
                 "Add after your SYNTHESIS:",
                 "COMPLETE: YES or NO",
-                "COMPLETION_REASON: [one sentence — which conditions are met or not met]",
+                "COMPLETION_REASON: [one sentence — which conditions are met or unmet,",
+                "referencing specific child domains by name]",
             ]
         )
 
@@ -1106,6 +1153,7 @@ def build_answer_synthesis_prompt(
         node=node,
         parent_node=parent_node,
         objective_interpretation=cleaned_interpretation,
+        child_nodes=child_nodes,
         child_results=list(child_results or []),
         expected_output_section=CRANKSHAFT_PROMPT_SECTION_SYNTHESIS,
         structured_output_required=True,
@@ -1124,6 +1172,11 @@ def build_answer_synthesis_prompt(
             ),
             "v5_72_completion_evaluation": bool(is_root),
             "v5_72_1_completion_threshold_tightened": bool(is_root),
+            "v5_74_completion_semantics_updated": bool(is_root),
+            "v5_74_coverage_signal_used": bool(is_root and root_coverage_lines),
+            "v5_74_child_contribution_count_at_synthesis": len(
+                child_contribution_index
+            ),
         },
     )
 

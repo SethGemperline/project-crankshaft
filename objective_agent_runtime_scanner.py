@@ -1424,6 +1424,60 @@ def _scan_answer_uphill_candidate(
         synthesis_metadata["child_results"] = child_results
         synthesis_metadata["v5_50_child_results_injected"] = True
 
+    # V5.74.1: Inject child_contribution_index so the answer synthesis handler
+    # can pass real contribution data into build_answer_synthesis_prompt.
+    # The episodic_index_candidate carries this from the UI via V5.73 seam.
+    episodic_index_candidate = _live_candidate_material_payload(
+        live_candidate_material_by_decision_point,
+        "episodic_index_candidate",
+    )
+    if episodic_index_candidate:
+        episodic_meta = episodic_index_candidate.get("metadata", {}) or {}
+
+        if isinstance(episodic_meta, dict):
+            raw_cci = episodic_meta.get("child_contribution_index") or []
+
+            if isinstance(raw_cci, list) and raw_cci:
+                synthesis_metadata["child_contribution_index"] = list(raw_cci)
+                synthesis_metadata["v5_74_1_cci_injected_for_synthesis"] = True
+                synthesis_metadata["v5_74_1_cci_count"] = len(raw_cci)
+
+    # V5.74.1: Inject root child_nodes so build_answer_synthesis_prompt
+    # can render the CHILD COVERAGE block at root synthesis time.
+    if objective_tree is not None:
+        synthesis_node_id = _text_attr(workflow, "source_node_id")
+        nodes_by_id = getattr(objective_tree, "nodes_by_id", {}) or {}
+
+        if isinstance(nodes_by_id, dict) and synthesis_node_id:
+            synthesis_node = nodes_by_id.get(synthesis_node_id)
+
+            if synthesis_node is not None:
+                child_ids = list(
+                    getattr(synthesis_node, "child_objective_node_ids", []) or []
+                )
+                child_node_dicts: list[dict] = []
+
+                for child_id in child_ids:
+                    child = nodes_by_id.get(child_id)
+
+                    if child is None:
+                        continue
+
+                    child_node_dicts.append(
+                        {
+                            "objective_node_id": child_id,
+                            "node_id": child_id,
+                            "label": getattr(child, "label", child_id),
+                            "description": getattr(child, "description", ""),
+                            "parent_objective_node_id": synthesis_node_id,
+                        }
+                    )
+
+                if child_node_dicts:
+                    synthesis_metadata["child_nodes"] = child_node_dicts
+                    synthesis_metadata["v5_74_1_child_nodes_injected"] = True
+                    synthesis_metadata["v5_74_1_child_node_count"] = len(child_node_dicts)
+
     # V5.62.2: Also inject leaf execution result as child_results if present
     # and child_results not already populated.
     if not child_results and live_candidate_material_by_decision_point:
