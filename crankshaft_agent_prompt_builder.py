@@ -259,19 +259,10 @@ def _domain_authority_lines(
         if description:
             lines.append(f"Scope: {description}")
 
-        child_domains = ", ".join(
-            (
-                f"{_node_label(child_node)} ({_node_description(child_node)})"
-                if _node_description(child_node)
-                else _node_label(child_node)
-            )
-            for child_node in child_nodes[:5]
-        ) or "[none]"
-
-        lines.append(f"Your children cover: {child_domains}")
-        lines.append(f"You decide: how to decompose {label} and how to integrate what your children produce.")
-        lines.append(f"You do not decide what belongs outside {label}.")
-        lines.append("When your children return results, apply your domain judgment before synthesizing uphill.")
+        lines.append(
+            "Decompose this domain and integrate what your children produce."
+            " Do not execute directly."
+        )
 
     return lines
 
@@ -626,7 +617,6 @@ def build_objective_interpretation_prompt(
     wake_lines = [
         "=== AGENT IDENTITY ===",
         f"You are: {_node_label(node)}",
-        f"Your role depth: {_node_depth(node)}",
         f"Parent objective: {_parent_node_label(parent_node)}",
         f"Your children: {child_label_list}",
     ]
@@ -769,7 +759,6 @@ def build_child_proposal_prompt(
     prior_synthesis: str = "",
     spread_eligible: bool = False,
     spread_decision_scaffold: bool = True,
-    force_parallel_for_proof: bool = False,
     episodic_index: Optional[list[Any]] = None,
     child_contribution_index: Optional[list[dict[str, Any]]] = None,
 ) -> CrankshaftPromptBuildResult:
@@ -858,18 +847,12 @@ def build_child_proposal_prompt(
             proposal_lines.extend(
                 [
                     "",
-                    "Before choosing your routing, answer these four questions:",
-                    "1. DOMAIN COVERAGE: Does this question require one child domain or multiple?",
-                    "2. SEQUENTIAL DEPENDENCY: Would a second child's answer change based on what the first produces?",
-                    "3. COMPLETENESS: Can one child fully address this, or does a complete answer need multiple domains?",
-                    "4. INDEPENDENCE: Can the required children work simultaneously, each without needing the others' results?",
+                    "Route to a single child when one domain covers the need.",
+                    "Route sequential spread when children need to build on each other's results.",
+                    "Route parallel spread when children are fully independent and can work simultaneously.",
+                    "Default to single unless spread is clearly justified.",
                     "",
-                    'Route single if Q1 is "one domain".',
-                    'Route sequential spread if Q2 and Q3 are both "yes" (children need to build on each other).',
-                    'Route parallel spread if Q3 is "yes" AND Q4 is "yes" (children are independent).',
-                    'If Q4 is "no", route sequential spread.',
-                    "",
-                    "Include your reasoning as ROUTING_REASON: [brief explanation] before your TARGET lines.",
+                    "Include ROUTING_REASON: [brief explanation] before your TARGET lines.",
                     "",
                 ]
             )
@@ -907,23 +890,6 @@ def build_child_proposal_prompt(
             ]
         )
 
-        if force_parallel_for_proof:
-            proposal_lines.extend(
-                [
-                    "",
-                    "TEMPORARY V5.71 PROOF MODE:",
-                    "For this proof run only, choose at least two child targets if two or more are available.",
-                    "Use ROUTING_MODE: parallel, not ROUTING_MODE: sequential.",
-                    "",
-                    "Proof response format:",
-                    "ROUTING_REASON: [why these domains should answer in parallel]",
-                    "TARGET: [first child]",
-                    "PROPOSAL: [task for first child]",
-                    "TARGET: [second child]",
-                    "PROPOSAL: [task for second child]",
-                    "ROUTING_MODE: parallel",
-                ]
-            )
     else:
         proposal_lines.extend(
             [
@@ -971,7 +937,6 @@ def build_child_proposal_prompt(
                 spread_eligible and spread_decision_scaffold
             ),
             "v5_72_parallel_routing_eligible": bool(spread_eligible),
-            "v5_71_force_parallel_for_proof": bool(force_parallel_for_proof),
             "v5_68_episodic_index_available_for_proposal": bool(episodic_lines),
             "v5_68_episodic_index_count_for_proposal": len(episodic_lines),
             "v5_72_1_coverage_map_supported": True,
