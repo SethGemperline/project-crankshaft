@@ -511,6 +511,7 @@ def build_leaf_execution_prompt(
     task_description: str,
     parent_context: str = "",
     parent_node: Any = None,
+    artifact_type: str = "",
 ) -> CrankshaftPromptBuildResult:
     """
     Build the V5.45 leaf execution prompt.
@@ -518,6 +519,8 @@ def build_leaf_execution_prompt(
     V5.62.5: Leaf execution now disables qwen3 thinking mode and asks for
     a LEAF: section so the model produces task content instead of merely
     acknowledging that a pending task is being executed.
+
+    V6.2: Parent-specified artifact type may guide the leaf output format.
     """
 
     blockers = _common_blockers(node)
@@ -533,14 +536,31 @@ def build_leaf_execution_prompt(
     if not cleaned_context:
         warnings.append("missing_parent_context")
 
-    prompt_text = "\n".join(
+    cleaned_artifact_type = _clean_text(artifact_type)
+
+    prompt_lines = [
+        "You are a leaf agent working on a specific task. /no_think",
+        "",
+        f"Your objective: {_node_label(node)}",
+        f"Your parent objective: {_parent_node_label(parent_node)}",
+        f"Your task: {cleaned_task or _node_label(node)}",
+        f"Context from your parent: {cleaned_context or '[none provided]'}",
+    ]
+
+    if cleaned_artifact_type:
+        prompt_lines.extend(
+            [
+                "",
+                f"Artifact format: {cleaned_artifact_type}",
+                (
+                    "Produce your output in the format above. Let the format "
+                    "guide the shape and style of your response."
+                ),
+            ]
+        )
+
+    prompt_lines.extend(
         [
-            "You are a leaf agent working on a specific task. /no_think",
-            "",
-            f"Your objective: {_node_label(node)}",
-            f"Your parent objective: {_parent_node_label(parent_node)}",
-            f"Your task: {cleaned_task or _node_label(node)}",
-            f"Context from your parent: {cleaned_context or '[none provided]'}",
             "",
             "Complete your task. Produce meaningful task content.",
             "Do not merely say the pending task is being executed.",
@@ -549,6 +569,8 @@ def build_leaf_execution_prompt(
             "LEAF: [your complete response to the task above]",
         ]
     )
+
+    prompt_text = "\n".join(prompt_lines)
 
     prompt_record = _record(
         prompt_type=CRANKSHAFT_PROMPT_TYPE_LEAF_EXECUTION,
@@ -562,6 +584,10 @@ def build_leaf_execution_prompt(
         prompt_text=prompt_text,
         warning_flags=warnings,
         blocking_flags=blockers,
+        metadata={
+            "v6_2_artifact_type_present": bool(cleaned_artifact_type),
+            "v6_2_artifact_type": cleaned_artifact_type or "",
+        },
     )
 
     return _result(

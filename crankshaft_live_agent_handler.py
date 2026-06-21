@@ -1109,12 +1109,14 @@ def make_live_leaf_execution_handler(
             or _step_metadata_text(step, "route_question_text")
             or _step_metadata_text(step, "parent_question_text")
         )
+        artifact_type = _step_metadata_text(step, "artifact_type")
 
         prompt_result = build_leaf_execution_prompt(
             node=leaf_node,
             parent_node=parent_node,
             task_description=task_description,
             parent_context=parent_context,
+            artifact_type=artifact_type,
         )
         prompt_blockers = validate_crankshaft_prompt_build_result(prompt_result)
 
@@ -1217,6 +1219,8 @@ def make_live_leaf_execution_handler(
                 extra={
                     "live_leaf_execution_result_ref": CRANKSHAFT_LIVE_LEAF_EXECUTION_RESULT_REF,
                     "parsed_leaf_output": parsed_output.parsed_text,
+                    "v6_2_artifact_type_received": bool(artifact_type),
+                    "v6_2_artifact_type_value": artifact_type or "",
                 },
             ),
         )

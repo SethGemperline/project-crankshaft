@@ -866,6 +866,12 @@ def _scan_execute_leaf_candidate(
         or leaf_task_label
         or "Execute leaf task"
     )
+    artifact_type = (
+        _text_attr(workflow, "expected_artifact_type")
+        or _text_attr(workflow, "artifact_type")
+        or _text_attr(workflow, "leaf_artifact_type")
+        or ""
+    )
 
     return make_objective_agent_runtime_step(
         step_id=f"{scan_id}_execute_leaf",
@@ -899,6 +905,8 @@ def _scan_execute_leaf_candidate(
             "static_leaf_label": leaf_task_label,
             "parent_context": parent_context,
             "parent_question_text": parent_context,
+            "artifact_type": artifact_type,
+            "v6_2_artifact_type_injected": bool(artifact_type),
             "v5_62_6_leaf_task_grounded": True,
             "v5_65_organic_leaf_task": True,
         },
@@ -907,7 +915,6 @@ def _scan_execute_leaf_candidate(
         priority=65,
         scanner_id=scan_id,
     )
-
 
 def _scan_consume_leaf_result_candidate(
     *,
