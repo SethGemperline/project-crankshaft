@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Optional, TypeAlias
 
 from crankshaft_agent_output_parser import (
     CRANKSHAFT_AGENT_OUTPUT_PARSE_STATUS_SUCCESS,
@@ -130,7 +130,7 @@ CRANKSHAFT_CONSUME_COHERENCE_REVIEW_BLOCKED_REF = (
     "coherence_review_consumption_blocked"
 )
 
-LiveFallbackHandler = Callable[[Any], ObjectiveAgentRuntimeStepHandlerResult]
+LiveFallbackHandler: TypeAlias = Callable[[Any], ObjectiveAgentRuntimeStepHandlerResult]
 
 
 @dataclass(frozen=True)
@@ -2062,8 +2062,7 @@ def make_live_answer_synthesis_handler(
         is_root_node = bool(is_root_like_synthesis_node or node_depth == 0)
 
         is_leaf_like_synthesis_node = (
-            domain_label.startswith("Draft ")
-            or interpretation_text.upper().startswith("LEAF:")
+            interpretation_text.upper().startswith("LEAF:")
         )
 
         is_middle_node = (
@@ -2071,13 +2070,6 @@ def make_live_answer_synthesis_handler(
             and bool(child_results)
             and not is_root_like_synthesis_node
             and not is_leaf_like_synthesis_node
-        )
-
-        is_middle_node = (
-            node_depth > 0
-            and bool(child_results)
-            and not is_root_like_synthesis_node
-            and not domain_label.startswith("Draft ")
         )
 
         prompt_result = build_answer_synthesis_prompt(

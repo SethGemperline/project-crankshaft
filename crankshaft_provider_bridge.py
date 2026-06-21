@@ -6,7 +6,7 @@ import time
 import urllib.error
 import urllib.request
 from dataclasses import MISSING, asdict, dataclass, field, fields, is_dataclass, replace
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Optional, TypeAlias
 
 from crankshaft_ollama_config import (
     CRANKSHAFT_OLLAMA_DEFAULT_MODEL,
@@ -89,7 +89,6 @@ CRANKSHAFT_PROVIDER_BRIDGE_STATUS_BLOCKED = "blocked"
 
 CRANKSHAFT_PROVIDER_BRIDGE_DEFAULT_PROMPT_REF = "crankshaft_provider_bridge_prompt"
 CRANKSHAFT_PROVIDER_BRIDGE_DEFAULT_OUTPUT_REF = "crankshaft_provider_bridge_output"
-CRANKSHAFT_PROVIDER_BRIDGE_DEFAULT_OUTPUT_REF = "crankshaft_provider_bridge_output"
 
 # V5.76: Inter-call gap — minimum sleep between successful provider calls.
 # Gives the GPU breathing room on long runs. Unconditional for live provider calls.
@@ -104,9 +103,8 @@ CRANKSHAFT_PROVIDER_RETRY_ON_STATUSES: set[str] = {
     OBJECTIVE_AGENT_PROVIDER_RESULT_STATUS_UNAVAILABLE,
 }
 
-ProviderGenerateTransport = Callable[[dict[str, Any]], dict[str, Any]]
-ProviderGenerateTransport = Callable[[dict[str, Any]], dict[str, Any]]
-ProviderModelCheckTransport = Callable[[str, float], dict[str, Any]]
+ProviderGenerateTransport: TypeAlias = Callable[[dict[str, Any]], dict[str, Any]]
+ProviderModelCheckTransport: TypeAlias = Callable[[str, float], dict[str, Any]]
 
 
 @dataclass(frozen=True)
