@@ -892,6 +892,12 @@ def build_child_proposal_prompt(
                 "ROUTING_REASON: [why single-child routing is sufficient]",
                 "TARGET: [child name]",
                 "PROPOSAL: [task for that child]",
+                "ARTIFACT_TYPE: [optional — what format the leaf should produce,",
+                "  e.g. 'three bullet points', 'one paragraph of prose',",
+                "  'a numbered list of risks']",
+                "Include ARTIFACT_TYPE only when routing to a leaf node that",
+                "will produce a direct artifact. Omit when routing to a domain",
+                "agent that will decompose further.",
                 "",
                 "If the question benefits from multiple children building on each other:",
                 "ROUTING_REASON: [why sequential routing is justified]",
@@ -923,6 +929,9 @@ def build_child_proposal_prompt(
                 "Respond in exactly this format:",
                 "TARGET: [exact name of the child node from the list above that should receive this question]",
                 "PROPOSAL: [one specific task or question to send to that child]",
+                "ARTIFACT_TYPE: [optional — what format the leaf should produce]",
+                "Include ARTIFACT_TYPE only when routing to a leaf node that will produce a direct artifact.",
+                "Omit ARTIFACT_TYPE when routing to a domain agent that will decompose further.",
             ]
         )
 
@@ -972,6 +981,7 @@ def build_child_proposal_prompt(
             "v5_73_child_contribution_index_used": bool(trusted_child_contributions),
             "v5_73_child_contribution_count": len(trusted_child_contributions),
             "v5_73_coverage_map_truthful": bool(trusted_child_contributions),
+            "v6_3_artifact_type_field_in_prompt": True,
         },
     )
 

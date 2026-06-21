@@ -186,6 +186,10 @@ class CrankshaftStepCarryforwardState:
     # Extracted from child_proposal candidate before it is cleared.
     activate_child_proposal_text: str = ""
 
+    # V6.3: artifact type that travels with the activation signal.
+    # Extracted from ARTIFACT_TYPE: in the child proposal response.
+    activate_child_artifact_type: str = ""
+
     # V5.69: diagnostic explanation for why this routing was chosen.
     # Candidate material only; not trusted state and not required for routing.
     activate_child_routing_reason: str = ""
@@ -549,6 +553,38 @@ def _extract_proposal_body(proposal_text: str) -> str:
             return _clean_text(line[9:])
 
     return ""
+
+def _extract_artifact_type_from_proposal_text(proposal_text: str) -> str:
+    """
+    V6.3: Extract ARTIFACT_TYPE: from a child proposal response.
+
+    Optional field — returns empty string when not present.
+    Only meaningful when the proposal targets a leaf node.
+    """
+    if not proposal_text:
+        return ""
+
+    stripped = proposal_text.strip()
+    if stripped.startswith("{") and '"response"' in stripped:
+        import json as _json
+
+        try:
+            parsed = _json.loads(stripped)
+            inner = _clean_text(parsed.get("response", ""))
+
+            if inner:
+                proposal_text = inner
+        except Exception:
+            pass
+
+    for line in proposal_text.splitlines():
+        line = line.strip()
+
+        if line.upper().startswith("ARTIFACT_TYPE:"):
+            return _clean_text(line[14:])
+
+    return ""
+
 
 def _proposal_candidate_texts(candidate: Any) -> list[str]:
     """
@@ -1052,6 +1088,7 @@ def update_step_carryforward_after_bridge_result(
     )
     activate_child_node_id = ""
     activate_child_proposal_text = ""
+    activate_child_artifact_type = ""
     activate_child_routing_reason = ""
 
     spread_routing_mode = state.spread_routing_mode
@@ -1307,6 +1344,11 @@ def update_step_carryforward_after_bridge_result(
                         _extract_routing_reason_from_proposal_text(proposal_text)
                     )
 
+                if not activate_child_artifact_type:
+                    activate_child_artifact_type = (
+                        _extract_artifact_type_from_proposal_text(proposal_text)
+                    )
+
                 activate_child_proposal_text = _extract_proposal_body(proposal_text)
 
                 if activate_child_proposal_text:
@@ -1343,6 +1385,11 @@ def update_step_carryforward_after_bridge_result(
                     route_target_node_id,
                     spread_full_proposal_text,
                 )
+                activate_child_artifact_type = (
+                    _extract_artifact_type_from_proposal_text(
+                        spread_full_proposal_text
+                    )
+                )
                 warning_flags.append("v5_71_parallel_spread_targets_detected")
             elif len(spread_target_node_ids) > 1:
                 spread_routing_mode = "sequential"
@@ -1362,6 +1409,11 @@ def update_step_carryforward_after_bridge_result(
                     state.objective_tree,
                     route_target_node_id,
                     route_target_node_label,
+                )
+                activate_child_artifact_type = (
+                    _extract_artifact_type_from_proposal_text(
+                        spread_full_proposal_text
+                    )
                 )
             else:
                 # V5.68.4: A nested child may route internally while a
@@ -1647,10 +1699,16 @@ def update_step_carryforward_after_bridge_result(
                         spread_compound_artifact,
                         next_child_label,
                     )
+                    activate_child_artifact_type = (
+                        _extract_artifact_type_from_proposal_text(
+                            activate_child_proposal_text
+                        )
+                    )
                     spread_cycle_complete = False
                 else:
                     activate_child_node_id = ""
                     activate_child_proposal_text = ""
+                    activate_child_artifact_type = ""
                     spread_cycle_complete = True
             else:
                 warning_flags.append(
@@ -1703,6 +1761,7 @@ def update_step_carryforward_after_bridge_result(
             completed_child_synthesis=child_synthesis_text,
             activate_child_node_id=activate_child_node_id,
             activate_child_proposal_text=activate_child_proposal_text,
+            activate_child_artifact_type=activate_child_artifact_type,
             activate_child_routing_reason=activate_child_routing_reason,
             spread_routing_mode=spread_routing_mode,
             spread_target_children=spread_target_children,
@@ -1992,6 +2051,7 @@ def update_step_carryforward_after_bridge_result(
         last_owner_node_id=owner_node_id,
         activate_child_node_id=activate_child_node_id,
         activate_child_proposal_text=activate_child_proposal_text,
+        activate_child_artifact_type=activate_child_artifact_type,
         activate_child_routing_reason=activate_child_routing_reason,
         spread_routing_mode=spread_routing_mode,
         spread_target_children=spread_target_children,

@@ -14,6 +14,7 @@ from crankshaft_runtime_bridge import (
 from crankshaft_step_carryforward import (
     CrankshaftLiveCandidateMaterial,
     _build_parallel_child_proposal,
+    _extract_artifact_type_from_proposal_text,
     make_initial_step_carryforward_state,
     update_step_carryforward_after_bridge_result,
 )
@@ -1382,11 +1383,60 @@ class CrankshaftMainWindow(QMainWindow):
 
         return ""
 
+    def _workflow_with_artifact_type_fields(
+        self,
+        workflow: Any,
+        artifact_type: str,
+    ) -> Any:
+        """
+        V6.3 repair: The scanner reads artifact_type / expected_artifact_type
+        as workflow attributes. The bootstrap workflow may not formally define
+        those fields yet, so preserve the metadata copy and attach attributes
+        defensively for the V6.2 scanner seam.
+        """
+        if workflow is None:
+            return None
+
+        cleaned_artifact_type = str(artifact_type or "").strip()
+
+        metadata = dict(getattr(workflow, "metadata", {}) or {})
+        metadata.update(
+            {
+                "artifact_type": cleaned_artifact_type,
+                "expected_artifact_type": cleaned_artifact_type,
+                "v6_3_artifact_type_from_proposal": bool(cleaned_artifact_type),
+            }
+        )
+
+        if hasattr(workflow, "__dataclass_fields__"):
+            try:
+                workflow = replace(workflow, metadata=metadata)
+            except TypeError:
+                pass
+        else:
+            try:
+                setattr(workflow, "metadata", metadata)
+            except Exception:
+                pass
+
+        for field_name in ("artifact_type", "expected_artifact_type"):
+            try:
+                setattr(workflow, field_name, cleaned_artifact_type)
+            except Exception:
+                try:
+                    object.__setattr__(workflow, field_name, cleaned_artifact_type)
+                except Exception:
+                    pass
+
+        return workflow
+
+
     def _activate_child_node(
         self,
         child_node_id: str,
         proposal_text: str = "",
         spread_state: Optional[dict[str, Any]] = None,
+        artifact_type: str = "",
     ) -> None:
         tree = self.map_panel.tree
 
@@ -1425,6 +1475,10 @@ class CrankshaftMainWindow(QMainWindow):
             str(proposal_text or "").strip()
             or self._latest_accepted_proposal_text()
         )
+        accepted_artifact_type = (
+            str(artifact_type or "").strip()
+            or _extract_artifact_type_from_proposal_text(accepted_proposal_text)
+        )
         child_parent_question_text = (
             accepted_proposal_text
             or f"Answer the routed question from {parent_label}."
@@ -1461,7 +1515,15 @@ class CrankshaftMainWindow(QMainWindow):
                     if accepted_proposal_text
                     else "generic_fallback"
                 ),
+                "artifact_type": accepted_artifact_type,
+                "expected_artifact_type": accepted_artifact_type,
+                "v6_3_artifact_type_from_proposal": bool(accepted_artifact_type),
             },
+        )
+
+        child_workflow = self._workflow_with_artifact_type_fields(
+            child_workflow,
+            accepted_artifact_type,
         )
 
         # Preserve the parent workflow so the uphill handoff can restore it.
@@ -2704,10 +2766,19 @@ class CrankshaftMainWindow(QMainWindow):
                 )
                 or ""
             )
+            activation_artifact_type = (
+                getattr(
+                    self.step_carryforward_state,
+                    "activate_child_artifact_type",
+                    "",
+                )
+                or ""
+            )
             self._activate_child_node(
                 child_activation_id,
                 proposal_text=activation_proposal_text,
                 spread_state=spread_state,
+                artifact_type=activation_artifact_type,
             )
 
             # V5.71: Parallel spread activates the first child through the
