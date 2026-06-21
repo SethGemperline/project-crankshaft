@@ -611,6 +611,8 @@ def build_objective_interpretation_prompt(
     agent_last_artifact_ref: str = "",
     child_nodes: Optional[list[Any]] = None,
     include_domain_authority: bool = True,
+    leaf_creation_available: bool = True,
+    child_proposal_available: bool = False,
 ) -> CrankshaftPromptBuildResult:
     """
     Build the V5.45/V5.66 objective interpretation prompt.
@@ -621,6 +623,9 @@ def build_objective_interpretation_prompt(
 
     V5.70 adds a Domain Authority block so the agent understands what it owns,
     what it can decide, and what its children cover.
+
+    V6.4 adds compact available-action signals so non-root nodes can reason
+    about whether leaf creation or child proposal is available.
     """
 
     blockers = _common_blockers(node)
@@ -639,6 +644,10 @@ def build_objective_interpretation_prompt(
         _node_label(child_node)
         for child_node in child_nodes
     ) or "[none]"
+
+    # V6.4: Use the same root-like authority test as V5.70 because root
+    # wake-context seams may report depth 1 with node label == parent label.
+    is_root_node = _is_root_like_authority_node(node, parent_node)
 
     wake_lines = [
         "=== AGENT IDENTITY ===",
@@ -671,6 +680,16 @@ def build_objective_interpretation_prompt(
 
         if cleaned_artifact_ref:
             wake_lines.append(f"Last artifact: {cleaned_artifact_ref}")
+
+    if not is_root_node:
+        wake_lines.extend(
+            [
+                "",
+                "=== AVAILABLE ACTIONS ===",
+                f"leaf_creation_available: {str(bool(leaf_creation_available)).lower()}",
+                f"child_proposal_available: {str(bool(child_proposal_available)).lower()}",
+            ]
+        )
 
     if episodic_lines:
         wake_lines.extend(
@@ -719,6 +738,8 @@ def build_objective_interpretation_prompt(
         f"Objective description: {_node_description(node) or '[no description provided]'}",
         f"Context from above: {cleaned_context or '[no parent context provided]'}",
         "",
+        "Reason about your available actions from your state above before interpreting.",
+        "",
         "Respond in exactly this format:",
         "INTERPRETATION: [what this objective means, its key challenges, and what work it may need to delegate]",
     ]
@@ -762,6 +783,9 @@ def build_objective_interpretation_prompt(
             "v5_73_child_contribution_index_used": bool(trusted_child_contributions),
             "v5_73_child_contribution_count": len(trusted_child_contributions),
             "v5_73_coverage_map_truthful": bool(trusted_child_contributions),
+            "v6_4_leaf_creation_available": bool(leaf_creation_available),
+            "v6_4_child_proposal_available": bool(child_proposal_available),
+            "v6_4_available_actions_injected": not is_root_node,
             "agent_cycle_index": agent_cycle_index,
             "agent_last_assignment_present": bool(cleaned_last_assignment),
             "agent_last_artifact_ref_present": bool(cleaned_artifact_ref),

@@ -373,6 +373,30 @@ def _step_metadata_text(step: Any, key: str, fallback: str = "") -> str:
 
     return _clean_text(metadata.get(key, fallback))
 
+
+def _step_metadata_bool(step: Any, key: str, fallback: bool = False) -> bool:
+    metadata = getattr(step, "metadata", {}) or {}
+
+    if not isinstance(metadata, dict):
+        return bool(fallback)
+
+    value = metadata.get(key, fallback)
+
+    if isinstance(value, bool):
+        return value
+
+    if isinstance(value, str):
+        cleaned = value.strip().lower()
+
+        if cleaned in {"true", "1", "yes", "y", "on"}:
+            return True
+
+        if cleaned in {"false", "0", "no", "n", "off", ""}:
+            return False
+
+    return bool(value)
+
+
 def _step_metadata_list(step: Any, key: str) -> list[Any]:
     metadata = getattr(step, "metadata", {}) or {}
 
@@ -385,6 +409,7 @@ def _step_metadata_list(step: Any, key: str) -> list[Any]:
         return list(value)
 
     return []
+
 
 def _step_metadata_dict(step: Any, key: str) -> dict[str, Any]:
     metadata = getattr(step, "metadata", {}) or {}
@@ -1354,6 +1379,40 @@ def make_live_objective_interpretation_handler(
         )
         child_nodes = _infer_child_nodes_from_route_step(step)
 
+        node_depth = getattr(objective_node, "depth", None)
+
+        if node_depth is None:
+            try:
+                node_depth = int(_step_metadata_text(step, "node_depth") or 0)
+            except (TypeError, ValueError):
+                node_depth = 0
+
+        try:
+            node_depth = int(node_depth or 0)
+        except (TypeError, ValueError):
+            node_depth = 0
+
+        objective_label = _clean_text(getattr(objective_node, "label", ""))
+        parent_label = _clean_text(getattr(parent_node, "label", ""))
+
+        is_root_like_interpretation_node = bool(
+            node_depth == 0
+            or (
+                objective_label
+                and parent_label
+                and objective_label == parent_label
+            )
+        )
+
+        leaf_creation_available = not is_root_like_interpretation_node
+        child_proposal_available = bool(
+            not is_root_like_interpretation_node
+            and (
+                getattr(objective_node, "organic_growth_enabled", False)
+                or _step_metadata_bool(step, "organic_growth_enabled")
+            )
+        )
+
         prompt_result = build_objective_interpretation_prompt(
             node=objective_node,
             parent_node=parent_node,
@@ -1365,6 +1424,8 @@ def make_live_objective_interpretation_handler(
             agent_last_assignment=agent_last_assignment,
             agent_last_artifact_ref=agent_last_artifact_ref,
             child_nodes=child_nodes,
+            leaf_creation_available=leaf_creation_available,
+            child_proposal_available=child_proposal_available,
         )
         prompt_blockers = validate_crankshaft_prompt_build_result(prompt_result)
 
@@ -1535,6 +1596,12 @@ def make_live_objective_interpretation_handler(
                     ),
                     "v5_73_coverage_map_truthful": bool(
                         child_contribution_index
+                    ),
+                    "v6_4_leaf_creation_available": bool(
+                        leaf_creation_available
+                    ),
+                    "v6_4_child_proposal_available": bool(
+                        child_proposal_available
                     ),
                 },
             ),
