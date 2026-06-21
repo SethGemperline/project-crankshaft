@@ -43,6 +43,10 @@ CRANKSHAFT_OLLAMA_CHECK_KIND = "crankshaft_ollama_check_result"
 CRANKSHAFT_OLLAMA_DEFAULT_HOST = "http://localhost:11434"
 CRANKSHAFT_OLLAMA_DEFAULT_MODEL = "qwen3"
 CRANKSHAFT_OLLAMA_DEFAULT_TIMEOUT_SECONDS = 300.0
+CRANKSHAFT_OLLAMA_DEFAULT_INTER_CALL_GAP_SECONDS = 1.5
+CRANKSHAFT_OLLAMA_DEFAULT_INTER_CALL_GAP_ENABLED = True
+CRANKSHAFT_OLLAMA_DEFAULT_MAX_RETRIES = 2
+CRANKSHAFT_OLLAMA_DEFAULT_RETRY_BACKOFF_SECONDS = (5.0, 10.0)
 
 CRANKSHAFT_OLLAMA_TAGS_ENDPOINT = "/api/tags"
 
@@ -64,6 +68,12 @@ class CrankshaftOllamaConfig:
     model: str = CRANKSHAFT_OLLAMA_DEFAULT_MODEL
     timeout_seconds: float = CRANKSHAFT_OLLAMA_DEFAULT_TIMEOUT_SECONDS
     enabled: bool = False
+
+    # V5.76: Robustness parameters.
+    inter_call_gap_seconds: float = CRANKSHAFT_OLLAMA_DEFAULT_INTER_CALL_GAP_SECONDS
+    inter_call_gap_enabled: bool = CRANKSHAFT_OLLAMA_DEFAULT_INTER_CALL_GAP_ENABLED
+    max_retries: int = CRANKSHAFT_OLLAMA_DEFAULT_MAX_RETRIES
+    retry_backoff_seconds: tuple[float, ...] = CRANKSHAFT_OLLAMA_DEFAULT_RETRY_BACKOFF_SECONDS
 
     tags_endpoint: str = CRANKSHAFT_OLLAMA_TAGS_ENDPOINT
 
@@ -152,7 +162,33 @@ def _safe_timeout_seconds(value: Any) -> float:
         return max(0.1, float(value or CRANKSHAFT_OLLAMA_DEFAULT_TIMEOUT_SECONDS))
     except (TypeError, ValueError):
         return CRANKSHAFT_OLLAMA_DEFAULT_TIMEOUT_SECONDS
+    
+def _safe_non_negative_float(value: Any, fallback: float) -> float:
+    try:
+        return max(0.0, float(value))
+    except (TypeError, ValueError):
+        return float(fallback)
 
+
+def _safe_non_negative_int(value: Any, fallback: int) -> int:
+    try:
+        return max(0, int(value))
+    except (TypeError, ValueError):
+        return int(fallback)
+
+
+def _safe_retry_backoff_seconds(value: Any) -> tuple[float, ...]:
+    try:
+        raw_values = tuple(value or CRANKSHAFT_OLLAMA_DEFAULT_RETRY_BACKOFF_SECONDS)
+    except TypeError:
+        raw_values = CRANKSHAFT_OLLAMA_DEFAULT_RETRY_BACKOFF_SECONDS
+
+    cleaned: list[float] = []
+
+    for item in raw_values:
+        cleaned.append(_safe_non_negative_float(item, 0.0))
+
+    return tuple(cleaned) or CRANKSHAFT_OLLAMA_DEFAULT_RETRY_BACKOFF_SECONDS
 
 def _normalize_host(host: Any) -> str:
     cleaned = _clean_text(host) or CRANKSHAFT_OLLAMA_DEFAULT_HOST
@@ -225,6 +261,10 @@ def make_default_ollama_config(
     model: str = CRANKSHAFT_OLLAMA_DEFAULT_MODEL,
     timeout_seconds: float = CRANKSHAFT_OLLAMA_DEFAULT_TIMEOUT_SECONDS,
     enabled: bool = False,
+    inter_call_gap_seconds: float = CRANKSHAFT_OLLAMA_DEFAULT_INTER_CALL_GAP_SECONDS,
+    inter_call_gap_enabled: bool = CRANKSHAFT_OLLAMA_DEFAULT_INTER_CALL_GAP_ENABLED,
+    max_retries: int = CRANKSHAFT_OLLAMA_DEFAULT_MAX_RETRIES,
+    retry_backoff_seconds: tuple[float, ...] = CRANKSHAFT_OLLAMA_DEFAULT_RETRY_BACKOFF_SECONDS,
     metadata: Optional[dict[str, Any]] = None,
 ) -> CrankshaftOllamaConfig:
     return CrankshaftOllamaConfig(
@@ -268,6 +308,10 @@ def replace_ollama_config(
     model: Optional[str] = None,
     timeout_seconds: Optional[float] = None,
     enabled: Optional[bool] = None,
+    inter_call_gap_seconds: Optional[float] = None,
+    inter_call_gap_enabled: Optional[bool] = None,
+    max_retries: Optional[int] = None,
+    retry_backoff_seconds: Optional[tuple[float, ...]] = None,
     metadata: Optional[dict[str, Any]] = None,
 ) -> CrankshaftOllamaConfig:
     base = config or make_default_ollama_config()
@@ -281,9 +325,24 @@ def replace_ollama_config(
             else timeout_seconds
         ),
         enabled=base.enabled if enabled is None else enabled,
+        inter_call_gap_seconds=(
+            base.inter_call_gap_seconds
+            if inter_call_gap_seconds is None
+            else inter_call_gap_seconds
+        ),
+        inter_call_gap_enabled=(
+            base.inter_call_gap_enabled
+            if inter_call_gap_enabled is None
+            else inter_call_gap_enabled
+        ),
+        max_retries=base.max_retries if max_retries is None else max_retries,
+        retry_backoff_seconds=(
+            base.retry_backoff_seconds
+            if retry_backoff_seconds is None
+            else retry_backoff_seconds
+        ),
         metadata=base.metadata if metadata is None else metadata,
     )
-
 
 def enable_ollama_provider(
     config: Optional[CrankshaftOllamaConfig],
@@ -495,6 +554,15 @@ def validate_ollama_config(
 
     if config.timeout_seconds <= 0:
         blockers.append("ollama_timeout_required")
+
+    if config.inter_call_gap_seconds < 0:
+        blockers.append("ollama_inter_call_gap_may_not_be_negative")
+
+    if config.max_retries < 0:
+        blockers.append("ollama_max_retries_may_not_be_negative")
+
+    if any(backoff < 0 for backoff in config.retry_backoff_seconds):
+        blockers.append("ollama_retry_backoff_may_not_be_negative")
 
     if not config.local_only:
         blockers.append("ollama_config_must_be_local_only")

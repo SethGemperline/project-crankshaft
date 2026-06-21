@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import json
 import socket
+import time
 import urllib.error
 import urllib.request
-from dataclasses import MISSING, asdict, dataclass, field, fields, is_dataclass
+from dataclasses import MISSING, asdict, dataclass, field, fields, is_dataclass, replace
 from typing import Any, Callable, Optional
 
 from crankshaft_ollama_config import (
@@ -88,7 +89,22 @@ CRANKSHAFT_PROVIDER_BRIDGE_STATUS_BLOCKED = "blocked"
 
 CRANKSHAFT_PROVIDER_BRIDGE_DEFAULT_PROMPT_REF = "crankshaft_provider_bridge_prompt"
 CRANKSHAFT_PROVIDER_BRIDGE_DEFAULT_OUTPUT_REF = "crankshaft_provider_bridge_output"
+CRANKSHAFT_PROVIDER_BRIDGE_DEFAULT_OUTPUT_REF = "crankshaft_provider_bridge_output"
 
+# V5.76: Inter-call gap — minimum sleep between successful provider calls.
+# Gives the GPU breathing room on long runs. Unconditional for live provider calls.
+CRANKSHAFT_PROVIDER_INTER_CALL_GAP_SECONDS: float = 1.5
+CRANKSHAFT_PROVIDER_INTER_CALL_GAP_ENABLED: bool = True
+
+# V5.76: Retry policy for provider call failures.
+CRANKSHAFT_PROVIDER_MAX_RETRIES: int = 2
+CRANKSHAFT_PROVIDER_RETRY_BACKOFF_SECONDS: list[float] = [5.0, 10.0]
+CRANKSHAFT_PROVIDER_RETRY_ON_STATUSES: set[str] = {
+    OBJECTIVE_AGENT_PROVIDER_RESULT_STATUS_TIMEOUT,
+    OBJECTIVE_AGENT_PROVIDER_RESULT_STATUS_UNAVAILABLE,
+}
+
+ProviderGenerateTransport = Callable[[dict[str, Any]], dict[str, Any]]
 ProviderGenerateTransport = Callable[[dict[str, Any]], dict[str, Any]]
 ProviderModelCheckTransport = Callable[[str, float], dict[str, Any]]
 
@@ -165,7 +181,59 @@ def _safe_int(value: Any) -> int:
         return max(0, int(value or 0))
     except (TypeError, ValueError):
         return 0
+    
+def _safe_float(value: Any, fallback: float = 0.0) -> float:
+    try:
+        return max(0.0, float(value))
+    except (TypeError, ValueError):
+        return max(0.0, float(fallback))
 
+
+def _active_inter_call_gap_seconds(config: CrankshaftOllamaConfig) -> float:
+    return _safe_float(
+        getattr(config, "inter_call_gap_seconds", CRANKSHAFT_PROVIDER_INTER_CALL_GAP_SECONDS),
+        CRANKSHAFT_PROVIDER_INTER_CALL_GAP_SECONDS,
+    )
+
+
+def _active_inter_call_gap_enabled(config: CrankshaftOllamaConfig) -> bool:
+    return bool(
+        getattr(config, "inter_call_gap_enabled", CRANKSHAFT_PROVIDER_INTER_CALL_GAP_ENABLED)
+    )
+
+
+def _active_max_retries(config: CrankshaftOllamaConfig) -> int:
+    try:
+        return max(0, int(getattr(config, "max_retries", CRANKSHAFT_PROVIDER_MAX_RETRIES)))
+    except (TypeError, ValueError):
+        return CRANKSHAFT_PROVIDER_MAX_RETRIES
+
+
+def _active_retry_backoff_seconds(config: CrankshaftOllamaConfig) -> list[float]:
+    raw_backoffs = getattr(
+        config,
+        "retry_backoff_seconds",
+        tuple(CRANKSHAFT_PROVIDER_RETRY_BACKOFF_SECONDS),
+    )
+
+    try:
+        backoffs = list(raw_backoffs or [])
+    except TypeError:
+        backoffs = []
+
+    cleaned = [_safe_float(item, 0.0) for item in backoffs]
+
+    return cleaned or list(CRANKSHAFT_PROVIDER_RETRY_BACKOFF_SECONDS)
+
+
+def _retry_backoff_for_attempt(backoffs: list[float], retry_index: int) -> float:
+    if not backoffs:
+        return 0.0
+
+    if retry_index < len(backoffs):
+        return backoffs[retry_index]
+
+    return backoffs[-1]
 
 def _result_status(provider_result: Optional[ObjectiveAgentProviderResult]) -> str:
     return _clean_text(getattr(provider_result, "status", "")) or (
@@ -416,8 +484,13 @@ def _default_generate_transport_for_config(
             },
         )
 
-        with urllib.request.urlopen(request, timeout=config.timeout_seconds) as response:
+        t_start = time.perf_counter()
+        with urllib.request.urlopen(
+            request,
+            timeout=config.timeout_seconds,
+        ) as response:
             raw_bytes = response.read()
+        elapsed_ms = int((time.perf_counter() - t_start) * 1000)
 
         raw_text = raw_bytes.decode("utf-8", errors="replace")
 
@@ -427,14 +500,16 @@ def _default_generate_transport_for_config(
             return {
                 "status": OBJECTIVE_AGENT_PROVIDER_RESULT_STATUS_MALFORMED,
                 "raw_output": raw_text,
-                "elapsed_ms": config.timeout_ms,
+                "elapsed_ms": elapsed_ms,
+                "v5_76_elapsed_ms_is_actual": True,
             }
 
         if not isinstance(parsed, dict):
             return {
                 "status": OBJECTIVE_AGENT_PROVIDER_RESULT_STATUS_MALFORMED,
                 "raw_output": raw_text,
-                "elapsed_ms": config.timeout_ms,
+                "elapsed_ms": elapsed_ms,
+                "v5_76_elapsed_ms_is_actual": True,
             }
 
         return {
@@ -442,7 +517,8 @@ def _default_generate_transport_for_config(
             "response": parsed.get("response", ""),
             "raw_output": raw_text,
             "structured_payload": parsed,
-            "elapsed_ms": config.timeout_ms,
+            "elapsed_ms": elapsed_ms,
+            "v5_76_elapsed_ms_is_actual": True,
         }
 
     return _transport
@@ -640,19 +716,97 @@ def call_provider_bridge(
         context=context,
     )
 
+    safe_transport = _safe_generate_transport(
+        config=active_config,
+        transport=transport,
+    )
+
+    retry_attempts = 0
+    retry_policy_active = True
+    inter_call_gap_applied = False
+    inter_call_gap_seconds = _active_inter_call_gap_seconds(active_config)
+    inter_call_gap_enabled = _active_inter_call_gap_enabled(active_config)
+    max_retries = _active_max_retries(active_config)
+    retry_backoff_seconds = _active_retry_backoff_seconds(active_config)
+    elapsed_ms_is_actual = False
+
+    def _v5_76_transport(payload: dict[str, Any]) -> dict[str, Any]:
+        nonlocal retry_attempts
+        nonlocal inter_call_gap_applied
+        nonlocal elapsed_ms_is_actual
+
+        generate_response: dict[str, Any] = {}
+
+        for attempt_index in range(max_retries + 1):
+            generate_response = safe_transport(payload)
+            response_status = _clean_text(generate_response.get("status"))
+            elapsed_ms_is_actual = bool(
+                generate_response.get("v5_76_elapsed_ms_is_actual")
+            )
+
+            if response_status not in CRANKSHAFT_PROVIDER_RETRY_ON_STATUSES:
+                break
+
+            if attempt_index >= max_retries:
+                break
+
+            backoff = _retry_backoff_for_attempt(
+                retry_backoff_seconds,
+                retry_attempts,
+            )
+
+            if backoff > 0:
+                time.sleep(backoff)
+
+            retry_attempts += 1
+
+        response_status = _clean_text(generate_response.get("status"))
+
+        if (
+            response_status == OBJECTIVE_AGENT_PROVIDER_RESULT_STATUS_SUCCESS
+            and inter_call_gap_enabled
+            and inter_call_gap_seconds > 0
+        ):
+            time.sleep(inter_call_gap_seconds)
+            inter_call_gap_applied = True
+
+        return generate_response
+
     probe_report = run_ollama_provider_probe_with_transport(
         report_id="crankshaft_provider_bridge_ollama_probe_report",
         request=request,
         provider_mode_config=provider_mode_config,
         prompt_snapshot=prompt_snapshot,
         adapter_config=adapter_config,
-        transport=_safe_generate_transport(
-            config=active_config,
-            transport=transport,
-        ),
+        transport=_v5_76_transport,
     )
 
     provider_result = probe_report.provider_result
+
+    provider_result_metadata = dict(getattr(provider_result, "metadata", {}) or {})
+    provider_result_metadata.update(
+        {
+            "v5_76_retry_policy_active": retry_policy_active,
+            "v5_76_retry_attempts": retry_attempts,
+            "v5_76_max_retries": max_retries,
+            "v5_76_retry_backoff_seconds": list(retry_backoff_seconds),
+            "v5_76_inter_call_gap_applied": bool(inter_call_gap_applied),
+            "v5_76_inter_call_gap_enabled": bool(inter_call_gap_enabled),
+            "v5_76_inter_call_gap_seconds": inter_call_gap_seconds,
+            "v5_76_elapsed_ms_is_actual": bool(elapsed_ms_is_actual),
+        }
+    )
+    provider_result = replace(
+        provider_result,
+        metadata=provider_result_metadata,
+    )
+    probe_report = replace(
+        probe_report,
+        provider_result=provider_result,
+        provider_result_id=provider_result.result_id,
+        provider_result_status=provider_result.status,
+    )
+
     status = _result_status(provider_result)
 
     response_text = (
@@ -681,6 +835,14 @@ def call_provider_bridge(
             "model_check_message": model_check.message,
             "uses_existing_ollama_probe_infrastructure": True,
             "v5_45_agent_wiring_remains_closed": True,
+            "v5_76_retry_policy_active": retry_policy_active,
+            "v5_76_retry_attempts": retry_attempts,
+            "v5_76_max_retries": max_retries,
+            "v5_76_retry_backoff_seconds": list(retry_backoff_seconds),
+            "v5_76_inter_call_gap_applied": bool(inter_call_gap_applied),
+            "v5_76_inter_call_gap_enabled": bool(inter_call_gap_enabled),
+            "v5_76_inter_call_gap_seconds": inter_call_gap_seconds,
+            "v5_76_elapsed_ms_is_actual": bool(elapsed_ms_is_actual),
         },
     )
 
