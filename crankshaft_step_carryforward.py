@@ -847,6 +847,41 @@ def _find_child_node_id_by_label(
 
     return ""
 
+def _missing_child_target_labels(
+    *,
+    target_labels: list[str],
+    tree: Any,
+    parent_node_id: str,
+) -> list[str]:
+    """
+    V6.6.3:
+    Organic growth may receive TARGET lines naming child domains that do
+    not exist yet. Existing TARGET labels route normally. Missing TARGET
+    labels become one-child-at-a-time organic growth candidates.
+    """
+    missing_labels: list[str] = []
+    seen_labels: set[str] = set()
+
+    for target_label in target_labels:
+        cleaned_label = _clean_text(target_label)
+        label_key = cleaned_label.lower()
+
+        if not cleaned_label or label_key in seen_labels:
+            continue
+
+        seen_labels.add(label_key)
+
+        matched_id = _find_child_node_id_by_label(
+            target_label=cleaned_label,
+            tree=tree,
+            parent_node_id=parent_node_id,
+        )
+
+        if not matched_id:
+            missing_labels.append(cleaned_label)
+
+    return missing_labels
+
 def _bridge_one_step_result(bridge_result: Any) -> Any:
     loop_run_report = getattr(bridge_result, "loop_run_report", None)
 
@@ -1354,6 +1389,72 @@ def update_step_carryforward_after_bridge_result(
             if len(spread_target_labels) > 1:
                 break
 
+        # V6.6.3:
+        # If an organic-growth parent emits TARGET lines for child domains
+        # that do not exist yet, treat the missing TARGET as a one-child
+        # organic proposal instead of falling back to an old existing child.
+        if not proposed_children and state.objective_tree is not None:
+            nodes_by_id = getattr(state.objective_tree, "nodes_by_id", {}) or {}
+            source_node = (
+                nodes_by_id.get(route_parent_node_id)
+                if isinstance(nodes_by_id, dict)
+                else None
+            )
+            source_metadata = getattr(source_node, "metadata", {}) or {}
+
+            if not isinstance(source_metadata, dict):
+                source_metadata = {}
+
+            source_node_growth_enabled = bool(
+                source_metadata.get("organic_growth_enabled", False)
+            )
+
+            target_labels_for_growth = list(spread_target_labels)
+
+            if named_target and named_target not in target_labels_for_growth:
+                target_labels_for_growth.append(named_target)
+
+            if source_node_growth_enabled and target_labels_for_growth:
+                missing_target_labels = _missing_child_target_labels(
+                    target_labels=target_labels_for_growth,
+                    tree=state.objective_tree,
+                    parent_node_id=route_parent_node_id,
+                )
+
+                if missing_target_labels:
+                    missing_label = missing_target_labels[0]
+                    proposal_body = _extract_proposal_body(
+                        spread_full_proposal_text
+                    )
+
+                    proposed_children = [
+                        {
+                            "label": missing_label,
+                            "description": (
+                                proposal_body
+                                or f"Address this domain for the current objective: {missing_label}."
+                            ),
+                            "reason": (
+                                "Organic parent named this missing TARGET as "
+                                "needed for the current objective."
+                            ),
+                        }
+                    ]
+                    warning_flags.append(
+                        "v6_6_3_missing_target_normalized_to_proposed_child"
+                    )
+
+                    if len(missing_target_labels) > 1:
+                        warning_flags.append(
+                            "v6_6_3_missing_target_truncated_to_one_child_"
+                            f"{len(missing_target_labels)}_missing_targets"
+                        )
+
+                    # Prevent partial existing-target matches from reactivating
+                    # old spread state when the useful action is to grow the
+                    # first missing child.
+                    spread_target_labels = []
+
         if len(spread_target_labels) > 1:
             for target_label in spread_target_labels:
                 matched_spread_id = _find_child_node_id_by_label(
@@ -1416,7 +1517,18 @@ def update_step_carryforward_after_bridge_result(
                     if existing_label:
                         existing_child_labels.add(existing_label)
 
-                for child_spec in proposed_children:
+                # V6.6: Create only the first proposed child per proposal step.
+                # Sequential organic growth — each child informs the next proposal.
+                # If the agent proposed multiple children, take only the first.
+                children_to_create = proposed_children[:1]
+
+                if len(proposed_children) > 1:
+                    warning_flags.append(
+                        "v6_6_organic_growth_truncated_to_one_child_"
+                        f"{len(proposed_children)}_proposed_only_first_created"
+                    )
+
+                for child_spec in children_to_create:
                     child_label = _clean_text(child_spec.get("label", ""))
                     child_description = _clean_text(
                         child_spec.get("description", "")
@@ -1461,23 +1573,30 @@ def update_step_carryforward_after_bridge_result(
                     route_target_node_id = organically_grown_child_ids[0]
                     route_target_node_label = organically_grown_child_labels[0]
                     activate_child_proposal_text = (
-                        _clean_text(proposed_children[0].get("description", ""))
-                        or _clean_text(proposed_children[0].get("reason", ""))
+                        _clean_text(children_to_create[0].get("description", ""))
+                        or _clean_text(children_to_create[0].get("reason", ""))
                         or f"Address your domain: {route_target_node_label}."
                     )
                     warning_flags.append("v6_5_organic_growth_created_children")
+                    warning_flags.append("v6_6_organic_growth_created_one_child")
 
-                    if len(organically_grown_child_ids) > 1:
-                        spread_routing_mode = "sequential"
-                        spread_target_children = list(organically_grown_child_ids)
-                        spread_completed_children = []
-                        spread_compound_artifact = ""
-                        spread_cycle_complete = False
-                        parallel_pending_children = []
-                        parallel_completed_children = []
-                        parallel_results_by_child = {}
-                        parallel_coherence_conflicts = []
-                        parallel_cycle_complete = False
+                    # V6.6/V6.6.3: Organic growth is one child at a time.
+                    # Do not carry stale spread targets forward when a new
+                    # organic child is created from a missing TARGET.
+                    spread_routing_mode = ""
+                    spread_target_children = []
+                    spread_completed_children = []
+                    spread_compound_artifact = ""
+                    spread_cycle_complete = False
+
+                    parallel_pending_children = []
+                    parallel_completed_children = []
+                    parallel_results_by_child = {}
+                    parallel_coherence_conflicts = []
+                    parallel_cycle_complete = False
+
+                    # V6.6: No spread seeding — single child routes directly.
+                    # Next proposal step will create the next child after this one contributes.
             else:
                 warning_flags.append(
                     "v6_5_proposed_children_ignored_guard_failed"
@@ -1499,7 +1618,7 @@ def update_step_carryforward_after_bridge_result(
                         "v6_5_growth_guard_budget_not_allowed"
                     )
 
-        if named_target:
+        if named_target and not organically_grown_child_ids:
             matched_id = _find_child_node_id_by_label(
                 target_label=named_target,
                 tree=state.objective_tree,
@@ -1558,6 +1677,12 @@ def update_step_carryforward_after_bridge_result(
                 "v6_5_organic_growth_mutated_tree": bool(
                     organically_grown_child_ids
                 ),
+                "v6_6_organic_growth_created_one_child": bool(
+                    organically_grown_child_ids
+                ),
+                "v6_6_organic_growth_created_child_count": len(
+                    organically_grown_child_ids
+                ),
                 "target_node_id": route_target_node_id,
                 "target_node_label": route_target_node_label,
                 "next_expected_step_type": (
@@ -1587,6 +1712,12 @@ def update_step_carryforward_after_bridge_result(
                 ),
                 "v6_5_organically_grown_child_labels": list(
                     organically_grown_child_labels
+                ),
+                "v6_6_organic_growth_created_one_child": bool(
+                    organically_grown_child_ids
+                ),
+                "v6_6_organic_growth_created_child_count": len(
+                    organically_grown_child_ids
                 ),
                 "target_node_id": route_target_node_id,
                 "target_node_label": route_target_node_label,
@@ -2373,6 +2504,7 @@ def validate_step_carryforward_state(
 
     v6_5_authorized_organic_growth = (
         "v6_5_organic_growth_created_children" in state.warning_flags
+        or "v6_6_organic_growth_created_one_child" in state.warning_flags
     )
 
     forbidden_true_flags = {

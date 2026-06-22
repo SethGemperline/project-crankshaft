@@ -329,12 +329,39 @@ def _coverage_map_lines(
     V5.73: Derive a per-child contribution map from trusted child contribution
     records when available. Fall back to the old episodic-index inference only
     when no trusted contribution records exist.
+
+    V6.6: Distinguish children that already exist in the tree from domains
+    that have contribution records. A grown child can exist before it has
+    contributed, and organic-growth routing must see that state.
     """
     if not child_nodes:
         return []
 
     child_labels = [_node_label(child) for child in child_nodes]
     contributions: dict[str, list[str]] = {label: [] for label in child_labels}
+
+    # V6.6: Track which children exist in the tree vs have contributed.
+    existing_node_ids: set[str] = set()
+    label_to_node_id: dict[str, str] = {}
+
+    for child in child_nodes:
+        if isinstance(child, dict):
+            node_id = _clean_text(
+                child.get("objective_node_id")
+                or child.get("node_id")
+                or ""
+            )
+        else:
+            node_id = _clean_text(
+                getattr(child, "objective_node_id", "")
+                or getattr(child, "node_id", "")
+            )
+
+        label = _node_label(child)
+
+        if node_id:
+            existing_node_ids.add(node_id)
+            label_to_node_id[label] = node_id
 
     trusted = _trusted_child_contribution_records(child_contribution_index)
 
@@ -372,10 +399,13 @@ def _coverage_map_lines(
 
     for label in child_labels:
         cycles = contributions[label]
+        node_id = label_to_node_id.get(label, "")
 
         if cycles:
             cycle_str = ", ".join(str(c) for c in cycles[:6])
             lines.append(f"- {label}: contributed in cycles {cycle_str}")
+        elif node_id and node_id in existing_node_ids:
+            lines.append(f"- {label}: exists — not yet contributed")
         else:
             lines.append(f"- {label}: NOT YET ADDRESSED")
 
@@ -386,6 +416,9 @@ def _coverage_map_lines(
         "A child marked contributed is addressed even if its result is not repeated below."
     )
     lines.append(
+        "A child marked exists — not yet contributed is already created and waiting."
+    )
+    lines.append(
         "Do not infer addressed/not-addressed status from the child results section; "
         "that section may contain only the latest packet."
     )
@@ -393,14 +426,12 @@ def _coverage_map_lines(
     lines.append("")
     lines.extend(
         [
-            "Unaddressed children take routing priority. If any child is marked "
-            "NOT YET ADDRESSED, route there first.",
-            "If exactly one child is marked NOT YET ADDRESSED, route directly to "
-            "that child.",
-            "Do not revisit a contributed child while any child remains "
-            "NOT YET ADDRESSED.",
-            "Completed children may only be revisited after every child domain "
-            "has contribution records.",
+            "Unaddressed children take routing priority.",
+            "Children marked 'exists — not yet contributed' are created and waiting — route",
+            "  to them before proposing new children.",
+            "Children marked 'NOT YET ADDRESSED' have no child node yet — consider",
+            "  proposing one if your domain requires that decomposition.",
+            "Prefer created-but-uncontributed children; revisit contributed children only with a clear ROUTING_REASON.",
         ]
     )
 
@@ -703,7 +734,11 @@ def build_objective_interpretation_prompt(
             ]
         )
 
-    if child_nodes and (episodic_lines or trusted_child_contributions):
+    if child_nodes and (
+        episodic_lines
+        or trusted_child_contributions
+        or child_proposal_available
+    ):
         coverage_lines = _coverage_map_lines(
             child_nodes,
             episodic_index,
@@ -783,6 +818,7 @@ def build_objective_interpretation_prompt(
             "v5_73_child_contribution_index_used": bool(trusted_child_contributions),
             "v5_73_child_contribution_count": len(trusted_child_contributions),
             "v5_73_coverage_map_truthful": bool(trusted_child_contributions),
+            "v6_6_coverage_map_existence_aware": True,
             "v6_4_leaf_creation_available": bool(leaf_creation_available),
             "v6_4_child_proposal_available": bool(child_proposal_available),
             "v6_4_available_actions_injected": not is_root_node,
@@ -875,7 +911,11 @@ def build_child_proposal_prompt(
             ]
         )
 
-    if child_nodes and (episodic_lines or trusted_child_contributions):
+    if child_nodes and (
+        episodic_lines
+        or trusted_child_contributions
+        or child_proposal_available
+    ):
         coverage_lines = _coverage_map_lines(
             child_nodes,
             episodic_index,
@@ -1045,6 +1085,7 @@ def build_child_proposal_prompt(
             "v5_73_child_contribution_index_used": bool(trusted_child_contributions),
             "v5_73_child_contribution_count": len(trusted_child_contributions),
             "v5_73_coverage_map_truthful": bool(trusted_child_contributions),
+            "v6_6_coverage_map_existence_aware": True,
             "v6_3_artifact_type_field_in_prompt": True,
             "v6_5_child_proposal_available": bool(child_proposal_available),
             "v6_5_organic_growth_proposal_block_injected": bool(

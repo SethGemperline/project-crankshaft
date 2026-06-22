@@ -650,6 +650,12 @@ def _scan_organic_growth_route_candidate(
     child_route_execution_result: Any,
     live_candidate_material_by_decision_point: Optional[dict[str, Any]] = None,
     objective_tree: Any = None,
+    spread_routing_mode: str = "",
+    spread_target_children: Optional[list[str]] = None,
+    spread_completed_children: Optional[list[str]] = None,
+    spread_cycle_complete: bool = False,
+    latest_child_result_text: str = "",
+    compound_artifact_consumption_result: Any = None,
 ) -> Optional[ObjectiveAgentRuntimeStep]:
     """
     V6.5.1: Organic-growth nodes with no predefined children must wake as
@@ -662,6 +668,35 @@ def _scan_organic_growth_route_candidate(
         return None
 
     if _bool_attr(child_route_execution_result, "executed"):
+        return None
+
+    # V6.6.4: Once a sequential spread has completed, the organic parent
+    # should synthesize upward instead of replaying completed children.
+    if bool(spread_cycle_complete):
+        return None
+
+    if _clean_text(spread_routing_mode) == "sequential":
+        target_set = {
+            _clean_text(child_id)
+            for child_id in list(spread_target_children or [])
+            if _clean_text(child_id)
+        }
+        completed_set = {
+            _clean_text(child_id)
+            for child_id in list(spread_completed_children or [])
+            if _clean_text(child_id)
+        }
+
+        if target_set and target_set.issubset(completed_set):
+            return None
+
+    # V6.6.2: If a sequential child result is waiting to be integrated,
+    # the parent must compound/consume it before asking or proposing again.
+    if (
+        _clean_text(spread_routing_mode) == "sequential"
+        and _clean_text(latest_child_result_text)
+        and not _bool_attr(compound_artifact_consumption_result, "consumed")
+    ):
         return None
 
     source_node = _workflow_source_node_from_objective_tree(
@@ -735,9 +770,43 @@ def _scan_organic_growth_route_candidate(
         "v6_5_source_node_is_organic_growth_node": bool(
             source_metadata.get("v6_5_organic_growth_node", False)
         ),
-        "v6_5_no_predefined_children_expected": True,
-        "v6_5_child_roster_intentionally_empty": True,
     }
+
+    # V6.6.2: Organic parents are only empty before their first growth.
+    # Once grown children exist, route/proposal prompts need the real roster
+    # so the coverage map can render existing/contributed child state.
+    child_node_dicts: list[dict[str, Any]] = []
+    nodes_by_id = getattr(objective_tree, "nodes_by_id", {}) or {}
+
+    if isinstance(nodes_by_id, dict):
+        child_ids = list(
+            getattr(source_node, "child_objective_node_ids", []) or []
+        )
+
+        for child_id in child_ids:
+            child = nodes_by_id.get(child_id)
+
+            if child is None:
+                continue
+
+            child_node_dicts.append(
+                {
+                    "objective_node_id": child_id,
+                    "node_id": child_id,
+                    "label": getattr(child, "label", child_id),
+                    "description": getattr(child, "description", ""),
+                    "parent_objective_node_id": owner_node_id,
+                    "metadata": dict(getattr(child, "metadata", {}) or {}),
+                }
+            )
+
+    if child_node_dicts:
+        step_metadata["child_nodes"] = child_node_dicts
+        step_metadata["v6_6_2_organic_child_roster_injected"] = True
+        step_metadata["v6_6_2_organic_child_count"] = len(child_node_dicts)
+    else:
+        step_metadata["v6_5_no_predefined_children_expected"] = True
+        step_metadata["v6_5_child_roster_intentionally_empty"] = True
 
     prior_text = ""
 
@@ -824,7 +893,7 @@ def _scan_organic_growth_route_candidate(
         rationale=(
             "Organic child proposal auto-accepted. Completing guarded tree growth route."
             if step_metadata.get("v5_48_auto_accepted_proposal")
-            else "Organic growth is enabled and this node has no predefined child domains yet."
+            else "Organic growth is enabled for this node; route existing children or propose missing domains."
         ),
         source_refs=[
             make_runtime_step_ref(
@@ -855,7 +924,7 @@ def _scan_organic_growth_route_candidate(
         eligibility_reason=(
             "Live organic child proposal was auto-accepted for route completion."
             if step_metadata.get("v5_48_auto_accepted_proposal")
-            else "Organic growth node is ready to interpret and propose child domains."
+            else "Organic growth node is ready to route existing children or propose child domains."
         ),
         priority=105,
         scanner_id=scan_id,
@@ -1587,6 +1656,8 @@ def _scan_answer_uphill_candidate(
     ready_answer_result: Any,
     live_candidate_material_by_decision_point: Optional[dict[str, Any]] = None,
     spread_routing_mode: str = "",
+    spread_completed_children: Optional[list[str]] = None,
+    spread_cycle_complete: bool = False,
     latest_child_result_text: str = "",
     compound_artifact_consumption_result: Any = None,
     parallel_target_children: Optional[list[str]] = None,
@@ -1727,6 +1798,15 @@ def _scan_answer_uphill_candidate(
     if child_results:
         synthesis_metadata["child_results"] = child_results
         synthesis_metadata["v5_50_child_results_injected"] = True
+
+    if (
+        _clean_text(spread_routing_mode) == "sequential"
+        and bool(spread_cycle_complete)
+    ):
+        synthesis_metadata["v6_6_4_spread_cycle_complete_for_synthesis"] = True
+        synthesis_metadata["v6_6_4_spread_completed_child_count"] = len(
+            list(spread_completed_children or [])
+        )
 
     # V5.74.1: Inject child_contribution_index so the answer synthesis handler
     # can pass real contribution data into build_answer_synthesis_prompt.
@@ -1945,7 +2025,9 @@ def scan_runtime_eligible_steps(
     leaf_consumption_result: Any = None,
     spread_routing_mode: str = "",
     spread_target_children: Optional[list[str]] = None,
+    spread_completed_children: Optional[list[str]] = None,
     spread_compound_artifact: str = "",
+    spread_cycle_complete: bool = False,
     latest_child_result_text: str = "",
     compound_artifact_result: Any = None,
     compound_artifact_consumption_result: Any = None,
@@ -1990,6 +2072,8 @@ def scan_runtime_eligible_steps(
         "compound_artifact_result": compound_artifact_result,
         "compound_artifact_consumption_result": compound_artifact_consumption_result,
         "spread_target_children": list(spread_target_children or []),
+        "spread_completed_children": list(spread_completed_children or []),
+        "spread_cycle_complete": bool(spread_cycle_complete),
         "parallel_pending_children": list(parallel_pending_children or []),
         "parallel_completed_children": list(parallel_completed_children or []),
         "parallel_results_by_child": dict(parallel_results_by_child or {}),
@@ -2022,6 +2106,12 @@ def scan_runtime_eligible_steps(
     if spread_target_children:
         inspected.append("spread_target_children")
 
+    if spread_completed_children:
+        inspected.append("spread_completed_children")
+
+    if spread_cycle_complete:
+        inspected.append("spread_cycle_complete")
+
     if spread_compound_artifact:
         inspected.append("spread_compound_artifact")
 
@@ -2051,6 +2141,12 @@ def scan_runtime_eligible_steps(
             child_route_execution_result=child_route_execution_result,
             live_candidate_material_by_decision_point=live_candidate_material_by_decision_point,
             objective_tree=objective_tree,
+            spread_routing_mode=spread_routing_mode,
+            spread_target_children=list(spread_target_children or []),
+            spread_completed_children=list(spread_completed_children or []),
+            spread_cycle_complete=bool(spread_cycle_complete),
+            latest_child_result_text=latest_child_result_text,
+            compound_artifact_consumption_result=compound_artifact_consumption_result,
         ),
         _scan_route_child_question_candidate(
             scan_id=cleaned_scan_id,
@@ -2137,6 +2233,8 @@ def scan_runtime_eligible_steps(
             ready_answer_result=ready_answer_result,
             live_candidate_material_by_decision_point=live_candidate_material_by_decision_point,
             spread_routing_mode=spread_routing_mode,
+            spread_completed_children=list(spread_completed_children or []),
+            spread_cycle_complete=bool(spread_cycle_complete),
             latest_child_result_text=latest_child_result_text,
             compound_artifact_consumption_result=compound_artifact_consumption_result,
             parallel_target_children=list(spread_target_children or []),

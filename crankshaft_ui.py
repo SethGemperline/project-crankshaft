@@ -1212,6 +1212,136 @@ class CrankshaftMainWindow(QMainWindow):
             live_candidate_material_by_decision_point=live_candidate_material,
         )
 
+    def _inject_owner_child_contribution_index_for_route_context(self) -> None:
+        """
+        V6.6.1:
+        Seed trusted direct-child contribution coverage before route/proposal
+        scans for the active owner node.
+
+        V5.74.2 only seeded coverage for root answer synthesis. Organic
+        parents such as Story Foundation also need to see which of their
+        already-created children have contributed before deciding whether to
+        route an existing child again or propose the next child.
+        """
+        if self.step_carryforward_state is None:
+            return
+
+        workflow = self.step_carryforward_state.workflow or self.runtime_workflow
+
+        if workflow is None:
+            return
+
+        tree = self.map_panel.tree
+
+        if tree is None:
+            return
+
+        owner_node_id = (
+            getattr(workflow, "source_node_id", "")
+            or self.active_node_id
+            or ""
+        )
+
+        if not owner_node_id:
+            return
+
+        owner_node = tree.nodes_by_id.get(owner_node_id)
+
+        if owner_node is None:
+            return
+
+        owner_child_ids = list(
+            getattr(owner_node, "child_objective_node_ids", []) or []
+        )
+
+        if not owner_child_ids:
+            return
+
+        owner_child_id_set = set(owner_child_ids)
+        owner_child_contribution_index: list[dict[str, Any]] = []
+
+        for entry in list(self.child_contribution_index or []):
+            if not isinstance(entry, dict):
+                continue
+
+            contributing_child_id = str(
+                entry.get("contributing_child_node_id", "") or ""
+            ).strip()
+            entry_parent_id = str(entry.get("parent_node_id", "") or "").strip()
+
+            if contributing_child_id in owner_child_id_set or entry_parent_id == owner_node_id:
+                owner_child_contribution_index.append(dict(entry))
+
+        if not owner_child_contribution_index:
+            return
+
+        owner_label = (
+            getattr(owner_node, "label", "")
+            or getattr(workflow, "source_node_label", "")
+            or owner_node_id
+        )
+
+        episodic_index = list(self.runtime_cycle_index or [])
+        contribution_lines: list[str] = []
+
+        for index, entry in enumerate(owner_child_contribution_index, start=1):
+            child_label = str(
+                entry.get("contributing_child_label", "")
+                or entry.get("contributing_child_node_id", "")
+                or f"child {index}"
+            ).strip()
+            contribution_cycle = str(
+                entry.get("contribution_cycle", "")
+            ).strip()
+            absorbed_by = str(entry.get("absorbed_by", "") or "").strip()
+
+            if contribution_cycle:
+                contribution_lines.append(
+                    f"{child_label} contributed in cycle {contribution_cycle}"
+                    + (f" via {absorbed_by}." if absorbed_by else ".")
+                )
+            else:
+                contribution_lines.append(
+                    f"{child_label} contributed"
+                    + (f" via {absorbed_by}." if absorbed_by else ".")
+                )
+
+        contribution_text = "\n".join(contribution_lines).strip()
+
+        live_candidate_material = dict(
+            self.step_carryforward_state.live_candidate_material_by_decision_point
+        )
+
+        live_candidate_material["episodic_index_candidate"] = CrankshaftLiveCandidateMaterial(
+            decision_point="episodic_index_candidate",
+            owner_node_id=owner_node_id,
+            owner_node_label=owner_label,
+            source_step_type="route_child_question",
+            source_result_ref="v6_6_1_owner_child_contribution_route_seed",
+            parsed_text=contribution_text,
+            raw_response=contribution_text,
+            metadata={
+                "v6_6_1_owner_child_contribution_route_seed": True,
+                "injected_for_route_context": True,
+                "owner_node_id": owner_node_id,
+                "owner_node_label": owner_label,
+                "owner_child_node_ids": list(owner_child_ids),
+                "owner_child_count": len(owner_child_ids),
+                "episodic_index": episodic_index,
+                "episode_count": len(episodic_index),
+                "child_contribution_index": owner_child_contribution_index,
+                "child_contribution_count": len(owner_child_contribution_index),
+                "global_child_contribution_count": len(
+                    self.child_contribution_index or []
+                ),
+            },
+        )
+
+        self.step_carryforward_state = replace(
+            self.step_carryforward_state,
+            live_candidate_material_by_decision_point=live_candidate_material,
+        )
+
     def _store_runtime_workflow(self, workflow: Any) -> None:
         if workflow is None:
             return
@@ -2035,13 +2165,27 @@ class CrankshaftMainWindow(QMainWindow):
             else ""
         ) or completed_child_node_id
 
+        parent_node = (
+            tree.nodes_by_id.get(parent_id)
+            if tree is not None and parent_id
+            else None
+        )
+        parent_label = (
+            getattr(parent_node, "label", "")
+            if parent_node is not None
+            else ""
+        ) or parent_id
+
         contribution_entry = {
             "contributing_child_node_id": completed_child_node_id,
             "contributing_child_label": contrib_label,
+            "parent_node_id": parent_id,
+            "parent_node_label": parent_label,
             "contribution_cycle": self.runtime_cycle_count,
             "absorbed_by": absorbed_by,
             "source_result_ref": source_result_ref,
             "v5_73_child_contribution": True,
+            "v6_6_1_parent_scoped_contribution": bool(parent_id),
         }
 
         for existing in list(self.child_contribution_index or []):
@@ -2282,6 +2426,7 @@ class CrankshaftMainWindow(QMainWindow):
                 f"{phase}{_short_result_label(result_ref)}"
             )
     def _build_step_run_kwargs(self) -> dict[str, Any]:
+        self._inject_owner_child_contribution_index_for_route_context()
         self._inject_coverage_index_for_answer_synthesis()
 
         carryforward_kwargs = self.step_carryforward_state.to_bridge_kwargs()
@@ -2315,10 +2460,25 @@ class CrankshaftMainWindow(QMainWindow):
                 )
                 or []
             ),
+            "spread_completed_children": list(
+                getattr(
+                    self.step_carryforward_state,
+                    "spread_completed_children",
+                    [],
+                )
+                or []
+            ),
             "spread_compound_artifact": getattr(
                 self.step_carryforward_state,
                 "spread_compound_artifact",
                 "",
+            ),
+            "spread_cycle_complete": bool(
+                getattr(
+                    self.step_carryforward_state,
+                    "spread_cycle_complete",
+                    False,
+                )
             ),
             "latest_child_result_text": self.latest_spread_child_result_text,
             "parallel_pending_children": list(
