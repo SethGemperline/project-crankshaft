@@ -811,6 +811,7 @@ def build_child_proposal_prompt(
     spread_decision_scaffold: bool = True,
     episodic_index: Optional[list[Any]] = None,
     child_contribution_index: Optional[list[dict[str, Any]]] = None,
+    child_proposal_available: bool = False,
 ) -> CrankshaftPromptBuildResult:
     """
     Build the V5.45/V5.59/V5.68 child proposal prompt.
@@ -824,6 +825,9 @@ def build_child_proposal_prompt(
     V5.68 adds sequential spread awareness. When spread_eligible is true,
     the model may return multiple TARGET/PROPOSAL pairs in the order the
     children should be engaged. Single-child behavior remains valid.
+
+    V6.5 teaches organic-growth nodes how to propose new child domains with
+    PROPOSE_CHILD blocks.
     """
 
     blockers = _common_blockers(node)
@@ -892,6 +896,28 @@ def build_child_proposal_prompt(
             ]
         )
 
+    if child_proposal_available:
+        proposal_lines.extend(
+            [
+                "",
+                "=== ORGANIC GROWTH ===",
+                "child_proposal_available: true",
+                "",
+                "You may propose new child domains instead of or in addition to routing",
+                "to an existing child. Use this when your objective needs decomposition",
+                "that no existing child covers.",
+                "",
+                "To propose a new child domain, use this format INSTEAD of TARGET/PROPOSAL:",
+                "PROPOSE_CHILD: [label]",
+                "CHILD_DESCRIPTION: [one sentence — what this child domain is responsible for]",
+                "CHILD_REASON: [why this decomposition serves your objective]",
+                "",
+                "You may propose multiple children by repeating PROPOSE_CHILD blocks.",
+                "Only propose children when existing children cannot cover the need.",
+                "If existing children are sufficient, use TARGET/PROPOSAL as normal.",
+            ]
+        )
+
     if spread_eligible:
         if spread_decision_scaffold:
             proposal_lines.extend(
@@ -947,17 +973,31 @@ def build_child_proposal_prompt(
         )
 
     else:
-        proposal_lines.extend(
-            [
-                "",
-                "Respond in exactly this format:",
-                "TARGET: [exact name of the child node from the list above that should receive this question]",
-                "PROPOSAL: [one specific task or question to send to that child]",
-                "ARTIFACT_TYPE: [optional — what format the leaf should produce]",
-                "Include ARTIFACT_TYPE only when routing to a leaf node that will produce a direct artifact.",
-                "Omit ARTIFACT_TYPE when routing to a domain agent that will decompose further.",
-            ]
-        )
+        if child_proposal_available:
+            proposal_lines.extend(
+                [
+                    "",
+                    "If you route to an existing child, use this format:",
+                    "TARGET: [exact name of the child node from the list above that should receive this question]",
+                    "PROPOSAL: [one specific task or question to send to that child]",
+                    "ARTIFACT_TYPE: [optional — what format the leaf should produce]",
+                    "",
+                    "If no existing child covers the needed decomposition, use the",
+                    "PROPOSE_CHILD format from the ORGANIC GROWTH block instead.",
+                ]
+            )
+        else:
+            proposal_lines.extend(
+                [
+                    "",
+                    "Respond in exactly this format:",
+                    "TARGET: [exact name of the child node from the list above that should receive this question]",
+                    "PROPOSAL: [one specific task or question to send to that child]",
+                    "ARTIFACT_TYPE: [optional — what format the leaf should produce]",
+                    "Include ARTIFACT_TYPE only when routing to a leaf node that will produce a direct artifact.",
+                    "Omit ARTIFACT_TYPE when routing to a domain agent that will decompose further.",
+                ]
+            )
 
     prompt_text = "\n".join(proposal_lines)
 
@@ -1006,6 +1046,10 @@ def build_child_proposal_prompt(
             "v5_73_child_contribution_count": len(trusted_child_contributions),
             "v5_73_coverage_map_truthful": bool(trusted_child_contributions),
             "v6_3_artifact_type_field_in_prompt": True,
+            "v6_5_child_proposal_available": bool(child_proposal_available),
+            "v6_5_organic_growth_proposal_block_injected": bool(
+                child_proposal_available
+            ),
         },
     )
 

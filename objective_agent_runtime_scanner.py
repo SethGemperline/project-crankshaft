@@ -187,6 +187,60 @@ def _dict_attr(obj: Any, name: str) -> dict[str, Any]:
 
     return {}
 
+def _workflow_source_node_from_objective_tree(
+    *,
+    workflow: Any,
+    objective_tree: Any,
+) -> Any:
+    if workflow is None or objective_tree is None:
+        return None
+
+    source_node_id = _text_attr(workflow, "source_node_id")
+
+    if not source_node_id:
+        return None
+
+    nodes_by_id = getattr(objective_tree, "nodes_by_id", {}) or {}
+
+    if not isinstance(nodes_by_id, dict):
+        return None
+
+    return nodes_by_id.get(source_node_id)
+
+
+def _workflow_source_node_metadata(
+    *,
+    workflow: Any,
+    objective_tree: Any,
+) -> dict[str, Any]:
+    source_node = _workflow_source_node_from_objective_tree(
+        workflow=workflow,
+        objective_tree=objective_tree,
+    )
+
+    if source_node is None:
+        return {}
+
+    metadata = getattr(source_node, "metadata", {}) or {}
+
+    if isinstance(metadata, dict):
+        return dict(metadata)
+
+    return {}
+
+
+def _workflow_source_organic_growth_enabled(
+    *,
+    workflow: Any,
+    objective_tree: Any,
+) -> bool:
+    metadata = _workflow_source_node_metadata(
+        workflow=workflow,
+        objective_tree=objective_tree,
+    )
+
+    return bool(metadata.get("organic_growth_enabled", False))
+
 
 def _object_to_dict(value: Any) -> Any:
     if value is None:
@@ -477,6 +531,20 @@ def _scan_route_child_question_candidate(
             source_node = nodes_by_id.get(active_source_node_id)
 
             if source_node is not None:
+                source_metadata = getattr(source_node, "metadata", {}) or {}
+
+                if isinstance(source_metadata, dict):
+                    source_organic_growth_enabled = bool(
+                        source_metadata.get("organic_growth_enabled", False)
+                    )
+                    step_metadata["organic_growth_enabled"] = source_organic_growth_enabled
+                    step_metadata["v6_5_source_node_organic_growth_enabled"] = (
+                        source_organic_growth_enabled
+                    )
+                    step_metadata["v6_5_source_node_is_organic_growth_node"] = bool(
+                        source_metadata.get("v6_5_organic_growth_node", False)
+                    )
+
                 child_ids = list(
                     getattr(source_node, "child_objective_node_ids", []) or []
                 )
@@ -495,6 +563,7 @@ def _scan_route_child_question_candidate(
                             "label": getattr(child, "label", child_id),
                             "description": getattr(child, "description", ""),
                             "parent_objective_node_id": active_source_node_id,
+                            "metadata": dict(getattr(child, "metadata", {}) or {}),
                         }
                     )
 
@@ -572,6 +641,227 @@ def _scan_route_child_question_candidate(
         scanner_id=scan_id,
         metadata=step_metadata,
     )
+
+def _scan_organic_growth_route_candidate(
+    *,
+    scan_id: str,
+    workflow: Any,
+    child_question_plan: Any,
+    child_route_execution_result: Any,
+    live_candidate_material_by_decision_point: Optional[dict[str, Any]] = None,
+    objective_tree: Any = None,
+) -> Optional[ObjectiveAgentRuntimeStep]:
+    """
+    V6.5.1: Organic-growth nodes with no predefined children must wake as
+    route_child_question agents so they can propose their own child domains.
+
+    Without this seam, an empty organic-growth node is mistaken for a leaf and
+    executes directly before it ever reaches the PROPOSE_CHILD prompt.
+    """
+    if _artifact_present(child_question_plan):
+        return None
+
+    if _bool_attr(child_route_execution_result, "executed"):
+        return None
+
+    source_node = _workflow_source_node_from_objective_tree(
+        workflow=workflow,
+        objective_tree=objective_tree,
+    )
+
+    if source_node is None:
+        return None
+
+    source_metadata = _workflow_source_node_metadata(
+        workflow=workflow,
+        objective_tree=objective_tree,
+    )
+
+    if not bool(source_metadata.get("organic_growth_enabled", False)):
+        return None
+
+    owner_node_id = (
+        _text_attr(workflow, "source_node_id")
+        or _text_attr(source_node, "objective_node_id")
+    )
+    owner_label = (
+        _text_attr(workflow, "source_node_label")
+        or _text_attr(source_node, "label")
+        or owner_node_id
+    )
+    parent_node_id = (
+        _text_attr(workflow, "parent_source_node_id")
+        or owner_node_id
+    )
+    parent_label = (
+        _text_attr(workflow, "parent_source_node_label")
+        or owner_label
+    )
+    route_question_text = (
+        _text_attr(workflow, "accepted_proposal_text")
+        or _text_attr(workflow, "parent_question_text")
+        or f"Decompose {owner_label} into the child domains needed to fulfill this objective."
+    )
+
+    live_objective_interpretation = _live_candidate_material_payload(
+        live_candidate_material_by_decision_point,
+        "objective_interpretation",
+    )
+    live_child_proposal = _live_candidate_material_payload(
+        live_candidate_material_by_decision_point,
+        "child_proposal",
+    )
+    prior_synthesis_candidate = _live_candidate_material_payload(
+        live_candidate_material_by_decision_point,
+        "prior_synthesis",
+    )
+    episodic_index_candidate = _live_candidate_material_payload(
+        live_candidate_material_by_decision_point,
+        "episodic_index_candidate",
+    )
+
+    step_metadata: dict[str, Any] = {
+        "node_id": owner_node_id,
+        "node_label": owner_label,
+        "parent_node_id": parent_node_id,
+        "parent_node_label": parent_label,
+        "fallback_target_node_id": owner_node_id,
+        "fallback_target_node_label": owner_label,
+        "route_question_text": route_question_text,
+        "parent_context": route_question_text,
+        "organic_growth_enabled": True,
+        "v6_5_organic_growth_route_seed": True,
+        "v6_5_source_node_organic_growth_enabled": True,
+        "v6_5_source_node_is_organic_growth_node": bool(
+            source_metadata.get("v6_5_organic_growth_node", False)
+        ),
+        "v6_5_no_predefined_children_expected": True,
+        "v6_5_child_roster_intentionally_empty": True,
+    }
+
+    prior_text = ""
+
+    if prior_synthesis_candidate:
+        prior_text = _clean_text(
+            prior_synthesis_candidate.get("parsed_text")
+            or prior_synthesis_candidate.get("result_summary")
+            or prior_synthesis_candidate.get("raw_response")
+        )
+
+    if prior_text:
+        step_metadata["prior_synthesis"] = prior_text
+        step_metadata["v5_63_1_prior_synthesis_injected"] = True
+
+    if episodic_index_candidate:
+        episodic_metadata = episodic_index_candidate.get("metadata", {}) or {}
+
+        if isinstance(episodic_metadata, dict):
+            raw_episodic_index = episodic_metadata.get("episodic_index") or []
+            raw_child_contribution_index = (
+                episodic_metadata.get("child_contribution_index") or []
+            )
+
+            if isinstance(raw_episodic_index, list) and raw_episodic_index:
+                step_metadata["episodic_index"] = list(raw_episodic_index)
+                step_metadata["v5_68_pre_a_episodic_index_injected"] = True
+                step_metadata["v5_68_pre_a_episodic_index_count"] = len(
+                    raw_episodic_index
+                )
+
+            if (
+                isinstance(raw_child_contribution_index, list)
+                and raw_child_contribution_index
+            ):
+                step_metadata["child_contribution_index"] = list(
+                    raw_child_contribution_index
+                )
+                step_metadata["v5_73_child_contribution_index_injected"] = True
+                step_metadata["v5_73_child_contribution_count"] = len(
+                    raw_child_contribution_index
+                )
+
+    if live_objective_interpretation:
+        parsed_text = _clean_text(live_objective_interpretation.get("parsed_text"))
+        source_result_ref = _clean_text(
+            live_objective_interpretation.get("source_result_ref")
+        )
+
+        step_metadata.update(
+            {
+                "v5_47_slice": "V5.47.2",
+                "live_seam_continuation": True,
+                "live_objective_interpretation": live_objective_interpretation,
+                "objective_interpretation": parsed_text,
+                "objective_interpretation_result_ref": source_result_ref,
+            }
+        )
+
+    if live_objective_interpretation and live_child_proposal:
+        proposal_parsed_text = _clean_text(live_child_proposal.get("parsed_text"))
+        proposal_ref = _clean_text(live_child_proposal.get("source_result_ref"))
+
+        step_metadata.update(
+            {
+                "v5_48_auto_accepted_proposal": True,
+                "live_seam_continuation": True,
+                "live_objective_interpretation": live_objective_interpretation,
+                "live_child_proposal": live_child_proposal,
+                "accepted_proposal_text": proposal_parsed_text,
+                "accepted_proposal_result_ref": proposal_ref,
+                "v6_5_organic_child_proposal_auto_accepted": True,
+            }
+        )
+
+    return make_objective_agent_runtime_step(
+        step_id=f"{scan_id}_organic_growth_route_child_question",
+        step_type=OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ROUTE_CHILD_QUESTION,
+        status=OBJECTIVE_AGENT_RUNTIME_STEP_STATUS_ELIGIBLE,
+        title=(
+            "Complete organic child proposal"
+            if step_metadata.get("v5_48_auto_accepted_proposal")
+            else "Route organic growth seed"
+        ),
+        rationale=(
+            "Organic child proposal auto-accepted. Completing guarded tree growth route."
+            if step_metadata.get("v5_48_auto_accepted_proposal")
+            else "Organic growth is enabled and this node has no predefined child domains yet."
+        ),
+        source_refs=[
+            make_runtime_step_ref(
+                ref_type="organic_growth_seed",
+                ref_id=f"v6_5_organic_growth_seed_{owner_node_id}",
+                label="Organic growth seed",
+            )
+        ],
+        target_refs=_agent_ref(
+            node_id=owner_node_id,
+            label=owner_label,
+            role="asking_node",
+        ),
+        workflow_refs=_workflow_ref(workflow),
+        expected_mutation=make_runtime_step_expected_mutation(
+            mutation_kind="route_child_question",
+            mutation_summary="Route organic child proposal through guarded carryforward.",
+            expected_registry_change="organic child agent state receives routed question",
+            expected_node_metadata_change="organic parent node metadata refreshed",
+            expected_result_ref="child_question_route_execution_result",
+            expected_completion_signal="routed_prerequisite_refs",
+        ),
+        boundary=make_runtime_step_boundary(
+            may_mutate_agent_registry=True,
+            may_mutate_node_metadata=True,
+        ),
+        eligible=True,
+        eligibility_reason=(
+            "Live organic child proposal was auto-accepted for route completion."
+            if step_metadata.get("v5_48_auto_accepted_proposal")
+            else "Organic growth node is ready to interpret and propose child domains."
+        ),
+        priority=105,
+        scanner_id=scan_id,
+        metadata=step_metadata,
+    )
+
 
 def _scan_realize_leaf_need_candidate(
     *,
@@ -845,7 +1135,14 @@ def _scan_execute_leaf_candidate(
     pending_leaf_task_ids: list[str],
     leaf_execution_result: Any,
     workflow: Any,
+    objective_tree: Any = None,
 ) -> Optional[ObjectiveAgentRuntimeStep]:
+    if _workflow_source_organic_growth_enabled(
+        workflow=workflow,
+        objective_tree=objective_tree,
+    ):
+        return None
+
     if not pending_leaf_task_ids:
         return None
 
@@ -1747,6 +2044,14 @@ def scan_runtime_eligible_steps(
         inspected.append("missing_owner_records")
 
     scanners = [
+        _scan_organic_growth_route_candidate(
+            scan_id=cleaned_scan_id,
+            workflow=workflow,
+            child_question_plan=child_question_plan,
+            child_route_execution_result=child_route_execution_result,
+            live_candidate_material_by_decision_point=live_candidate_material_by_decision_point,
+            objective_tree=objective_tree,
+        ),
         _scan_route_child_question_candidate(
             scan_id=cleaned_scan_id,
             child_question_plan=child_question_plan,
@@ -1784,6 +2089,7 @@ def scan_runtime_eligible_steps(
             pending_leaf_task_ids=list(pending_leaf_task_ids or []),
             leaf_execution_result=leaf_execution_result,
             workflow=workflow,
+            objective_tree=objective_tree,
         ),
         _scan_consume_leaf_result_candidate(
             scan_id=cleaned_scan_id,

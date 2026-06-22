@@ -189,6 +189,10 @@ def build_default_novel_objective_tree() -> ObjectiveTree:
         label="Story Foundation",
         description="Premise, genre, reader promise, tone, theme, and central question.",
     )
+    # V6.5: Enable organic growth on Story Foundation only.
+    story_foundation.metadata["organic_growth_enabled"] = True
+    story_foundation.metadata["v6_5_organic_growth_node"] = True
+
     character_system = _add_workstream(
         tree,
         root,
@@ -214,24 +218,8 @@ def build_default_novel_objective_tree() -> ObjectiveTree:
         description="Opening scene planning, drafting pass, revision, and consistency review.",
     )
 
-    premise = _add_child_objective(
-        tree,
-        story_foundation,
-        label="Premise and Genre",
-        description="Define the core premise, genre lane, and story container.",
-    )
-    reader_promise = _add_child_objective(
-        tree,
-        story_foundation,
-        label="Reader Promise and Tone",
-        description="Clarify what the reader expects to feel, learn, or experience.",
-    )
-    theme = _add_child_objective(
-        tree,
-        story_foundation,
-        label="Theme and Central Question",
-        description="Frame the deeper question the novel keeps returning to.",
-    )
+    # V6.5: Story Foundation intentionally starts with no predefined children.
+    # It must propose its own child domains through guarded organic growth.
 
     protagonist = _add_child_objective(
         tree,
@@ -315,18 +303,6 @@ def build_default_novel_objective_tree() -> ObjectiveTree:
         description="Review drafted material for continuity, tone, and structural fit.",
     )
 
-    _add_leaf_candidate(
-        tree,
-        premise,
-        label="Draft a one-paragraph premise",
-        description="Display-only candidate: write one paragraph summarizing the story premise.",
-    )
-    _add_leaf_candidate(
-        tree,
-        reader_promise,
-        label="Name the reader promise",
-        description="Display-only candidate: state the core promise the book makes to the reader.",
-    )
     _add_leaf_candidate(
         tree,
         protagonist,

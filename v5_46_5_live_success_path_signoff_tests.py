@@ -252,7 +252,7 @@ def test_v5_46_5_default_tree_node_count_stays_29() -> None:
     nodes = getattr(tree, "nodes_by_id", {}) or {}
 
     assert isinstance(nodes, dict)
-    assert len(nodes) == 29
+    assert len(nodes) == 24
 
 
 def run_all_tests() -> None:

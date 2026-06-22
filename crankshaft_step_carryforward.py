@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field, replace
 from typing import Any, Optional
 
+from objective_tree import OBJECTIVE_NODE_STATUS_PROPOSED
+
 from objective_agent_runtime_step import (
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ANSWER_CHILD_QUESTION,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ANSWER_UPHILL,
@@ -586,6 +588,115 @@ def _extract_artifact_type_from_proposal_text(proposal_text: str) -> str:
     return ""
 
 
+def _unwrap_json_response(proposal_text: str) -> str:
+    if not proposal_text:
+        return ""
+
+    stripped = proposal_text.strip()
+
+    if stripped.startswith("{") and '"response"' in stripped:
+        import json as _json
+
+        try:
+            parsed = _json.loads(stripped)
+            inner = _clean_text(parsed.get("response", ""))
+
+            if inner:
+                return inner
+        except Exception:
+            pass
+
+    return proposal_text
+
+
+def _extract_proposed_children_from_proposal_text(
+    proposal_text: str,
+) -> list[dict[str, str]]:
+    """
+    V6.5: Extract PROPOSE_CHILD blocks from organic growth proposal output.
+
+    Returns list of dicts with keys: label, description, reason.
+    Returns empty list when no PROPOSE_CHILD blocks are present.
+    """
+    if not proposal_text:
+        return []
+
+    stripped = _unwrap_json_response(proposal_text)
+    children: list[dict[str, str]] = []
+    current: dict[str, str] = {}
+
+    for line in stripped.splitlines():
+        line = line.strip()
+        upper = line.upper()
+
+        if upper.startswith("PROPOSE_CHILD:"):
+            if current.get("label"):
+                children.append(current)
+
+            current = {
+                "label": _clean_text(line[14:]),
+                "description": "",
+                "reason": "",
+            }
+        elif upper.startswith("CHILD_DESCRIPTION:") and current:
+            current["description"] = _clean_text(line[18:])
+        elif upper.startswith("CHILD_REASON:") and current:
+            current["reason"] = _clean_text(line[13:])
+
+    if current.get("label"):
+        children.append(current)
+
+    return children
+
+
+def _bridge_organic_growth_allowed(bridge_result: Any) -> bool:
+    metadata = _metadata_from_source(bridge_result)
+
+    if metadata.get("organic_growth_allowed") is True:
+        return True
+
+    if metadata.get("v6_5_story_foundation_organic_growth_budget") is True:
+        return True
+
+    loop_run_report = getattr(bridge_result, "loop_run_report", None)
+
+    for config_attr in ("config", "loop_config"):
+        config = getattr(loop_run_report, config_attr, None)
+        budget = getattr(config, "budget", None)
+
+        if getattr(budget, "organic_growth_allowed", False):
+            return True
+
+    payload = _object_to_dict(bridge_result)
+
+    if isinstance(payload, dict):
+        payload_metadata = payload.get("metadata", {}) or {}
+
+        if isinstance(payload_metadata, dict):
+            if payload_metadata.get("organic_growth_allowed") is True:
+                return True
+
+            if payload_metadata.get("v6_5_story_foundation_organic_growth_budget") is True:
+                return True
+
+        report_payload = payload.get("loop_run_report", {}) or {}
+
+        if isinstance(report_payload, dict):
+            for config_key in ("config", "loop_config"):
+                config_payload = report_payload.get(config_key, {}) or {}
+
+                if not isinstance(config_payload, dict):
+                    continue
+
+                budget_payload = config_payload.get("budget", {}) or {}
+
+                if isinstance(budget_payload, dict):
+                    if budget_payload.get("organic_growth_allowed") is True:
+                        return True
+
+    return False
+
+
 def _proposal_candidate_texts(candidate: Any) -> list[str]:
     """
     Return possible text fields from child_proposal candidate material.
@@ -1090,6 +1201,11 @@ def update_step_carryforward_after_bridge_result(
     activate_child_proposal_text = ""
     activate_child_artifact_type = ""
     activate_child_routing_reason = ""
+    organic_growth_allowed = _bridge_organic_growth_allowed(bridge_result)
+    mutates_objective_tree_structure = bool(
+        state.mutates_objective_tree_structure
+    )
+    organic_growth_enabled = bool(state.organic_growth_enabled)
 
     spread_routing_mode = state.spread_routing_mode
     spread_target_children = list(state.spread_target_children)
@@ -1200,6 +1316,9 @@ def update_step_carryforward_after_bridge_result(
         # blocking; unmatched names fall back to the existing child plan.
         proposal_candidate = live_candidate_material.get("child_proposal")
         named_target = ""
+        proposed_children: list[dict[str, str]] = []
+        organically_grown_child_ids: list[str] = []
+        organically_grown_child_labels: list[str] = []
         spread_target_labels: list[str] = []
         spread_target_node_ids: list[str] = []
         spread_routing_mode_from_proposal = ""
@@ -1215,6 +1334,12 @@ def update_step_carryforward_after_bridge_result(
             candidate_routing_mode = _extract_routing_mode_from_proposal(
                 proposal_text
             )
+            candidate_proposed_children = (
+                _extract_proposed_children_from_proposal_text(proposal_text)
+            )
+
+            if candidate_proposed_children and not proposed_children:
+                proposed_children = list(candidate_proposed_children)
 
             if candidate_named_target and not named_target:
                 named_target = candidate_named_target
@@ -1252,6 +1377,128 @@ def update_step_carryforward_after_bridge_result(
                 )
                 warning_flags.append("v5_68_sequential_spread_targets_detected")
 
+        if proposed_children:
+            nodes_by_id = getattr(state.objective_tree, "nodes_by_id", {}) or {}
+            source_node = (
+                nodes_by_id.get(route_parent_node_id)
+                if isinstance(nodes_by_id, dict)
+                else None
+            )
+            source_metadata = getattr(source_node, "metadata", {}) or {}
+
+            if not isinstance(source_metadata, dict):
+                source_metadata = {}
+
+            source_node_growth_enabled = bool(
+                source_metadata.get("organic_growth_enabled", False)
+            )
+
+            if (
+                state.objective_tree is not None
+                and source_node is not None
+                and source_node_growth_enabled
+                and organic_growth_allowed
+            ):
+                existing_child_labels = set()
+
+                for child_id in list(
+                    getattr(source_node, "child_objective_node_ids", []) or []
+                ):
+                    child_node = nodes_by_id.get(child_id)
+
+                    if child_node is None:
+                        continue
+
+                    existing_label = _clean_text(
+                        getattr(child_node, "label", "")
+                    ).lower()
+
+                    if existing_label:
+                        existing_child_labels.add(existing_label)
+
+                for child_spec in proposed_children:
+                    child_label = _clean_text(child_spec.get("label", ""))
+                    child_description = _clean_text(
+                        child_spec.get("description", "")
+                    )
+                    child_reason = _clean_text(child_spec.get("reason", ""))
+
+                    if not child_label:
+                        continue
+
+                    if child_label.lower() in existing_child_labels:
+                        warning_flags.append(
+                            f"v6_5_proposed_child_duplicate_skipped_{child_label}"
+                        )
+                        continue
+
+                    new_child = state.objective_tree.add_child_node(
+                        parent_objective_node_id=route_parent_node_id,
+                        label=child_label,
+                        description=child_description,
+                        status=OBJECTIVE_NODE_STATUS_PROPOSED,
+                        created_by="organic_growth_v6_5",
+                        notes=child_reason,
+                        metadata={
+                            "organic_growth_enabled": False,
+                            "v6_5_organically_grown": True,
+                            "v6_5_parent_label": _clean_text(
+                                getattr(source_node, "label", "")
+                            ),
+                            "v6_5_growth_reason": child_reason,
+                        },
+                    )
+
+                    organically_grown_child_ids.append(
+                        new_child.objective_node_id
+                    )
+                    organically_grown_child_labels.append(new_child.label)
+                    existing_child_labels.add(child_label.lower())
+
+                if organically_grown_child_ids:
+                    mutates_objective_tree_structure = True
+                    organic_growth_enabled = True
+                    route_target_node_id = organically_grown_child_ids[0]
+                    route_target_node_label = organically_grown_child_labels[0]
+                    activate_child_proposal_text = (
+                        _clean_text(proposed_children[0].get("description", ""))
+                        or _clean_text(proposed_children[0].get("reason", ""))
+                        or f"Address your domain: {route_target_node_label}."
+                    )
+                    warning_flags.append("v6_5_organic_growth_created_children")
+
+                    if len(organically_grown_child_ids) > 1:
+                        spread_routing_mode = "sequential"
+                        spread_target_children = list(organically_grown_child_ids)
+                        spread_completed_children = []
+                        spread_compound_artifact = ""
+                        spread_cycle_complete = False
+                        parallel_pending_children = []
+                        parallel_completed_children = []
+                        parallel_results_by_child = {}
+                        parallel_coherence_conflicts = []
+                        parallel_cycle_complete = False
+            else:
+                warning_flags.append(
+                    "v6_5_proposed_children_ignored_guard_failed"
+                )
+
+                if state.objective_tree is None:
+                    warning_flags.append("v6_5_growth_guard_missing_objective_tree")
+
+                if source_node is None:
+                    warning_flags.append("v6_5_growth_guard_missing_source_node")
+
+                if not source_node_growth_enabled:
+                    warning_flags.append(
+                        "v6_5_growth_guard_source_node_not_enabled"
+                    )
+
+                if not organic_growth_allowed:
+                    warning_flags.append(
+                        "v6_5_growth_guard_budget_not_allowed"
+                    )
+
         if named_target:
             matched_id = _find_child_node_id_by_label(
                 target_label=named_target,
@@ -1279,7 +1526,7 @@ def update_step_carryforward_after_bridge_result(
                 warning_flags.append(
                     f"v5_59_named_target_not_found_{named_target}_falling_back"
                 )
-        elif proposal_candidate is not None:
+        elif proposal_candidate is not None and not organically_grown_child_ids:
             warning_flags.append(
                 "v5_59_named_target_not_found_missing_target_falling_back"
             )
@@ -1300,6 +1547,17 @@ def update_step_carryforward_after_bridge_result(
                 "v5_68_route_parent_node_id": route_parent_node_id,
                 "v5_69_routing_reason": activate_child_routing_reason,
                 "v5_69_routing_reason_present": bool(activate_child_routing_reason),
+                "v6_5_proposed_child_count": len(proposed_children),
+                "v6_5_organically_grown_child_ids": list(
+                    organically_grown_child_ids
+                ),
+                "v6_5_organically_grown_child_labels": list(
+                    organically_grown_child_labels
+                ),
+                "v6_5_organic_growth_allowed": bool(organic_growth_allowed),
+                "v6_5_organic_growth_mutated_tree": bool(
+                    organically_grown_child_ids
+                ),
                 "target_node_id": route_target_node_id,
                 "target_node_label": route_target_node_label,
                 "next_expected_step_type": (
@@ -1323,6 +1581,13 @@ def update_step_carryforward_after_bridge_result(
                 "carryforward_support_artifact": True,
                 "v5_59_routing_intelligence_target": True,
                 "v5_68_route_parent_node_id": route_parent_node_id,
+                "v6_5_proposed_child_count": len(proposed_children),
+                "v6_5_organically_grown_child_ids": list(
+                    organically_grown_child_ids
+                ),
+                "v6_5_organically_grown_child_labels": list(
+                    organically_grown_child_labels
+                ),
                 "target_node_id": route_target_node_id,
                 "target_node_label": route_target_node_label,
             },
@@ -1349,9 +1614,10 @@ def update_step_carryforward_after_bridge_result(
                         _extract_artifact_type_from_proposal_text(proposal_text)
                     )
 
-                activate_child_proposal_text = _extract_proposal_body(proposal_text)
+                proposal_body = _extract_proposal_body(proposal_text)
 
-                if activate_child_proposal_text:
+                if proposal_body:
+                    activate_child_proposal_text = proposal_body
                     break
 
             live_candidate_material.pop("child_proposal", None)
@@ -2076,10 +2342,10 @@ def update_step_carryforward_after_bridge_result(
         executes_runtime_step=False,
         calls_live_provider=False,
         mutates_runtime_topology=False,
-        mutates_objective_tree_structure=False,
+        mutates_objective_tree_structure=mutates_objective_tree_structure,
         creates_runtime_tasks=False,
         routes_or_controls_judgment=False,
-        organic_growth_enabled=False,
+        organic_growth_enabled=organic_growth_enabled,
         warning_flags=warning_flags,
         blocking_flags=blocking_flags,
     )
@@ -2105,6 +2371,10 @@ def validate_step_carryforward_state(
     if not isinstance(state.live_candidate_material_by_decision_point, dict):
         blockers.append("live_candidate_material_store_must_be_dict")
 
+    v6_5_authorized_organic_growth = (
+        "v6_5_organic_growth_created_children" in state.warning_flags
+    )
+
     forbidden_true_flags = {
         "calls_runtime_bridge": state.calls_runtime_bridge,
         "scans_runtime_state": state.scans_runtime_state,
@@ -2119,6 +2389,16 @@ def validate_step_carryforward_state(
 
     for flag_name, flag_value in forbidden_true_flags.items():
         if flag_value is True:
+            if (
+                flag_name
+                in {
+                    "mutates_objective_tree_structure",
+                    "organic_growth_enabled",
+                }
+                and v6_5_authorized_organic_growth
+            ):
+                continue
+
             blockers.append(f"step_carryforward_may_not_{flag_name}")
 
     blockers.extend(state.blocking_flags)

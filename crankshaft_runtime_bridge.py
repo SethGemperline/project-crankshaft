@@ -768,6 +768,9 @@ def run_crankshaft_one_step(
             "v5_45_slice": "V5.45.10",
             "provider_calls_allowed": provider_calls_allowed,
             "live_handler_registry_active": provider_calls_allowed,
+            "v6_5_story_foundation_organic_growth_budget": True,
+            "organic_growth_allowed": True,
+            "v6_5_story_foundation_organic_growth_budget": True,
         },
     )
 

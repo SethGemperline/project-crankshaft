@@ -42,9 +42,30 @@ def _demo_nodes():
 
     assert root is not None
 
-    workstream = tree.get_children(root.objective_node_id)[0]
-    child = tree.get_children(workstream.objective_node_id)[0]
-    leaf = tree.get_children(child.objective_node_id)[0]
+    workstream = None
+    child = None
+    leaf = None
+
+    for candidate_workstream in tree.get_children(root.objective_node_id):
+        candidate_children = tree.get_children(
+            candidate_workstream.objective_node_id
+        )
+
+        for candidate_child in candidate_children:
+            candidate_leaves = tree.get_children(candidate_child.objective_node_id)
+
+            if candidate_leaves:
+                workstream = candidate_workstream
+                child = candidate_child
+                leaf = candidate_leaves[0]
+                break
+
+        if workstream is not None:
+            break
+
+    assert workstream is not None, "Demo tree should contain at least one populated workstream."
+    assert child is not None, "Demo tree should contain at least one populated child objective."
+    assert leaf is not None, "Demo tree should contain at least one leaf candidate."
 
     return tree, root, workstream, child, leaf
 

@@ -5,7 +5,7 @@ from typing import Any, Optional
 
 
 # ============================================================
-# PROJECT CRANKSHAFT V5.45.2
+# PROJECT CRANKSHAFT V5.45.
 # LIVE AGENT OUTPUT PARSER
 # ============================================================
 #
@@ -200,6 +200,25 @@ def _find_labeled_section(raw_text: str, section_name: str) -> tuple[str, bool]:
     return cleaned_raw[content_start:content_end].strip(), True
 
 
+def _find_organic_child_proposal(raw_text: str) -> tuple[str, bool]:
+    """
+    V6.5: Accept PROPOSE_CHILD blocks as valid child-proposal output.
+
+    This is still candidate material only. The parser does not mutate the
+    ObjectiveTree; carryforward performs the guarded mutation later.
+    """
+    cleaned_raw = str(raw_text or "").strip()
+
+    if not cleaned_raw:
+        return "", False
+
+    for line in cleaned_raw.splitlines():
+        if line.strip().upper().startswith("PROPOSE_CHILD:"):
+            return cleaned_raw, True
+
+    return "", False
+
+
 def _looks_like_prompt_echo(
     *,
     raw_text: str,
@@ -366,6 +385,46 @@ def parse_agent_output(
                 section_found=True,
                 provider_result_status=provider_status,
             )
+
+        if normalized_step_type == CRANKSHAFT_AGENT_OUTPUT_STEP_CHILD_PROPOSAL:
+            organic_text, organic_found = _find_organic_child_proposal(raw_text)
+
+            if organic_found:
+                echo_detected = _looks_like_prompt_echo(
+                    raw_text=raw_text,
+                    parsed_text=organic_text,
+                    prompt_text=prompt_text,
+                )
+
+                if echo_detected:
+                    return _make_result(
+                        step_type=normalized_step_type,
+                        parse_status=CRANKSHAFT_AGENT_OUTPUT_PARSE_STATUS_ECHO_DETECTED,
+                        parsed_text=organic_text,
+                        raw_text=raw_text,
+                        expected_section=expected_section,
+                        section_found=True,
+                        provider_result_status=provider_status,
+                        prompt_echo_detected=True,
+                        blocking_flags=["provider_output_appears_to_echo_prompt"],
+                        metadata={
+                            "v6_5_organic_child_proposal_detected": True,
+                        },
+                    )
+
+                return _make_result(
+                    step_type=normalized_step_type,
+                    parse_status=CRANKSHAFT_AGENT_OUTPUT_PARSE_STATUS_SUCCESS,
+                    parsed_text=organic_text,
+                    raw_text=raw_text,
+                    expected_section=expected_section,
+                    section_found=True,
+                    provider_result_status=provider_status,
+                    metadata={
+                        "v6_5_organic_child_proposal_detected": True,
+                        "v6_5_propose_child_section_accepted": True,
+                    },
+                )
 
         parsed_text, section_found = _find_labeled_section(raw_text, expected_section)
 

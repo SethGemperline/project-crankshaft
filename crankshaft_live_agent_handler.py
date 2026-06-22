@@ -813,6 +813,12 @@ def _infer_child_nodes_from_route_step(step: Any) -> list[_LivePromptNode]:
     if child_nodes:
         return child_nodes
 
+    if (
+        _step_metadata_bool(step, "organic_growth_enabled")
+        or _step_metadata_bool(step, "v6_5_source_node_organic_growth_enabled")
+    ):
+        return []
+
     target_ref = _first_ref(getattr(step, "target_refs", []))
 
     label = (
@@ -1723,6 +1729,17 @@ def make_live_child_proposal_handler(
         # not only to extend prior work.
         spread_eligible = len(list(child_nodes or [])) >= 2
 
+        objective_metadata = getattr(objective_node, "metadata", {}) or {}
+
+        if not isinstance(objective_metadata, dict):
+            objective_metadata = {}
+
+        child_proposal_available = bool(
+            getattr(objective_node, "organic_growth_enabled", False)
+            or objective_metadata.get("organic_growth_enabled", False)
+            or _step_metadata_bool(step, "organic_growth_enabled")
+        )  # V6.5
+
         if not interpretation:
             return make_runtime_step_handler_result(
                 handler_id=CRANKSHAFT_LIVE_CHILD_PROPOSAL_HANDLER_ID,
@@ -1753,6 +1770,7 @@ def make_live_child_proposal_handler(
             spread_eligible=spread_eligible,
             episodic_index=episodic_index,
             child_contribution_index=child_contribution_index,
+            child_proposal_available=child_proposal_available,
         )
         prompt_blockers = validate_crankshaft_prompt_build_result(prompt_result)
 
@@ -1947,6 +1965,12 @@ def make_live_child_proposal_handler(
                     ),
                     "v5_73_coverage_map_truthful": bool(
                         child_contribution_index
+                    ),
+                    "v6_5_child_proposal_available": bool(
+                        child_proposal_available
+                    ),
+                    "v6_5_organic_growth_prompt_requested": bool(
+                        child_proposal_available
                     ),
                 },
             ),
