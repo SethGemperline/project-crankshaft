@@ -19,7 +19,7 @@ from objective_agent_runtime_step import (
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_CHILD_ANSWER,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ROUTE_CHILD_QUESTION,
 )
-from objective_tree_demo_templates import build_default_novel_objective_tree
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 
 def _run_step_with_state(
@@ -89,7 +89,7 @@ def test_v5_43_1_initial_carryforward_state_validates():
 
 
 def test_v5_43_1_route_step_creates_answer_context_carryforward():
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     registry = make_objective_agent_registry()
     trace_registry = make_crankshaft_trace_registry()
     handler_registry, handler_blockers = build_crankshaft_handler_registry()
@@ -127,7 +127,7 @@ def test_v5_43_1_route_step_creates_answer_context_carryforward():
 
 
 def test_v5_43_1_three_repeated_steps_advance_distinct_stages():
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     registry = make_objective_agent_registry()
     trace_registry = make_crankshaft_trace_registry()
     handler_registry, handler_blockers = build_crankshaft_handler_registry()

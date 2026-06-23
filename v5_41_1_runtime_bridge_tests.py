@@ -22,7 +22,7 @@ from objective_agent_runtime_step import (
 from objective_agent_v540_handler_registry import (
     OBJECTIVE_AGENT_V540_HANDLER_REGISTRY_STATUS_READY,
 )
-from objective_tree_demo_templates import build_default_novel_objective_tree
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 
 @dataclass(frozen=True)
@@ -53,7 +53,7 @@ def _make_workflow():
 
 
 def test_v5_41_1_runtime_bridge_runs_one_step():
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     registry = make_objective_agent_registry()
     workflow = _make_workflow()
 
@@ -73,7 +73,7 @@ def test_v5_41_1_runtime_bridge_runs_one_step():
 
 def test_v5_41_1_bridge_uses_v5_40_registry():
     result = run_crankshaft_one_step(
-        tree=build_default_novel_objective_tree(),
+        tree=build_default_novel_objective_tree_static(),
         registry=make_objective_agent_registry(),
         workflow=_make_workflow(),
         child_question_plan=_FakeChildQuestionPlan(),
@@ -89,7 +89,7 @@ def test_v5_41_1_bridge_returns_loop_report_and_registry():
     registry = make_objective_agent_registry()
 
     result = run_crankshaft_one_step(
-        tree=build_default_novel_objective_tree(),
+        tree=build_default_novel_objective_tree_static(),
         registry=registry,
         workflow=_make_workflow(),
         child_question_plan=_FakeChildQuestionPlan(),
@@ -105,7 +105,7 @@ def test_v5_41_1_bridge_returns_loop_report_and_registry():
 
 def test_v5_41_1_bridge_executes_registered_route_handler():
     result = run_crankshaft_one_step(
-        tree=build_default_novel_objective_tree(),
+        tree=build_default_novel_objective_tree_static(),
         registry=make_objective_agent_registry(),
         workflow=_make_workflow(),
         child_question_plan=_FakeChildQuestionPlan(),
@@ -121,7 +121,7 @@ def test_v5_41_1_bridge_executes_registered_route_handler():
 
 def test_v5_41_1_bridge_uses_one_step_budget():
     result = run_crankshaft_one_step(
-        tree=build_default_novel_objective_tree(),
+        tree=build_default_novel_objective_tree_static(),
         registry=make_objective_agent_registry(),
         workflow=_make_workflow(),
         child_question_plan=_FakeChildQuestionPlan(),
@@ -134,7 +134,7 @@ def test_v5_41_1_bridge_uses_one_step_budget():
 
 def test_v5_41_1_bridge_preserves_boundaries():
     result = run_crankshaft_one_step(
-        tree=build_default_novel_objective_tree(),
+        tree=build_default_novel_objective_tree_static(),
         registry=make_objective_agent_registry(),
         workflow=_make_workflow(),
         child_question_plan=_FakeChildQuestionPlan(),
@@ -184,7 +184,7 @@ def test_v5_41_1_bridge_has_no_pyqt6_imports():
 
 def test_v5_41_1_bridge_points_to_pyqt_shell_next():
     result = run_crankshaft_one_step(
-        tree=build_default_novel_objective_tree(),
+        tree=build_default_novel_objective_tree_static(),
         registry=make_objective_agent_registry(),
         workflow=_make_workflow(),
         child_question_plan=_FakeChildQuestionPlan(),

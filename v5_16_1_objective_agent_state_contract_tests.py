@@ -25,7 +25,7 @@ from objective_agent import (
     objective_agent_state_with_status,
     validate_objective_agent_state,
 )
-from objective_tree_demo_templates import build_default_novel_objective_tree
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 
 # ============================================================
@@ -98,7 +98,7 @@ def test_agent_role_inference_from_depth() -> None:
 
 
 def test_build_dormant_agent_state_for_protagonist_node() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
 
     state = build_objective_agent_state_for_node(
@@ -132,7 +132,7 @@ def test_build_dormant_agent_state_for_protagonist_node() -> None:
 
 
 def test_build_parent_agent_state_for_character_system_node() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     character_system = find_node_by_label(tree, "Character System")
 
     state = build_objective_agent_state_for_node(
@@ -155,7 +155,7 @@ def test_build_parent_agent_state_for_character_system_node() -> None:
 
 
 def test_agent_status_transition_is_copy_update_not_tree_mutation() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
     original_metadata = dict(protagonist.metadata)
 
@@ -187,7 +187,7 @@ def test_agent_status_transition_is_copy_update_not_tree_mutation() -> None:
 
 
 def test_agent_cycle_history_records_artifact_and_leaf_refs() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
 
     state = build_objective_agent_state_for_node(
@@ -234,7 +234,7 @@ def test_agent_cycle_history_records_artifact_and_leaf_refs() -> None:
 
 
 def test_agent_cycle_history_records_consumed_leaf_result() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
 
     state = build_objective_agent_state_for_node(
@@ -297,7 +297,7 @@ def test_agent_cycle_budget_contract_is_future_ready() -> None:
 
 
 def test_lightweight_metadata_ref_payload_built_without_attachment() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
     original_metadata = dict(protagonist.metadata)
 

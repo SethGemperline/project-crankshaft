@@ -60,7 +60,7 @@ from objective_agent_runtime_step import (
     make_runtime_step_ref,
 )
 from objective_agent_v540_stub_handlers import get_v540_stub_handler_for_step_type
-from objective_tree_demo_templates import build_default_novel_objective_tree
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 
 # ============================================================
@@ -125,7 +125,7 @@ def _transport_for_text(expected_fragment: str, response: str):
 
 
 def _tree_nodes():
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     root = tree.get_root_node()
     assert root is not None
 
@@ -514,7 +514,7 @@ def test_v5_45_8_live_handlers_execute_with_mocked_provider() -> None:
 def test_v5_45_8_diagnostic_panel_displays_live_call_metadata() -> None:
     _app()
 
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     root = tree.get_root_node()
     assert root is not None
 

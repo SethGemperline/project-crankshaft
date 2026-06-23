@@ -12,8 +12,7 @@ from objective_agent_v5_16_freeze import (
     objective_agent_v5_16_boundary_summary,
     run_objective_agent_v5_16_freeze_validation,
 )
-from objective_tree_demo_templates import build_default_novel_objective_tree
-
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 # ============================================================
 # PROJECT CRANKSHAFT V5.16.15
@@ -112,7 +111,7 @@ def test_boundary_summary_states_major_preserved_boundaries() -> None:
 
 
 def test_v5_16_freeze_validation_runs_chain_demo_and_bounded_cycle() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     structure_before = child_ids_snapshot(tree)
 
     report = run_objective_agent_v5_16_freeze_validation(

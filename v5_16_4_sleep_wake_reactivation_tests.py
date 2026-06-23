@@ -24,8 +24,7 @@ from objective_agent_sleep_wake import (
     sleep_wake_reactivation_provider,
     wake_and_reactivate_objective_agent,
 )
-from objective_tree_demo_templates import build_default_novel_objective_tree
-
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 # ============================================================
 # PROJECT CRANKSHAFT V5.16.4
@@ -89,7 +88,7 @@ def test_sleep_wake_contract_exists() -> None:
 
 
 def test_agent_can_sleep_after_first_activation_without_losing_state() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
     structure_before = child_ids_snapshot(tree)
 
@@ -157,7 +156,7 @@ def test_agent_can_sleep_after_first_activation_without_losing_state() -> None:
 
 
 def test_wake_reactivation_sees_prior_cycle_and_continues() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
     structure_before = child_ids_snapshot(tree)
 
@@ -248,7 +247,7 @@ def test_wake_reactivation_sees_prior_cycle_and_continues() -> None:
 
 
 def test_reactivation_provider_blocks_when_no_prior_state_visible() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
 
     registry = make_objective_agent_registry()
@@ -279,7 +278,7 @@ def test_reactivation_provider_blocks_when_no_prior_state_visible() -> None:
 
 
 def test_wake_missing_agent_state_is_blocked() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
     registry = make_objective_agent_registry()
 

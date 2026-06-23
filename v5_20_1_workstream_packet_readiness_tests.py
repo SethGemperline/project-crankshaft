@@ -14,7 +14,7 @@ from objective_agent_workstream_readiness import (
     build_workstream_readiness_record,
     format_workstream_packet_readiness_report,
 )
-from objective_tree_demo_templates import build_default_novel_objective_tree
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 
 # ============================================================
@@ -77,7 +77,7 @@ def test_workstream_readiness_contract_exists() -> None:
 
 
 def test_story_outline_detects_missing_workstream_packets_before_preparation() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     story_outline = find_node_by_label(tree, "Story Outline")
     registry = make_objective_agent_registry()
 
@@ -120,7 +120,7 @@ def test_story_outline_detects_missing_workstream_packets_before_preparation() -
 
 
 def test_story_outline_sees_character_system_ready_as_workstream_packet() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     story_outline = find_node_by_label(tree, "Story Outline")
     character_system = find_node_by_label(tree, "Character System")
     structure_before = child_ids_snapshot(tree)
@@ -200,7 +200,7 @@ def test_story_outline_sees_character_system_ready_as_workstream_packet() -> Non
 
 
 def test_story_outline_can_require_all_workstreams_ready_and_block_partial_readiness() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     story_outline = find_node_by_label(tree, "Story Outline")
     character_system = find_node_by_label(tree, "Character System")
     registry = make_objective_agent_registry()
@@ -235,7 +235,7 @@ def test_story_outline_can_require_all_workstreams_ready_and_block_partial_readi
 
 
 def test_workstream_readiness_record_preserves_ready_packet_summary() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     character_system = find_node_by_label(tree, "Character System")
     registry = make_objective_agent_registry()
 
@@ -268,7 +268,7 @@ def test_workstream_readiness_record_preserves_ready_packet_summary() -> None:
 
 
 def test_higher_consumption_summary_uses_ready_workstreams_only() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     story_outline = find_node_by_label(tree, "Story Outline")
     character_system = find_node_by_label(tree, "Character System")
     registry = make_objective_agent_registry()
@@ -305,7 +305,7 @@ def test_higher_consumption_summary_uses_ready_workstreams_only() -> None:
 
 
 def test_workstream_readiness_blocks_missing_higher_node() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     registry = make_objective_agent_registry()
 
     report = build_workstream_packet_readiness_report(
@@ -322,7 +322,7 @@ def test_workstream_readiness_blocks_missing_higher_node() -> None:
 
 
 def test_workstream_readiness_blocks_higher_node_without_children() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     supporting_cast = find_node_by_label(tree, "Supporting Cast")
     registry = make_objective_agent_registry()
 

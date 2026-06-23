@@ -30,7 +30,7 @@ from objective_agent_registry import (
     get_objective_agent_state_for_node,
     make_objective_agent_registry,
 )
-from objective_tree_demo_templates import build_default_novel_objective_tree
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 
 # ============================================================
@@ -96,7 +96,7 @@ def test_policy_packet_bridge_contract_exists() -> None:
 
 
 def test_trusted_policy_checked_behavior_attaches_child_packet() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
     structure_before = child_ids_snapshot(tree)
 
@@ -174,7 +174,7 @@ def test_trusted_policy_checked_behavior_attaches_child_packet() -> None:
 
 
 def test_packet_bridge_can_use_packetize_decision_summary() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
 
     registry = make_objective_agent_registry()
@@ -205,7 +205,7 @@ def test_packet_bridge_can_use_packetize_decision_summary() -> None:
 
 
 def test_packet_bridge_blocks_untrusted_policy_cycle() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
 
     registry = make_objective_agent_registry()
@@ -275,7 +275,7 @@ def test_packet_bridge_blocks_untrusted_policy_cycle() -> None:
 
 
 def test_packet_bridge_blocks_policy_disallowed_decision() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
 
     registry = make_objective_agent_registry()
@@ -338,7 +338,7 @@ def test_packet_bridge_blocks_policy_disallowed_decision() -> None:
 
 
 def test_packet_bridge_blocks_missing_node() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     registry = make_objective_agent_registry()
 
     registry, result = run_policy_checked_child_packet_bridge(

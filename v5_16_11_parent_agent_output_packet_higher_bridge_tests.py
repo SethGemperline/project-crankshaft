@@ -39,8 +39,7 @@ from objective_agent_registry import (
     make_objective_agent_registry,
     update_objective_agent_state_in_registry,
 )
-from objective_tree_demo_templates import build_default_novel_objective_tree
-
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 # ============================================================
 # PROJECT CRANKSHAFT V5.16.11
@@ -211,7 +210,7 @@ def test_higher_bridge_contract_exists() -> None:
 
 
 def test_build_parent_output_packet_from_character_system_state() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     agent_registry, character_system, parent_state = (
         prepare_character_system_parent_agent_state(tree)
     )
@@ -249,7 +248,7 @@ def test_build_parent_output_packet_from_character_system_state() -> None:
 
 
 def test_attach_parent_output_packet_to_workstream_node_metadata() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     structure_before = child_ids_snapshot(tree)
 
     agent_registry, character_system, parent_state = (
@@ -292,7 +291,7 @@ def test_attach_parent_output_packet_to_workstream_node_metadata() -> None:
 
 
 def test_root_input_report_missing_until_all_workstreams_have_packets() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     root_id = tree.root_objective_node_id
 
     agent_registry, character_system, parent_state = (
@@ -334,7 +333,7 @@ def test_root_input_report_missing_until_all_workstreams_have_packets() -> None:
 
 
 def test_root_input_report_ready_when_all_immediate_workstreams_have_packets() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     root_id = tree.root_objective_node_id
     structure_before = child_ids_snapshot(tree)
 
@@ -421,7 +420,7 @@ def test_root_input_report_ready_when_all_immediate_workstreams_have_packets() -
 
 
 def test_parent_packet_blocks_when_parent_state_lacks_artifact() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     character_system = find_node_by_label(tree, "Character System")
 
     agent_registry = make_objective_agent_registry()

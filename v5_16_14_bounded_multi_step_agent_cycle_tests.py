@@ -21,8 +21,7 @@ from objective_agent_registry import (
     get_objective_agent_state_for_node,
     make_objective_agent_registry,
 )
-from objective_tree_demo_templates import build_default_novel_objective_tree
-
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 # ============================================================
 # PROJECT CRANKSHAFT V5.16.14
@@ -107,7 +106,7 @@ def test_default_bounded_substeps_have_three_steps() -> None:
 
 
 def test_protagonist_agent_runs_three_step_bounded_cycle() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
     structure_before = child_ids_snapshot(tree)
 
@@ -188,7 +187,7 @@ def test_protagonist_agent_runs_three_step_bounded_cycle() -> None:
 
 
 def test_bounded_cycle_budget_exhaustion_stops_later_substeps() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
     structure_before = child_ids_snapshot(tree)
 
@@ -266,7 +265,7 @@ def test_bounded_cycle_budget_exhaustion_stops_later_substeps() -> None:
 
 
 def test_bounded_cycle_can_create_future_leaf_refs_without_executing_leaf() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
 
     registry = make_objective_agent_registry()

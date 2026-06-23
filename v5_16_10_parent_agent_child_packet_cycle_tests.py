@@ -30,8 +30,7 @@ from objective_agent_registry import (
     get_objective_agent_state_for_node,
     make_objective_agent_registry,
 )
-from objective_tree_demo_templates import build_default_novel_objective_tree
-
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 # ============================================================
 # PROJECT CRANKSHAFT V5.16.10
@@ -139,7 +138,7 @@ def test_parent_runtime_contract_exists() -> None:
 
 
 def test_parent_runtime_context_uses_child_packets_only() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     character_system = find_node_by_label(tree, "Character System")
 
     agent_registry = prepare_all_character_child_packets(tree)
@@ -187,7 +186,7 @@ def test_parent_runtime_context_uses_child_packets_only() -> None:
 
 
 def test_deterministic_parent_consumer_builds_parent_summary() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     character_system = find_node_by_label(tree, "Character System")
 
     agent_registry = prepare_all_character_child_packets(tree)
@@ -230,7 +229,7 @@ def test_deterministic_parent_consumer_builds_parent_summary() -> None:
 
 
 def test_character_system_parent_agent_runs_child_packet_cycle() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     character_system = find_node_by_label(tree, "Character System")
     structure_before = child_ids_snapshot(tree)
 
@@ -300,7 +299,7 @@ def test_character_system_parent_agent_runs_child_packet_cycle() -> None:
 
 
 def test_parent_agent_cycle_blocks_when_child_packets_missing() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     character_system = find_node_by_label(tree, "Character System")
     protagonist = find_node_by_label(tree, "Protagonist")
 

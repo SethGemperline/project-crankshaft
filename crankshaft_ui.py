@@ -855,6 +855,9 @@ class CrankshaftMainWindow(QMainWindow):
         if bootstrap_result.child_question_plan is not None:
             self.runtime_child_question_plan = bootstrap_result.child_question_plan
 
+        if self.runtime_workflow is None:
+            self._activate_root_organic_workflow_if_available()
+
         self.step_carryforward_state = make_initial_step_carryforward_state(
             workflow=self.runtime_workflow,
             objective_tree=self.map_panel.tree,
@@ -872,6 +875,72 @@ class CrankshaftMainWindow(QMainWindow):
         self.top_bar.set_agent_count(len(self.runtime_registry.states_by_node_id))
         self.top_bar.set_step_count(self.step_carryforward_state.step_count)
         self.top_bar.set_run_state("ready")
+
+    def _activate_root_organic_workflow_if_available(self) -> None:
+        tree = self.map_panel.tree
+
+        if tree is None:
+            return
+
+        root_node_id = getattr(tree, "root_objective_node_id", "") or ""
+
+        if not root_node_id:
+            return
+
+        root_node = tree.nodes_by_id.get(root_node_id)
+
+        if root_node is None:
+            return
+
+        root_metadata = getattr(root_node, "metadata", {}) or {}
+
+        if not isinstance(root_metadata, dict):
+            root_metadata = {}
+
+        if not bool(root_metadata.get("organic_growth_enabled", False)):
+            return
+
+        from crankshaft_workflow_bootstrap import CrankshaftBootstrapWorkflow
+        import datetime
+
+        created_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        tree_id = getattr(tree, "tree_id", "crankshaft_tree")
+        root_label = getattr(root_node, "label", root_node_id)
+
+        root_workflow = CrankshaftBootstrapWorkflow(
+            workflow_id=f"v6_7_root_organic_workflow_{root_node_id}",
+            tree_id=tree_id,
+            source_node_id=root_node_id,
+            source_node_label=root_label,
+            source_agent_id=f"objective_agent_{root_node_id}",
+            parent_question_id=f"v6_7_root_organic_question_{root_node_id}",
+            parent_source_node_id=root_node_id,
+            parent_source_node_label=root_label,
+            parent_question_text=(
+                f"Organically decompose {root_label} into the child domains "
+                "needed to fulfill this objective."
+            ),
+            strategy_decision="route_child_question",
+            status="bootstrapped",
+            required_prerequisite_count=1,
+            complete_prerequisite_count=0,
+            pending_prerequisite_count=0,
+            ready_to_answer_uphill=False,
+            created_at=created_at,
+            metadata={
+                "v6_7_root_organic_bootstrap": True,
+                "root_only_organic_demo": True,
+                "source_node_is_root": True,
+                "organic_growth_enabled": True,
+                "created_by_ui_bootstrap_fallback": True,
+            },
+        )
+
+        self.runtime_workflow = root_workflow
+        self.active_node_id = root_node_id
+        self.workflow_by_node_id[root_node_id] = root_workflow
+        self.runtime_child_question_plan = None
+        self.runtime_pending_leaf_task_ids = []
 
     def handle_map_node_selected(self, node_id: str) -> None:
         self.diagnostic_panel.select_node(node_id)

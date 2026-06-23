@@ -34,7 +34,7 @@ from objective_agent_registry import (
     make_objective_agent_registry,
     update_objective_agent_state_in_registry,
 )
-from objective_tree_demo_templates import build_default_novel_objective_tree
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 
 # ============================================================
@@ -84,7 +84,7 @@ def child_ids_snapshot(tree) -> dict[str, list[str]]:
 
 
 def prepare_character_system_question():
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     story_outline = find_node_by_label(tree, "Story Outline")
     character_system = find_node_by_label(tree, "Character System")
     registry = make_objective_agent_registry()

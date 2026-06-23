@@ -33,8 +33,7 @@ from objective_agent_self_check import (
     format_objective_agent_self_checked_behavior_cycle_result,
     run_objective_agent_self_checked_behavior_cycle,
 )
-from objective_tree_demo_templates import build_default_novel_objective_tree
-
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 # ============================================================
 # PROJECT CRANKSHAFT V5.17.7
@@ -287,7 +286,7 @@ def test_self_check_allows_human_question_with_missing_information_warning() -> 
 
 
 def test_self_checked_behavior_cycle_updates_state_and_metadata() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
     structure_before = child_ids_snapshot(tree)
 
@@ -340,7 +339,7 @@ def test_self_checked_behavior_cycle_updates_state_and_metadata() -> None:
 
 
 def test_self_checked_behavior_cycle_blocks_bad_adapter_self_check() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
 
     registry = make_objective_agent_registry()
@@ -406,7 +405,7 @@ def test_self_checked_behavior_cycle_blocks_bad_adapter_self_check() -> None:
 
 
 def test_apply_self_check_result_to_agent_state_blocks_state() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
 
     registry = make_objective_agent_registry()

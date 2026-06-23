@@ -66,7 +66,7 @@ from objective_agent_ready_uphill_answer_consumption import (
     consume_ready_uphill_answer_at_parent,
 )
 from objective_agent_registry import make_objective_agent_registry
-from objective_tree_demo_templates import build_default_novel_objective_tree
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 
 # ============================================================
@@ -274,7 +274,7 @@ def run_objective_agent_v5_23_freeze_validation(
     parent_node_label: str = "Story Outline",
     target_node_label: str = "Character System",
 ) -> tuple[object, object, object, ObjectiveAgentV523FreezeReport]:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     parent_node = _find_node_by_label(tree, parent_node_label)
     target_node = _find_node_by_label(tree, target_node_label)
 

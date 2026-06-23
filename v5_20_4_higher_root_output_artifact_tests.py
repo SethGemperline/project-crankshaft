@@ -25,7 +25,7 @@ from objective_agent_root_output import (
     format_root_output_build_result,
     state_has_higher_consumption_ready_for_root_output,
 )
-from objective_tree_demo_templates import build_default_novel_objective_tree
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 
 # ============================================================
@@ -69,7 +69,7 @@ def child_ids_snapshot(tree) -> dict[str, list[str]]:
 
 
 def prepare_story_outline_consumed_state():
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     story_outline = find_node_by_label(tree, "Story Outline")
     character_system = find_node_by_label(tree, "Character System")
     registry = make_objective_agent_registry()
@@ -215,7 +215,7 @@ def test_story_outline_builds_root_output_artifact_from_consumed_state() -> None
 
 
 def test_root_output_can_run_consumption_first_when_ready_workstream_exists() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     story_outline = find_node_by_label(tree, "Story Outline")
     character_system = find_node_by_label(tree, "Character System")
     registry = make_objective_agent_registry()
@@ -282,7 +282,7 @@ def test_deterministic_root_output_artifact_preserves_source_fields() -> None:
 
 
 def test_root_output_blocks_without_higher_consumption_state() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     story_outline = find_node_by_label(tree, "Story Outline")
     registry = make_objective_agent_registry()
 
@@ -300,7 +300,7 @@ def test_root_output_blocks_without_higher_consumption_state() -> None:
 
 
 def test_root_output_blocks_state_not_ready_for_output() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     story_outline = find_node_by_label(tree, "Story Outline")
     registry = make_objective_agent_registry()
 
@@ -337,7 +337,7 @@ def test_root_output_blocks_state_not_ready_for_output() -> None:
 
 
 def test_root_output_blocks_missing_root_node() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     registry = make_objective_agent_registry()
 
     registry, result = build_root_output_artifact_for_higher_node(

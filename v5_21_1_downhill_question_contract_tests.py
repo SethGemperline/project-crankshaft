@@ -14,7 +14,7 @@ from objective_agent_downhill_question import (
     format_downhill_question_packet,
     validate_downhill_question_kind,
 )
-from objective_tree_demo_templates import build_default_novel_objective_tree
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 
 # ============================================================
@@ -96,7 +96,7 @@ def test_question_kind_validator_allows_known_kinds() -> None:
 
 
 def test_story_outline_can_ask_character_system_downhill_question() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     story_outline = find_node_by_label(tree, "Story Outline")
     character_system = find_node_by_label(tree, "Character System")
     structure_before = child_ids_snapshot(tree)
@@ -163,7 +163,7 @@ def test_story_outline_can_ask_character_system_downhill_question() -> None:
 
 
 def test_character_system_can_ask_protagonist_downhill_question() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     character_system = find_node_by_label(tree, "Character System")
     protagonist = find_node_by_label(tree, "Protagonist")
 
@@ -189,7 +189,7 @@ def test_character_system_can_ask_protagonist_downhill_question() -> None:
 
 
 def test_downhill_question_blocks_non_immediate_descendant_target() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     story_outline = find_node_by_label(tree, "Story Outline")
     protagonist = find_node_by_label(tree, "Protagonist")
 
@@ -212,7 +212,7 @@ def test_downhill_question_blocks_non_immediate_descendant_target() -> None:
 
 
 def test_downhill_question_blocks_sibling_target() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     character_system = find_node_by_label(tree, "Character System")
     plot_structure = find_node_by_label(tree, "Plot and Chapter Structure")
 
@@ -231,7 +231,7 @@ def test_downhill_question_blocks_sibling_target() -> None:
 
 
 def test_downhill_question_blocks_missing_question_text() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     story_outline = find_node_by_label(tree, "Story Outline")
     character_system = find_node_by_label(tree, "Character System")
 
@@ -250,7 +250,7 @@ def test_downhill_question_blocks_missing_question_text() -> None:
 
 
 def test_downhill_question_blocks_invalid_question_kind() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     story_outline = find_node_by_label(tree, "Story Outline")
     character_system = find_node_by_label(tree, "Character System")
 
@@ -270,7 +270,7 @@ def test_downhill_question_blocks_invalid_question_kind() -> None:
 
 
 def test_downhill_question_blocks_missing_source_or_target() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     story_outline = find_node_by_label(tree, "Story Outline")
 
     missing_source = build_downhill_question_packet(
@@ -313,7 +313,7 @@ def test_downhill_question_blocks_missing_tree() -> None:
 
 
 def test_downhill_question_formatters_include_question_direction() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     story_outline = find_node_by_label(tree, "Story Outline")
     character_system = find_node_by_label(tree, "Character System")
 

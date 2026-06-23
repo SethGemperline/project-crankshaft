@@ -22,7 +22,7 @@ from crankshaft_runtime_history import (
 from crankshaft_trace_registry import make_crankshaft_trace_registry
 from crankshaft_live_handler_registry import make_crankshaft_live_handler_registry
 from objective_agent_registry import make_objective_agent_registry
-from objective_tree_demo_templates import build_default_novel_objective_tree
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 
 # ============================================================
@@ -142,7 +142,7 @@ def test_v5_46_3_live_success_path_is_opt_in() -> None:
         )
         return
 
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     starting_node_count = _node_count(tree)
 
     registry = make_objective_agent_registry()

@@ -16,7 +16,7 @@ from crankshaft_ui_diagnostic_panel import (
 )
 from crankshaft_ui_map_panel import CrankshaftObjectiveAgentMapPanel
 from objective_agent_registry import make_objective_agent_registry
-from objective_tree_demo_templates import build_default_novel_objective_tree
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 
 _TEST_APP = None
@@ -57,7 +57,7 @@ def _root_id(tree):
 
 
 def test_v5_41_4_builds_snapshot_from_real_tree_node():
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     node_id = _root_id(tree)
 
     snapshot = build_node_diagnostic_snapshot(
@@ -80,7 +80,7 @@ def test_v5_41_4_builds_snapshot_from_real_tree_node():
 def test_v5_41_4_diagnostic_panel_builds_and_selects_node():
     _app()
 
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     node_id = _root_id(tree)
 
     panel = CrankshaftNodeDiagnosticPanel(
@@ -105,7 +105,7 @@ def test_v5_41_4_diagnostic_panel_builds_and_selects_node():
 def test_v5_41_4_diagnostic_panel_renders_field_labels():
     _app()
 
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     node_id = _root_id(tree)
 
     panel = CrankshaftNodeDiagnosticPanel(
@@ -130,7 +130,7 @@ def test_v5_41_4_diagnostic_panel_renders_field_labels():
 def test_v5_41_4_diagnostic_panel_reads_trace_and_workflow_when_available():
     _app()
 
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     node_id = _root_id(tree)
 
     panel = CrankshaftNodeDiagnosticPanel(
@@ -182,7 +182,7 @@ def test_v5_41_4_main_window_connects_map_selection_to_diagnostic_panel():
 def test_v5_41_4_diagnostic_panel_preserves_boundaries():
     _app()
 
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     node_id = _root_id(tree)
 
     panel = CrankshaftNodeDiagnosticPanel(
@@ -206,7 +206,7 @@ def test_v5_41_4_diagnostic_panel_preserves_boundaries():
 def test_v5_41_4_diagnostic_panel_points_to_run_controls_next():
     _app()
 
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     node_id = _root_id(tree)
 
     panel = CrankshaftNodeDiagnosticPanel(

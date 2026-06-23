@@ -28,7 +28,7 @@ from objective_agent_registry import (
     get_objective_agent_state_for_node,
     make_objective_agent_registry,
 )
-from objective_tree_demo_templates import build_default_novel_objective_tree
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 
 # ============================================================
@@ -91,7 +91,7 @@ def test_multi_child_runner_contract_exists() -> None:
 
 
 def test_character_system_children_all_produce_trusted_packets() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     character_system = find_node_by_label(tree, "Character System")
     structure_before = child_ids_snapshot(tree)
 
@@ -184,7 +184,7 @@ def test_character_system_children_all_produce_trusted_packets() -> None:
 
 
 def test_multi_child_runner_blocks_missing_parent_node() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     registry = make_objective_agent_registry()
 
     registry, report = run_trusted_packet_bridge_for_immediate_children(
@@ -202,7 +202,7 @@ def test_multi_child_runner_blocks_missing_parent_node() -> None:
 
 
 def test_multi_child_runner_blocks_parent_with_no_immediate_children() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
     registry = make_objective_agent_registry()
 
@@ -231,7 +231,7 @@ def test_multi_child_runner_blocks_parent_with_no_immediate_children() -> None:
 
 
 def test_multi_child_runner_reports_blocked_child_without_blocking_other_children() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     character_system = find_node_by_label(tree, "Character System")
     protagonist = find_node_by_label(tree, "Protagonist")
 
@@ -325,7 +325,7 @@ def test_multi_child_runner_reports_blocked_child_without_blocking_other_childre
 
 
 def test_child_packet_run_record_from_bridge_result_preserves_summary() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     character_system = find_node_by_label(tree, "Character System")
     protagonist_id = character_system.child_objective_node_ids[0]
 

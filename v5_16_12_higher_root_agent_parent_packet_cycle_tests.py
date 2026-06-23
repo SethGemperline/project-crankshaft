@@ -40,8 +40,7 @@ from objective_agent_registry import (
     make_objective_agent_registry,
     update_objective_agent_state_in_registry,
 )
-from objective_tree_demo_templates import build_default_novel_objective_tree
-
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 # ============================================================
 # PROJECT CRANKSHAFT V5.16.12
@@ -243,7 +242,7 @@ def test_higher_runtime_contract_exists() -> None:
 
 
 def test_higher_runtime_context_uses_parent_packets_only() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     root_id = tree.root_objective_node_id
 
     agent_registry = prepare_all_root_workstream_packets(tree)
@@ -288,7 +287,7 @@ def test_higher_runtime_context_uses_parent_packets_only() -> None:
 
 
 def test_deterministic_higher_consumer_builds_root_summary() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     root_id = tree.root_objective_node_id
 
     agent_registry = prepare_all_root_workstream_packets(tree)
@@ -328,7 +327,7 @@ def test_deterministic_higher_consumer_builds_root_summary() -> None:
 
 
 def test_root_agent_runs_parent_packet_cycle() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     root_id = tree.root_objective_node_id
     structure_before = child_ids_snapshot(tree)
 
@@ -396,7 +395,7 @@ def test_root_agent_runs_parent_packet_cycle() -> None:
 
 
 def test_higher_agent_cycle_blocks_when_parent_packets_missing() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     root_id = tree.root_objective_node_id
 
     agent_registry, character_system = prepare_character_system_parent_packet(tree)

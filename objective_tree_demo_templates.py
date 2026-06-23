@@ -150,8 +150,55 @@ def _add_leaf_candidate(
         ),
     )
 
-
 def build_default_novel_objective_tree() -> ObjectiveTree:
+    """
+    Build the V6.7 default organic-growth novel demo ObjectiveTree.
+
+    V6.7 strips the active proving template down to the root only.
+    All workstreams and child objectives must be grown organically.
+    The original full static scaffold remains available through
+    build_default_novel_objective_tree_static().
+    """
+
+    tree = make_objective_tree(
+        label="Demo Template: Write a Novel",
+    )
+
+    root = tree.add_root_node(
+        label="Story Outline",
+        objective_field_ref="demo_novel_root_write_a_novel",
+        description=(
+            "Demo root objective for proving Project Crankshaft can grow a "
+            "multi-level objective structure organically."
+        ),
+        status=OBJECTIVE_NODE_STATUS_ACTIVE,
+        created_by=DEFAULT_NOVEL_OBJECTIVE_TREE_TEMPLATE_VERSION,
+        notes=(
+            "V6.7 root-only organic demo root. All child domains must be "
+            "created through guarded organic growth."
+        ),
+        metadata=_template_metadata(
+            structural_level="root",
+            template_role="root_grandparent",
+        ),
+    )
+
+    root.metadata["organic_growth_enabled"] = True
+    root.metadata["v6_7_root_organic_growth"] = True
+    root.metadata["v6_7_root_only_organic_template"] = True
+
+    validation = validate_objective_tree(tree)
+
+    if not validation.is_valid:
+        raise ValueError(
+            "Default novel ObjectiveTree template failed validation: "
+            f"{validation.warning_flags}"
+        )
+
+    return tree
+
+
+def build_default_novel_objective_tree_static() -> ObjectiveTree:
     """
     Build the V5.5.3 default multi-level novel demo ObjectiveTree.
 
@@ -343,6 +390,23 @@ def build_default_novel_objective_tree() -> ObjectiveTree:
         )
 
     return tree
+
+def make_demo_novel_objective_tree() -> ObjectiveTree:
+    """
+    V6.7 default demo tree.
+
+    Root starts empty and grows all child domains organically.
+    """
+
+    return build_default_novel_objective_tree()
+
+
+def make_demo_novel_objective_tree_static() -> ObjectiveTree:
+    """
+    Full pre-V6.7 static scaffold for regression/laboratory tests only.
+    """
+
+    return build_default_novel_objective_tree_static()
 
 
 def summarize_default_novel_objective_tree(

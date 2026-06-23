@@ -25,7 +25,7 @@ from objective_agent_registry import (
     get_objective_agent_state_for_node,
     make_objective_agent_registry,
 )
-from objective_tree_demo_templates import build_default_novel_objective_tree
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 
 # ============================================================
@@ -113,7 +113,7 @@ def test_downhill_question_router_contract_exists() -> None:
 
 
 def test_validate_downhill_question_packet_for_routing_accepts_drafted_packet() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     story_outline, character_system, packet = build_story_to_character_question(tree)
 
     blockers = validate_downhill_question_packet_for_routing(packet)
@@ -140,7 +140,7 @@ def test_validate_downhill_question_packet_for_routing_accepts_drafted_packet() 
 
 
 def test_story_outline_routes_question_to_character_system_agent_state() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     story_outline, character_system, packet = build_story_to_character_question(tree)
     structure_before = child_ids_snapshot(tree)
 
@@ -217,7 +217,7 @@ def test_story_outline_routes_question_to_character_system_agent_state() -> None
 
 
 def test_build_and_route_downhill_question_wrapper_routes_packet() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     story_outline = find_node_by_label(tree, "Story Outline")
     character_system = find_node_by_label(tree, "Character System")
     registry = make_objective_agent_registry()
@@ -253,7 +253,7 @@ def test_build_and_route_downhill_question_wrapper_routes_packet() -> None:
 
 
 def test_routing_same_question_twice_is_idempotent_pending_count() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     story_outline, character_system, packet = build_story_to_character_question(tree)
     registry = make_objective_agent_registry()
 
@@ -291,7 +291,7 @@ def test_routing_same_question_twice_is_idempotent_pending_count() -> None:
 
 
 def test_apply_downhill_question_packet_to_target_state_appends_pending_question() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     story_outline, character_system, packet = build_story_to_character_question(tree)
     registry = make_objective_agent_registry()
 
@@ -339,7 +339,7 @@ def test_apply_downhill_question_packet_to_target_state_appends_pending_question
 
 
 def test_router_blocks_invalid_packet() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     story_outline, character_system, packet = build_story_to_character_question(tree)
     registry = make_objective_agent_registry()
 
@@ -363,7 +363,7 @@ def test_router_blocks_invalid_packet() -> None:
 
 
 def test_router_blocks_target_no_longer_current_immediate_child() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     story_outline, character_system, packet = build_story_to_character_question(tree)
     registry = make_objective_agent_registry()
 
@@ -393,7 +393,7 @@ def test_router_blocks_target_no_longer_current_immediate_child() -> None:
 
 
 def test_wrapper_blocks_when_question_build_fails() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     story_outline = find_node_by_label(tree, "Story Outline")
     protagonist = find_node_by_label(tree, "Protagonist")
     registry = make_objective_agent_registry()

@@ -17,7 +17,7 @@ from objective_agent_node_family_resolver import (
     format_objective_agent_node_family_resolution,
     resolve_objective_agent_node_family,
 )
-from objective_tree_demo_templates import build_default_novel_objective_tree
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 
 # ============================================================
@@ -81,7 +81,7 @@ def test_node_family_resolver_contract_exists() -> None:
 
 
 def test_character_system_resolves_as_intermediate_workstream_parent_child() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     character_system = find_node_by_label(tree, "Character System")
     structure_before = child_ids_snapshot(tree)
 
@@ -140,7 +140,7 @@ def test_character_system_resolves_as_intermediate_workstream_parent_child() -> 
 
 
 def test_protagonist_resolves_as_child_with_siblings_and_possible_children() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
 
     resolution = resolve_objective_agent_node_family(
@@ -192,7 +192,7 @@ def test_protagonist_resolves_as_child_with_siblings_and_possible_children() -> 
 
 
 def test_root_node_resolves_as_root_parent() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     root_ids = find_root_node_ids(tree)
 
     assert root_ids
@@ -228,7 +228,7 @@ def test_root_node_resolves_as_root_parent() -> None:
 
 
 def test_parent_depth_and_ancestor_helpers_are_consistent() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     character_system = find_node_by_label(tree, "Character System")
     protagonist = find_node_by_label(tree, "Protagonist")
 
@@ -263,7 +263,7 @@ def test_parent_depth_and_ancestor_helpers_are_consistent() -> None:
 
 
 def test_node_family_resolver_blocks_missing_node() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
 
     resolution = resolve_objective_agent_node_family(
         tree=tree,

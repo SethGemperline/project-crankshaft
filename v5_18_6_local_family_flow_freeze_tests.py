@@ -20,7 +20,7 @@ from objective_agent_v5_18_freeze import (
     objective_agent_v5_18_boundary_summary,
     run_objective_agent_v5_18_freeze_validation,
 )
-from objective_tree_demo_templates import build_default_novel_objective_tree
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 
 # ============================================================
@@ -123,7 +123,7 @@ def test_v5_18_boundary_summary_states_local_family_rules() -> None:
 
 
 def test_v5_18_freeze_validation_runs_complete_character_system_family_flow() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     character_system = find_node_by_label(tree, "Character System")
     structure_before = child_ids_snapshot(tree)
 
@@ -227,7 +227,7 @@ def test_v5_18_freeze_validation_blocks_missing_tree() -> None:
 
 
 def test_v5_18_freeze_validation_blocks_missing_parent_node() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
 
     registry, report = run_objective_agent_v5_18_freeze_validation(
         tree=tree,

@@ -18,7 +18,7 @@ from objective_agent_policy_packet_bridge import (
     OBJECTIVE_AGENT_POLICY_PACKET_BRIDGE_VERSION,
 )
 from objective_agent_registry import make_objective_agent_registry
-from objective_tree_demo_templates import build_default_novel_objective_tree
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 
 # ============================================================
@@ -81,7 +81,7 @@ def test_child_readiness_contract_exists() -> None:
 
 
 def test_readiness_report_detects_missing_child_packets_before_runner() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     character_system = find_node_by_label(tree, "Character System")
     registry = make_objective_agent_registry()
 
@@ -119,7 +119,7 @@ def test_readiness_report_detects_missing_child_packets_before_runner() -> None:
 
 
 def test_readiness_report_after_multi_child_runner_marks_all_children_ready() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     character_system = find_node_by_label(tree, "Character System")
     structure_before = child_ids_snapshot(tree)
 
@@ -201,7 +201,7 @@ def test_readiness_report_after_multi_child_runner_marks_all_children_ready() ->
 
 
 def test_child_readiness_record_preserves_packet_summary() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     character_system = find_node_by_label(tree, "Character System")
     protagonist_id = character_system.child_objective_node_ids[0]
 
@@ -237,7 +237,7 @@ def test_child_readiness_record_preserves_packet_summary() -> None:
 
 
 def test_parent_consumption_summary_uses_ready_records_only() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     character_system = find_node_by_label(tree, "Character System")
     registry = make_objective_agent_registry()
 
@@ -272,7 +272,7 @@ def test_parent_consumption_summary_uses_ready_records_only() -> None:
 
 
 def test_child_readiness_blocks_missing_parent_node() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     registry = make_objective_agent_registry()
 
     report = build_immediate_child_packet_readiness_report(
@@ -289,7 +289,7 @@ def test_child_readiness_blocks_missing_parent_node() -> None:
 
 
 def test_child_readiness_blocks_parent_with_no_immediate_children() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
     registry = make_objective_agent_registry()
 

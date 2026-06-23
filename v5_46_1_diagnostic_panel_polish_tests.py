@@ -16,7 +16,7 @@ from crankshaft_ui_diagnostic_panel import (
     CrankshaftNodeDiagnosticPanel,
     validate_crankshaft_diagnostic_panel_report,
 )
-from objective_tree_demo_templates import build_default_novel_objective_tree
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 
 # ============================================================
@@ -76,7 +76,7 @@ def _history_state_with_long_live_response() -> CrankshaftRuntimeHistoryState:
 def test_v5_46_1_empty_live_call_placeholder_is_visible() -> None:
     _app()
 
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
 
     panel = CrankshaftNodeDiagnosticPanel(tree=tree)
 
@@ -99,7 +99,7 @@ def test_v5_46_1_empty_live_call_placeholder_is_visible() -> None:
 def test_v5_46_1_long_raw_response_is_truncated() -> None:
     _app()
 
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
 
     panel = CrankshaftNodeDiagnosticPanel(
         tree=tree,
@@ -119,7 +119,7 @@ def test_v5_46_1_long_raw_response_is_truncated() -> None:
 def test_v5_46_1_diagnostic_labels_are_word_wrapped() -> None:
     _app()
 
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
 
     panel = CrankshaftNodeDiagnosticPanel(
         tree=tree,

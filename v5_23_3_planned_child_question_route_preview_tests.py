@@ -31,7 +31,7 @@ from objective_agent_registry import (
     get_objective_agent_state_for_node,
     make_objective_agent_registry,
 )
-from objective_tree_demo_templates import build_default_novel_objective_tree
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 
 # ============================================================
@@ -81,7 +81,7 @@ def child_ids_snapshot(tree) -> dict[str, list[str]]:
 
 
 def prepare_character_system_downhill_propagation_plan():
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     story_outline = find_node_by_label(tree, "Story Outline")
     character_system = find_node_by_label(tree, "Character System")
     protagonist = find_node_by_label(tree, "Protagonist")
@@ -386,7 +386,7 @@ def test_route_preview_blocks_when_target_is_no_longer_immediate_child() -> None
 
 def test_route_preview_blocks_missing_plan_or_missing_tree() -> None:
     missing_plan = build_planned_child_question_route_preview_report(
-        tree=build_default_novel_objective_tree(),
+        tree=build_default_novel_objective_tree_static(),
         plan=None,
         preview_report_id="v5_23_3_missing_plan_preview",
     )

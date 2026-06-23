@@ -16,7 +16,7 @@ from crankshaft_ui_map_panel import (
     validate_crankshaft_map_panel_report,
 )
 from objective_agent_registry import make_objective_agent_registry
-from objective_tree_demo_templates import build_default_novel_objective_tree
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 
 _TEST_APP = None
@@ -56,7 +56,7 @@ def _count_tree_items(tree_widget: QTreeWidget) -> int:
 def test_v5_41_3_map_panel_builds_from_real_objective_tree():
     _app()
 
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     registry = make_objective_agent_registry()
 
     panel = CrankshaftObjectiveAgentMapPanel(
@@ -79,7 +79,7 @@ def test_v5_41_3_map_panel_builds_from_real_objective_tree():
 def test_v5_41_3_map_panel_renders_hierarchy_items():
     _app()
 
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     panel = CrankshaftObjectiveAgentMapPanel(tree=tree)
 
     tree_widget = panel.findChild(QTreeWidget, "crankshaft_objective_agent_tree")
@@ -94,7 +94,7 @@ def test_v5_41_3_map_panel_renders_hierarchy_items():
 
 
 def test_v5_41_3_map_panel_builds_node_records():
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     registry = make_objective_agent_registry()
 
     records = build_map_node_records(
@@ -120,7 +120,7 @@ def test_v5_41_3_map_panel_builds_node_records():
 def test_v5_41_3_map_panel_emits_selected_node_signal():
     _app()
 
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     panel = CrankshaftObjectiveAgentMapPanel(tree=tree)
 
     emitted_node_ids = []

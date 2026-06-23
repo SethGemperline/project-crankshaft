@@ -17,7 +17,7 @@ from objective_agent_node_family_resolver import (
     OBJECTIVE_AGENT_NODE_FAMILY_ROLE_WORKSTREAM,
 )
 from objective_agent_registry import make_objective_agent_registry
-from objective_tree_demo_templates import build_default_novel_objective_tree
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 
 # ============================================================
@@ -80,7 +80,7 @@ def test_any_node_child_readiness_contract_exists() -> None:
 
 
 def test_character_system_any_node_readiness_ready_after_child_packets() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     character_system = find_node_by_label(tree, "Character System")
     structure_before = child_ids_snapshot(tree)
 
@@ -144,7 +144,7 @@ def test_character_system_any_node_readiness_ready_after_child_packets() -> None
 
 
 def test_character_system_any_node_readiness_detects_missing_packets_before_runner() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     character_system = find_node_by_label(tree, "Character System")
     registry = make_objective_agent_registry()
 
@@ -173,7 +173,7 @@ def test_character_system_any_node_readiness_detects_missing_packets_before_runn
 
 
 def test_story_outline_any_node_readiness_scans_workstream_children() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     story_outline = find_node_by_label(tree, "Story Outline")
     registry = make_objective_agent_registry()
 
@@ -201,7 +201,7 @@ def test_story_outline_any_node_readiness_scans_workstream_children() -> None:
 
 
 def test_any_node_child_readiness_blocks_node_without_children() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     supporting_cast = find_node_by_label(tree, "Supporting Cast")
     registry = make_objective_agent_registry()
 
@@ -231,7 +231,7 @@ def test_any_node_child_readiness_blocks_node_without_children() -> None:
 
 
 def test_any_node_child_readiness_blocks_missing_node() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     registry = make_objective_agent_registry()
 
     report = build_any_node_child_readiness_report(

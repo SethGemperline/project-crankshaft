@@ -13,7 +13,7 @@ from objective_agent_v5_17_freeze import (
     objective_agent_v5_17_boundary_summary,
     run_objective_agent_v5_17_freeze_validation,
 )
-from objective_tree_demo_templates import build_default_novel_objective_tree
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 
 # ============================================================
@@ -123,7 +123,7 @@ def test_v5_17_boundary_summary_states_backend_only_local_first_rules() -> None:
 
 
 def test_v5_17_freeze_validation_realizes_leaf_and_bridges_trusted_packet() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
     structure_before = child_ids_snapshot(tree)
 
@@ -205,7 +205,7 @@ def test_v5_17_freeze_validation_blocks_missing_tree() -> None:
 
 
 def test_v5_17_freeze_validation_blocks_missing_target_node() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
 
     agent_registry, leaf_registry, report = run_objective_agent_v5_17_freeze_validation(
         tree=tree,

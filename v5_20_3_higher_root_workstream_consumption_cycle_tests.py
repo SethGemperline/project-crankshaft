@@ -21,7 +21,7 @@ from objective_agent_registry import (
     get_objective_agent_state_for_node,
     make_objective_agent_registry,
 )
-from objective_tree_demo_templates import build_default_novel_objective_tree
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 
 # ============================================================
@@ -64,7 +64,7 @@ def child_ids_snapshot(tree) -> dict[str, list[str]]:
 
 
 def prepare_story_outline_with_character_system_workstream():
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     story_outline = find_node_by_label(tree, "Story Outline")
     character_system = find_node_by_label(tree, "Character System")
     registry = make_objective_agent_registry()
@@ -245,7 +245,7 @@ def test_deterministic_higher_consumption_artifact_uses_immediate_workstream_inp
 
 
 def test_higher_consumption_blocks_when_no_workstream_packets_ready() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     story_outline = find_node_by_label(tree, "Story Outline")
     registry = make_objective_agent_registry()
 
@@ -305,7 +305,7 @@ def test_higher_consumption_can_require_all_workstreams_ready_and_block_partial(
 
 
 def test_higher_consumption_blocks_missing_higher_node() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     registry = make_objective_agent_registry()
 
     registry, result = run_higher_root_workstream_consumption_cycle(

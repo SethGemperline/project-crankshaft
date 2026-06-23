@@ -35,7 +35,7 @@ from objective_agent_registry import (
     get_objective_agent_state_for_node,
     make_objective_agent_registry,
 )
-from objective_tree_demo_templates import build_default_novel_objective_tree
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 
 # ============================================================
@@ -84,7 +84,7 @@ def child_ids_snapshot(tree) -> dict[str, list[str]]:
 
 
 def prepare_character_system_leaf_need_plan():
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     story_outline = find_node_by_label(tree, "Story Outline")
     character_system = find_node_by_label(tree, "Character System")
     registry = make_objective_agent_registry()
@@ -435,7 +435,7 @@ def test_planned_leaf_need_realization_blocks_missing_owner_agent_state() -> Non
 
 
 def test_planned_leaf_need_realization_blocks_missing_plan() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     registry = make_objective_agent_registry()
     leaf_registry = make_objective_agent_leaf_task_registry()
 

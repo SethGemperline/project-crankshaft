@@ -656,6 +656,8 @@ def _scan_organic_growth_route_candidate(
     spread_cycle_complete: bool = False,
     latest_child_result_text: str = "",
     compound_artifact_consumption_result: Any = None,
+    child_contribution_index: Optional[list[Any]] = None,
+    warning_flags: Optional[list[str]] = None,
 ) -> Optional[ObjectiveAgentRuntimeStep]:
     """
     V6.5.1: Organic-growth nodes with no predefined children must wake as
@@ -715,6 +717,17 @@ def _scan_organic_growth_route_candidate(
     if not bool(source_metadata.get("organic_growth_enabled", False)):
         return None
 
+    local_warning_flags = warning_flags if warning_flags is not None else []
+
+    # V6.7: Pulse-to-root priority rule.
+    # If this organic node is ready to answer uphill, do not allow another
+    # organic route/proposal step to outrank the uphill pulse.
+    if _bool_attr(workflow, "ready_to_answer_uphill"):
+        local_warning_flags.append(
+            "v6_7_organic_route_blocked_pending_uphill_pulse"
+        )
+        return None
+
     owner_node_id = (
         _text_attr(workflow, "source_node_id")
         or _text_attr(source_node, "objective_node_id")
@@ -737,6 +750,101 @@ def _scan_organic_growth_route_candidate(
         or _text_attr(workflow, "parent_question_text")
         or f"Decompose {owner_label} into the child domains needed to fulfill this objective."
     )
+
+    trusted_child_contribution_index = list(child_contribution_index or [])
+
+    episodic_index_candidate_for_contributions = _live_candidate_material_payload(
+        live_candidate_material_by_decision_point,
+        "episodic_index_candidate",
+    )
+
+    if (
+        not trusted_child_contribution_index
+        and episodic_index_candidate_for_contributions
+    ):
+        episodic_metadata = (
+            episodic_index_candidate_for_contributions.get("metadata", {})
+            or {}
+        )
+
+        if isinstance(episodic_metadata, dict):
+            raw_child_contribution_index = (
+                episodic_metadata.get("child_contribution_index") or []
+            )
+
+            if isinstance(raw_child_contribution_index, list):
+                trusted_child_contribution_index = list(
+                    raw_child_contribution_index
+                )
+
+    # V6.7: Block new organic growth if uncontributed organic children exist.
+    # Existing organic children must run/contribute before this parent can
+    # propose or route more organic growth.
+    nodes_by_id_for_growth = getattr(objective_tree, "nodes_by_id", {}) or {}
+
+    if isinstance(nodes_by_id_for_growth, dict):
+        child_ids_for_growth = list(
+            getattr(source_node, "child_objective_node_ids", []) or []
+        )
+        contributed_child_ids: set[str] = set()
+        contributed_child_labels: set[str] = set()
+
+        for contribution in trusted_child_contribution_index:
+            if not isinstance(contribution, dict):
+                continue
+
+            if not contribution.get("v5_73_child_contribution"):
+                continue
+
+            contribution_parent_id = _clean_text(
+                contribution.get("parent_node_id", "")
+            )
+
+            if contribution_parent_id and contribution_parent_id != owner_node_id:
+                continue
+
+            contributed_child_id = _clean_text(
+                contribution.get("contributing_child_node_id", "")
+            )
+            contributed_child_label = _clean_text(
+                contribution.get("contributing_child_label", "")
+            )
+
+            if contributed_child_id:
+                contributed_child_ids.add(contributed_child_id)
+
+            if contributed_child_label:
+                contributed_child_labels.add(contributed_child_label)
+
+        organic_uncontributed: list[str] = []
+
+        for child_id in child_ids_for_growth:
+            child = nodes_by_id_for_growth.get(child_id)
+
+            if child is None:
+                continue
+
+            child_metadata = getattr(child, "metadata", {}) or {}
+
+            if not isinstance(child_metadata, dict):
+                child_metadata = {}
+
+            if not child_metadata.get("v6_5_organically_grown"):
+                continue
+
+            child_label = _clean_text(getattr(child, "label", child_id))
+
+            if (
+                child_id not in contributed_child_ids
+                and child_label not in contributed_child_labels
+            ):
+                organic_uncontributed.append(child_label or child_id)
+
+        if organic_uncontributed:
+            local_warning_flags.append(
+                "v6_7_organic_route_blocked_uncontributed_organic_children_exist"
+            )
+            return None
 
     live_objective_interpretation = _live_candidate_material_payload(
         live_candidate_material_by_decision_point,
@@ -767,6 +875,8 @@ def _scan_organic_growth_route_candidate(
         "organic_growth_enabled": True,
         "v6_5_organic_growth_route_seed": True,
         "v6_5_source_node_organic_growth_enabled": True,
+        "v6_7_pulse_to_root_rule_checked": True,
+        "v6_7_uphill_pulse_pending": False,
         "v6_5_source_node_is_organic_growth_node": bool(
             source_metadata.get("v6_5_organic_growth_node", False)
         ),
@@ -2017,6 +2127,7 @@ def scan_runtime_eligible_steps(
     child_route_execution_result: Any = None,
     live_candidate_material_by_decision_point: Optional[dict[str, Any]] = None,
     objective_tree: Any = None,
+    child_contribution_index: Optional[list[Any]] = None,
     leaf_need_plan: Any = None,
     leaf_realization_result: Any = None,
     pending_leaf_task_ids: Optional[list[str]] = None,
@@ -2065,6 +2176,7 @@ def scan_runtime_eligible_steps(
         "child_route_execution_result": child_route_execution_result,
         "live_candidate_material_by_decision_point": live_candidate_material_by_decision_point,
         "objective_tree": objective_tree,
+        "child_contribution_index": list(child_contribution_index or []),
         "leaf_need_plan": leaf_need_plan,
         "leaf_realization_result": leaf_realization_result,
         "leaf_execution_result": leaf_execution_result,
@@ -2147,6 +2259,8 @@ def scan_runtime_eligible_steps(
             spread_cycle_complete=bool(spread_cycle_complete),
             latest_child_result_text=latest_child_result_text,
             compound_artifact_consumption_result=compound_artifact_consumption_result,
+            child_contribution_index=list(child_contribution_index or []),
+            warning_flags=warning_flags,
         ),
         _scan_route_child_question_candidate(
             scan_id=cleaned_scan_id,

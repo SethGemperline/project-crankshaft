@@ -31,7 +31,7 @@ from objective_agent_registry import (
     get_objective_agent_state_for_node,
     make_objective_agent_registry,
 )
-from objective_tree_demo_templates import build_default_novel_objective_tree
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 
 # ============================================================
@@ -75,7 +75,7 @@ def child_ids_snapshot(tree) -> dict[str, list[str]]:
 
 
 def prepare_answer_ready_character_system():
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     story_outline = find_node_by_label(tree, "Story Outline")
     character_system = find_node_by_label(tree, "Character System")
     registry = make_objective_agent_registry()
@@ -355,7 +355,7 @@ def test_apply_downhill_answer_packet_to_child_state_stores_answer_payload() -> 
 
 
 def test_answer_packet_blocks_without_pending_question_context() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     character_system = find_node_by_label(tree, "Character System")
     registry = make_objective_agent_registry()
 

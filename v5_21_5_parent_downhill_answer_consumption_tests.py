@@ -31,7 +31,7 @@ from objective_agent_registry import (
     get_objective_agent_state_for_node,
     make_objective_agent_registry,
 )
-from objective_tree_demo_templates import build_default_novel_objective_tree
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 
 # ============================================================
@@ -75,7 +75,7 @@ def child_ids_snapshot(tree) -> dict[str, list[str]]:
 
 
 def prepare_answer_packet_ready_for_parent():
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     story_outline = find_node_by_label(tree, "Story Outline")
     character_system = find_node_by_label(tree, "Character System")
     registry = make_objective_agent_registry()
@@ -423,7 +423,7 @@ def test_mark_child_answer_packet_consumed_by_parent_updates_child_payload() -> 
 
 
 def test_answer_consumption_blocks_missing_child_state() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     story_outline = find_node_by_label(tree, "Story Outline")
     character_system = find_node_by_label(tree, "Character System")
     registry = make_objective_agent_registry()
@@ -473,7 +473,7 @@ def test_answer_consumption_blocks_non_immediate_child() -> None:
 
 
 def test_answer_consumption_blocks_missing_nodes() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     registry = make_objective_agent_registry()
 
     missing_parent_registry, missing_parent = consume_downhill_answer_packet_at_parent(

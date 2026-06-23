@@ -21,8 +21,7 @@ from objective_agent_registry import (
     get_objective_agent_state_for_node,
     make_objective_agent_registry,
 )
-from objective_tree_demo_templates import build_default_novel_objective_tree
-
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 # ============================================================
 # PROJECT CRANKSHAFT V5.17.6
@@ -87,7 +86,7 @@ def test_leaf_request_bridge_contract_exists() -> None:
 
 
 def test_realize_leaf_request_drafts_for_agent_state_creates_pending_leaf_task_refs() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
 
     agent_registry = make_objective_agent_registry()
@@ -153,7 +152,7 @@ def test_realize_leaf_request_drafts_for_agent_state_creates_pending_leaf_task_r
 
 
 def test_leaf_request_realization_runs_behavior_policy_and_creates_leaf_task() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
     structure_before = child_ids_snapshot(tree)
 
@@ -226,7 +225,7 @@ def test_leaf_request_realization_runs_behavior_policy_and_creates_leaf_task() -
 
 
 def test_leaf_request_realization_appends_to_existing_leaf_registry() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
 
     agent_registry = make_objective_agent_registry()
@@ -277,7 +276,7 @@ def test_leaf_request_realization_appends_to_existing_leaf_registry() -> None:
 
 
 def test_leaf_request_realization_blocks_non_leaf_provider_decision() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
 
     agent_registry = make_objective_agent_registry()
@@ -331,7 +330,7 @@ def test_leaf_request_realization_blocks_non_leaf_provider_decision() -> None:
 
 
 def test_leaf_request_realization_blocks_missing_node() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
 
     agent_registry = make_objective_agent_registry()
     leaf_registry = make_objective_agent_leaf_task_registry()

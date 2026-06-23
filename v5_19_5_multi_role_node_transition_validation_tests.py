@@ -17,7 +17,7 @@ from objective_agent_node_family_resolver import (
 )
 from objective_agent_parent_bridge import latest_child_agent_output_packet_from_node
 from objective_agent_registry import make_objective_agent_registry
-from objective_tree_demo_templates import build_default_novel_objective_tree
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 
 # ============================================================
@@ -80,7 +80,7 @@ def test_multi_role_transition_contract_exists() -> None:
 
 
 def test_character_system_passes_multi_role_transition_validation() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     character_system = find_node_by_label(tree, "Character System")
     structure_before = child_ids_snapshot(tree)
 
@@ -169,7 +169,7 @@ def test_character_system_passes_multi_role_transition_validation() -> None:
 
 
 def test_multi_role_transition_by_label_works_for_character_system() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     registry = make_objective_agent_registry()
 
     registry, report = run_multi_role_node_transition_validation_by_label(
@@ -191,7 +191,7 @@ def test_multi_role_transition_by_label_works_for_character_system() -> None:
 
 
 def test_multi_role_transition_blocks_terminal_child() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     supporting_cast = find_node_by_label(tree, "Supporting Cast")
     registry = make_objective_agent_registry()
 
@@ -222,7 +222,7 @@ def test_multi_role_transition_blocks_terminal_child() -> None:
 
 
 def test_multi_role_transition_blocks_root_node() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     story_outline = find_node_by_label(tree, "Story Outline")
     registry = make_objective_agent_registry()
 
@@ -246,7 +246,7 @@ def test_multi_role_transition_blocks_root_node() -> None:
 
 
 def test_multi_role_transition_blocks_missing_node() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     registry = make_objective_agent_registry()
 
     registry, report = run_multi_role_node_transition_validation(
@@ -263,7 +263,7 @@ def test_multi_role_transition_blocks_missing_node() -> None:
 
 
 def test_multi_role_transition_blocks_missing_label() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     registry = make_objective_agent_registry()
 
     registry, report = run_multi_role_node_transition_validation_by_label(

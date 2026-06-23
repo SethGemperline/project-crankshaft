@@ -43,8 +43,7 @@ from objective_agent_question_response_strategy import (
     build_question_response_strategy_for_target_agent,
 )
 from objective_agent_registry import make_objective_agent_registry
-from objective_tree_demo_templates import build_default_novel_objective_tree
-
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 # ============================================================
 # PROJECT CRANKSHAFT V5.24.6
@@ -224,7 +223,7 @@ def run_objective_agent_v5_24_child_question_freeze_validation(
     parent_node_label: str = "Story Outline",
     asking_node_label: str = "Character System",
 ) -> tuple[object, object, ObjectiveAgentV524ChildQuestionFreezeReport]:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     parent_node = _find_node_by_label(tree, parent_node_label)
     asking_node = _find_node_by_label(tree, asking_node_label)
 

@@ -40,7 +40,7 @@ from objective_agent_runtime_scanner import scan_runtime_eligible_steps
 from objective_agent_runtime_step import (
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ANSWER_CHILD_QUESTION,
 )
-from objective_tree_demo_templates import build_default_novel_objective_tree
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 
 # ============================================================
@@ -88,7 +88,7 @@ def child_ids_snapshot(tree):
 
 
 def prepare_routed_child_questions_for_character_system():
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
 
     story_outline = find_node_by_label(tree, "Story Outline")
     character_system = find_node_by_label(tree, "Character System")
@@ -401,7 +401,7 @@ def test_child_answer_context_runtime_handler_registers_and_executes_without_pac
 
 
 def test_child_answer_context_runtime_blocks_missing_targets() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     registry = make_objective_agent_registry()
 
     registry, result = build_child_answer_context_runtime_report_for_targets(

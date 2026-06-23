@@ -29,7 +29,7 @@ from objective_agent_runtime_executor import (
     make_runtime_step_handler_result,
 )
 from objective_agent_runtime_scanner import _scan_route_child_question_candidate
-from objective_tree_demo_templates import build_default_novel_objective_tree
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 
 # ============================================================
@@ -130,7 +130,7 @@ def test_v5_46_5_ui_enable_uses_60_second_runtime_timeout() -> None:
 def test_v5_46_5_diagnostic_panel_displays_live_success_metadata() -> None:
     _app()
 
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
 
     entry = CrankshaftRuntimeHistoryEntry(
         version=CRANKSHAFT_RUNTIME_HISTORY_VERSION,
@@ -248,7 +248,7 @@ def test_v5_46_5_live_route_executor_permission_remains_narrow() -> None:
 
 
 def test_v5_46_5_default_tree_node_count_stays_29() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     nodes = getattr(tree, "nodes_by_id", {}) or {}
 
     assert isinstance(nodes, dict)

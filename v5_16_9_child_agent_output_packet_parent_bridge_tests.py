@@ -26,8 +26,7 @@ from objective_agent_registry import (
     get_objective_agent_state_for_node,
     make_objective_agent_registry,
 )
-from objective_tree_demo_templates import build_default_novel_objective_tree
-
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 # ============================================================
 # PROJECT CRANKSHAFT V5.16.9
@@ -127,7 +126,7 @@ def test_parent_bridge_contract_exists() -> None:
 
 
 def test_build_child_agent_packet_from_protagonist_leaf_state() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     agent_registry, leaf_registry, protagonist, state = (
         prepare_child_agent_with_leaf_result(tree, "Protagonist", "00")
     )
@@ -158,7 +157,7 @@ def test_build_child_agent_packet_from_protagonist_leaf_state() -> None:
 
 
 def test_attach_child_agent_packet_to_child_node_metadata() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     structure_before = child_ids_snapshot(tree)
 
     agent_registry, leaf_registry, protagonist, state = (
@@ -199,7 +198,7 @@ def test_attach_child_agent_packet_to_child_node_metadata() -> None:
 
 
 def test_parent_input_report_missing_until_all_children_have_packets() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     character_system = find_node_by_label(tree, "Character System")
 
     agent_registry, leaf_registry, protagonist, state = (
@@ -240,7 +239,7 @@ def test_parent_input_report_missing_until_all_children_have_packets() -> None:
 
 
 def test_parent_input_report_ready_when_all_character_children_have_packets() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     character_system = find_node_by_label(tree, "Character System")
     structure_before = child_ids_snapshot(tree)
 
@@ -332,7 +331,7 @@ def test_parent_input_report_ready_when_all_character_children_have_packets() ->
 
 
 def test_child_packet_blocks_when_agent_state_lacks_artifact() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
 
     agent_registry = make_objective_agent_registry()

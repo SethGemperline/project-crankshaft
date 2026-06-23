@@ -46,7 +46,7 @@ from objective_agent_question_response_strategy import (
     build_question_response_strategy_for_target_agent,
 )
 from objective_agent_registry import make_objective_agent_registry
-from objective_tree_demo_templates import build_default_novel_objective_tree
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 
 # ============================================================
@@ -95,7 +95,7 @@ def child_ids_snapshot(tree) -> dict[str, list[str]]:
 
 
 def prepare_consumed_child_answers_and_workflow():
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     story_outline = find_node_by_label(tree, "Story Outline")
     character_system = find_node_by_label(tree, "Character System")
     protagonist = find_node_by_label(tree, "Protagonist")

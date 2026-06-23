@@ -60,7 +60,7 @@ from objective_agent_runtime_scanner import scan_runtime_eligible_steps
 from objective_agent_runtime_step import (
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_COMPLETE_CHILD_QUESTION_PREREQUISITE,
 )
-from objective_tree_demo_templates import build_default_novel_objective_tree
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 
 # ============================================================
@@ -109,7 +109,7 @@ def child_ids_snapshot(tree):
 
 
 def prepare_child_answer_consumption_result_and_workflow():
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
 
     story_outline = find_node_by_label(tree, "Story Outline")
     character_system = find_node_by_label(tree, "Character System")
@@ -557,7 +557,7 @@ def test_child_question_prerequisite_completion_runtime_handler_result_is_scanne
 
 
 def test_child_question_prerequisite_completion_runtime_handler_blocks_missing_consumption_result() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     story_outline = find_node_by_label(tree, "Story Outline")
     character_system = find_node_by_label(tree, "Character System")
 

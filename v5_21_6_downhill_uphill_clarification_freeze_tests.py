@@ -21,7 +21,7 @@ from objective_agent_v5_21_freeze import (
     objective_agent_v5_21_boundary_summary,
     run_objective_agent_v5_21_freeze_validation,
 )
-from objective_tree_demo_templates import build_default_novel_objective_tree
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 
 # ============================================================
@@ -127,7 +127,7 @@ def test_v5_21_boundary_summary_states_single_hop_rules() -> None:
 
 
 def test_v5_21_freeze_validation_runs_complete_clarification_loop() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     story_outline = find_node_by_label(tree, "Story Outline")
     character_system = find_node_by_label(tree, "Character System")
     structure_before = child_ids_snapshot(tree)
@@ -247,7 +247,7 @@ def test_v5_21_freeze_validation_blocks_missing_tree() -> None:
 
 
 def test_v5_21_freeze_validation_blocks_missing_parent_node() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
 
     registry, report = run_objective_agent_v5_21_freeze_validation(
         tree=tree,
@@ -265,7 +265,7 @@ def test_v5_21_freeze_validation_blocks_missing_parent_node() -> None:
 
 
 def test_v5_21_freeze_validation_blocks_missing_child_node() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     story_outline = find_node_by_label(tree, "Story Outline")
 
     registry, report = run_objective_agent_v5_21_freeze_validation(

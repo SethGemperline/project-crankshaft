@@ -16,7 +16,7 @@ from crankshaft_ui import build_crankshaft_main_window
 from objective_agent_registry import make_objective_agent_registry
 from objective_agent_runtime_handler_registry import validate_runtime_handler_registry
 from objective_agent_runtime_step import OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ROUTE_CHILD_QUESTION
-from objective_tree_demo_templates import build_default_novel_objective_tree
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 
 _TEST_APP = None
@@ -45,7 +45,7 @@ def test_v5_42_5_build_crankshaft_handler_registry_passes():
 
 
 def test_v5_42_5_bridge_accepts_prebuilt_handler_registry():
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     agent_registry = make_objective_agent_registry()
     trace_registry = make_crankshaft_trace_registry()
     handler_registry, blocking_flags = build_crankshaft_handler_registry()
@@ -74,7 +74,7 @@ def test_v5_42_5_bridge_accepts_prebuilt_handler_registry():
 
 
 def test_v5_42_5_bridge_preserves_backward_compatible_internal_registry_build():
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     agent_registry = make_objective_agent_registry()
 
     bootstrap_result = bootstrap_crankshaft_workflow(

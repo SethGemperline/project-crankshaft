@@ -16,7 +16,7 @@ from crankshaft_agent_prompt_builder import (
     validate_crankshaft_prompt_build_result,
     validate_crankshaft_prompt_record,
 )
-from objective_tree_demo_templates import build_default_novel_objective_tree
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 
 # ============================================================
@@ -37,7 +37,7 @@ from objective_tree_demo_templates import build_default_novel_objective_tree
 
 
 def _demo_nodes():
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     root = tree.get_root_node()
 
     assert root is not None

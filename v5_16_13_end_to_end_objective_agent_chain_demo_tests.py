@@ -11,8 +11,7 @@ from objective_agent_chain_demo import (
 )
 from objective_agent_higher_runtime import OBJECTIVE_AGENT_HIGHER_RUNTIME_VERSION
 from objective_agent_registry import get_objective_agent_state_for_node
-from objective_tree_demo_templates import build_default_novel_objective_tree
-
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 # ============================================================
 # PROJECT CRANKSHAFT V5.16.13
@@ -69,7 +68,7 @@ def test_chain_demo_contract_exists() -> None:
 
 
 def test_chain_demo_runs_leaf_to_root_path() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     structure_before = child_ids_snapshot(tree)
 
     agent_registry, leaf_registry, result = run_objective_agent_chain_demo(
@@ -141,7 +140,7 @@ def test_chain_demo_runs_leaf_to_root_path() -> None:
 
 
 def test_chain_demo_leaf_registry_contains_real_character_leaf_tasks() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
 
     agent_registry, leaf_registry, result = run_objective_agent_chain_demo(
         tree=tree,

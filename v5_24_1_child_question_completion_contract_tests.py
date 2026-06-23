@@ -32,7 +32,7 @@ from objective_agent_registry import (
     get_objective_agent_state_for_node,
     make_objective_agent_registry,
 )
-from objective_tree_demo_templates import build_default_novel_objective_tree
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 
 # ============================================================
@@ -81,7 +81,7 @@ def child_ids_snapshot(tree) -> dict[str, list[str]]:
 
 
 def prepare_character_system_routed_child_questions():
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     story_outline = find_node_by_label(tree, "Story Outline")
     character_system = find_node_by_label(tree, "Character System")
     protagonist = find_node_by_label(tree, "Protagonist")
@@ -422,7 +422,7 @@ def test_completion_contract_blocks_if_child_question_is_not_pending_on_child() 
 
 
 def test_completion_contract_blocks_missing_route_execution_result() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     registry = make_objective_agent_registry()
 
     report = build_child_question_completion_contract_report(

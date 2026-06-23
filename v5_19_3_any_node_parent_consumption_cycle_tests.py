@@ -21,7 +21,7 @@ from objective_agent_registry import (
     get_objective_agent_state_for_node,
     make_objective_agent_registry,
 )
-from objective_tree_demo_templates import build_default_novel_objective_tree
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 
 # ============================================================
@@ -83,7 +83,7 @@ def test_any_node_parent_consumption_contract_exists() -> None:
 
 
 def test_character_system_any_node_parent_consumption_runs_after_child_packets_ready() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     character_system = find_node_by_label(tree, "Character System")
     structure_before = child_ids_snapshot(tree)
 
@@ -158,7 +158,7 @@ def test_character_system_any_node_parent_consumption_runs_after_child_packets_r
 
 
 def test_any_node_parent_consumption_can_prepare_missing_child_packets() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     character_system = find_node_by_label(tree, "Character System")
     registry = make_objective_agent_registry()
 
@@ -183,7 +183,7 @@ def test_any_node_parent_consumption_can_prepare_missing_child_packets() -> None
 
 
 def test_any_node_parent_consumption_blocks_when_child_packets_missing() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     character_system = find_node_by_label(tree, "Character System")
     registry = make_objective_agent_registry()
 
@@ -210,7 +210,7 @@ def test_any_node_parent_consumption_blocks_when_child_packets_missing() -> None
 
 
 def test_any_node_parent_consumption_blocks_node_without_children() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     supporting_cast = find_node_by_label(tree, "Supporting Cast")
     registry = make_objective_agent_registry()
 
@@ -238,7 +238,7 @@ def test_any_node_parent_consumption_blocks_node_without_children() -> None:
 
 
 def test_any_node_parent_consumption_blocks_missing_node() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     registry = make_objective_agent_registry()
 
     registry, report = run_any_node_parent_consumption_cycle(

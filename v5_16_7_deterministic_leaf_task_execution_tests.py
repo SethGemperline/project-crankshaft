@@ -22,8 +22,7 @@ from objective_agent_leaf_task import (
     make_objective_agent_leaf_task_registry,
     register_objective_agent_leaf_task,
 )
-from objective_tree_demo_templates import build_default_novel_objective_tree
-
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 # ============================================================
 # PROJECT CRANKSHAFT V5.16.7
@@ -66,7 +65,7 @@ def child_ids_snapshot(tree) -> dict[str, list[str]]:
 
 
 def build_protagonist_agent_and_leaf():
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
 
     agent_state = build_objective_agent_state_for_node(
@@ -236,7 +235,7 @@ def test_agent_consumes_completed_leaf_result() -> None:
 
 
 def test_agent_cannot_consume_unattached_leaf_result() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
 
     agent_state = build_objective_agent_state_for_node(

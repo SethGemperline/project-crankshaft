@@ -82,8 +82,7 @@ from objective_agent_runtime_step import (
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_CHILD_ANSWER,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_UPHILL_ANSWER,
 )
-from objective_tree_demo_templates import build_default_novel_objective_tree
-
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 # ============================================================
 # PROJECT CRANKSHAFT V5.28.4
@@ -352,7 +351,7 @@ def run_objective_agent_v5_28_full_down_up_breath_proof(
     ObjectiveAgentRuntimeLoopHistoryReport,
     ObjectiveAgentV528FullDownUpBreathProofReport,
 ]:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
 
     parent_node = _find_node_by_label(tree, parent_node_label)
     source_node = _find_node_by_label(tree, source_node_label)

@@ -19,7 +19,7 @@ from objective_agent_parent_consumption import (
     format_parent_provider_request,
 )
 from objective_agent_registry import make_objective_agent_registry
-from objective_tree_demo_templates import build_default_novel_objective_tree
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 
 # ============================================================
@@ -63,7 +63,7 @@ def child_ids_snapshot(tree) -> dict[str, list[str]]:
 
 
 def prepare_character_system_children():
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     character_system = find_node_by_label(tree, "Character System")
     registry = make_objective_agent_registry()
 
@@ -244,7 +244,7 @@ def test_parent_provider_request_builds_from_consumption_context() -> None:
 
 
 def test_parent_consumption_blocks_when_children_missing_packets() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     character_system = find_node_by_label(tree, "Character System")
     registry = make_objective_agent_registry()
 
@@ -310,7 +310,7 @@ def test_child_packet_input_from_readiness_record_preserves_fields() -> None:
 
 
 def test_parent_consumption_blocks_missing_parent_node() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     registry = make_objective_agent_registry()
 
     context = build_parent_consumption_context(

@@ -32,7 +32,7 @@ from objective_agent_registry import (
     get_objective_agent_state_for_node,
     make_objective_agent_registry,
 )
-from objective_tree_demo_templates import build_default_novel_objective_tree
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 
 # ============================================================
@@ -97,7 +97,7 @@ def test_policy_checked_cycle_contract_exists() -> None:
 
 
 def test_policy_checked_cycle_trusts_valid_artifact_behavior() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
     structure_before = child_ids_snapshot(tree)
 
@@ -160,7 +160,7 @@ def test_policy_checked_cycle_trusts_valid_artifact_behavior() -> None:
 
 
 def test_policy_checked_cycle_allows_leaf_request_but_does_not_create_leaf() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
     structure_before = child_ids_snapshot(tree)
 
@@ -204,7 +204,7 @@ def test_policy_checked_cycle_allows_leaf_request_but_does_not_create_leaf() -> 
 
 
 def test_policy_checked_cycle_allows_human_question_without_answering() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
 
     registry = make_objective_agent_registry()
@@ -244,7 +244,7 @@ def test_policy_checked_cycle_allows_human_question_without_answering() -> None:
 
 
 def test_policy_checked_cycle_blocks_weak_self_check() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
 
     registry = make_objective_agent_registry()
@@ -312,7 +312,7 @@ def test_policy_checked_cycle_blocks_weak_self_check() -> None:
 
 
 def test_policy_checked_cycle_blocks_policy_disallowed_decision() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
 
     registry = make_objective_agent_registry()
@@ -380,7 +380,7 @@ def test_policy_checked_cycle_blocks_policy_disallowed_decision() -> None:
 
 
 def test_apply_policy_checked_result_to_agent_state_blocks_state() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
 
     registry = make_objective_agent_registry()
@@ -434,7 +434,7 @@ def test_apply_policy_checked_result_to_agent_state_blocks_state() -> None:
 
 
 def test_policy_checked_cycle_blocks_missing_node() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     registry = make_objective_agent_registry()
 
     registry, result = run_objective_agent_policy_checked_behavior_cycle(

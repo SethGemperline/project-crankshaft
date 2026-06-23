@@ -27,7 +27,7 @@ from objective_agent_registry import (
     get_objective_agent_state_for_node,
     make_objective_agent_registry,
 )
-from objective_tree_demo_templates import build_default_novel_objective_tree
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 
 # ============================================================
@@ -71,7 +71,7 @@ def child_ids_snapshot(tree) -> dict[str, list[str]]:
 
 
 def prepare_routed_story_to_character_question():
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     story_outline = find_node_by_label(tree, "Story Outline")
     character_system = find_node_by_label(tree, "Character System")
     registry = make_objective_agent_registry()
@@ -327,7 +327,7 @@ def test_apply_downhill_question_intake_to_target_state_marks_answer_context_rea
 
 
 def test_intake_blocks_missing_target_state() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     character_system = find_node_by_label(tree, "Character System")
     registry = make_objective_agent_registry()
 
@@ -416,7 +416,7 @@ def test_intake_blocks_selected_question_not_pending() -> None:
 
 
 def test_intake_blocks_missing_tree_or_target() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     registry = make_objective_agent_registry()
 
     missing_tree = build_downhill_question_intake_report(

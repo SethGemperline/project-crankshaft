@@ -26,7 +26,7 @@ from objective_agent_registry import (
     update_objective_agent_state_in_registry,
     validate_objective_agent_registry,
 )
-from objective_tree_demo_templates import build_default_novel_objective_tree
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 
 # ============================================================
@@ -112,7 +112,7 @@ def test_make_empty_registry_is_valid() -> None:
 
 
 def test_acquire_protagonist_agent_state_and_bind_lightweight_metadata() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
     structure_before = child_ids_snapshot(tree)
 
@@ -164,7 +164,7 @@ def test_acquire_protagonist_agent_state_and_bind_lightweight_metadata() -> None
 
 
 def test_repeated_acquire_reuses_existing_agent_state_without_duplicate() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
 
     registry = make_objective_agent_registry()
@@ -208,7 +208,7 @@ def test_repeated_acquire_reuses_existing_agent_state_without_duplicate() -> Non
 
 
 def test_registry_can_bind_multiple_child_and_parent_agents() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
     antagonist = find_node_by_label(tree, "Antagonist / Opposition")
     supporting_cast = find_node_by_label(tree, "Supporting Cast")
@@ -259,7 +259,7 @@ def test_registry_can_bind_multiple_child_and_parent_agents() -> None:
 
 
 def test_registry_reverse_lookup_by_agent_id() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
 
     registry = make_objective_agent_registry()
@@ -288,7 +288,7 @@ def test_registry_reverse_lookup_by_agent_id() -> None:
 
 
 def test_registry_update_then_metadata_refresh_tracks_new_agent_status() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
 
     registry = make_objective_agent_registry()
@@ -351,7 +351,7 @@ def test_registry_update_then_metadata_refresh_tracks_new_agent_status() -> None
 
 
 def test_acquire_missing_node_is_blocked_without_registry_mutation() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     registry = make_objective_agent_registry()
 
     registry_after, result = acquire_or_initialize_objective_agent_state_for_node(

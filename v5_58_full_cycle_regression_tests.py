@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from objective_tree_demo_templates import build_default_novel_objective_tree
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 from crankshaft_workflow_bootstrap import (
     CrankshaftBootstrapWorkflow,
     bootstrap_crankshaft_workflow,
@@ -65,7 +65,7 @@ def _test_workflow(
 
 
 def test_bootstrap_root_ownership() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     result = bootstrap_crankshaft_workflow(tree=tree)
 
     assert result.workflow is not None
@@ -82,7 +82,7 @@ def test_bootstrap_root_ownership() -> None:
 
 
 def test_carryforward_child_activation_signal() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     result = bootstrap_crankshaft_workflow(tree=tree)
 
     state = make_initial_step_carryforward_state(
@@ -116,7 +116,7 @@ def test_carryforward_child_activation_signal() -> None:
     print("PASS: test_carryforward_child_activation_signal")
 
 def test_v5_60_route_step_injects_full_child_roster() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     result = bootstrap_crankshaft_workflow(tree=tree)
 
     scan = scan_runtime_eligible_steps(
@@ -152,7 +152,7 @@ def test_v5_60_route_step_injects_full_child_roster() -> None:
     print("PASS: test_v5_60_route_step_injects_full_child_roster")
 
 def test_child_activation_workflow_owner() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     result = bootstrap_crankshaft_workflow(tree=tree)
 
     root_id = result.workflow.source_node_id
@@ -179,7 +179,7 @@ def test_child_activation_workflow_owner() -> None:
 
 
 def test_child_uphill_consumption_propagates_to_parent() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     result = bootstrap_crankshaft_workflow(tree=tree)
 
     root_id = result.workflow.source_node_id
@@ -216,7 +216,7 @@ def test_child_uphill_consumption_propagates_to_parent() -> None:
 
 
 def test_parent_restoration_workflow_owner() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     result = bootstrap_crankshaft_workflow(tree=tree)
 
     root_id = result.workflow.source_node_id
@@ -242,7 +242,7 @@ def test_parent_restoration_workflow_owner() -> None:
 
 
 def test_root_stop_sentinel() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     result = bootstrap_crankshaft_workflow(tree=tree)
 
     root_id = result.workflow.source_node_id

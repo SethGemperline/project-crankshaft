@@ -25,8 +25,7 @@ from objective_agent_leaf_task import (
     validate_objective_agent_leaf_task,
     validate_objective_agent_leaf_task_registry,
 )
-from objective_tree_demo_templates import build_default_novel_objective_tree
-
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 # ============================================================
 # PROJECT CRANKSHAFT V5.16.6
@@ -79,6 +78,7 @@ def test_leaf_task_contract_exists() -> None:
         OBJECTIVE_AGENT_LEAF_TASK_VERSION
         == "v5_16_6_objective_agent_leaf_task_contract"
     )
+
     assert (
         OBJECTIVE_AGENT_LEAF_TASK_REGISTRY_VERSION
         == "v5_16_6_objective_agent_leaf_task_registry"
@@ -95,9 +95,8 @@ def test_leaf_task_contract_exists() -> None:
 
 
 def test_build_protagonist_name_options_leaf_task() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
-
     agent_state = build_objective_agent_state_for_node(
         node=protagonist,
         agent_id="agent_protagonist_leaf_contract_v5_16_6",
@@ -138,7 +137,7 @@ def test_build_protagonist_name_options_leaf_task() -> None:
 
 
 def test_register_leaf_task_and_fetch_direct_owner_tasks() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
 
     agent_state = build_objective_agent_state_for_node(
@@ -205,7 +204,7 @@ def test_register_leaf_task_and_fetch_direct_owner_tasks() -> None:
 
 
 def test_attach_leaf_task_ref_to_agent_state_without_tree_mutation() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
     structure_before = child_ids_snapshot(tree)
     metadata_before = dict(protagonist.metadata)
@@ -249,7 +248,7 @@ def test_attach_leaf_task_ref_to_agent_state_without_tree_mutation() -> None:
 
 
 def test_agent_metadata_payload_counts_direct_leaf_refs_only() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
 
     agent_state = build_objective_agent_state_for_node(
@@ -287,7 +286,7 @@ def test_agent_metadata_payload_counts_direct_leaf_refs_only() -> None:
 
 
 def test_parent_agent_does_not_inherit_child_agent_leaf_refs() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     character_system = find_node_by_label(tree, "Character System")
     protagonist = find_node_by_label(tree, "Protagonist")
 
@@ -335,7 +334,7 @@ def test_parent_agent_does_not_inherit_child_agent_leaf_refs() -> None:
 
 
 def test_invalid_leaf_owner_mismatch_blocks_attachment() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
     antagonist = find_node_by_label(tree, "Antagonist / Opposition")
 

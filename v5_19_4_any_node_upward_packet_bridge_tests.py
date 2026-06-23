@@ -19,7 +19,7 @@ from objective_agent_parent_packet_bridge import (
     OBJECTIVE_AGENT_PARENT_PACKET_BRIDGE_VERSION,
 )
 from objective_agent_registry import get_objective_agent_state_for_node, make_objective_agent_registry
-from objective_tree_demo_templates import build_default_novel_objective_tree
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 
 # ============================================================
@@ -80,7 +80,7 @@ def test_any_node_upward_packet_contract_exists() -> None:
 
 
 def test_character_system_any_node_upward_packet_bridges_after_consumption() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     character_system = find_node_by_label(tree, "Character System")
     structure_before = child_ids_snapshot(tree)
 
@@ -162,7 +162,7 @@ def test_character_system_any_node_upward_packet_bridges_after_consumption() -> 
 
 
 def test_any_node_upward_packet_can_run_consumption_first() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     character_system = find_node_by_label(tree, "Character System")
     registry = make_objective_agent_registry()
 
@@ -189,7 +189,7 @@ def test_any_node_upward_packet_can_run_consumption_first() -> None:
 
 
 def test_any_node_upward_packet_blocks_without_consumed_state() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     character_system = find_node_by_label(tree, "Character System")
     registry = make_objective_agent_registry()
 
@@ -214,7 +214,7 @@ def test_any_node_upward_packet_blocks_without_consumed_state() -> None:
 
 
 def test_any_node_upward_packet_blocks_root_node_without_parent() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     story_outline = find_node_by_label(tree, "Story Outline")
     registry = make_objective_agent_registry()
 
@@ -236,7 +236,7 @@ def test_any_node_upward_packet_blocks_root_node_without_parent() -> None:
 
 
 def test_any_node_upward_packet_blocks_missing_node() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     registry = make_objective_agent_registry()
 
     registry, report = run_any_node_upward_packet_bridge(

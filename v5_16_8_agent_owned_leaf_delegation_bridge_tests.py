@@ -22,8 +22,7 @@ from objective_agent_registry import (
     get_objective_agent_state_for_node,
     make_objective_agent_registry,
 )
-from objective_tree_demo_templates import build_default_novel_objective_tree
-
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 # ============================================================
 # PROJECT CRANKSHAFT V5.16.8
@@ -102,7 +101,7 @@ def test_name_options_request_targets_selected_node() -> None:
 
 
 def test_protagonist_agent_delegates_executes_and_consumes_leaf() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
     structure_before = child_ids_snapshot(tree)
 
@@ -182,7 +181,7 @@ def test_protagonist_agent_delegates_executes_and_consumes_leaf() -> None:
 
 
 def test_parent_agent_does_not_inherit_child_leaf_runtime_counts() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     character_system = find_node_by_label(tree, "Character System")
     protagonist = find_node_by_label(tree, "Protagonist")
 
@@ -247,7 +246,7 @@ def test_parent_agent_does_not_inherit_child_leaf_runtime_counts() -> None:
 
 
 def test_leaf_delegation_blocks_missing_node_without_registry_mutation() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     agent_registry = make_objective_agent_registry()
     leaf_registry = make_objective_agent_leaf_task_registry()
 
@@ -273,7 +272,7 @@ def test_leaf_delegation_blocks_missing_node_without_registry_mutation() -> None
 
 
 def test_leaf_delegation_blocks_missing_instruction() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
     agent_registry = make_objective_agent_registry()
     leaf_registry = make_objective_agent_leaf_task_registry()

@@ -25,7 +25,7 @@ from objective_agent_registry import (
     get_objective_agent_state_for_node,
     make_objective_agent_registry,
 )
-from objective_tree_demo_templates import build_default_novel_objective_tree
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 
 # ============================================================
@@ -69,7 +69,7 @@ def child_ids_snapshot(tree) -> dict[str, list[str]]:
 
 
 def prepare_character_system_children():
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     character_system = find_node_by_label(tree, "Character System")
     registry = make_objective_agent_registry()
 
@@ -197,7 +197,7 @@ def test_parent_consumption_cycle_consumes_ready_character_system_children() -> 
 
 
 def test_parent_consumption_cycle_can_prepare_children_first() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     character_system = find_node_by_label(tree, "Character System")
     registry = make_objective_agent_registry()
 
@@ -266,7 +266,7 @@ def test_deterministic_parent_consumption_artifact_uses_immediate_child_inputs_o
 
 
 def test_parent_consumption_blocks_when_child_packets_missing() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     character_system = find_node_by_label(tree, "Character System")
     registry = make_objective_agent_registry()
 
@@ -303,7 +303,7 @@ def test_parent_consumption_blocks_when_child_packets_missing() -> None:
 
 
 def test_parent_consumption_blocks_missing_parent_node() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     registry = make_objective_agent_registry()
 
     registry, result = run_parent_agent_consumption_cycle(

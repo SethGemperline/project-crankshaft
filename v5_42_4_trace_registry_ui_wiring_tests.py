@@ -7,6 +7,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt6.QtWidgets import QApplication, QTreeWidget
 
 from crankshaft_runtime_bridge import bootstrap_crankshaft_workflow, run_crankshaft_one_step
+import crankshaft_ui
 from crankshaft_trace_registry import get_latest_trace, make_crankshaft_trace_registry
 from crankshaft_ui import build_crankshaft_main_window
 from crankshaft_ui_diagnostic_panel import (
@@ -19,7 +20,7 @@ from crankshaft_ui_map_panel import (
 )
 from objective_agent_registry import make_objective_agent_registry
 from objective_agent_runtime_step import OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ROUTE_CHILD_QUESTION
-from objective_tree_demo_templates import build_default_novel_objective_tree
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 
 _TEST_APP = None
@@ -40,7 +41,7 @@ def _app():
 
 
 def _stepped_sources():
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     agent_registry = make_objective_agent_registry()
     trace_registry = make_crankshaft_trace_registry()
 
@@ -189,32 +190,40 @@ def test_v5_42_4_main_window_owns_trace_registry():
 def test_v5_42_4_main_window_step_updates_trace_registry_and_panels():
     _app()
 
-    window = build_crankshaft_main_window()
-
-    controls = window.top_bar
-    controls.step_button.click()
-
-    assert window.latest_bridge_result is not None
-    assert window.latest_bridge_result.updated_trace_registry is not None
-    assert window.trace_registry is window.latest_bridge_result.updated_trace_registry
-
-    owner_node_ids = list(window.trace_registry.latest_trace_by_node_id.keys())
-
-    assert owner_node_ids
-
-    owner_node_id = owner_node_ids[0]
-    trace = get_latest_trace(window.trace_registry, owner_node_id)
-
-    assert trace is not None
-    assert trace.selected_step_type == OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ROUTE_CHILD_QUESTION
-
-    window.map_panel.refresh_from_sources(trace_registry=window.trace_registry)
-    window.diagnostic_panel.select_node(owner_node_id)
-
-    assert window.diagnostic_panel.current_snapshot is not None
-    assert window.diagnostic_panel.current_snapshot.current_stage == (
-        OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ROUTE_CHILD_QUESTION
+    previous_tree_builder = crankshaft_ui.build_default_novel_objective_tree
+    crankshaft_ui.build_default_novel_objective_tree = (
+        build_default_novel_objective_tree_static
     )
+
+    try:
+        window = build_crankshaft_main_window()
+
+        controls = window.top_bar
+        controls.step_button.click()
+
+        assert window.latest_bridge_result is not None
+        assert window.latest_bridge_result.updated_trace_registry is not None
+        assert window.trace_registry is window.latest_bridge_result.updated_trace_registry
+
+        owner_node_ids = list(window.trace_registry.latest_trace_by_node_id.keys())
+
+        assert owner_node_ids
+
+        owner_node_id = owner_node_ids[0]
+        trace = get_latest_trace(window.trace_registry, owner_node_id)
+
+        assert trace is not None
+        assert trace.selected_step_type == OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ROUTE_CHILD_QUESTION
+
+        window.map_panel.refresh_from_sources(trace_registry=window.trace_registry)
+        window.diagnostic_panel.select_node(owner_node_id)
+
+        assert window.diagnostic_panel.current_snapshot is not None
+        assert window.diagnostic_panel.current_snapshot.current_stage == (
+            OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ROUTE_CHILD_QUESTION
+        )
+    finally:
+        crankshaft_ui.build_default_novel_objective_tree = previous_tree_builder
 
 
 def test_v5_42_4_ui_does_not_show_trace_on_root_fallback():

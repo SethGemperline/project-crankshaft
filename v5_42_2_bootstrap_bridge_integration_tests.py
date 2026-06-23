@@ -16,7 +16,7 @@ from objective_agent_runtime_step import (
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_PAUSE_REPORT,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ROUTE_CHILD_QUESTION,
 )
-from objective_tree_demo_templates import build_default_novel_objective_tree
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 
 def test_v5_42_2_bridge_exposes_bootstrap_entrypoint():
@@ -24,7 +24,7 @@ def test_v5_42_2_bridge_exposes_bootstrap_entrypoint():
 
 
 def test_v5_42_2_bridge_bootstrap_passes():
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     registry = make_objective_agent_registry()
 
     bootstrap_result = bootstrap_crankshaft_workflow(
@@ -42,7 +42,7 @@ def test_v5_42_2_bridge_bootstrap_passes():
 
 
 def test_v5_42_2_bridge_bootstrap_then_step_returns_non_pause():
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     registry = make_objective_agent_registry()
 
     bootstrap_result = bootstrap_crankshaft_workflow(
@@ -66,7 +66,7 @@ def test_v5_42_2_bridge_bootstrap_then_step_returns_non_pause():
 
 
 def test_v5_42_2_bridge_bootstrap_keeps_registry_threaded_into_step():
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     registry = make_objective_agent_registry()
 
     bootstrap_result = bootstrap_crankshaft_workflow(
@@ -87,7 +87,7 @@ def test_v5_42_2_bridge_bootstrap_keeps_registry_threaded_into_step():
 
 
 def test_v5_42_2_bridge_bootstrap_preserves_backend_boundaries():
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     registry = make_objective_agent_registry()
 
     bootstrap_result = bootstrap_crankshaft_workflow(

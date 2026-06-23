@@ -17,7 +17,7 @@ from objective_agent_v5_20_freeze import (
     run_objective_agent_v5_20_freeze_validation,
 )
 from objective_agent_workstream_readiness import OBJECTIVE_AGENT_WORKSTREAM_READINESS_VERSION
-from objective_tree_demo_templates import build_default_novel_objective_tree
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 
 # ============================================================
@@ -120,7 +120,7 @@ def test_v5_20_boundary_summary_states_multi_level_uphill_rules() -> None:
 
 
 def test_v5_20_freeze_validation_runs_complete_multi_level_uphill_flow() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     story_outline = find_node_by_label(tree, "Story Outline")
     character_system = find_node_by_label(tree, "Character System")
     structure_before = child_ids_snapshot(tree)
@@ -235,7 +235,7 @@ def test_v5_20_freeze_validation_blocks_missing_tree() -> None:
 
 
 def test_v5_20_freeze_validation_blocks_missing_higher_node() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
 
     registry, report = run_objective_agent_v5_20_freeze_validation(
         tree=tree,
@@ -253,7 +253,7 @@ def test_v5_20_freeze_validation_blocks_missing_higher_node() -> None:
 
 
 def test_v5_20_freeze_validation_blocks_missing_workstream_node() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     story_outline = find_node_by_label(tree, "Story Outline")
 
     registry, report = run_objective_agent_v5_20_freeze_validation(

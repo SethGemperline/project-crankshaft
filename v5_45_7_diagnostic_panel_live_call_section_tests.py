@@ -15,7 +15,7 @@ from crankshaft_ui_diagnostic_panel import (
     CrankshaftNodeDiagnosticPanel,
     validate_crankshaft_diagnostic_panel_report,
 )
-from objective_tree_demo_templates import build_default_novel_objective_tree
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 
 # ============================================================
@@ -92,7 +92,7 @@ def _history_state_with_live_call() -> CrankshaftRuntimeHistoryState:
 def test_v5_45_7_panel_renders_live_call_fields() -> None:
     _app()
 
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
 
     panel = CrankshaftNodeDiagnosticPanel(
         tree=tree,
@@ -119,7 +119,7 @@ def test_v5_45_7_panel_renders_live_call_fields() -> None:
 def test_v5_45_7_history_click_shows_live_call_metadata() -> None:
     _app()
 
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
 
     panel = CrankshaftNodeDiagnosticPanel(
         tree=tree,
@@ -146,7 +146,7 @@ def test_v5_45_7_history_click_shows_live_call_metadata() -> None:
 def test_v5_45_7_selected_node_snapshot_reads_trace_live_call_metadata() -> None:
     _app()
 
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     root = tree.get_root_node()
     assert root is not None
 

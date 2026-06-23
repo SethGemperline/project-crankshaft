@@ -35,8 +35,7 @@ from objective_agent_registry import (
     get_objective_agent_state_for_node,
     make_objective_agent_registry,
 )
-from objective_tree_demo_templates import build_default_novel_objective_tree
-
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 # ============================================================
 # PROJECT CRANKSHAFT V5.17.2
@@ -218,7 +217,7 @@ def test_boundary_summary_preserves_chainmail_rules() -> None:
 
 
 def test_build_protagonist_chainmail_context_with_parent_and_siblings() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     structure_before = child_ids_snapshot(tree)
 
     agent_registry, leaf_registry, protagonist = prepare_protagonist_leaf_and_packet(tree)
@@ -280,7 +279,7 @@ def test_build_protagonist_chainmail_context_with_parent_and_siblings() -> None:
 
 
 def test_build_parent_chainmail_context_sees_immediate_child_packet_readiness() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     character_system = find_node_by_label(tree, "Character System")
     agent_registry, character_system = prepare_character_system_parent_packet(tree)
 
@@ -320,7 +319,7 @@ def test_build_parent_chainmail_context_sees_immediate_child_packet_readiness() 
 
 
 def test_build_root_chainmail_context_sees_parent_workstream_packet_readiness() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     root_id = tree.root_objective_node_id
     agent_registry, character_system = prepare_character_system_parent_packet(tree)
 
@@ -360,7 +359,7 @@ def test_build_root_chainmail_context_sees_parent_workstream_packet_readiness() 
 
 
 def test_provider_request_built_from_chainmail_context_validates() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     agent_registry, leaf_registry, protagonist = prepare_protagonist_leaf_and_packet(tree)
 
     agent_registry, result = build_objective_agent_chainmail_context(
@@ -406,7 +405,7 @@ def test_provider_request_built_from_chainmail_context_validates() -> None:
 
 
 def test_chainmail_context_blocks_missing_node_without_registry_mutation() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     registry = make_objective_agent_registry()
 
     registry, result = build_objective_agent_chainmail_context(
@@ -424,7 +423,7 @@ def test_chainmail_context_blocks_missing_node_without_registry_mutation() -> No
 
 
 def test_chainmail_context_rejects_unsupported_allowed_decisions() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
     registry = make_objective_agent_registry()
 

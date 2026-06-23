@@ -28,7 +28,7 @@ from objective_agent_runtime_step import (
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_UPHILL_ANSWER,
 )
 from objective_tree_metadata import OBJECTIVE_TREE_METADATA_KEY
-from objective_tree_demo_templates import build_default_novel_objective_tree
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 from v5_23_10_ready_workflow_uphill_answer_tests import (
     prepare_ready_character_system_workflow,
 )
@@ -354,7 +354,7 @@ def test_ready_uphill_answer_runtime_handler_registers_through_handler_registry(
 
 
 def test_ready_uphill_answer_runtime_handler_blocks_missing_workflow() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
 
     holder = {
         "registry": None,

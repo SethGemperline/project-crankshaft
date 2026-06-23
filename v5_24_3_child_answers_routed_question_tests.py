@@ -40,7 +40,7 @@ from objective_agent_registry import (
     get_objective_agent_state_for_node,
     make_objective_agent_registry,
 )
-from objective_tree_demo_templates import build_default_novel_objective_tree
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 
 # ============================================================
@@ -88,7 +88,7 @@ def child_ids_snapshot(tree) -> dict[str, list[str]]:
 
 
 def prepare_pending_child_answer_context_report():
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     story_outline = find_node_by_label(tree, "Story Outline")
     character_system = find_node_by_label(tree, "Character System")
     protagonist = find_node_by_label(tree, "Protagonist")
@@ -429,7 +429,7 @@ def test_child_answer_runtime_builds_three_child_answer_packets_without_parent_c
 
 
 def test_child_answer_runtime_blocks_missing_context_report() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     registry = make_objective_agent_registry()
 
     registry, result = build_child_answer_packets_for_pending_contexts(

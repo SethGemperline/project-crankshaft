@@ -31,7 +31,7 @@ from objective_agent_registry import (
     make_objective_agent_registry,
     update_objective_agent_state_in_registry,
 )
-from objective_tree_demo_templates import build_default_novel_objective_tree
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 
 # ============================================================
@@ -76,7 +76,7 @@ def prepare_routed_question_to_character_system(
     requested_output: str = "Return a bounded strategy decision.",
     context_summary: str = "Character System should decide how to respond.",
 ):
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     story_outline = find_node_by_label(tree, "Story Outline")
     character_system = find_node_by_label(tree, "Character System")
     registry = make_objective_agent_registry()
@@ -349,7 +349,7 @@ def test_strategy_builder_blocks_invalid_preferred_decision() -> None:
 
 
 def test_strategy_builder_blocks_missing_context() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     character_system = find_node_by_label(tree, "Character System")
     registry = make_objective_agent_registry()
 
@@ -381,7 +381,7 @@ def test_strategy_builder_blocks_missing_tree_or_target() -> None:
     assert missing_tree.built is False
     assert "missing_objective_tree" in missing_tree.blocking_flags
 
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
 
     missing_target = build_question_response_strategy_for_target_agent(
         tree=tree,

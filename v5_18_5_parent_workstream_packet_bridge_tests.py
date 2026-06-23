@@ -25,7 +25,7 @@ from objective_agent_registry import (
     get_objective_agent_state_for_node,
     make_objective_agent_registry,
 )
-from objective_tree_demo_templates import build_default_novel_objective_tree
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 
 # ============================================================
@@ -69,7 +69,7 @@ def child_ids_snapshot(tree) -> dict[str, list[str]]:
 
 
 def prepare_consumed_character_system_parent():
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     character_system = find_node_by_label(tree, "Character System")
     registry = make_objective_agent_registry()
 
@@ -225,7 +225,7 @@ def test_bridge_parent_state_to_workstream_packet_attaches_packet() -> None:
 
 
 def test_run_parent_workstream_packet_bridge_can_run_consumption_first() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     character_system = find_node_by_label(tree, "Character System")
     registry = make_objective_agent_registry()
 
@@ -262,7 +262,7 @@ def test_run_parent_workstream_packet_bridge_can_run_consumption_first() -> None
 
 
 def test_parent_packet_bridge_blocks_without_consumed_parent_state() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     character_system = find_node_by_label(tree, "Character System")
     registry = make_objective_agent_registry()
 
@@ -281,7 +281,7 @@ def test_parent_packet_bridge_blocks_without_consumed_parent_state() -> None:
 
 
 def test_parent_packet_bridge_blocks_state_without_parent_consumption() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     character_system = find_node_by_label(tree, "Character System")
     registry = make_objective_agent_registry()
 
@@ -318,7 +318,7 @@ def test_parent_packet_bridge_blocks_state_without_parent_consumption() -> None:
 
 
 def test_parent_packet_bridge_blocks_missing_parent_node() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     registry = make_objective_agent_registry()
 
     registry, result = bridge_parent_state_to_workstream_packet(

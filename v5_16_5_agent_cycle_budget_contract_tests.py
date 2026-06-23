@@ -29,8 +29,7 @@ from objective_agent_registry import (
 from objective_agent_runtime import (
     activate_single_objective_agent_cycle,
 )
-from objective_tree_demo_templates import build_default_novel_objective_tree
-
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 # ============================================================
 # PROJECT CRANKSHAFT V5.16.5
@@ -177,7 +176,7 @@ def test_budget_exhaustion_blocks_requested_action() -> None:
 
 
 def test_runtime_activation_records_budget_use_after_one_cycle() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
     structure_before = child_ids_snapshot(tree)
 
@@ -227,7 +226,7 @@ def test_runtime_activation_records_budget_use_after_one_cycle() -> None:
 
 
 def test_runtime_activation_blocks_when_budget_exhausted_before_provider() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
     structure_before = child_ids_snapshot(tree)
 

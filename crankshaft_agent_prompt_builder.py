@@ -712,7 +712,7 @@ def build_objective_interpretation_prompt(
         if cleaned_artifact_ref:
             wake_lines.append(f"Last artifact: {cleaned_artifact_ref}")
 
-    if not is_root_node:
+    if (not is_root_node) or child_proposal_available:
         wake_lines.extend(
             [
                 "",
@@ -747,6 +747,19 @@ def build_objective_interpretation_prompt(
 
         if coverage_lines:
             wake_lines.extend(["", *coverage_lines])
+
+    if child_proposal_available:
+        wake_lines.extend(
+            [
+                "",
+                "=== ORGANIC EXPANSION POLICY ===",
+                "child_proposal_available: true",
+                "Existing contributed children are not the whole objective.",
+                "If every existing child has already contributed, look for a missing sibling domain before revisiting a contributed child.",
+                "Prefer proposing a new complementary child domain over sending more work to a contributed child.",
+                "Only revisit a contributed child when the accumulated output shows a specific dependency that cannot be handled by a new sibling domain.",
+            ]
+        )
 
     if cleaned_prior:
         wake_lines.extend(
@@ -821,7 +834,15 @@ def build_objective_interpretation_prompt(
             "v6_6_coverage_map_existence_aware": True,
             "v6_4_leaf_creation_available": bool(leaf_creation_available),
             "v6_4_child_proposal_available": bool(child_proposal_available),
-            "v6_4_available_actions_injected": not is_root_node,
+            "v6_4_available_actions_injected": bool(
+                (not is_root_node) or child_proposal_available
+            ),
+            "v6_7_2_root_organic_available_actions_injected": bool(
+                is_root_node and child_proposal_available
+            ),
+            "v6_7_2_organic_sibling_expansion_policy": bool(
+                child_proposal_available
+            ),
             "agent_cycle_index": agent_cycle_index,
             "agent_last_assignment_present": bool(cleaned_last_assignment),
             "agent_last_artifact_ref_present": bool(cleaned_artifact_ref),
@@ -953,8 +974,13 @@ def build_child_proposal_prompt(
                 "CHILD_REASON: [why this decomposition serves your objective]",
                 "",
                 "You may propose multiple children by repeating PROPOSE_CHILD blocks.",
-                "Only propose children when existing children cannot cover the need.",
-                "If existing children are sufficient, use TARGET/PROPOSAL as normal.",
+                "If CHILD COVERAGE shows an existing child is 'exists — not yet contributed',",
+                "route to that child with TARGET/PROPOSAL before proposing more children.",
+                "If all existing children have already contributed and the objective is still incomplete,",
+                "prefer PROPOSE_CHILD for a new complementary sibling domain.",
+                "Do not keep routing to the same contributed child merely to refine it.",
+                "A TARGET to a contributed child requires ROUTING_REASON with a specific dependency",
+                "that cannot be handled by a new sibling domain.",
             ]
         )
 
@@ -1089,6 +1115,9 @@ def build_child_proposal_prompt(
             "v6_3_artifact_type_field_in_prompt": True,
             "v6_5_child_proposal_available": bool(child_proposal_available),
             "v6_5_organic_growth_proposal_block_injected": bool(
+                child_proposal_available
+            ),
+            "v6_7_2_organic_sibling_expansion_prompt": bool(
                 child_proposal_available
             ),
         },

@@ -50,7 +50,7 @@ from objective_agent_runtime_step import (
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ANSWER_CHILD_QUESTION,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_CHILD_ANSWER,
 )
-from objective_tree_demo_templates import build_default_novel_objective_tree
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 
 # ============================================================
@@ -98,7 +98,7 @@ def child_ids_snapshot(tree):
 
 
 def prepare_pending_child_question_answer_context_report():
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
 
     story_outline = find_node_by_label(tree, "Story Outline")
     character_system = find_node_by_label(tree, "Character System")
@@ -509,7 +509,7 @@ def test_child_answer_packet_runtime_handler_registers_through_handler_registry(
 
 
 def test_child_answer_packet_runtime_handler_blocks_missing_context_report() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     registry = make_objective_agent_registry()
 
     holder = {

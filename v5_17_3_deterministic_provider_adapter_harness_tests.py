@@ -33,8 +33,7 @@ from objective_agent_provider_runtime import (
     format_objective_agent_provider_execution_result,
 )
 from objective_agent_registry import make_objective_agent_registry
-from objective_tree_demo_templates import build_default_novel_objective_tree
-
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 # ============================================================
 # PROJECT CRANKSHAFT V5.17.3
@@ -74,7 +73,7 @@ def find_node_by_label(tree, label: str):
 
 
 def build_protagonist_provider_request(*, allowed_decision_types=None, request_note=""):
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
 
     agent_registry = make_objective_agent_registry()

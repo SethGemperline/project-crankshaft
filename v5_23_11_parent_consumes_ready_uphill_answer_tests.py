@@ -52,7 +52,7 @@ from objective_agent_registry import (
     get_objective_agent_state_for_node,
     make_objective_agent_registry,
 )
-from objective_tree_demo_templates import build_default_novel_objective_tree
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 
 # ============================================================
@@ -100,7 +100,7 @@ def child_ids_snapshot(tree) -> dict[str, list[str]]:
 
 
 def prepare_built_ready_uphill_answer():
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     story_outline = find_node_by_label(tree, "Story Outline")
     character_system = find_node_by_label(tree, "Character System")
 
@@ -593,7 +593,7 @@ def test_ready_uphill_answer_consumption_blocks_when_parent_child_link_invalid()
 
 
 def test_ready_uphill_answer_consumption_blocks_missing_workflow() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     registry = make_objective_agent_registry()
 
     registry, result = consume_ready_uphill_answer_at_parent(

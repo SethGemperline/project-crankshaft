@@ -17,7 +17,7 @@ from objective_agent_registry import make_objective_agent_registry
 from objective_agent_workstream_readiness import (
     build_workstream_packet_readiness_report,
 )
-from objective_tree_demo_templates import build_default_novel_objective_tree
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 
 # ============================================================
@@ -61,7 +61,7 @@ def child_ids_snapshot(tree) -> dict[str, list[str]]:
 
 
 def prepare_story_outline_with_character_system_workstream():
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     story_outline = find_node_by_label(tree, "Story Outline")
     character_system = find_node_by_label(tree, "Character System")
     registry = make_objective_agent_registry()
@@ -257,7 +257,7 @@ def test_higher_provider_request_builds_from_consumption_context() -> None:
 
 
 def test_higher_consumption_blocks_when_no_workstreams_ready() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     story_outline = find_node_by_label(tree, "Story Outline")
     registry = make_objective_agent_registry()
 
@@ -362,7 +362,7 @@ def test_workstream_packet_input_from_readiness_record_preserves_fields() -> Non
 
 
 def test_higher_consumption_blocks_missing_higher_node() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     registry = make_objective_agent_registry()
 
     context = build_higher_consumption_context(

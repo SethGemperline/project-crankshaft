@@ -28,7 +28,7 @@ from objective_agent_runtime import (
     format_objective_agent_activation_context,
     format_objective_agent_activation_result,
 )
-from objective_tree_demo_templates import build_default_novel_objective_tree
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 
 # ============================================================
@@ -98,7 +98,7 @@ def test_single_agent_activation_runtime_contract_exists() -> None:
 
 
 def test_activation_context_uses_local_chainmail_scope_for_protagonist() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
 
     registry = make_objective_agent_registry()
@@ -133,7 +133,7 @@ def test_activation_context_uses_local_chainmail_scope_for_protagonist() -> None
 
 
 def test_activate_protagonist_single_cycle_creates_registry_state_and_artifact_ref() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
     structure_before = child_ids_snapshot(tree)
 
@@ -189,7 +189,7 @@ def test_activate_protagonist_single_cycle_creates_registry_state_and_artifact_r
 
 
 def test_default_fake_provider_is_provider_shaped_without_live_ai() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
 
     registry = make_objective_agent_registry()
@@ -222,7 +222,7 @@ def test_default_fake_provider_is_provider_shaped_without_live_ai() -> None:
 
 
 def test_custom_scripted_provider_can_block_agent_without_artifact() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
 
     registry = make_objective_agent_registry()
@@ -271,7 +271,7 @@ def test_custom_scripted_provider_can_block_agent_without_artifact() -> None:
 
 
 def test_activation_can_use_existing_registry_state_without_duplicate() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
 
     registry = make_objective_agent_registry()
@@ -313,7 +313,7 @@ def test_activation_can_use_existing_registry_state_without_duplicate() -> None:
 
 
 def test_activate_missing_node_is_blocked_without_registry_mutation() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     registry = make_objective_agent_registry()
 
     registry_after, result = activate_single_objective_agent_cycle(

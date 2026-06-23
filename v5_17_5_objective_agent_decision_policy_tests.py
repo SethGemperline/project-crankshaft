@@ -45,8 +45,7 @@ from objective_agent_provider_contract import (
     build_objective_agent_structured_result,
 )
 from objective_agent_registry import make_objective_agent_registry
-from objective_tree_demo_templates import build_default_novel_objective_tree
-
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 # ============================================================
 # PROJECT CRANKSHAFT V5.17.5
@@ -103,7 +102,7 @@ def prepare_context_for_node(tree, node_label: str):
 
 
 def prepare_character_system_context_with_ready_child_packets():
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     character_system = find_node_by_label(tree, "Character System")
     registry = make_objective_agent_registry()
 
@@ -177,7 +176,7 @@ def test_decision_policy_contract_exists() -> None:
 
 
 def test_policy_allows_valid_local_artifact() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     registry, protagonist, context = prepare_context_for_node(tree, "Protagonist")
 
     result = build_objective_agent_structured_result(
@@ -214,7 +213,7 @@ def test_policy_allows_valid_local_artifact() -> None:
 
 
 def test_policy_allows_valid_leaf_request_but_does_not_execute_leaf() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     registry, protagonist, context = prepare_context_for_node(tree, "Protagonist")
 
     leaf_request = ObjectiveAgentLeafRequestDraft(
@@ -255,7 +254,7 @@ def test_policy_allows_valid_leaf_request_but_does_not_execute_leaf() -> None:
 
 
 def test_policy_blocks_invalid_leaf_request() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     registry, protagonist, context = prepare_context_for_node(tree, "Protagonist")
 
     leaf_request = ObjectiveAgentLeafRequestDraft(
@@ -292,7 +291,7 @@ def test_policy_blocks_invalid_leaf_request() -> None:
 
 
 def test_policy_allows_human_question_as_needs_human() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     registry, protagonist, context = prepare_context_for_node(tree, "Protagonist")
 
     question = ObjectiveAgentHumanQuestion(
@@ -329,7 +328,7 @@ def test_policy_allows_human_question_as_needs_human() -> None:
 
 
 def test_policy_allows_wait_when_child_packets_missing() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     registry, character_system, context = prepare_context_for_node(
         tree,
         "Character System",
@@ -394,7 +393,7 @@ def test_policy_allows_consume_child_packets_when_ready() -> None:
 
 
 def test_policy_blocks_consume_child_packets_when_missing() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     registry, character_system, context = prepare_context_for_node(
         tree,
         "Character System",
@@ -425,7 +424,7 @@ def test_policy_blocks_consume_child_packets_when_missing() -> None:
 
 
 def test_policy_allows_packetize_with_packet_ready_summary() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     registry, protagonist, context = prepare_context_for_node(tree, "Protagonist")
 
     result = build_objective_agent_structured_result(
@@ -454,7 +453,7 @@ def test_policy_allows_packetize_with_packet_ready_summary() -> None:
 
 
 def test_policy_allows_revision_with_payload() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     registry, protagonist, context = prepare_context_for_node(tree, "Protagonist")
 
     result = build_objective_agent_structured_result(
@@ -484,7 +483,7 @@ def test_policy_allows_revision_with_payload() -> None:
 
 
 def test_policy_blocks_provider_blocked_decision() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     registry, protagonist, context = prepare_context_for_node(tree, "Protagonist")
 
     result = build_objective_agent_structured_result(
@@ -514,7 +513,7 @@ def test_policy_blocks_provider_blocked_decision() -> None:
 
 
 def test_policy_blocks_decision_not_allowed_by_context() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
     registry = make_objective_agent_registry()
 

@@ -29,8 +29,7 @@ from objective_agent_registry import (
     get_objective_agent_state_for_node,
     make_objective_agent_registry,
 )
-from objective_tree_demo_templates import build_default_novel_objective_tree
-
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 # ============================================================
 # PROJECT CRANKSHAFT V5.17.4
@@ -94,9 +93,9 @@ def test_behavior_cycle_contract_exists() -> None:
 
 
 def test_apply_local_artifact_result_to_agent_state() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
-
+    
     registry = make_objective_agent_registry()
 
     registry, result = run_objective_agent_behavior_cycle(
@@ -160,7 +159,7 @@ def test_apply_local_artifact_result_to_agent_state() -> None:
 
 
 def test_behavior_cycle_saves_leaf_request_draft_without_executing_leaf() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
     structure_before = child_ids_snapshot(tree)
 
@@ -204,7 +203,7 @@ def test_behavior_cycle_saves_leaf_request_draft_without_executing_leaf() -> Non
 
 
 def test_behavior_cycle_saves_human_question_without_answering_it() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
 
     registry = make_objective_agent_registry()
@@ -242,7 +241,7 @@ def test_behavior_cycle_saves_human_question_without_answering_it() -> None:
 
 
 def test_behavior_cycle_saves_packetize_result() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
 
     registry = make_objective_agent_registry()
@@ -281,7 +280,7 @@ def test_behavior_cycle_saves_packetize_result() -> None:
 
 
 def test_apply_structured_result_blocks_invalid_result() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
 
     registry = make_objective_agent_registry()
@@ -338,7 +337,7 @@ def test_apply_structured_result_blocks_invalid_result() -> None:
 
 
 def test_behavior_cycle_blocks_missing_node() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     registry = make_objective_agent_registry()
 
     registry, result = run_objective_agent_behavior_cycle(
@@ -356,7 +355,7 @@ def test_behavior_cycle_blocks_missing_node() -> None:
 
 
 def test_behavior_cycle_blocks_provider_adapter_failure() -> None:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     protagonist = find_node_by_label(tree, "Protagonist")
 
     registry = make_objective_agent_registry()

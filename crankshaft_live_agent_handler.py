@@ -1401,23 +1401,34 @@ def make_live_objective_interpretation_handler(
         objective_label = _clean_text(getattr(objective_node, "label", ""))
         parent_label = _clean_text(getattr(parent_node, "label", ""))
 
-        is_root_like_interpretation_node = bool(
-            node_depth == 0
-            or (
-                objective_label
-                and parent_label
-                and objective_label == parent_label
-            )
+        objective_metadata = getattr(objective_node, "metadata", {}) or {}
+
+        if not isinstance(objective_metadata, dict):
+            objective_metadata = {}
+
+        organic_growth_available = bool(
+            getattr(objective_node, "organic_growth_enabled", False)
+            or objective_metadata.get("organic_growth_enabled", False)
+            or _step_metadata_bool(step, "organic_growth_enabled")
+            or _step_metadata_bool(step, "v6_5_source_node_organic_growth_enabled")
         )
 
-        leaf_creation_available = not is_root_like_interpretation_node
-        child_proposal_available = bool(
-            not is_root_like_interpretation_node
-            and (
-                getattr(objective_node, "organic_growth_enabled", False)
-                or _step_metadata_bool(step, "organic_growth_enabled")
-            )
+        same_label_parent = bool(
+            objective_label
+            and parent_label
+            and objective_label == parent_label
         )
+
+        is_root_like_interpretation_node = bool(
+            (node_depth == 0 and not organic_growth_available)
+            or (same_label_parent and not organic_growth_available)
+        )
+
+        leaf_creation_available = bool(
+            not is_root_like_interpretation_node
+            and not organic_growth_available
+        )
+        child_proposal_available = bool(organic_growth_available)
 
         prompt_result = build_objective_interpretation_prompt(
             node=objective_node,

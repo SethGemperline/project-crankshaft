@@ -36,8 +36,7 @@ from objective_agent_runtime_one_step import (
 from objective_agent_runtime_step import (
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ROUTE_CHILD_QUESTION,
 )
-from objective_tree_demo_templates import build_default_novel_objective_tree
-
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 # ============================================================
 # PROJECT CRANKSHAFT V5.25.7
@@ -222,7 +221,7 @@ def run_objective_agent_runtime_fixed_tree_one_step_proof(
     parent_node_label: str = "Story Outline",
     target_node_label: str = "Character System",
 ) -> tuple[Any, ObjectiveAgentRegistry, ObjectiveAgentRuntimeOneStepResult, ObjectiveAgentRuntimeFixedTreeOneStepProofReport]:
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
 
     parent_node = _find_node_by_label(tree, parent_node_label)
     target_node = _find_node_by_label(tree, target_node_label)

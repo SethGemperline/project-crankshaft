@@ -22,7 +22,7 @@ from objective_agent_registry import make_objective_agent_registry
 from objective_agent_runtime_step import (
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ROUTE_CHILD_QUESTION,
 )
-from objective_tree_demo_templates import build_default_novel_objective_tree
+from objective_tree_demo_templates import build_default_novel_objective_tree_static
 
 
 @dataclass(frozen=True)
@@ -109,7 +109,7 @@ def test_v5_42_3_trace_registry_update_replaces_entries_immutably():
 
 
 def test_v5_42_3_bridge_updates_trace_registry_after_step():
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     agent_registry = make_objective_agent_registry()
     trace_registry = make_crankshaft_trace_registry()
 
@@ -147,7 +147,7 @@ def test_v5_42_3_bridge_updates_trace_registry_after_step():
 
 
 def test_v5_42_3_bridge_does_not_assign_trace_to_root_fallback():
-    tree = build_default_novel_objective_tree()
+    tree = build_default_novel_objective_tree_static()
     agent_registry = make_objective_agent_registry()
 
     bootstrap_result = bootstrap_crankshaft_workflow(
