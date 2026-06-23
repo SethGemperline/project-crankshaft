@@ -1424,10 +1424,13 @@ def make_live_objective_interpretation_handler(
             or (same_label_parent and not organic_growth_available)
         )
 
+        # V6.8.1: Leaf creation and child proposal are not mutually exclusive.
+        # Any non-root node can request a leaf artifact regardless of whether
+        # it also has organic growth authority.
         leaf_creation_available = bool(
             not is_root_like_interpretation_node
-            and not organic_growth_available
         )
+
         child_proposal_available = bool(organic_growth_available)
 
         prompt_result = build_objective_interpretation_prompt(
@@ -1614,6 +1617,17 @@ def make_live_objective_interpretation_handler(
                     "v5_73_coverage_map_truthful": bool(
                         child_contribution_index
                     ),
+                    "v6_8_1_resolved_node_depth": node_depth,
+                    "v6_8_1_resolved_node_id": getattr(
+                        objective_node,
+                        "objective_node_id",
+                        "",
+                    ),
+                    "v6_8_1_resolved_node_label": getattr(
+                        objective_node,
+                        "label",
+                        "",
+                    ),
                     "v6_4_leaf_creation_available": bool(
                         leaf_creation_available
                     ),
@@ -1745,11 +1759,13 @@ def make_live_child_proposal_handler(
         if not isinstance(objective_metadata, dict):
             objective_metadata = {}
 
-        child_proposal_available = bool(
+        organic_growth_available = bool(
             getattr(objective_node, "organic_growth_enabled", False)
             or objective_metadata.get("organic_growth_enabled", False)
             or _step_metadata_bool(step, "organic_growth_enabled")
         )  # V6.5
+
+        child_proposal_available = bool(organic_growth_available)
 
         if not interpretation:
             return make_runtime_step_handler_result(

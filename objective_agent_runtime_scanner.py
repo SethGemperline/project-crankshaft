@@ -73,7 +73,6 @@ OBJECTIVE_AGENT_RUNTIME_SCAN_STATUS_BLOCKED = "runtime_scan_blocked"
 
 OBJECTIVE_AGENT_RUNTIME_SCAN_KIND = "objective_agent_runtime_eligibility_scan"
 
-
 @dataclass(frozen=True)
 class ObjectiveAgentRuntimeEligibilityScanReport:
     version: str
@@ -863,9 +862,19 @@ def _scan_organic_growth_route_candidate(
         "episodic_index_candidate",
     )
 
+    # V6.8.2: Resolve actual node depth from the tree before assembling step metadata.
+    # The owner node is the node currently being activated for organic routing.
+    owner_node_depth: int = 0
+    if source_node is not None:
+        try:
+            owner_node_depth = int(getattr(source_node, "depth", 0) or 0)
+        except (TypeError, ValueError):
+            owner_node_depth = 0
+
     step_metadata: dict[str, Any] = {
         "node_id": owner_node_id,
         "node_label": owner_label,
+        "node_depth": owner_node_depth,
         "parent_node_id": parent_node_id,
         "parent_node_label": parent_label,
         "fallback_target_node_id": owner_node_id,
@@ -877,8 +886,10 @@ def _scan_organic_growth_route_candidate(
         "v6_5_source_node_organic_growth_enabled": True,
         "v6_7_pulse_to_root_rule_checked": True,
         "v6_7_uphill_pulse_pending": False,
+        "v6_8_2_node_depth_injected": True,
         "v6_5_source_node_is_organic_growth_node": bool(
             source_metadata.get("v6_5_organic_growth_node", False)
+            or source_metadata.get("v6_5_organically_grown", False)
         ),
     }
 

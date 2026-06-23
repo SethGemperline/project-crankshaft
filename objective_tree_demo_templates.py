@@ -152,12 +152,13 @@ def _add_leaf_candidate(
 
 def build_default_novel_objective_tree() -> ObjectiveTree:
     """
-    Build the V6.7 default organic-growth novel demo ObjectiveTree.
+    V6.8.6: Two-node organic growth demo tree.
 
-    V6.7 strips the active proving template down to the root only.
-    All workstreams and child objectives must be grown organically.
-    The original full static scaffold remains available through
-    build_default_novel_objective_tree_static().
+    Story Outline (root, organic_growth_enabled) ->
+    Story Foundation (organic_growth_enabled, no predefined children).
+
+    Story Foundation proposes its own children organically.
+    Proposed children receive organic_growth_enabled: False.
     """
 
     tree = make_objective_tree(
@@ -167,16 +168,9 @@ def build_default_novel_objective_tree() -> ObjectiveTree:
     root = tree.add_root_node(
         label="Story Outline",
         objective_field_ref="demo_novel_root_write_a_novel",
-        description=(
-            "Demo root objective for proving Project Crankshaft can grow a "
-            "multi-level objective structure organically."
-        ),
+        description="Write a complete novel outline.",
         status=OBJECTIVE_NODE_STATUS_ACTIVE,
         created_by=DEFAULT_NOVEL_OBJECTIVE_TREE_TEMPLATE_VERSION,
-        notes=(
-            "V6.7 root-only organic demo root. All child domains must be "
-            "created through guarded organic growth."
-        ),
         metadata=_template_metadata(
             structural_level="root",
             template_role="root_grandparent",
@@ -185,7 +179,25 @@ def build_default_novel_objective_tree() -> ObjectiveTree:
 
     root.metadata["organic_growth_enabled"] = True
     root.metadata["v6_7_root_organic_growth"] = True
-    root.metadata["v6_7_root_only_organic_template"] = True
+
+    story_foundation = tree.add_child_node(
+        parent_objective_node_id=root.objective_node_id,
+        label="Story Foundation",
+        description=(
+            "Establish the foundational narrative elements: premise, genre, "
+            "theme, tone, and reader promise."
+        ),
+        status=OBJECTIVE_NODE_STATUS_PROPOSED,
+        created_by=DEFAULT_NOVEL_OBJECTIVE_TREE_TEMPLATE_VERSION,
+        metadata=_template_metadata(
+            structural_level="workstream",
+            template_role="workstream_parent",
+        ),
+    )
+
+    story_foundation.metadata["organic_growth_enabled"] = True
+    story_foundation.metadata["v6_5_organic_growth_node"] = True
+    story_foundation.metadata["v6_8_6_two_node_template"] = True
 
     validation = validate_objective_tree(tree)
 
@@ -393,9 +405,10 @@ def build_default_novel_objective_tree_static() -> ObjectiveTree:
 
 def make_demo_novel_objective_tree() -> ObjectiveTree:
     """
-    V6.7 default demo tree.
+    V6.8.6 default demo tree.
 
-    Root starts empty and grows all child domains organically.
+    Story Outline starts with one organic child: Story Foundation.
+    Story Foundation grows one level of child domains organically.
     """
 
     return build_default_novel_objective_tree()
