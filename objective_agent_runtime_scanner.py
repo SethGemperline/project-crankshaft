@@ -73,6 +73,17 @@ OBJECTIVE_AGENT_RUNTIME_SCAN_STATUS_BLOCKED = "runtime_scan_blocked"
 
 OBJECTIVE_AGENT_RUNTIME_SCAN_KIND = "objective_agent_runtime_eligibility_scan"
 
+# V6.12: Model B Condition 3 — Pressure Floor.
+# Minimum accumulated output (chars) before a node may propose children.
+# Low and lenient — safety protocol, not an intelligence constraint.
+# A node with zero accumulated output has done no work and cannot grow.
+ORGANIC_GROWTH_PRESSURE_FLOOR_CHARS: int = 100
+
+# V6.12: Context cap used for pressure ratio calculation.
+# Matches the accumulated output cap in the prompt builder.
+ORGANIC_GROWTH_CONTEXT_CAP_CHARS: int = 2000
+
+
 @dataclass(frozen=True)
 class ObjectiveAgentRuntimeEligibilityScanReport:
     version: str
@@ -312,6 +323,214 @@ def _live_candidate_material_payload(
 
 def _artifact_present(obj: Any) -> bool:
     return obj is not None
+
+
+def _v6_12_1a_pressure_text_from_value(value: Any) -> str:
+    if value is None:
+        return ""
+
+    parts: list[str] = []
+
+    def add(candidate: Any) -> None:
+        cleaned = _clean_text(candidate)
+
+        if cleaned and cleaned not in parts:
+            parts.append(cleaned)
+
+    if isinstance(value, str):
+        add(value)
+        return "\n".join(parts).strip()
+
+    if isinstance(value, list):
+        for item in value:
+            add(_v6_12_1a_pressure_text_from_value(item))
+
+        return "\n".join(parts).strip()
+
+    if isinstance(value, dict):
+        for key in [
+            "parsed_text",
+            "result_summary",
+            "raw_response",
+            "summary",
+            "text",
+            "output",
+            "result",
+            "objective_interpretation",
+            "parsed_leaf_output",
+            "compound_artifact",
+            "accepted_proposal_text",
+        ]:
+            add(value.get(key, ""))
+
+        metadata = value.get("metadata", {}) or {}
+
+        if isinstance(metadata, dict):
+            for key in [
+                "objective_interpretation",
+                "parsed_leaf_output",
+                "compound_artifact",
+                "accepted_proposal_text",
+            ]:
+                add(metadata.get(key, ""))
+
+            parsed_output = metadata.get("parsed_output", {}) or {}
+
+            if isinstance(parsed_output, dict):
+                for key in [
+                    "parsed_text",
+                    "result_summary",
+                    "raw_text",
+                    "response_text",
+                    "text",
+                    "output",
+                ]:
+                    add(parsed_output.get(key, ""))
+
+        return "\n".join(parts).strip()
+
+    for key in [
+        "parsed_text",
+        "result_summary",
+        "raw_response",
+        "summary",
+        "text",
+        "output",
+        "result",
+    ]:
+        add(getattr(value, key, ""))
+
+    return "\n".join(parts).strip()
+
+
+def _v6_12_1a_add_pressure_source(
+    sources: list[dict[str, Any]],
+    *,
+    source: str,
+    value: Any,
+) -> None:
+    text = _v6_12_1a_pressure_text_from_value(value)
+
+    if not text:
+        return
+
+    sources.append(
+        {
+            "source": _clean_text(source) or "unknown",
+            "chars": len(text),
+            "text": text,
+        }
+    )
+
+
+def _v6_12_1a_pressure_source_from_context(
+    *,
+    live_candidate_material_by_decision_point: Optional[dict[str, Any]],
+    latest_child_result_text: str = "",
+    child_contribution_index: Optional[list[Any]] = None,
+    owner_node_id: str = "",
+) -> dict[str, Any]:
+    sources: list[dict[str, Any]] = []
+
+    for decision_point in [
+        "prior_synthesis",
+        "context_pressure",
+        "answer_synthesis",
+        "compound_artifact",
+        "leaf_execution",
+        "objective_interpretation",
+        "child_results",
+        "episodic_index_candidate",
+    ]:
+        payload = _live_candidate_material_payload(
+            live_candidate_material_by_decision_point,
+            decision_point,
+        )
+        _v6_12_1a_add_pressure_source(
+            sources,
+            source=decision_point,
+            value=payload,
+        )
+
+    if isinstance(live_candidate_material_by_decision_point, dict):
+        raw_child_results = live_candidate_material_by_decision_point.get(
+            "child_results"
+        )
+        _v6_12_1a_add_pressure_source(
+            sources,
+            source="child_results_raw",
+            value=raw_child_results,
+        )
+
+    _v6_12_1a_add_pressure_source(
+        sources,
+        source="latest_child_result_text",
+        value=latest_child_result_text,
+    )
+
+    contribution_lines: list[str] = []
+    cleaned_owner_node_id = _clean_text(owner_node_id)
+
+    for contribution in list(child_contribution_index or []):
+        if not isinstance(contribution, dict):
+            continue
+
+        if not contribution.get("v5_73_child_contribution"):
+            continue
+
+        parent_id = _clean_text(contribution.get("parent_node_id", ""))
+        contributing_child_id = _clean_text(
+            contribution.get("contributing_child_node_id", "")
+        )
+
+        if cleaned_owner_node_id and (
+            parent_id != cleaned_owner_node_id
+            and contributing_child_id != cleaned_owner_node_id
+        ):
+            continue
+
+        child_label = _clean_text(
+            contribution.get("contributing_child_label", "")
+        )
+        absorbed_by = _clean_text(contribution.get("absorbed_by", ""))
+        source_result_ref = _clean_text(contribution.get("source_result_ref", ""))
+
+        line = child_label or contributing_child_id
+
+        if absorbed_by:
+            line = f"{line} contributed via {absorbed_by}".strip()
+
+        if source_result_ref:
+            line = f"{line} ({source_result_ref})".strip()
+
+        if line:
+            contribution_lines.append(line)
+
+    _v6_12_1a_add_pressure_source(
+        sources,
+        source="child_contribution_index",
+        value="\n".join(contribution_lines),
+    )
+
+    if not sources:
+        return {
+            "source": "none",
+            "chars": 0,
+            "text": "",
+            "source_count": 0,
+        }
+
+    best_source = max(
+        sources,
+        key=lambda item: int(item.get("chars", 0) or 0),
+    )
+
+    return {
+        "source": best_source.get("source", "unknown"),
+        "chars": int(best_source.get("chars", 0) or 0),
+        "text": best_source.get("text", ""),
+        "source_count": len(sources),
+    }
 
 
 def _workflow_ref(workflow: Any) -> list:
@@ -881,6 +1100,41 @@ def _scan_organic_growth_route_candidate(
         )
         return None
 
+    # V6.12.1a: Model B pressure source fallback.
+    # V6.12 originally read only prior_synthesis. That can report 0 chars
+    # even when the node has useful local context in leaf/synthesis/compound
+    # candidate material. Use the richest scanner-visible shelf before
+    # applying the floor so the guard does not smother active nodes.
+    pressure_source = _v6_12_1a_pressure_source_from_context(
+        live_candidate_material_by_decision_point=live_candidate_material_by_decision_point,
+        latest_child_result_text=latest_child_result_text,
+        child_contribution_index=trusted_child_contribution_index,
+        owner_node_id=owner_node_id,
+    )
+    accumulated_chars = int(pressure_source.get("chars", 0) or 0)
+    pressure_ratio = accumulated_chars / max(
+        ORGANIC_GROWTH_CONTEXT_CAP_CHARS,
+        1,
+    )
+    pressure_source_name = _clean_text(
+        pressure_source.get("source", "none")
+    ) or "none"
+    pressure_source_count = int(
+        pressure_source.get("source_count", 0) or 0
+    )
+
+    if accumulated_chars < ORGANIC_GROWTH_PRESSURE_FLOOR_CHARS:
+        local_warning_flags.append(
+            "v6_12_growth_blocked_pressure_floor_"
+            f"{accumulated_chars}_chars_below_"
+            f"{ORGANIC_GROWTH_PRESSURE_FLOOR_CHARS}_threshold"
+        )
+        local_warning_flags.append(
+            "v6_12_1a_pressure_floor_source_"
+            f"{pressure_source_name}"
+        )
+        return None
+
     # V6.7: Block new organic growth if uncontributed organic children exist.
     # Existing organic children must run/contribute before this parent can
     # propose or route more organic growth.
@@ -992,6 +1246,15 @@ def _scan_organic_growth_route_candidate(
         "v6_7_pulse_to_root_rule_checked": True,
         "v6_7_uphill_pulse_pending": False,
         "v6_11_pulse_to_root_condition_passed": True,
+        "v6_12_accumulated_chars": accumulated_chars,
+        "v6_12_pressure_ratio": round(pressure_ratio, 3),
+        "v6_12_pressure_floor_passed": True,
+        "v6_12_pressure_floor_threshold": ORGANIC_GROWTH_PRESSURE_FLOOR_CHARS,
+        "v6_12_1a_pressure_source": pressure_source_name,
+        "v6_12_1a_pressure_source_count": pressure_source_count,
+        "v6_12_1a_pressure_fallback_used": bool(
+            pressure_source_name != "prior_synthesis"
+        ),
         "v6_8_2_node_depth_injected": True,
         "v6_5_source_node_is_organic_growth_node": bool(
             source_metadata.get("v6_5_organic_growth_node", False)
@@ -2184,6 +2447,75 @@ def _scan_answer_uphill_candidate(
                 ]
                 synthesis_metadata["child_results"] = child_results
                 synthesis_metadata["v5_62_leaf_child_results_injected"] = True
+
+    # V6.12.1c: Answer synthesis interpretation fallback.
+    # Some organic / repeated child cycles can reach answer_uphill with
+    # child_results and prior_synthesis present but no explicit
+    # objective_interpretation candidate. The live answer synthesis handler
+    # correctly blocks without interpretation, so provide a scanner-visible
+    # fallback from the best synthesis context already present on the step.
+    if not _clean_text(synthesis_metadata.get("objective_interpretation", "")):
+        fallback_interpretation = ""
+        fallback_source = ""
+
+        prior_synthesis_text = _clean_text(
+            synthesis_metadata.get("prior_synthesis", "")
+        )
+
+        if prior_synthesis_text:
+            fallback_interpretation = prior_synthesis_text
+            fallback_source = "prior_synthesis"
+
+        if not fallback_interpretation:
+            child_result_lines: list[str] = []
+
+            for index, child_result in enumerate(
+                list(synthesis_metadata.get("child_results", []) or []),
+                start=1,
+            ):
+                if isinstance(child_result, dict):
+                    child_label = _clean_text(
+                        child_result.get("node_label", "")
+                        or child_result.get("label", "")
+                        or f"child {index}"
+                    )
+                    child_summary = _clean_text(
+                        child_result.get("summary", "")
+                        or child_result.get("parsed_text", "")
+                        or child_result.get("result_summary", "")
+                    )
+
+                    if child_summary:
+                        child_result_lines.append(
+                            f"{child_label}: {child_summary}"
+                        )
+                        continue
+
+                child_text = _clean_text(child_result)
+
+                if child_text:
+                    child_result_lines.append(child_text)
+
+            fallback_interpretation = "\n".join(child_result_lines).strip()
+            fallback_source = "child_results"
+
+        if fallback_interpretation:
+            synthesis_metadata["objective_interpretation"] = fallback_interpretation
+            synthesis_metadata["live_objective_interpretation"] = {
+                "parsed_text": fallback_interpretation,
+                "result_summary": fallback_interpretation,
+                "source_result_ref": "v6_12_1c_answer_synthesis_interpretation_fallback",
+                "metadata": {
+                    "v6_12_1c_answer_synthesis_interpretation_fallback": True,
+                    "fallback_source": fallback_source,
+                },
+            }
+            synthesis_metadata[
+                "v6_12_1c_answer_synthesis_interpretation_fallback"
+            ] = True
+            synthesis_metadata[
+                "v6_12_1c_answer_synthesis_interpretation_source"
+            ] = fallback_source
 
     return make_objective_agent_runtime_step(
         step_id=f"{scan_id}_answer_uphill",

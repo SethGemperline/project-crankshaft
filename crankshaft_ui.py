@@ -90,6 +90,7 @@ from PyQt6.QtWidgets import (
 CRANKSHAFT_UI_VERSION = "v5_41_2_pyqt6_application_shell"
 CRANKSHAFT_UI_WINDOW_TITLE = "Project Crankshaft — V5.41.6 Thin Visibility"
 CRANKSHAFT_UI_LIVE_PROVIDER_TIMEOUT_SECONDS = 300.0
+CRANKSHAFT_UI_CONTEXT_PRESSURE_CAP_CHARS = 2000
 
 def _phase_prefix_for_display(result_ref: str) -> str:
     r = str(result_ref or "")
@@ -351,6 +352,7 @@ class CrankshaftMainWindow(QMainWindow):
         self.runtime_accumulated_output_capture_metadata: dict[str, Any] = {}
         self.runtime_cycle_index: list[dict[str, Any]] = []
         self.child_contribution_index: list[dict[str, Any]] = []
+        self.context_pressure_by_node_id: dict[str, dict[str, Any]] = {}
         self.latest_spread_child_result_text: str = ""
         self._last_activated_child_id: str = ""
 
@@ -379,6 +381,7 @@ class CrankshaftMainWindow(QMainWindow):
             registry=self.runtime_registry,
             latest_trace_by_node_id=self.latest_trace_by_node_id,
             trace_registry=self.trace_registry,
+            context_pressure_by_node_id=self.context_pressure_by_node_id,
         )
 
         self.bootstrap_runtime_sources()
@@ -871,6 +874,7 @@ class CrankshaftMainWindow(QMainWindow):
             active_node_id=self.active_node_id,
             session_history=self.global_session_history,
             cycle_count=self.runtime_cycle_count,
+            context_pressure_by_node_id=self.context_pressure_by_node_id,
         )
         self.top_bar.set_agent_count(len(self.runtime_registry.states_by_node_id))
         self.top_bar.set_step_count(self.step_carryforward_state.step_count)
@@ -1404,6 +1408,130 @@ class CrankshaftMainWindow(QMainWindow):
                 ),
             },
         )
+
+        self.step_carryforward_state = replace(
+            self.step_carryforward_state,
+            live_candidate_material_by_decision_point=live_candidate_material,
+        )
+
+    def _inject_context_pressure_for_route_context(self) -> None:
+        """
+        V6.12.1b:
+        Feed UI-visible node context pressure back into scanner-visible
+        candidate material before each scan.
+
+        V6.12.1a proved the scanner could still see source_none / 0 chars
+        even when the UI gauge showed local node context. This bridges the
+        runtime context shelf into live_candidate_material_by_decision_point.
+        """
+        if self.step_carryforward_state is None:
+            return
+
+        workflow = self.step_carryforward_state.workflow or self.runtime_workflow
+
+        if workflow is None:
+            return
+
+        owner_node_id = (
+            getattr(workflow, "source_node_id", "")
+            or self.active_node_id
+            or ""
+        )
+
+        if not owner_node_id:
+            return
+
+        tree = self.map_panel.tree if self.map_panel is not None else None
+        owner_node = (
+            tree.nodes_by_id.get(owner_node_id)
+            if tree is not None
+            else None
+        )
+        owner_label = (
+            getattr(owner_node, "label", "")
+            if owner_node is not None
+            else ""
+        ) or getattr(workflow, "source_node_label", "") or owner_node_id
+
+        pressure_entry = dict(
+            self.context_pressure_by_node_id.get(owner_node_id, {}) or {}
+        )
+        context_text = str(pressure_entry.get("text", "") or "").strip()
+
+        root_node_id = (
+            getattr(tree, "root_objective_node_id", "")
+            if tree is not None
+            else ""
+        )
+
+        if (
+            not context_text
+            and owner_node_id == root_node_id
+            and str(self.runtime_accumulated_output or "").strip()
+        ):
+            context_text = str(self.runtime_accumulated_output or "").strip()
+
+        if not context_text:
+            return
+
+        cap_chars = int(
+            pressure_entry.get(
+                "cap_chars",
+                CRANKSHAFT_UI_CONTEXT_PRESSURE_CAP_CHARS,
+            )
+            or CRANKSHAFT_UI_CONTEXT_PRESSURE_CAP_CHARS
+        )
+
+        context_text = context_text[-max(1, cap_chars):].strip()
+
+        if not context_text:
+            return
+
+        live_candidate_material = dict(
+            self.step_carryforward_state.live_candidate_material_by_decision_point
+        )
+
+        existing_prior = live_candidate_material.get("prior_synthesis")
+        existing_prior_text = self._candidate_text_for_context_pressure(
+            existing_prior
+        )
+
+        context_candidate = CrankshaftLiveCandidateMaterial(
+            decision_point="context_pressure",
+            owner_node_id=owner_node_id,
+            owner_node_label=owner_label,
+            source_step_type="runtime_context_pressure",
+            source_result_ref="v6_12_1b_context_pressure_seed",
+            parsed_text=context_text,
+            raw_response=context_text,
+            metadata={
+                "v6_12_1b_runtime_pressure_context_seed": True,
+                "injected_for_scanner_pressure_floor": True,
+                "context_pressure_source": pressure_entry.get("source", ""),
+                "context_pressure_chars": len(context_text),
+                "context_pressure_cap_chars": cap_chars,
+            },
+        )
+
+        live_candidate_material["context_pressure"] = context_candidate
+
+        if not existing_prior_text:
+            live_candidate_material["prior_synthesis"] = CrankshaftLiveCandidateMaterial(
+                decision_point="prior_synthesis",
+                owner_node_id=owner_node_id,
+                owner_node_label=owner_label,
+                source_step_type="runtime_context_pressure",
+                source_result_ref="v6_12_1b_prior_synthesis_pressure_seed",
+                parsed_text=context_text,
+                raw_response=context_text,
+                metadata={
+                    "v6_12_1b_runtime_pressure_context_seed": True,
+                    "injected_for_route_context": True,
+                    "context_pressure_source": pressure_entry.get("source", ""),
+                    "context_pressure_chars": len(context_text),
+                    "context_pressure_cap_chars": cap_chars,
+                },
+            )
 
         self.step_carryforward_state = replace(
             self.step_carryforward_state,
@@ -2430,6 +2558,275 @@ class CrankshaftMainWindow(QMainWindow):
 
         self._inject_compound_artifact_for_synthesis()
         return False
+    
+    def _remember_context_pressure_for_node(
+        self,
+        *,
+        node_id: str,
+        chars: int,
+        source: str,
+        cap_chars: int = CRANKSHAFT_UI_CONTEXT_PRESSURE_CAP_CHARS,
+        text: str = "",
+    ) -> None:
+        cleaned_node_id = str(node_id or "").strip()
+
+        if not cleaned_node_id:
+            return
+
+        try:
+            cleaned_chars = max(0, int(chars or 0))
+        except (TypeError, ValueError):
+            cleaned_chars = 0
+
+        try:
+            cleaned_cap = max(1, int(cap_chars or CRANKSHAFT_UI_CONTEXT_PRESSURE_CAP_CHARS))
+        except (TypeError, ValueError):
+            cleaned_cap = CRANKSHAFT_UI_CONTEXT_PRESSURE_CAP_CHARS
+
+        cleaned_text = str(text or "").strip()
+        cleaned_source = str(source or "runtime").strip() or "runtime"
+
+        existing_entry = dict(
+            self.context_pressure_by_node_id.get(cleaned_node_id, {}) or {}
+        )
+        existing_text = str(existing_entry.get("text", "") or "").strip()
+
+        if not cleaned_text and existing_text:
+            cleaned_text = existing_text
+
+        if cleaned_text and existing_text and len(existing_text) > len(cleaned_text):
+            cleaned_text = existing_text
+            cleaned_chars = max(cleaned_chars, len(existing_text))
+            cleaned_source = f"{cleaned_source}+preserved_richer_context"
+
+        if cleaned_text and cleaned_chars <= 0:
+            cleaned_chars = len(cleaned_text)
+
+        if cleaned_text and len(cleaned_text) > cleaned_cap:
+            cleaned_text = cleaned_text[-cleaned_cap:].strip()
+            cleaned_chars = max(cleaned_chars, len(cleaned_text))
+
+        percent = int(round((cleaned_chars / max(cleaned_cap, 1)) * 100))
+        percent = max(0, min(100, percent))
+
+        self.context_pressure_by_node_id[cleaned_node_id] = {
+            "chars": cleaned_chars,
+            "cap_chars": cleaned_cap,
+            "percent": percent,
+            "ratio": round(cleaned_chars / max(cleaned_cap, 1), 3),
+            "source": cleaned_source,
+            "text": cleaned_text,
+            "v6_12_1b_context_text_available": bool(cleaned_text),
+        }
+
+    def _candidate_text_for_context_pressure(self, candidate: Any) -> str:
+        if candidate is None:
+            return ""
+
+        if isinstance(candidate, dict):
+            return str(
+                candidate.get("parsed_text")
+                or candidate.get("result_summary")
+                or candidate.get("raw_response")
+                or ""
+            ).strip()
+
+        return str(
+            getattr(candidate, "parsed_text", "")
+            or getattr(candidate, "result_summary", "")
+            or getattr(candidate, "raw_response", "")
+            or ""
+        ).strip()
+
+    def _candidate_owner_node_id_for_context_pressure(
+        self,
+        candidate: Any,
+        fallback_node_id: str,
+    ) -> str:
+        if candidate is None:
+            return fallback_node_id
+
+        if isinstance(candidate, dict):
+            return str(
+                candidate.get("owner_node_id")
+                or candidate.get("node_id")
+                or fallback_node_id
+                or ""
+            ).strip()
+
+        return str(
+            getattr(candidate, "owner_node_id", "")
+            or getattr(candidate, "node_id", "")
+            or fallback_node_id
+            or ""
+        ).strip()
+
+    def _update_context_pressure_after_step(
+        self,
+        *,
+        result: Any,
+        display_node_id: str,
+        completed_child_node_id: str,
+        child_synthesis: str,
+    ) -> None:
+        tree = self.map_panel.tree if self.map_panel is not None else None
+        root_node_id = (
+            getattr(tree, "root_objective_node_id", "")
+            if tree is not None
+            else ""
+        )
+
+        accumulated_output = str(self.runtime_accumulated_output or "").strip()
+
+        if root_node_id and accumulated_output:
+            self._remember_context_pressure_for_node(
+                node_id=root_node_id,
+                chars=len(accumulated_output),
+                source="runtime_accumulated_output",
+                text=accumulated_output,
+            )
+
+        cleaned_child_synthesis = str(child_synthesis or "").strip()
+
+        if completed_child_node_id and cleaned_child_synthesis:
+            self._remember_context_pressure_for_node(
+                node_id=completed_child_node_id,
+                chars=len(cleaned_child_synthesis),
+                source="completed_child_synthesis",
+                text=cleaned_child_synthesis,
+            )
+
+        parent_node_id = (
+            getattr(
+                self.step_carryforward_state,
+                "propagate_to_parent_node_id",
+                "",
+            )
+            or ""
+        )
+
+        if parent_node_id and cleaned_child_synthesis:
+            self._remember_context_pressure_for_node(
+                node_id=parent_node_id,
+                chars=len(cleaned_child_synthesis),
+                source="parent_received_child_synthesis",
+                text=cleaned_child_synthesis,
+            )
+
+        live_candidate_material = getattr(
+            self.step_carryforward_state,
+            "live_candidate_material_by_decision_point",
+            {},
+        ) or {}
+
+        for decision_point in (
+            "prior_synthesis",
+            "answer_synthesis",
+            "leaf_execution",
+            "compound_artifact",
+            "coherence_review_judgment",
+        ):
+            candidate = live_candidate_material.get(decision_point)
+
+            candidate_text = self._candidate_text_for_context_pressure(candidate)
+
+            if not candidate_text:
+                continue
+
+            owner_node_id = self._candidate_owner_node_id_for_context_pressure(
+                candidate,
+                display_node_id,
+            )
+
+            self._remember_context_pressure_for_node(
+                node_id=owner_node_id,
+                chars=len(candidate_text),
+                source=decision_point,
+                text=candidate_text,
+            )
+
+        artifacts_by_input_name = getattr(
+            self.step_carryforward_state,
+            "artifacts_by_input_name",
+            {},
+        ) or {}
+
+        compound_artifact_result = artifacts_by_input_name.get(
+            "compound_artifact_result"
+        )
+        compound_metadata = getattr(
+            compound_artifact_result,
+            "metadata",
+            {},
+        ) or {}
+
+        if isinstance(compound_metadata, dict):
+            compound_text = str(
+                compound_metadata.get("compound_artifact_text", "") or ""
+            ).strip()
+
+            if compound_text:
+                self._remember_context_pressure_for_node(
+                    node_id=display_node_id,
+                    chars=len(compound_text),
+                    source="compound_artifact_result",
+                    text=compound_text,
+                )
+
+        coherence_review_result = artifacts_by_input_name.get(
+            "coherence_review_result"
+        )
+        coherence_metadata = getattr(
+            coherence_review_result,
+            "metadata",
+            {},
+        ) or {}
+
+        if isinstance(coherence_metadata, dict):
+            coherence_text = str(
+                coherence_metadata.get("coherence_judgment", "") or ""
+            ).strip()
+
+            if coherence_text:
+                self._remember_context_pressure_for_node(
+                    node_id=display_node_id,
+                    chars=len(coherence_text),
+                    source="coherence_review_result",
+                    text=coherence_text,
+                )
+
+        selected_step = getattr(result, "selected_step", None)
+
+        if selected_step is None:
+            loop_report = getattr(result, "loop_run_report", None)
+            one_step_results = list(getattr(loop_report, "one_step_results", []) or [])
+
+            if one_step_results:
+                selected_step = getattr(one_step_results[-1], "selected_step", None)
+
+        step_metadata = getattr(selected_step, "metadata", {}) or {}
+
+        if isinstance(step_metadata, dict):
+            accumulated_chars = step_metadata.get("v6_12_accumulated_chars")
+
+            if accumulated_chars is not None:
+                metadata_node_id = str(
+                    step_metadata.get("node_id")
+                    or step_metadata.get("owner_node_id")
+                    or display_node_id
+                    or ""
+                ).strip()
+
+                self._remember_context_pressure_for_node(
+                    node_id=metadata_node_id,
+                    chars=accumulated_chars,
+                    source="v6_12_step_metadata",
+                    cap_chars=step_metadata.get(
+                        "v6_12_context_cap",
+                        CRANKSHAFT_UI_CONTEXT_PRESSURE_CAP_CHARS,
+                    ),
+                )
+
 
     def _current_runtime_display_node_id(self) -> str:
         selected_node_id = getattr(self.map_panel, "selected_node_id", "") or ""
@@ -2447,6 +2844,7 @@ class CrankshaftMainWindow(QMainWindow):
             active_node_id=self.active_node_id,
             session_history=self.global_session_history,
             cycle_count=self.runtime_cycle_count,
+            context_pressure_by_node_id=self.context_pressure_by_node_id,
         )
         self.diagnostic_panel.refresh_from_sources(
             tree=self.map_panel.tree,
@@ -2503,6 +2901,7 @@ class CrankshaftMainWindow(QMainWindow):
             )
     def _build_step_run_kwargs(self) -> dict[str, Any]:
         self._inject_owner_child_contribution_index_for_route_context()
+        self._inject_context_pressure_for_route_context()
         self._inject_coverage_index_for_answer_synthesis()
 
         carryforward_kwargs = self.step_carryforward_state.to_bridge_kwargs()
@@ -2905,6 +3304,13 @@ class CrankshaftMainWindow(QMainWindow):
             child_activation_id = ""
 
         self._record_child_contribution_after_consumption(result)
+
+        self._update_context_pressure_after_step(
+            result=result,
+            display_node_id=display_node_id,
+            completed_child_node_id=completed_child_node_id,
+            child_synthesis=child_synthesis,
+        )
 
         root_cycle_complete = (
             self.step_carryforward_state.last_step_type == "consume_uphill_answer"

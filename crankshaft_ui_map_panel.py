@@ -87,6 +87,9 @@ PHASE_TEXT_ROLE = Qt.ItemDataRole.UserRole + 2
 STAGE_TEXT_ROLE = Qt.ItemDataRole.UserRole + 3
 IS_ACTIVE_ROLE = Qt.ItemDataRole.UserRole + 4
 DEPTH_ROLE = Qt.ItemDataRole.UserRole + 5
+CONTEXT_PRESSURE_ROLE = Qt.ItemDataRole.UserRole + 6
+
+CRANKSHAFT_CONTEXT_PRESSURE_CAP_CHARS: int = 2000
 
 
 @dataclass(frozen=True)
@@ -109,6 +112,12 @@ class CrankshaftMapNodeRecord:
     is_paused: bool = False
     agent_id: str = ""
     role: str = ""
+
+    context_chars: int = 0
+    context_cap_chars: int = CRANKSHAFT_CONTEXT_PRESSURE_CAP_CHARS
+    context_percent: int = 0
+    context_display: str = "0%"
+    context_source: str = "none"
 
     warning_flags: list[str] = field(default_factory=list)
     blocking_flags: list[str] = field(default_factory=list)
@@ -507,6 +516,108 @@ def _index_session_history(history: list[dict[str, Any]]) -> dict[str, list[dict
 
     return result
 
+
+def _safe_int(value: Any, default: int = 0) -> int:
+    try:
+        return int(value or default)
+    except (TypeError, ValueError):
+        return default
+
+
+def _first_present(mapping: dict[str, Any], *keys: str) -> Any:
+    for key in keys:
+        if key in mapping and mapping.get(key) is not None:
+            return mapping.get(key)
+
+    return None
+
+
+def _context_pressure_for_node(
+    *,
+    context_pressure_by_node_id: Optional[dict[str, Any]],
+    node_id: str,
+) -> dict[str, Any]:
+    raw = {}
+
+    if isinstance(context_pressure_by_node_id, dict):
+        raw_value = context_pressure_by_node_id.get(node_id, {})
+
+        if isinstance(raw_value, dict):
+            raw = dict(raw_value)
+        elif raw_value is not None:
+            raw = {"chars": raw_value}
+
+    cap_chars = _safe_int(
+        _first_present(
+            raw,
+            "cap_chars",
+            "context_cap_chars",
+            "cap",
+        ),
+        CRANKSHAFT_CONTEXT_PRESSURE_CAP_CHARS,
+    )
+
+    if cap_chars <= 0:
+        cap_chars = CRANKSHAFT_CONTEXT_PRESSURE_CAP_CHARS
+
+    chars = _safe_int(
+        _first_present(
+            raw,
+            "chars",
+            "context_chars",
+            "accumulated_chars",
+            "v6_12_accumulated_chars",
+        ),
+        0,
+    )
+
+    explicit_percent = _first_present(
+        raw,
+        "percent",
+        "context_percent",
+        "pressure_percent",
+    )
+    ratio = _first_present(
+        raw,
+        "ratio",
+        "pressure_ratio",
+        "v6_12_pressure_ratio",
+    )
+
+    if explicit_percent is not None:
+        percent = _safe_int(explicit_percent, 0)
+    elif ratio is not None:
+        try:
+            percent = int(round(float(ratio) * 100))
+        except (TypeError, ValueError):
+            percent = int(round((chars / max(cap_chars, 1)) * 100))
+    else:
+        percent = int(round((chars / max(cap_chars, 1)) * 100))
+
+    percent = max(0, min(100, percent))
+
+    return {
+        "chars": max(0, chars),
+        "cap_chars": cap_chars,
+        "percent": percent,
+        "display": f"{percent}%",
+        "source": _clean_text(raw.get("source", "")) or "none",
+    }
+
+
+def _context_pressure_color(percent: int) -> str:
+    if percent >= 90:
+        return "#C0392B"
+
+    if percent >= 70:
+        return "#E67E22"
+
+    if percent >= 10:
+        return "#27AE60"
+
+    return "#888888"
+
+
 class CrankshaftNodeRowDelegate(QStyledItemDelegate):
     """
     Paints only the node label column as a compact card accent.
@@ -603,6 +714,7 @@ def build_map_node_records(
     trace_registry: Optional[CrankshaftTraceRegistry] = None,
     session_history_by_node_id: Optional[dict[str, list[dict[str, Any]]]] = None,
     active_node_id: str = "",
+    context_pressure_by_node_id: Optional[dict[str, Any]] = None,
 ) -> list[CrankshaftMapNodeRecord]:
     records: list[CrankshaftMapNodeRecord] = []
     session_history_by_node_id = dict(session_history_by_node_id or {})
@@ -664,6 +776,11 @@ def build_map_node_records(
         elif active_node_id and node_id == active_node_id:
             agent_status = AGENT_STATUS_ACTIVE
 
+        context_pressure = _context_pressure_for_node(
+            context_pressure_by_node_id=context_pressure_by_node_id,
+            node_id=node_id,
+        )
+
         records.append(
             CrankshaftMapNodeRecord(
                 node_id=node_id,
@@ -682,6 +799,11 @@ def build_map_node_records(
                 is_paused=blocking_state == "paused",
                 agent_id=_agent_id_for_node(registry, node_id),
                 role=_agent_role_for_node(registry, node_id),
+                context_chars=context_pressure["chars"],
+                context_cap_chars=context_pressure["cap_chars"],
+                context_percent=context_pressure["percent"],
+                context_display=context_pressure["display"],
+                context_source=context_pressure["source"],
                 blocking_flags=blocking_flags,
             )
         )
@@ -698,6 +820,7 @@ class CrankshaftObjectiveAgentMapPanel(QFrame):
         registry: Any = None,
         latest_trace_by_node_id: Optional[dict[str, Any]] = None,
         trace_registry: Optional[CrankshaftTraceRegistry] = None,
+        context_pressure_by_node_id: Optional[dict[str, Any]] = None,
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(parent)
@@ -713,6 +836,9 @@ class CrankshaftObjectiveAgentMapPanel(QFrame):
         self.active_node_id = ""
         self.cycle_count: int = 0
         self.session_history_by_node_id: dict[str, list[dict[str, Any]]] = {}
+        self.context_pressure_by_node_id: dict[str, Any] = dict(
+            context_pressure_by_node_id or {}
+        )
 
         layout = QVBoxLayout()
         layout.setContentsMargins(12, 12, 12, 12)
@@ -726,8 +852,8 @@ class CrankshaftObjectiveAgentMapPanel(QFrame):
 
         self.tree_widget = QTreeWidget()
         self.tree_widget.setObjectName("crankshaft_objective_agent_tree")
-        self.tree_widget.setColumnCount(4)
-        self.tree_widget.setHeaderLabels(["Node", "Agent", "Stage", "Phase"])
+        self.tree_widget.setColumnCount(5)
+        self.tree_widget.setHeaderLabels(["Node", "Agent", "Context", "Stage", "Phase"])
 
         self._row_delegate = CrankshaftNodeRowDelegate(self.tree_widget)
         self.tree_widget.setItemDelegate(self._row_delegate)
@@ -758,6 +884,7 @@ class CrankshaftObjectiveAgentMapPanel(QFrame):
         active_node_id: str = "",
         session_history: Optional[list[dict[str, Any]]] = None,
         cycle_count: int = 0,
+        context_pressure_by_node_id: Optional[dict[str, Any]] = None,
     ) -> None:
         if tree is not None:
             self.tree = tree
@@ -782,6 +909,9 @@ class CrankshaftObjectiveAgentMapPanel(QFrame):
             list(session_history or [])
         )
 
+        if context_pressure_by_node_id is not None:
+            self.context_pressure_by_node_id = dict(context_pressure_by_node_id)
+
         self._render_tree()
 
     def _render_tree(self) -> None:
@@ -797,6 +927,7 @@ class CrankshaftObjectiveAgentMapPanel(QFrame):
                 trace_registry=self.trace_registry,
                 session_history_by_node_id=self.session_history_by_node_id,
                 active_node_id=self.active_node_id,
+                context_pressure_by_node_id=self.context_pressure_by_node_id,
             )
         }
 
@@ -817,6 +948,7 @@ class CrankshaftObjectiveAgentMapPanel(QFrame):
                 [
                     record.label,
                     _status_label(record.agent_status),
+                    record.context_display,
                     record.map_stage_display,
                     phase_text,
                 ]
@@ -829,6 +961,13 @@ class CrankshaftObjectiveAgentMapPanel(QFrame):
             item.setToolTip(1, f"Agent status: {_status_label(record.agent_status)}")
             item.setToolTip(
                 2,
+                "Context pressure: "
+                f"{record.context_display}\n"
+                f"Chars: {record.context_chars}/{record.context_cap_chars}\n"
+                f"Source: {record.context_source}",
+            )
+            item.setToolTip(
+                3,
                 "Current backbone stage: "
                 f"{record.current_backbone_stage}\n"
                 f"Blocking state: {record.blocking_state}\n"
@@ -836,12 +975,16 @@ class CrankshaftObjectiveAgentMapPanel(QFrame):
                 f"Blocking flags: {', '.join(record.blocking_flags) if record.blocking_flags else 'none'}",
             )
             item.setToolTip(
-                3,
+                4,
                 f"Phase: {phase_text or 'none'}",
             )
             item.setBackground(1, _status_brush(record.agent_status))
-            item.setBackground(2, _stage_brush(record.blocking_state))
-            item.setForeground(3, QBrush(QColor(_phase_color(phase_text))))
+            item.setForeground(
+                2,
+                QBrush(QColor(_context_pressure_color(record.context_percent))),
+            )
+            item.setBackground(3, _stage_brush(record.blocking_state))
+            item.setForeground(4, QBrush(QColor(_phase_color(phase_text))))
 
             if node_id == self.active_node_id:
                 font = item.font(0)
@@ -850,6 +993,7 @@ class CrankshaftObjectiveAgentMapPanel(QFrame):
                 item.setFont(1, font)
                 item.setFont(2, font)
                 item.setFont(3, font)
+                item.setFont(4, font)
 
             items_by_node_id[node_id] = item
 
@@ -863,8 +1007,9 @@ class CrankshaftObjectiveAgentMapPanel(QFrame):
         self.tree_widget.expandAll()
         self.tree_widget.setColumnWidth(0, 280)
         self.tree_widget.setColumnWidth(1, 78)
-        self.tree_widget.setColumnWidth(2, 190)
-        self.tree_widget.setColumnWidth(3, 130)
+        self.tree_widget.setColumnWidth(2, 72)
+        self.tree_widget.setColumnWidth(3, 190)
+        self.tree_widget.setColumnWidth(4, 130)
 
         cycle_str = (
             f" | Cycle {self.cycle_count}"
