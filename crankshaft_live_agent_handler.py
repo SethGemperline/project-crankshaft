@@ -2194,6 +2194,57 @@ def make_live_answer_synthesis_handler(
             and not is_leaf_like_synthesis_node
         )
 
+        # V6.9.1: Detect whether organic growth is active in this tree.
+        # Prefer the scanner-propagated answer_uphill metadata flag. Fall back
+        # to tree inspection only when the tree object is actually present.
+        step_metadata = getattr(step, "metadata", {}) or {}
+
+        if not isinstance(step_metadata, dict):
+            step_metadata = {}
+
+        objective_tree = (
+            getattr(step, "tree", None)
+            or getattr(step, "objective_tree", None)
+            or step_metadata.get("tree")
+            or step_metadata.get("objective_tree")
+        )
+
+        organic_growth_active = _step_metadata_bool(
+            step,
+            "v6_9_1_organic_growth_active",
+        )
+        organic_growth_active_source = ""
+
+        if "v6_9_1_organic_growth_active" in step_metadata:
+            organic_growth_active_source = "answer_uphill_step_metadata"
+
+        if not organic_growth_active:
+            organic_growth_active = _step_metadata_bool(
+                step,
+                "organic_growth_active",
+            )
+
+            if organic_growth_active:
+                organic_growth_active_source = "answer_uphill_step_metadata_alias"
+
+        if not organic_growth_active and objective_tree is not None:
+            nodes_by_id = getattr(objective_tree, "nodes_by_id", {}) or {}
+
+            if isinstance(nodes_by_id, dict):
+                for node_obj in nodes_by_id.values():
+                    node_meta = getattr(node_obj, "metadata", {}) or {}
+
+                    if (
+                        isinstance(node_meta, dict)
+                        and node_meta.get("organic_growth_enabled")
+                    ):
+                        organic_growth_active = True
+                        organic_growth_active_source = "objective_tree_metadata"
+                        break
+
+        if not organic_growth_active_source:
+            organic_growth_active_source = "not_detected"
+
         prompt_result = build_answer_synthesis_prompt(
             node=objective_node,
             parent_node=parent_node,
@@ -2206,6 +2257,7 @@ def make_live_answer_synthesis_handler(
             parallel_coherence_review=parallel_coherence_review,
             child_nodes=child_nodes,
             child_contribution_index=child_contribution_index,
+            organic_growth_active=organic_growth_active,
         )
         prompt_blockers = validate_crankshaft_prompt_build_result(prompt_result)
 
@@ -2349,6 +2401,7 @@ def make_live_answer_synthesis_handler(
         )
         loop_complete = bool(
             is_root_node
+            and not organic_growth_active
             and completion_text.upper().startswith("YES")
         )
 
@@ -2394,10 +2447,16 @@ def make_live_answer_synthesis_handler(
                     "v5_71_parallel_coherence_review_present": bool(
                         parallel_coherence_review
                     ),
-                    "v5_72_completion_evaluation_present": bool(is_root_node),
+                    "v5_72_completion_evaluation_present": bool(
+                        is_root_node and not organic_growth_active
+                    ),
                     "v5_72_completion_text": completion_text,
-                    "v5_72_1_completion_threshold_tightened": bool(is_root_node),
-                    "v5_74_completion_semantics_updated": bool(is_root_node),
+                    "v5_72_1_completion_threshold_tightened": bool(
+                        is_root_node and not organic_growth_active
+                    ),
+                    "v5_74_completion_semantics_updated": bool(
+                        is_root_node and not organic_growth_active
+                    ),
                     "v5_74_coverage_signal_used": bool(
                         getattr(
                             prompt_result.prompt_record,
@@ -2407,6 +2466,18 @@ def make_live_answer_synthesis_handler(
                     ),
                     "v5_74_child_contribution_count_at_synthesis": len(
                         child_contribution_index
+                    ),
+                    "v6_9_1_organic_growth_active": bool(organic_growth_active),
+                    "v6_9_1_organic_growth_active_source": (
+                        organic_growth_active_source
+                    ),
+                    "v6_9_1_completion_suppressed": bool(
+                        is_root_node and organic_growth_active
+                    ),
+                    "v6_9_1_completion_text_ignored": bool(
+                        is_root_node
+                        and organic_growth_active
+                        and completion_text
                     ),
                     "loop_complete": bool(loop_complete),
                     "loop_complete_reason": completion_reason,

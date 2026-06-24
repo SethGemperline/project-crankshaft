@@ -423,18 +423,6 @@ def _coverage_map_lines(
         "that section may contain only the latest packet."
     )
 
-    lines.append("")
-    lines.extend(
-        [
-            "Unaddressed children take routing priority.",
-            "Children marked 'exists — not yet contributed' are created and waiting — route",
-            "  to them before proposing new children.",
-            "Children marked 'NOT YET ADDRESSED' have no child node yet — consider",
-            "  proposing one if your domain requires that decomposition.",
-            "Prefer created-but-uncontributed children; revisit contributed children only with a clear ROUTING_REASON.",
-        ]
-    )
-
     return lines
 
 def _record(
@@ -843,6 +831,8 @@ def build_objective_interpretation_prompt(
             "v6_7_2_organic_sibling_expansion_policy": bool(
                 child_proposal_available
             ),
+            "v6_9_coverage_map_routing_instructions_removed": True,
+            "v6_9_td_002_closed": True,
             "agent_cycle_index": agent_cycle_index,
             "agent_last_assignment_present": bool(cleaned_last_assignment),
             "agent_last_artifact_ref_present": bool(cleaned_artifact_ref),
@@ -1120,6 +1110,8 @@ def build_child_proposal_prompt(
             "v6_7_2_organic_sibling_expansion_prompt": bool(
                 child_proposal_available
             ),
+            "v6_9_coverage_map_routing_instructions_removed": True,
+            "v6_9_td_002_closed": True,
         },
     )
 
@@ -1143,6 +1135,7 @@ def build_answer_synthesis_prompt(
     parallel_coherence_review: str = "",
     child_nodes: Optional[list[Any]] = None,
     child_contribution_index: Optional[list[dict[str, Any]]] = None,
+    organic_growth_active: bool = False,
 ) -> CrankshaftPromptBuildResult:
     """
     Build the V5.45/V5.67/V5.70 answer synthesis prompt.
@@ -1246,7 +1239,10 @@ def build_answer_synthesis_prompt(
             ]
         )
 
-    if is_root:
+    # V6.9.1: Suppress completion evaluation during organic growth runs.
+    # Organic trees never complete by coverage — they mature into production.
+    # Completion redesign is deferred to V9 production system boundary.
+    if is_root and not organic_growth_active:
         response_format_lines.extend(
             [
                 "",
@@ -1315,6 +1311,10 @@ def build_answer_synthesis_prompt(
             "v5_74_coverage_signal_used": bool(is_root and root_coverage_lines),
             "v5_74_child_contribution_count_at_synthesis": len(
                 child_contribution_index
+            ),
+            "v6_9_1_organic_growth_active": bool(organic_growth_active),
+            "v6_9_1_completion_suppressed": bool(
+                is_root and organic_growth_active
             ),
         },
     )

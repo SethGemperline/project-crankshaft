@@ -241,6 +241,40 @@ def _workflow_source_organic_growth_enabled(
     return bool(metadata.get("organic_growth_enabled", False))
 
 
+def _objective_tree_has_organic_growth_enabled(objective_tree: Any) -> bool:
+    """
+    V6.9.1: Tree-wide organic-growth detector.
+
+    Answer-uphill steps do not reliably carry the ObjectiveTree object into
+    the live handler. The scanner has the tree here, so inject a stable boolean
+    into answer_uphill step metadata.
+    """
+    if objective_tree is None:
+        return False
+
+    nodes_by_id = getattr(objective_tree, "nodes_by_id", {}) or {}
+
+    if isinstance(objective_tree, dict):
+        nodes_by_id = objective_tree.get("nodes_by_id", {}) or {}
+
+    if not isinstance(nodes_by_id, dict):
+        return False
+
+    for node_obj in nodes_by_id.values():
+        node_metadata = getattr(node_obj, "metadata", {}) or {}
+
+        if isinstance(node_obj, dict):
+            node_metadata = node_obj.get("metadata", {}) or {}
+
+        if (
+            isinstance(node_metadata, dict)
+            and node_metadata.get("organic_growth_enabled")
+        ):
+            return True
+
+    return False
+
+
 def _object_to_dict(value: Any) -> Any:
     if value is None:
         return None
@@ -1982,6 +2016,21 @@ def _scan_answer_uphill_candidate(
                     synthesis_metadata["child_nodes"] = child_node_dicts
                     synthesis_metadata["v5_74_1_child_nodes_injected"] = True
                     synthesis_metadata["v5_74_1_child_node_count"] = len(child_node_dicts)
+
+    # V6.9.1: Propagate tree-wide organic-growth state into answer_uphill
+    # metadata. The live answer synthesis handler cannot reliably recover the
+    # ObjectiveTree object from the step, so this is the stable seam.
+    organic_growth_active = _objective_tree_has_organic_growth_enabled(
+        objective_tree
+    )
+    synthesis_metadata["v6_9_1_organic_growth_active"] = bool(
+        organic_growth_active
+    )
+    synthesis_metadata["v6_9_1_organic_growth_active_source"] = (
+        "objective_tree_metadata"
+        if organic_growth_active
+        else "objective_tree_metadata_false_or_unavailable"
+    )
 
     # V5.62.2: Also inject leaf execution result as child_results if present
     # and child_results not already populated.
