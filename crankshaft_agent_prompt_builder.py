@@ -743,9 +743,6 @@ def build_objective_interpretation_prompt(
                 "=== ORGANIC EXPANSION POLICY ===",
                 "child_proposal_available: true",
                 "Existing contributed children are not the whole objective.",
-                "If every existing child has already contributed, look for a missing sibling domain before revisiting a contributed child.",
-                "Prefer proposing a new complementary child domain over sending more work to a contributed child.",
-                "Only revisit a contributed child when the accumulated output shows a specific dependency that cannot be handled by a new sibling domain.",
             ]
         )
 
@@ -758,9 +755,6 @@ def build_objective_interpretation_prompt(
                 "",
                 "This is the current state of the task. Do not contradict or restart it.",
                 "Identify what is still missing or incomplete.",
-                "Delegate the next question to the child best positioned to address that gap.",
-                "If a prior cycle already addressed a domain, only revisit it if there is a",
-                "specific reason based on the accumulated output above.",
             ]
         )
 
@@ -833,6 +827,8 @@ def build_objective_interpretation_prompt(
             ),
             "v6_9_coverage_map_routing_instructions_removed": True,
             "v6_9_td_002_closed": True,
+            "v6_10_prompt_bias_removed": True,
+            "v6_10_behavioral_directives_stripped": True,
             "agent_cycle_index": agent_cycle_index,
             "agent_last_assignment_present": bool(cleaned_last_assignment),
             "agent_last_artifact_ref_present": bool(cleaned_artifact_ref),
@@ -962,15 +958,6 @@ def build_child_proposal_prompt(
                 "PROPOSE_CHILD: [label]",
                 "CHILD_DESCRIPTION: [one sentence — what this child domain is responsible for]",
                 "CHILD_REASON: [why this decomposition serves your objective]",
-                "",
-                "You may propose multiple children by repeating PROPOSE_CHILD blocks.",
-                "If CHILD COVERAGE shows an existing child is 'exists — not yet contributed',",
-                "route to that child with TARGET/PROPOSAL before proposing more children.",
-                "If all existing children have already contributed and the objective is still incomplete,",
-                "prefer PROPOSE_CHILD for a new complementary sibling domain.",
-                "Do not keep routing to the same contributed child merely to refine it.",
-                "A TARGET to a contributed child requires ROUTING_REASON with a specific dependency",
-                "that cannot be handled by a new sibling domain.",
             ]
         )
 
@@ -1112,6 +1099,8 @@ def build_child_proposal_prompt(
             ),
             "v6_9_coverage_map_routing_instructions_removed": True,
             "v6_9_td_002_closed": True,
+            "v6_10_prompt_bias_removed": True,
+            "v6_10_behavioral_directives_stripped": True,
         },
     )
 
