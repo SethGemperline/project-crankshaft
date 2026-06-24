@@ -260,8 +260,7 @@ def _domain_authority_lines(
             lines.append(f"Scope: {description}")
 
         lines.append(
-            "Decompose this domain and integrate what your children produce."
-            " Do not execute directly."
+            "You own this domain's contribution within the larger objective."
         )
 
     return lines

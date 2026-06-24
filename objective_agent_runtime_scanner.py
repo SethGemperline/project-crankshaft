@@ -675,6 +675,14 @@ def _scan_route_child_question_candidate(
         metadata=step_metadata,
     )
 
+def _v6_11_1_int_from_contribution(value: Any) -> int:
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+
 def _scan_organic_growth_route_candidate(
     *,
     scan_id: str,
@@ -810,6 +818,69 @@ def _scan_organic_growth_route_candidate(
                     raw_child_contribution_index
                 )
 
+    # V6.11.1 Model B Condition 2: Node-count growth lock.
+    # When the tree grew since the last root contribution, lock further
+    # organic growth. The newly created node must contribute to root before
+    # growth reopens.
+    nodes_by_id_for_count = getattr(objective_tree, "nodes_by_id", {}) or {}
+    current_node_count = (
+        len(nodes_by_id_for_count)
+        if isinstance(nodes_by_id_for_count, dict)
+        else 0
+    )
+
+    root_node_id = _clean_text(
+        getattr(objective_tree, "root_objective_node_id", "") or ""
+    )
+    last_root_contribution_tree_size = 0
+
+    for contribution in reversed(list(trusted_child_contribution_index or [])):
+        if not isinstance(contribution, dict):
+            continue
+
+        if not contribution.get("v5_73_child_contribution"):
+            continue
+
+        parent_id = _clean_text(contribution.get("parent_node_id", ""))
+
+        if parent_id == root_node_id or not parent_id:
+            last_root_contribution_tree_size = (
+                _v6_11_1_int_from_contribution(
+                    contribution.get("tree_node_count_at_contribution", 0)
+                )
+            )
+            break
+
+    organic_node_exists_without_root_contribution = False
+
+    if isinstance(nodes_by_id_for_count, dict):
+        for node_obj in nodes_by_id_for_count.values():
+            node_metadata = getattr(node_obj, "metadata", {}) or {}
+
+            if not isinstance(node_metadata, dict):
+                node_metadata = {}
+
+            if (
+                node_metadata.get("v6_5_organically_grown")
+                or node_metadata.get("v6_11_recursive_depth_enabled")
+            ):
+                organic_node_exists_without_root_contribution = True
+                break
+
+    tree_grew_since_last_root_contribution = bool(
+        current_node_count > last_root_contribution_tree_size
+        and (
+            last_root_contribution_tree_size > 0
+            or organic_node_exists_without_root_contribution
+        )
+    )
+
+    if tree_grew_since_last_root_contribution:
+        local_warning_flags.append(
+            "v6_11_1_growth_locked_tree_grew_since_last_root_contribution"
+        )
+        return None
+
     # V6.7: Block new organic growth if uncontributed organic children exist.
     # Existing organic children must run/contribute before this parent can
     # propose or route more organic growth.
@@ -920,6 +991,7 @@ def _scan_organic_growth_route_candidate(
         "v6_5_source_node_organic_growth_enabled": True,
         "v6_7_pulse_to_root_rule_checked": True,
         "v6_7_uphill_pulse_pending": False,
+        "v6_11_pulse_to_root_condition_passed": True,
         "v6_8_2_node_depth_injected": True,
         "v6_5_source_node_is_organic_growth_node": bool(
             source_metadata.get("v6_5_organic_growth_node", False)
@@ -1048,7 +1120,7 @@ def _scan_organic_growth_route_candidate(
         rationale=(
             "Organic child proposal auto-accepted. Completing guarded tree growth route."
             if step_metadata.get("v5_48_auto_accepted_proposal")
-            else "Organic growth is enabled for this node; route existing children or propose missing domains."
+            else "Organic growth is enabled for this node."
         ),
         source_refs=[
             make_runtime_step_ref(
@@ -1079,7 +1151,7 @@ def _scan_organic_growth_route_candidate(
         eligibility_reason=(
             "Live organic child proposal was auto-accepted for route completion."
             if step_metadata.get("v5_48_auto_accepted_proposal")
-            else "Organic growth node is ready to route existing children or propose child domains."
+            else "Organic growth node is active and ready."
         ),
         priority=105,
         scanner_id=scan_id,
@@ -1360,11 +1432,61 @@ def _scan_execute_leaf_candidate(
     leaf_execution_result: Any,
     workflow: Any,
     objective_tree: Any = None,
+    warning_flags: Optional[list[str]] = None,
 ) -> Optional[ObjectiveAgentRuntimeStep]:
-    if _workflow_source_organic_growth_enabled(
+    # V6.11.1a: Organic nodes are allowed to execute local leaf tasks.
+    # V6.11.1's growth lock blocks additional child proposal after tree growth;
+    # without this fallback, the newly created organic child has no eligible
+    # non-pause step. Root leaf execution is still blocked below.
+    source_is_organic_growth_node = _workflow_source_organic_growth_enabled(
         workflow=workflow,
         objective_tree=objective_tree,
-    ):
+    )
+
+    # V6.11: Root nodes synthesize — they do not execute leaf tasks directly.
+    # A root node that has reached execute_leaf has lost its identity.
+    # Block it and let the synthesis path handle it instead.
+    local_warning_flags = warning_flags if warning_flags is not None else []
+
+    source_node = _workflow_source_node_from_objective_tree(
+        workflow=workflow,
+        objective_tree=objective_tree,
+    )
+
+    source_node_id = _text_attr(workflow, "source_node_id")
+    parent_source_node_id = (
+        _text_attr(workflow, "parent_source_node_id")
+        or _text_attr(workflow, "parent_node_id")
+    )
+    root_node_id = _text_attr(objective_tree, "root_objective_node_id")
+
+    source_node_depth: Optional[int] = None
+    workflow_node_depth = getattr(workflow, "node_depth", None)
+
+    if workflow_node_depth is not None:
+        source_node_depth = _int_attr(workflow, "node_depth")
+
+    if source_node_depth is None and source_node is not None:
+        source_depth = getattr(source_node, "depth", None)
+
+        if source_depth is not None:
+            try:
+                source_node_depth = int(source_depth)
+            except (TypeError, ValueError):
+                source_node_depth = None
+
+    is_root_leaf_executor = bool(
+        (source_node_depth == 0 and source_node_id)
+        or (root_node_id and source_node_id == root_node_id)
+        or (
+            parent_source_node_id
+            and source_node_id
+            and parent_source_node_id == source_node_id
+        )
+    )
+
+    if is_root_leaf_executor:
+        local_warning_flags.append("v6_11_root_leaf_execution_blocked")
         return None
 
     if not pending_leaf_task_ids:
@@ -1430,6 +1552,9 @@ def _scan_execute_leaf_candidate(
             "v6_2_artifact_type_injected": bool(artifact_type),
             "v5_62_6_leaf_task_grounded": True,
             "v5_65_organic_leaf_task": True,
+            "v6_11_1a_organic_leaf_execution_unblocked": bool(
+                source_is_organic_growth_node
+            ),
         },
         eligible=True,
         eligibility_reason="Pending leaf tasks are available for execution.",
@@ -2360,6 +2485,7 @@ def scan_runtime_eligible_steps(
             leaf_execution_result=leaf_execution_result,
             workflow=workflow,
             objective_tree=objective_tree,
+            warning_flags=warning_flags,
         ),
         _scan_consume_leaf_result_candidate(
             scan_id=cleaned_scan_id,

@@ -917,8 +917,7 @@ class CrankshaftMainWindow(QMainWindow):
             parent_source_node_id=root_node_id,
             parent_source_node_label=root_label,
             parent_question_text=(
-                f"Organically decompose {root_label} into the child domains "
-                "needed to fulfill this objective."
+                f"Address the objective: {root_label}"
             ),
             strategy_decision="route_child_question",
             status="bootstrapped",
@@ -2245,6 +2244,12 @@ class CrankshaftMainWindow(QMainWindow):
             else ""
         ) or parent_id
 
+        tree_node_count = (
+            len(getattr(tree, "nodes_by_id", {}) or {})
+            if tree is not None
+            else 0
+        )
+
         contribution_entry = {
             "contributing_child_node_id": completed_child_node_id,
             "contributing_child_label": contrib_label,
@@ -2253,6 +2258,8 @@ class CrankshaftMainWindow(QMainWindow):
             "contribution_cycle": self.runtime_cycle_count,
             "absorbed_by": absorbed_by,
             "source_result_ref": source_result_ref,
+            "tree_node_count_at_contribution": tree_node_count,
+            "v6_11_1_node_count_recorded": True,
             "v5_73_child_contribution": True,
             "v6_6_1_parent_scoped_contribution": bool(parent_id),
         }

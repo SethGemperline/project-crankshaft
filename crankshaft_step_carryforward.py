@@ -648,6 +648,22 @@ def _extract_proposed_children_from_proposal_text(
 
     return children
 
+def _fallback_organic_child_label(
+    *,
+    source_label: str,
+    artifact_type: str = "",
+) -> str:
+    cleaned_source = _clean_text(source_label)
+    cleaned_artifact_type = _clean_text(artifact_type)
+
+    if cleaned_artifact_type:
+        if cleaned_artifact_type.lower() != cleaned_source.lower():
+            return cleaned_artifact_type
+
+    if cleaned_source:
+        return f"{cleaned_source} Work Packet"
+
+    return "Organic Work Packet"
 
 def _bridge_organic_growth_allowed(bridge_result: Any) -> bool:
     metadata = _metadata_from_source(bridge_result)
@@ -1426,6 +1442,25 @@ def update_step_carryforward_after_bridge_result(
                     proposal_body = _extract_proposal_body(
                         spread_full_proposal_text
                     )
+                    artifact_type = _extract_artifact_type_from_proposal_text(
+                        spread_full_proposal_text
+                    )
+
+                    source_label = _clean_text(
+                        getattr(source_node, "label", "")
+                    )
+
+                    if (
+                        source_label
+                        and missing_label.lower() == source_label.lower()
+                    ):
+                        missing_label = _fallback_organic_child_label(
+                            source_label=source_label,
+                            artifact_type=artifact_type,
+                        )
+                        warning_flags.append(
+                            "v6_11_1b_missing_target_self_label_rewritten"
+                        )
 
                     proposed_children = [
                         {
@@ -1538,6 +1573,24 @@ def update_step_carryforward_after_bridge_result(
                     if not child_label:
                         continue
 
+                    source_label = _clean_text(
+                        getattr(source_node, "label", "")
+                    )
+
+                    if (
+                        source_label
+                        and child_label.lower() == source_label.lower()
+                    ):
+                        child_label = _fallback_organic_child_label(
+                            source_label=source_label,
+                            artifact_type=_extract_artifact_type_from_proposal_text(
+                                spread_full_proposal_text
+                            ),
+                        )
+                        warning_flags.append(
+                            "v6_11_1b_proposed_child_self_label_rewritten"
+                        )
+
                     if child_label.lower() in existing_child_labels:
                         warning_flags.append(
                             f"v6_5_proposed_child_duplicate_skipped_{child_label}"
@@ -1552,7 +1605,8 @@ def update_step_carryforward_after_bridge_result(
                         created_by="organic_growth_v6_5",
                         notes=child_reason,
                         metadata={
-                            "organic_growth_enabled": False,
+                            "organic_growth_enabled": True,
+                            "v6_11_recursive_depth_enabled": True,
                             "v6_5_organically_grown": True,
                             "v6_5_parent_label": _clean_text(
                                 getattr(source_node, "label", "")
