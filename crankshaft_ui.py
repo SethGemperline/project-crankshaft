@@ -92,6 +92,68 @@ CRANKSHAFT_UI_WINDOW_TITLE = "Project Crankshaft — V5.41.6 Thin Visibility"
 CRANKSHAFT_UI_LIVE_PROVIDER_TIMEOUT_SECONDS = 300.0
 CRANKSHAFT_UI_CONTEXT_PRESSURE_CAP_CHARS = 2000
 
+
+def _build_conductor_index(
+    child_contribution_index: list[dict[str, Any]],
+    cap_chars: int = 2000,
+) -> str:
+    """
+    V6.13: Build root accumulated output as a structured conductor index.
+
+    Each contributing child gets one entry showing what it produced.
+    Most recent contribution per child label wins when deduplicating.
+    Total output stays within cap_chars.
+    """
+    seen: dict[str, dict[str, Any]] = {}
+
+    for entry in list(child_contribution_index or []):
+        if not isinstance(entry, dict):
+            continue
+
+        label = str(entry.get("contributing_child_label", "") or "").strip()
+        summary = str(entry.get("contribution_synthesis_summary", "") or "").strip()
+
+        if label and summary:
+            seen[label] = entry
+
+    if not seen:
+        return ""
+
+    lines: list[str] = []
+
+    for label, entry in seen.items():
+        cycle = entry.get("contribution_cycle", "?")
+        summary = str(entry.get("contribution_synthesis_summary", "") or "").strip()
+        parent = str(entry.get("parent_node_label", "") or "").strip()
+        parent_str = f" (via {parent})" if parent else ""
+
+        lines.append(f"[{label}{parent_str} — cycle {cycle}]\n{summary}")
+
+    index_text = "\n\n".join(lines).strip()
+
+    if len(index_text) > cap_chars:
+        index_text = index_text[:cap_chars].rstrip() + "..."
+
+    return index_text
+
+
+def _count_conductor_index_entries(
+    child_contribution_index: list[dict[str, Any]],
+) -> int:
+    labels: set[str] = set()
+
+    for entry in list(child_contribution_index or []):
+        if not isinstance(entry, dict):
+            continue
+
+        label = str(entry.get("contributing_child_label", "") or "").strip()
+        summary = str(entry.get("contribution_synthesis_summary", "") or "").strip()
+
+        if label and summary:
+            labels.add(label)
+
+    return len(labels)
+
 def _phase_prefix_for_display(result_ref: str) -> str:
     r = str(result_ref or "")
 
@@ -2327,8 +2389,13 @@ class CrankshaftMainWindow(QMainWindow):
             self.step_carryforward_state.completed_child_synthesis or ""
         )
 
-        if not str(child_synthesis or "").strip():
+        synthesis_summary = str(child_synthesis or "").strip()
+
+        if not synthesis_summary:
             return
+
+        if len(synthesis_summary) > 400:
+            synthesis_summary = synthesis_summary[:400].rstrip() + "..."
 
         parent_id = (
             self.step_carryforward_state.propagate_to_parent_node_id or ""
@@ -2386,6 +2453,9 @@ class CrankshaftMainWindow(QMainWindow):
             "contribution_cycle": self.runtime_cycle_count,
             "absorbed_by": absorbed_by,
             "source_result_ref": source_result_ref,
+            "contribution_synthesis_summary": synthesis_summary,
+            "v6_13_synthesis_summary_stored": bool(synthesis_summary),
+            "v6_13_synthesis_summary_chars": len(synthesis_summary),
             "tree_node_count_at_contribution": tree_node_count,
             "v6_11_1_node_count_recorded": True,
             "v5_73_child_contribution": True,
@@ -3213,30 +3283,25 @@ class CrankshaftMainWindow(QMainWindow):
                 synthesis_text = str(synthesis_text or "").strip()
 
                 if synthesis_text:
-                    cycle_entry = (
-                        f"[Cycle {self.runtime_cycle_count} output]\n{synthesis_text}"
-                    )
-                    combined = (
-                        self.runtime_accumulated_output + "\n\n" + cycle_entry
-                        if self.runtime_accumulated_output
-                        else cycle_entry
+                    new_accumulated = _build_conductor_index(
+                        self.child_contribution_index,
+                        cap_chars=CRANKSHAFT_UI_CONTEXT_PRESSURE_CAP_CHARS,
                     )
 
-                    if len(combined) > 2000:
-                        combined = combined[-2000:]
-                        first_newline = combined.find("\n")
-                        if first_newline > 0:
-                            combined = combined[first_newline:].lstrip()
-
-                    self.runtime_accumulated_output = combined
-                    self.runtime_accumulated_output_capture_metadata = {
-                        "v5_67_3_root_detection_fixed": True,
-                        "captured_cycle": str(self.runtime_cycle_count),
-                        "captured_node_id": display_node_id,
-                        "tree_root_node_id": tree_root_node_id,
-                        "captured_result_ref": getattr(result, "last_result_ref", ""),
-                        "synthesis_text_present": True,
-                    }
+                    if new_accumulated:
+                        self.runtime_accumulated_output = new_accumulated
+                        self.runtime_accumulated_output_capture_metadata = {
+                            "v5_67_3_root_detection_fixed": True,
+                            "v6_13_conductor_index": True,
+                            "v6_13_entries": _count_conductor_index_entries(
+                                self.child_contribution_index
+                            ),
+                            "captured_cycle": str(self.runtime_cycle_count),
+                            "captured_node_id": display_node_id,
+                            "tree_root_node_id": tree_root_node_id,
+                            "captured_result_ref": getattr(result, "last_result_ref", ""),
+                            "synthesis_text_present": True,
+                        }
 
                     captured_node = (
                         self.map_panel.tree.nodes_by_id.get(display_node_id)
