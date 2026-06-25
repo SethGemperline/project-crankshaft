@@ -438,7 +438,6 @@ def _v6_12_1a_pressure_source_from_context(
         "answer_synthesis",
         "compound_artifact",
         "leaf_execution",
-        "objective_interpretation",
         "child_results",
         "episodic_index_candidate",
     ]:
@@ -1037,23 +1036,19 @@ def _scan_organic_growth_route_candidate(
                     raw_child_contribution_index
                 )
 
-    # V6.11.1 Model B Condition 2: Node-count growth lock.
-    # When the tree grew since the last root contribution, lock further
-    # organic growth. The newly created node must contribute to root before
-    # growth reopens.
-    nodes_by_id_for_count = getattr(objective_tree, "nodes_by_id", {}) or {}
-    current_node_count = (
-        len(nodes_by_id_for_count)
-        if isinstance(nodes_by_id_for_count, dict)
-        else 0
+    # V6.14: Per-node organic child contribution check.
+    # Replaces V6.11.1 global tree-wide node-count growth lock.
+    # Each node independently checks whether its own organic children
+    # have contributed before it is allowed to propose another child.
+    # Other nodes in the tree are not affected by this node's state.
+    nodes_by_id_v614 = getattr(objective_tree, "nodes_by_id", {}) or {}
+    source_child_ids = list(
+        getattr(source_node, "child_objective_node_ids", []) or []
     )
 
-    root_node_id = _clean_text(
-        getattr(objective_tree, "root_objective_node_id", "") or ""
-    )
-    last_root_contribution_tree_size = 0
+    contributed_child_ids: set[str] = set()
 
-    for contribution in reversed(list(trusted_child_contribution_index or [])):
+    for contribution in list(trusted_child_contribution_index or []):
         if not isinstance(contribution, dict):
             continue
 
@@ -1062,43 +1057,74 @@ def _scan_organic_growth_route_candidate(
 
         parent_id = _clean_text(contribution.get("parent_node_id", ""))
 
-        if parent_id == root_node_id or not parent_id:
-            last_root_contribution_tree_size = (
-                _v6_11_1_int_from_contribution(
-                    contribution.get("tree_node_count_at_contribution", 0)
-                )
-            )
-            break
+        if parent_id != owner_node_id:
+            continue
 
-    organic_node_exists_without_root_contribution = False
-
-    if isinstance(nodes_by_id_for_count, dict):
-        for node_obj in nodes_by_id_for_count.values():
-            node_metadata = getattr(node_obj, "metadata", {}) or {}
-
-            if not isinstance(node_metadata, dict):
-                node_metadata = {}
-
-            if (
-                node_metadata.get("v6_5_organically_grown")
-                or node_metadata.get("v6_11_recursive_depth_enabled")
-            ):
-                organic_node_exists_without_root_contribution = True
-                break
-
-    tree_grew_since_last_root_contribution = bool(
-        current_node_count > last_root_contribution_tree_size
-        and (
-            last_root_contribution_tree_size > 0
-            or organic_node_exists_without_root_contribution
+        child_id = _clean_text(
+            contribution.get("contributing_child_node_id", "")
         )
-    )
 
-    if tree_grew_since_last_root_contribution:
+        if child_id:
+            contributed_child_ids.add(child_id)
+
+    uncontributed_organic_children: list[str] = []
+
+    for child_id in source_child_ids:
+        if child_id in contributed_child_ids:
+            continue
+
+        child_node = nodes_by_id_v614.get(child_id)
+
+        if child_node is None:
+            continue
+
+        child_meta = getattr(child_node, "metadata", {}) or {}
+
+        if not isinstance(child_meta, dict):
+            child_meta = {}
+
+        if (
+            child_meta.get("v6_5_organically_grown")
+            or child_meta.get("v6_11_recursive_depth_enabled")
+        ):
+            child_label = _clean_text(getattr(child_node, "label", ""))
+            uncontributed_organic_children.append(child_label or child_id)
+
+    if uncontributed_organic_children:
         local_warning_flags.append(
-            "v6_11_1_growth_locked_tree_grew_since_last_root_contribution"
+            "v6_14_growth_blocked_uncontributed_organic_children_exist"
         )
         return None
+
+    # V6.14.1: Self-contribution gate.
+    # An organically grown node must have contributed uphill at least once
+    # before it may grow children of its own. This closes the design gap
+    # where newly created nodes immediately propose grandchildren.
+    source_meta = getattr(source_node, "metadata", {}) or {}
+
+    if not isinstance(source_meta, dict):
+        source_meta = {}
+
+    node_is_organically_grown = bool(
+        source_meta.get("v6_5_organically_grown")
+        or source_meta.get("v6_11_recursive_depth_enabled")
+    )
+
+    if node_is_organically_grown:
+        node_has_contributed = any(
+            isinstance(contribution, dict)
+            and contribution.get("v5_73_child_contribution")
+            and _clean_text(
+                contribution.get("contributing_child_node_id", "")
+            ) == owner_node_id
+            for contribution in list(trusted_child_contribution_index or [])
+        )
+
+        if not node_has_contributed:
+            local_warning_flags.append(
+                "v6_14_1_growth_blocked_node_has_not_contributed_uphill"
+            )
+            return None
 
     # V6.12.1a: Model B pressure source fallback.
     # V6.12 originally read only prior_synthesis. That can report 0 chars
@@ -1255,6 +1281,11 @@ def _scan_organic_growth_route_candidate(
         "v6_12_1a_pressure_fallback_used": bool(
             pressure_source_name != "prior_synthesis"
         ),
+        "v6_14_per_node_child_check_passed": True,
+        "v6_14_contributed_child_count": len(contributed_child_ids),
+        "v6_14_uncontributed_organic_children": [],
+        "v6_14_1_self_contribution_check_passed": True,
+        "v6_14_1_node_is_organically_grown": node_is_organically_grown,
         "v6_8_2_node_depth_injected": True,
         "v6_5_source_node_is_organic_growth_node": bool(
             source_metadata.get("v6_5_organic_growth_node", False)
