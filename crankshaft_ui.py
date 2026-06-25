@@ -1859,8 +1859,9 @@ class CrankshaftMainWindow(QMainWindow):
             or f"objective_agent_{child_node_id}"
         )
 
+        activate_child_proposal_text = str(proposal_text or "").strip()
         accepted_proposal_text = (
-            str(proposal_text or "").strip()
+            activate_child_proposal_text
             or self._latest_accepted_proposal_text()
         )
         accepted_artifact_type = (
@@ -1868,8 +1869,9 @@ class CrankshaftMainWindow(QMainWindow):
             or _extract_artifact_type_from_proposal_text(accepted_proposal_text)
         )
         child_parent_question_text = (
-            accepted_proposal_text
-            or f"Answer the routed question from {parent_label}."
+            activate_child_proposal_text
+            or accepted_proposal_text
+            or f"Address your objective: {child_label}."
         )
 
         child_workflow = CrankshaftBootstrapWorkflow(

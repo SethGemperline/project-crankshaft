@@ -701,13 +701,18 @@ def _scan_route_child_question_candidate(
         "parent_node_label": parent_label,
         "fallback_target_node_id": fallback_target_node_id,
         "fallback_target_node_label": fallback_target_label,
+        "objective_interpretation_parent_context": (
+            f"Address the objective: {owner_label or owner_node_id}."
+        ),
         "v5_60_1_route_owner_is_workflow_source": True,
+        "v6_15_2_interpretation_context_neutralized": True,
     }
 
     if route_question_text:
         step_metadata["route_question_text"] = route_question_text
         step_metadata["parent_context"] = route_question_text
         step_metadata["v5_60_1_semantic_route_question_seed"] = True
+        step_metadata["v6_15_2_route_question_preserved_for_proposal"] = True
 
     # V5.63.1: Inject prior synthesis as context for the interpretation
     # prompt so the agent knows what it already concluded.
@@ -782,6 +787,33 @@ def _scan_route_child_question_candidate(
             source_node = nodes_by_id.get(active_source_node_id)
 
             if source_node is not None:
+                source_description = _text_attr(source_node, "description")
+                source_parent_node_id = _text_attr(
+                    source_node,
+                    "parent_objective_node_id",
+                )
+                source_depth = _int_attr(source_node, "depth", 0)
+
+                step_metadata["node_depth"] = source_depth
+                step_metadata["objective_node_description"] = source_description
+                step_metadata["node_description"] = source_description
+                step_metadata["objective_interpretation_parent_context"] = (
+                    f"Address the objective: {source_description or owner_label or owner_node_id}."
+                )
+                step_metadata["v6_15_2_objective_identity_from_tree"] = True
+
+                if source_parent_node_id:
+                    source_parent_node = nodes_by_id.get(source_parent_node_id)
+                    step_metadata["parent_node_id"] = source_parent_node_id
+                    step_metadata["parent_node_label"] = (
+                        _text_attr(source_parent_node, "label")
+                        or source_parent_node_id
+                    )
+                else:
+                    step_metadata["parent_node_id"] = ""
+                    step_metadata["parent_node_label"] = ""
+                    step_metadata["v6_15_2_root_parent_self_reference_removed"] = True
+
                 source_metadata = getattr(source_node, "metadata", {}) or {}
 
                 if isinstance(source_metadata, dict):

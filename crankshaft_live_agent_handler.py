@@ -721,6 +721,51 @@ def _resolve_parent_node_from_route_step_tree(
 
     return nodes_by_id.get(parent_node_id) or fallback_parent_node
 
+def _resolve_sibling_nodes_from_route_step_tree(
+    *,
+    step: Any,
+    objective_node: Any,
+    parent_node: Any = None,
+) -> list[Any]:
+    metadata = getattr(step, "metadata", {}) or {}
+
+    if not isinstance(metadata, dict):
+        metadata = {}
+
+    objective_tree = (
+        getattr(step, "tree", None)
+        or getattr(step, "objective_tree", None)
+        or metadata.get("tree")
+        or metadata.get("objective_tree")
+    )
+
+    if objective_tree is None or parent_node is None:
+        return []
+
+    parent_child_ids = list(
+        getattr(parent_node, "child_objective_node_ids", []) or []
+    )
+    nodes_by_id = getattr(objective_tree, "nodes_by_id", {}) or {}
+
+    if not isinstance(nodes_by_id, dict):
+        return []
+
+    current_node_id = _clean_text(
+        getattr(objective_node, "objective_node_id", "")
+    )
+    sibling_nodes: list[Any] = []
+
+    for sibling_id in parent_child_ids:
+        if sibling_id == current_node_id:
+            continue
+
+        sibling_node = nodes_by_id.get(sibling_id)
+
+        if sibling_node is not None:
+            sibling_nodes.append(sibling_node)
+
+    return sibling_nodes
+
 def _infer_objective_parent_context_from_step(step: Any) -> str:
     return (
         _step_metadata_text(step, "parent_context")
@@ -728,6 +773,87 @@ def _infer_objective_parent_context_from_step(step: Any) -> str:
         or _clean_text(getattr(step, "rationale", ""))
         or "Runtime route_child_question step context."
     )
+
+def _resolve_objective_interpretation_node_from_step_metadata(
+    *,
+    step: Any,
+    fallback_node: Any,
+) -> Any:
+    metadata_node_id = (
+        _step_metadata_text(step, "node_id")
+        or _step_metadata_text(step, "objective_node_id")
+        or _clean_text(getattr(fallback_node, "objective_node_id", ""))
+        or "live_objective_node"
+    )
+    metadata_label = (
+        _step_metadata_text(step, "node_label")
+        or _step_metadata_text(step, "objective_node_label")
+        or _clean_text(getattr(fallback_node, "label", ""))
+        or metadata_node_id
+    )
+    metadata_description = (
+        _step_metadata_text(step, "objective_node_description")
+        or _step_metadata_text(step, "node_description")
+        or _clean_text(getattr(fallback_node, "description", ""))
+    )
+    metadata_parent_node_id = _step_metadata_text(step, "parent_node_id")
+
+    try:
+        metadata_depth = int(
+            _step_metadata_text(step, "node_depth")
+            or _clean_text(getattr(fallback_node, "depth", 0))
+            or 0
+        )
+    except (TypeError, ValueError):
+        metadata_depth = 0
+
+    fallback_metadata = getattr(fallback_node, "metadata", {}) or {}
+
+    if not isinstance(fallback_metadata, dict):
+        fallback_metadata = {}
+
+    return _LivePromptNode(
+        objective_node_id=metadata_node_id,
+        label=metadata_label,
+        description=metadata_description,
+        parent_objective_node_id=metadata_parent_node_id,
+        depth=metadata_depth,
+        metadata={
+            **fallback_metadata,
+            "v6_15_3_objective_interpretation_node_from_step_metadata": True,
+        },
+    )
+
+def _infer_objective_interpretation_parent_context_from_step(
+    step: Any,
+    *,
+    objective_node: Any = None,
+) -> str:
+    explicit_context = (
+        _step_metadata_text(step, "objective_interpretation_parent_context")
+        or _step_metadata_text(step, "objective_interpretation_context")
+        or _step_metadata_text(step, "objective_awareness_context")
+    )
+
+    if explicit_context:
+        return explicit_context
+
+    objective_description = (
+        _step_metadata_text(step, "objective_node_description")
+        or _step_metadata_text(step, "node_description")
+        or _clean_text(getattr(objective_node, "description", ""))
+    )
+
+    objective_label = (
+        _step_metadata_text(step, "node_label")
+        or _step_metadata_text(step, "objective_node_label")
+        or _clean_text(getattr(objective_node, "label", ""))
+        or "the current objective"
+    )
+
+    objective_text = objective_description or objective_label
+
+    return f"Address the objective: {objective_text}."
 
 def _infer_objective_interpretation_from_step(step: Any) -> str:
     metadata = getattr(step, "metadata", {}) or {}
@@ -1354,14 +1480,50 @@ def make_live_objective_interpretation_handler(
                 ),
             )
 
-        objective_node = _infer_objective_node_from_route_step(step)
+        inferred_objective_node = _infer_objective_node_from_route_step(step)
+        objective_node = _resolve_objective_interpretation_node_from_step_metadata(
+            step=step,
+            fallback_node=inferred_objective_node,
+        )
+
+        metadata_parent_node_id = _step_metadata_text(step, "parent_node_id")
+        metadata_parent_label = _step_metadata_text(step, "parent_node_label")
+        fallback_parent_node = None
+
+        if metadata_parent_node_id or metadata_parent_label:
+            fallback_parent_node = _LivePromptNode(
+                objective_node_id=metadata_parent_node_id or "live_objective_parent_node",
+                label=metadata_parent_label or metadata_parent_node_id or "Parent Objective",
+                description=_step_metadata_text(step, "parent_node_description"),
+                depth=max(int(getattr(objective_node, "depth", 0) or 0) - 1, 0),
+                metadata={
+                    "created_by": CRANKSHAFT_LIVE_AGENT_HANDLER_VERSION,
+                    "v6_15_3_parent_from_step_metadata": True,
+                },
+            )
+
         parent_node = _resolve_parent_node_from_route_step_tree(
             step=step,
             objective_node=objective_node,
-            fallback_parent_node=_infer_parent_node_from_route_step(step),
+            fallback_parent_node=fallback_parent_node,
         )
-        parent_context = _infer_objective_parent_context_from_step(step)
+
+        objective_node_id = _clean_text(
+            getattr(objective_node, "objective_node_id", "")
+        )
+        parent_node_id = _clean_text(
+            getattr(parent_node, "objective_node_id", "")
+        )
+
+        if objective_node_id and parent_node_id == objective_node_id:
+            parent_node = None
+
+        parent_context = _infer_objective_interpretation_parent_context_from_step(
+            step,
+            objective_node=objective_node,
+        )
         prior_synthesis = _step_metadata_text(step, "prior_synthesis") or ""
+        artifact_type = _step_metadata_text(step, "artifact_type")
         episodic_index = _step_metadata_list(step, "episodic_index")
         child_contribution_index = _step_metadata_list(
             step,
@@ -1384,6 +1546,11 @@ def make_live_objective_interpretation_handler(
             "latest_agent_artifact_ref",
         )
         child_nodes = _infer_child_nodes_from_route_step(step)
+        sibling_nodes = _resolve_sibling_nodes_from_route_step_tree(
+            step=step,
+            objective_node=objective_node,
+            parent_node=parent_node,
+        )
 
         node_depth = getattr(objective_node, "depth", None)
 
@@ -1420,8 +1587,8 @@ def make_live_objective_interpretation_handler(
         )
 
         is_root_like_interpretation_node = bool(
-            (node_depth == 0 and not organic_growth_available)
-            or (same_label_parent and not organic_growth_available)
+            node_depth == 0
+            or same_label_parent
         )
 
         # V6.8.1: Leaf creation and child proposal are not mutually exclusive.
@@ -1444,8 +1611,10 @@ def make_live_objective_interpretation_handler(
             agent_last_assignment=agent_last_assignment,
             agent_last_artifact_ref=agent_last_artifact_ref,
             child_nodes=child_nodes,
+            sibling_nodes=sibling_nodes,
             leaf_creation_available=leaf_creation_available,
             child_proposal_available=child_proposal_available,
+            artifact_type=artifact_type,
         )
         prompt_blockers = validate_crankshaft_prompt_build_result(prompt_result)
 
@@ -1607,6 +1776,13 @@ def make_live_objective_interpretation_handler(
                         and child_nodes
                     ),
                     "v5_72_1_child_count_in_coverage_map": len(child_nodes),
+                    "v6_15_sibling_awareness_included": bool(sibling_nodes),
+                    "v6_15_sibling_count": len(sibling_nodes),
+                    "v6_15_3_objective_node_metadata_preferred": True,
+                    "v6_15_3_route_plan_parent_ignored_for_interpretation": bool(
+                        not metadata_parent_node_id
+                    ),
+                    "v6_15_3_resolved_interpretation_node_depth": node_depth,
                     "v5_73_child_contribution_index_supported": True,
                     "v5_73_child_contribution_index_used": bool(
                         child_contribution_index

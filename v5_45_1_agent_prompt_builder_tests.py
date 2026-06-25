@@ -129,9 +129,24 @@ def test_v5_45_1_objective_interpretation_prompt_is_structured() -> None:
     assert result.blocking_flags == []
     assert workstream.label in result.prompt_text
     assert root.label in result.prompt_text
-    assert "INTERPRETATION:" in result.prompt_text
+    assert result.prompt_text.startswith(
+        "You are a reasoning agent within an objective hierarchy. /no_think"
+    )
+    assert "=== WHO I AM ===" in result.prompt_text
+    assert "=== WHAT EXISTS ===" in result.prompt_text
+    assert "=== MY PURPOSE ===" in result.prompt_text
+    assert "=== MY TASK ===" in result.prompt_text
+    assert "=== MY TASK === /no_think" not in result.prompt_text
+    assert "What my parent needs from me:" in result.prompt_text
+    assert (
+        "INTERPRETATION: [your analysis of this objective — what it means, "
+        "what work it needs, what action to take next]"
+    ) in result.prompt_text
     assert "/no_think" in result.prompt_text
-    assert "Respond in exactly this format:" in result.prompt_text
+    assert result.prompt_text.count("/no_think") == 1
+    assert result.prompt_record.metadata["v6_15_prompt_redesign"] is True
+    assert result.prompt_record.metadata["v6_15_purpose_statement_included"] is True
+    assert result.prompt_record.metadata["v6_15_parent_need_reframe"] is True
 
     record = result.prompt_record
 
@@ -165,9 +180,14 @@ def test_v5_45_1_child_proposal_prompt_lists_child_nodes() -> None:
     assert result.blocking_flags == []
     assert workstream.label in result.prompt_text
     assert root.label in result.prompt_text
+    assert "=== ROUTING CONTEXT === /no_think" in result.prompt_text
+    assert "=== WHAT EXISTS ===" in result.prompt_text
+    assert "My children:" in result.prompt_text
+    assert "TARGET:" in result.prompt_text
     assert "PROPOSAL:" in result.prompt_text
+    assert "ROUTING_REASON:" in result.prompt_text
     assert "/no_think" in result.prompt_text
-    assert "Your child nodes:" in result.prompt_text
+    assert result.prompt_record.metadata["v6_15_child_proposal_prompt_redesign"] is True
 
     for child_node in child_nodes:
         assert child_node.label in result.prompt_text
@@ -214,7 +234,7 @@ def test_v5_45_1_answer_synthesis_prompt_lists_child_results() -> None:
     assert root.label in result.prompt_text
     assert "SYNTHESIS:" in result.prompt_text
     assert "/no_think" in result.prompt_text
-    assert "Child and leaf results you received:" in result.prompt_text
+    assert "WHAT JUST ARRIVED FROM BELOW:" in result.prompt_text
     assert "A haunted courier discovers the city is rewriting memory." in result.prompt_text
     assert "The novel promises eerie mystery with emotional payoff." in result.prompt_text
 

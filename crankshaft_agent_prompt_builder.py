@@ -318,6 +318,50 @@ def _trusted_child_contribution_records(
 
     return trusted
 
+def _sibling_awareness_lines(
+    sibling_nodes: list[Any],
+    child_contribution_index: Optional[list[dict[str, Any]]] = None,
+    parent_label: str = "",
+) -> list[str]:
+    cleaned_parent_label = _clean_text(parent_label) or NO_PARENT_OBJECTIVE_LABEL
+    sibling_nodes = list(sibling_nodes or [])
+
+    if not sibling_nodes:
+        return [f"Siblings under {cleaned_parent_label}: [none]"]
+
+    contributed_ids: set[str] = set()
+
+    for entry in list(child_contribution_index or []):
+        if not isinstance(entry, dict):
+            continue
+
+        if not entry.get("v5_73_child_contribution"):
+            continue
+
+        child_id = _clean_text(entry.get("contributing_child_node_id", ""))
+
+        if child_id:
+            contributed_ids.add(child_id)
+
+    lines = [f"Siblings under {cleaned_parent_label}:"]
+
+    for sibling in sibling_nodes[:6]:
+        sibling_id = _clean_text(getattr(sibling, "objective_node_id", ""))
+        sibling_label = _node_label(sibling) or sibling_id
+        status = "contributed" if sibling_id in contributed_ids else "not yet contributed"
+        lines.append(f"- {sibling_label}: {status}")
+
+    return lines
+
+
+def _scope_note_for_depth(node_depth: int) -> str:
+    if node_depth <= 1:
+        return "At this level, coordinate and integrate — do not execute directly."
+
+    if node_depth <= 3:
+        return "At this depth, you may decompose further or execute directly depending on complexity."
+
+    return "At this depth, your objective is narrow enough to execute directly."
 
 def _coverage_map_lines(
     child_nodes: list[Any],
@@ -628,149 +672,117 @@ def build_objective_interpretation_prompt(
     agent_last_assignment: str = "",
     agent_last_artifact_ref: str = "",
     child_nodes: Optional[list[Any]] = None,
+    sibling_nodes: Optional[list[Any]] = None,
     include_domain_authority: bool = True,
     leaf_creation_available: bool = True,
     child_proposal_available: bool = False,
+    artifact_type: str = "",
 ) -> CrankshaftPromptBuildResult:
     """
     Build the V5.45/V5.66 objective interpretation prompt.
 
-    V5.66 adds a Wake Context Packet before task framing so the agent wakes
-    into identity, current state, and accumulated task output before it
-    interprets the next objective step.
-
-    V5.70 adds a Domain Authority block so the agent understands what it owns,
-    what it can decide, and what its children cover.
-
-    V6.4 adds compact available-action signals so non-root nodes can reason
-    about whether leaf creation or child proposal is available.
+    V6.15 replaces the accumulated wake-context patch stack with a clean
+    WHO I AM / WHAT EXISTS / MY PURPOSE / AVAILABLE ACTIONS / MY TASK
+    structure while preserving parser-facing output markers.
     """
 
     blockers = _common_blockers(node)
     cleaned_context = _clean_text(parent_context)
     cleaned_prior = _clean_text(prior_synthesis)
-    cleaned_last_assignment = _clean_text(agent_last_assignment)
-    cleaned_artifact_ref = _clean_text(agent_last_artifact_ref)
+    cleaned_artifact_type = _clean_text(artifact_type)
     episodic_lines = _episodic_index_lines(episodic_index)
     trusted_child_contributions = _trusted_child_contribution_records(
         child_contribution_index
     )
+    child_nodes = list(child_nodes or [])
+    sibling_nodes = list(sibling_nodes or [])
+    node_depth = _node_depth(node)
+    node_label = _node_label(node)
+    parent_label = _parent_node_label(parent_node)
+    responsibility = _node_description(node) or node_label
+    is_root_node = _is_root_like_authority_node(node, parent_node)
+    scope_note = (
+        ""
+        if is_root_node
+        else _scope_note_for_depth(node_depth)
+    )
+    purpose_artifact = cleaned_artifact_type or "a synthesis of my domain"
+
     coverage_lines: list[str] = []
 
-    child_nodes = list(child_nodes or [])
-    child_label_list = ", ".join(
-        _node_label(child_node)
-        for child_node in child_nodes
-    ) or "[none]"
-
-    # V6.4: Use the same root-like authority test as V5.70 because root
-    # wake-context seams may report depth 1 with node label == parent label.
-    is_root_node = _is_root_like_authority_node(node, parent_node)
-
-    wake_lines = [
-        "=== AGENT IDENTITY ===",
-        f"You are: {_node_label(node)}",
-        f"Parent objective: {_parent_node_label(parent_node)}",
-        f"Your children: {child_label_list}",
-    ]
-
-    if include_domain_authority:
-        wake_lines.extend(
-            [
-                "",
-                *_domain_authority_lines(node, parent_node, child_nodes),
-            ]
-        )
-
-    if cleaned_last_assignment or cleaned_artifact_ref or agent_cycle_index > 0:
-        wake_lines.extend(
-            [
-                "",
-                "=== CURRENT STATE ===",
-                f"Cycle: {agent_cycle_index}",
-            ]
-        )
-
-        if cleaned_last_assignment:
-            wake_lines.append(
-                f"Last assignment: {cleaned_last_assignment[:200]}"
-            )
-
-        if cleaned_artifact_ref:
-            wake_lines.append(f"Last artifact: {cleaned_artifact_ref}")
-
-    if (not is_root_node) or child_proposal_available:
-        wake_lines.extend(
-            [
-                "",
-                "=== AVAILABLE ACTIONS ===",
-                f"leaf_creation_available: {str(bool(leaf_creation_available)).lower()}",
-                f"child_proposal_available: {str(bool(child_proposal_available)).lower()}",
-            ]
-        )
-
-    if episodic_lines:
-        wake_lines.extend(
-            [
-                "",
-                "=== PRIOR CYCLES ===",
-                *episodic_lines,
-                "",
-                "Use this compact index to understand what prior cycles already built.",
-                "Then use the accumulated task output as the detailed current state.",
-            ]
-        )
-
-    if child_nodes and (
-        episodic_lines
-        or trusted_child_contributions
-        or child_proposal_available
-    ):
+    if child_nodes:
         coverage_lines = _coverage_map_lines(
             child_nodes,
             episodic_index,
             child_contribution_index,
         )
 
-        if coverage_lines:
-            wake_lines.extend(["", *coverage_lines])
+    sibling_lines = _sibling_awareness_lines(
+        sibling_nodes=sibling_nodes,
+        child_contribution_index=child_contribution_index,
+        parent_label=parent_label,
+    )
 
-    if child_proposal_available:
-        wake_lines.extend(
-            [
-                "",
-                "=== ORGANIC EXPANSION POLICY ===",
-                "child_proposal_available: true",
-                "Existing contributed children are not the whole objective.",
-            ]
-        )
+    child_exists_lines: list[str]
+
+    if coverage_lines:
+        child_exists_lines = coverage_lines
+    else:
+        child_exists_lines = ["[none]"]
+
+    prior_cycle_lines: list[str]
+
+    if episodic_lines:
+        prior_cycle_lines = episodic_lines
+    else:
+        prior_cycle_lines = ["[none]"]
+
+    accumulated_lines: list[str]
 
     if cleaned_prior:
-        wake_lines.extend(
-            [
-                "",
-                "=== ACCUMULATED TASK OUTPUT ===",
-                cleaned_prior,
-                "",
-                "This is the current state of the task. Do not contradict or restart it.",
-                "Identify what is still missing or incomplete.",
-            ]
-        )
+        accumulated_lines = [cleaned_prior]
+    else:
+        accumulated_lines = ["[nothing yet]"]
 
-    prompt_lines = wake_lines + [
+    prompt_lines = [
+        "You are a reasoning agent within an objective hierarchy. /no_think",
+        "Respond with exactly one section: INTERPRETATION: [your analysis]",
         "",
-        "You are an agent working on a specific objective within a larger objective tree. /no_think",
+        "=== WHO I AM ===",
+        f"Agent: {node_label}",
+        f"Depth: {node_depth}",
+        f"Responsibility: {responsibility}",
+        f"Serving: {parent_label}",
         "",
-        f"Your objective: {_node_label(node)}",
-        f"Your parent objective: {_parent_node_label(parent_node)}",
-        f"Your objective depth: {_node_depth(node)}",
-        f"Objective description: {_node_description(node) or '[no description provided]'}",
-        f"Context from above: {cleaned_context or '[no parent context provided]'}",
+        "=== WHAT EXISTS ===",
         "",
-        "Reason about your available actions from your state above before interpreting.",
+        *sibling_lines,
         "",
-        "Respond in exactly this format:",
-        "INTERPRETATION: [what this objective means, its key challenges, and what work it may need to delegate]",
+        "My children:",
+        *child_exists_lines,
+        "",
+        "Prior cycles:",
+        *prior_cycle_lines,
+        "",
+        "What I have accumulated:",
+        *accumulated_lines,
+        "",
+        "=== MY PURPOSE ===",
+        f"I am gathering material to produce: {purpose_artifact}",
+        "What I produce flows upward to: my parent",
+        scope_note,
+        "",
+        "=== AVAILABLE ACTIONS ===",
+        f"leaf_creation_available: {str(bool(leaf_creation_available)).lower()}",
+        f"child_proposal_available: {str(bool(child_proposal_available)).lower()}",
+        "",
+        "=== MY TASK ===",
+        f"Objective: {node_label}",
+        f"What my parent needs from me: {cleaned_context or '[no specific directive provided]'}",
+        "",
+        "Reason about your state above before responding.",
+        "",
+        "INTERPRETATION: [your analysis of this objective — what it means, what work it needs, what action to take next]",
     ]
 
     prompt_text = "\n".join(prompt_lines)
@@ -795,7 +807,7 @@ def build_objective_interpretation_prompt(
             "v5_66_wake_context_packet_included": True,
             "v5_66_accumulated_output_in_wake_context": bool(cleaned_prior),
             "v5_70_domain_authority_supported": True,
-            "v5_70_domain_authority_included": bool(include_domain_authority),
+            "v5_70_domain_authority_included": False,
             "v5_70_node_is_leaf": not bool(child_nodes),
             "v5_70_node_is_root": _is_root_like_authority_node(node, parent_node),
             "v5_70_node_is_middle": (
@@ -815,22 +827,25 @@ def build_objective_interpretation_prompt(
             "v6_6_coverage_map_existence_aware": True,
             "v6_4_leaf_creation_available": bool(leaf_creation_available),
             "v6_4_child_proposal_available": bool(child_proposal_available),
-            "v6_4_available_actions_injected": bool(
-                (not is_root_node) or child_proposal_available
-            ),
+            "v6_4_available_actions_injected": True,
             "v6_7_2_root_organic_available_actions_injected": bool(
-                is_root_node and child_proposal_available
+                _is_root_like_authority_node(node, parent_node)
+                and child_proposal_available
             ),
-            "v6_7_2_organic_sibling_expansion_policy": bool(
-                child_proposal_available
-            ),
+            "v6_7_2_organic_sibling_expansion_policy": False,
             "v6_9_coverage_map_routing_instructions_removed": True,
             "v6_9_td_002_closed": True,
             "v6_10_prompt_bias_removed": True,
             "v6_10_behavioral_directives_stripped": True,
+            "v6_15_prompt_redesign": True,
+            "v6_15_sibling_awareness_included": bool(sibling_nodes),
+            "v6_15_sibling_count": len(sibling_nodes),
+            "v6_15_purpose_statement_included": True,
+            "v6_15_parent_need_reframe": True,
+            "v6_15_redundancies_removed": 4,
             "agent_cycle_index": agent_cycle_index,
-            "agent_last_assignment_present": bool(cleaned_last_assignment),
-            "agent_last_artifact_ref_present": bool(cleaned_artifact_ref),
+            "agent_last_assignment_present": bool(_clean_text(agent_last_assignment)),
+            "agent_last_artifact_ref_present": bool(_clean_text(agent_last_artifact_ref)),
             "child_node_count": len(child_nodes),
         },
     )
@@ -858,18 +873,8 @@ def build_child_proposal_prompt(
     """
     Build the V5.45/V5.59/V5.68 child proposal prompt.
 
-    V5.59 adds routing intelligence:
-    qwen3 must name the child node that should receive the downhill question.
-
-    V5.64 adds accumulated output so proposal routing extends established
-    task output instead of restarting from a cold objective interpretation.
-
-    V5.68 adds sequential spread awareness. When spread_eligible is true,
-    the model may return multiple TARGET/PROPOSAL pairs in the order the
-    children should be engaged. Single-child behavior remains valid.
-
-    V6.5 teaches organic-growth nodes how to propose new child domains with
-    PROPOSE_CHILD blocks.
+    V6.15 simplifies the proposal prompt so routing follows the agent's
+    immediately prior interpretation and factual branch state.
     """
 
     blockers = _common_blockers(node)
@@ -888,158 +893,75 @@ def build_child_proposal_prompt(
         blockers.append("missing_objective_interpretation")
 
     child_nodes = list(child_nodes or [])
-    child_lines = _child_label_lines(child_nodes)
 
-    if not child_lines:
+    if not child_nodes and not child_proposal_available:
         warnings.append("missing_child_nodes_for_proposal")
 
-    proposal_lines = [
-        "You are an agent working on a specific objective within a larger objective tree. /no_think",
-        "",
-        f"Your objective: {_node_label(node)}",
-        f"Your parent objective: {_parent_node_label(parent_node)}",
-        f"Context from above: {cleaned_context or '[no parent context provided]'}",
-        f"Your interpretation of your objective: {cleaned_interpretation}",
-        "",
-        "Your child nodes:",
-        "Choose the most appropriate child or children for your current question.",
-        "\n".join(child_lines) if child_lines else "[no child nodes provided]",
-    ]
-
-    if episodic_lines:
-        proposal_lines.extend(
-            [
-                "",
-                "PRIOR CYCLES:",
-                *episodic_lines,
-                "",
-                "Use this compact index to avoid repeating work already completed.",
-            ]
-        )
-
-    if child_nodes and (
-        episodic_lines
-        or trusted_child_contributions
-        or child_proposal_available
-    ):
+    if child_nodes:
         coverage_lines = _coverage_map_lines(
             child_nodes,
             episodic_index,
             child_contribution_index,
         )
 
-        if coverage_lines:
-            proposal_lines.extend(["", *coverage_lines])
+    children_state_lines = coverage_lines or ["[no children yet]"]
+    prior_cycle_lines = episodic_lines or ["[none]"]
+    accumulated_lines = [cleaned_prior] if cleaned_prior else ["[nothing yet]"]
 
-    if cleaned_prior:
-        proposal_lines.extend(
-            [
-                "",
-                "ACCUMULATED TASK OUTPUT (what has been established so far):",
-                cleaned_prior,
-                "",
-                "Choose the child or children that best address what is still missing from the above.",
-            ]
-        )
+    proposal_lines = [
+        "=== ROUTING CONTEXT === /no_think",
+        f"Agent: {_node_label(node)}",
+        f"Serving: {_parent_node_label(parent_node)}",
+        f"What {_parent_node_label(parent_node)} needs from me: {cleaned_context or '[no specific directive provided]'}",
+        "",
+        f"My interpretation: {cleaned_interpretation or '[missing interpretation]'}",
+        "",
+        "=== WHAT EXISTS ===",
+        "",
+        "My children:",
+        *children_state_lines,
+        "",
+        "Prior cycles:",
+        *prior_cycle_lines,
+        "",
+        "What I have accumulated:",
+        *accumulated_lines,
+    ]
 
     if child_proposal_available:
         proposal_lines.extend(
             [
                 "",
                 "=== ORGANIC GROWTH ===",
-                "child_proposal_available: true",
-                "",
-                "You may propose new child domains instead of or in addition to routing",
-                "to an existing child. Use this when your objective needs decomposition",
-                "that no existing child covers.",
-                "",
-                "To propose a new child domain, use this format INSTEAD of TARGET/PROPOSAL:",
+                "You may propose a new child domain when no existing child covers the needed decomposition.",
+                "Use this format instead of TARGET/PROPOSAL when creating a child:",
                 "PROPOSE_CHILD: [label]",
                 "CHILD_DESCRIPTION: [one sentence — what this child domain is responsible for]",
                 "CHILD_REASON: [why this decomposition serves your objective]",
             ]
         )
 
+    proposal_lines.extend(
+        [
+            "",
+            "Route the next question to the child best positioned to address",
+            "what is still missing. If no child covers it and growth is available,",
+            "propose a new child domain.",
+            "",
+            "TARGET: [child node label]",
+            "PROPOSAL: [the specific question or task for that child]",
+            "ROUTING_REASON: [why this child and this question]",
+            "ARTIFACT_TYPE: [optional — what format the leaf should produce]",
+        ]
+    )
+
     if spread_eligible:
-        if spread_decision_scaffold:
-            proposal_lines.extend(
-                [
-                    "",
-                    "Route to a single child when one domain covers the need.",
-                    "Route sequential spread when children need to build on each other's results.",
-                    "Route parallel spread when children are fully independent and can work simultaneously.",
-                    "Default to single unless spread is clearly justified.",
-                    "",
-                    "Include ROUTING_REASON: [brief explanation] before your TARGET lines.",
-                    "",
-                ]
-            )
         proposal_lines.extend(
             [
                 "",
-                "You may route to one child or to multiple children.",
-                "Choose based on what your current question actually requires.",
-                "",
-                "If the question needs only one domain addressed right now:",
-                "ROUTING_REASON: [why single-child routing is sufficient]",
-                "TARGET: [child name]",
-                "PROPOSAL: [task for that child]",
-                "ARTIFACT_TYPE: [optional — what format the leaf should produce,",
-                "  e.g. 'three bullet points', 'one paragraph of prose',",
-                "  'a numbered list of risks']",
-                "Include ARTIFACT_TYPE only when routing to a leaf node that",
-                "will produce a direct artifact. Omit when routing to a domain",
-                "agent that will decompose further.",
-                "",
-                "If the question benefits from multiple children building on each other:",
-                "ROUTING_REASON: [why sequential routing is justified]",
-                "TARGET: [first child]",
-                "PROPOSAL: [task for first child]",
-                "TARGET: [second child]",
-                "PROPOSAL: [task for second child, informed by what the first will produce]",
-                "",
-                "If the question needs multiple independent child domains at the same time:",
-                "ROUTING_REASON: [why parallel routing is justified]",
-                "TARGET: [first child]",
-                "PROPOSAL: [task for first child]",
-                "TARGET: [second child]",
-                "PROPOSAL: [task for second child]",
-                "",
-                "If routing sequential: add ROUTING_MODE: sequential after the last TARGET/PROPOSAL pair.",
-                "If routing parallel: add ROUTING_MODE: parallel after the last TARGET/PROPOSAL pair.",
-                "Omit ROUTING_MODE if routing single.",
-                "",
-                "Do not spread unless the question genuinely requires it.",
-                "Single-child routing is correct when one domain covers the need.",
+                "ROUTING_MODE: [optional — sequential or parallel only when multiple children are required]",
             ]
         )
-
-    else:
-        if child_proposal_available:
-            proposal_lines.extend(
-                [
-                    "",
-                    "If you route to an existing child, use this format:",
-                    "TARGET: [exact name of the child node from the list above that should receive this question]",
-                    "PROPOSAL: [one specific task or question to send to that child]",
-                    "ARTIFACT_TYPE: [optional — what format the leaf should produce]",
-                    "",
-                    "If no existing child covers the needed decomposition, use the",
-                    "PROPOSE_CHILD format from the ORGANIC GROWTH block instead.",
-                ]
-            )
-        else:
-            proposal_lines.extend(
-                [
-                    "",
-                    "Respond in exactly this format:",
-                    "TARGET: [exact name of the child node from the list above that should receive this question]",
-                    "PROPOSAL: [one specific task or question to send to that child]",
-                    "ARTIFACT_TYPE: [optional — what format the leaf should produce]",
-                    "Include ARTIFACT_TYPE only when routing to a leaf node that will produce a direct artifact.",
-                    "Omit ARTIFACT_TYPE when routing to a domain agent that will decompose further.",
-                ]
-            )
 
     prompt_text = "\n".join(proposal_lines)
 
@@ -1100,6 +1022,7 @@ def build_child_proposal_prompt(
             "v6_9_td_002_closed": True,
             "v6_10_prompt_bias_removed": True,
             "v6_10_behavioral_directives_stripped": True,
+            "v6_15_child_proposal_prompt_redesign": True,
         },
     )
 
@@ -1163,7 +1086,7 @@ def build_answer_synthesis_prompt(
     if cleaned_accumulated_output:
         result_section_lines.extend(
             [
-                "WHAT HAS ALREADY BEEN BUILT (do not contradict):",
+                "WHAT EXISTS IN THIS BRANCH:",
                 cleaned_accumulated_output,
                 "",
             ]
@@ -1195,9 +1118,9 @@ def build_answer_synthesis_prompt(
             ]
         )
     elif cleaned_accumulated_output:
-        result_section_lines.append("WHAT YOU JUST RECEIVED FROM CHILDREN:")
+        result_section_lines.append("WHAT JUST ARRIVED FROM BELOW:")
     else:
-        result_section_lines.append("Child and leaf results you received:")
+        result_section_lines.append("WHAT JUST ARRIVED FROM BELOW:")
 
     result_section_lines.append(
         "\n".join(child_result_lines) if child_result_lines else "[no child results provided]"
