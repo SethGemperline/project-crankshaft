@@ -31,6 +31,16 @@ from crankshaft_ui_run_controls import CrankshaftRunControlsBar
 from objective_agent_prerequisite_runtime import build_bidirectional_growth_workflow_unit
 from objective_agent_registry import make_objective_agent_registry
 from crankshaft_ui_status_bar import CrankshaftStatusBar
+from crankshaft_agent_prompt_builder import (
+    build_seed_decomposition_prompt,
+    validate_crankshaft_prompt_build_result,
+)
+from crankshaft_provider_bridge import (
+    CRANKSHAFT_PROVIDER_BRIDGE_STATUS_SUCCESS,
+    call_provider_bridge,
+    validate_provider_bridge_result,
+)
+from objective_tree import OBJECTIVE_NODE_STATUS_PROPOSED
 from crankshaft_ollama_config import (
     CRANKSHAFT_OLLAMA_STATUS_CONNECTED,
     CRANKSHAFT_OLLAMA_STATUS_MALFORMED,
@@ -92,6 +102,120 @@ CRANKSHAFT_UI_WINDOW_TITLE = "Project Crankshaft — V5.41.6 Thin Visibility"
 CRANKSHAFT_UI_LIVE_PROVIDER_TIMEOUT_SECONDS = 300.0
 CRANKSHAFT_UI_CONTEXT_PRESSURE_CAP_CHARS = 2000
 
+
+def _v6_17_clean_text(value: Any) -> str:
+    return str(value or "").strip()
+
+
+def _parse_seed_decomposition(response_text: str) -> list[dict[str, str]]:
+    """Parse DOMAIN:/PURPOSE: pairs from a SEED_DECOMPOSITION response."""
+    domains: list[dict[str, str]] = []
+    current_domain: Optional[dict[str, str]] = None
+    in_section = False
+
+    for raw_line in str(response_text or "").splitlines():
+        line = raw_line.strip()
+
+        if not line:
+            continue
+
+        if line.upper().startswith("SEED_DECOMPOSITION:"):
+            in_section = True
+            remainder = line.split(":", 1)[1].strip()
+
+            if remainder.upper().startswith("DOMAIN:"):
+                line = remainder
+            else:
+                continue
+
+        if not in_section:
+            continue
+
+        if line.upper().startswith("DOMAIN:"):
+            if current_domain and current_domain.get("label"):
+                domains.append(current_domain)
+
+            current_domain = {
+                "label": line.split(":", 1)[1].strip(),
+                "purpose": "",
+            }
+            continue
+
+        if line.upper().startswith("PURPOSE:") and current_domain is not None:
+            current_domain["purpose"] = line.split(":", 1)[1].strip()
+
+    if current_domain and current_domain.get("label"):
+        domains.append(current_domain)
+
+    cleaned_domains: list[dict[str, str]] = []
+
+    for domain in domains:
+        label = _v6_17_clean_text(domain.get("label", ""))
+        purpose = _v6_17_clean_text(domain.get("purpose", ""))
+
+        if not label:
+            continue
+
+        cleaned_domains.append(
+            {
+                "label": label,
+                "purpose": purpose,
+            }
+        )
+
+    return cleaned_domains[:6]
+
+
+def _provider_result_text_for_seed(provider_result: Any) -> str:
+    if provider_result is None:
+        return ""
+
+    if isinstance(provider_result, dict):
+        for key in [
+            "raw_text",
+            "response_text",
+            "raw_response",
+            "text",
+            "output",
+            "result",
+        ]:
+            text = _v6_17_clean_text(provider_result.get(key, ""))
+
+            if text:
+                return text
+
+        metadata = provider_result.get("metadata", {}) or {}
+
+        if isinstance(metadata, dict):
+            for key in [
+                "raw_text",
+                "response_text",
+                "raw_response",
+                "text",
+                "output",
+            ]:
+                text = _v6_17_clean_text(metadata.get(key, ""))
+
+                if text:
+                    return text
+
+    for key in [
+        "raw_text",
+        "response_text",
+        "raw_response",
+        "text",
+        "output",
+        "result",
+    ]:
+        text = _v6_17_clean_text(getattr(provider_result, key, ""))
+
+        if text:
+            return text
+
+    if hasattr(provider_result, "to_dict") and callable(provider_result.to_dict):
+        return _provider_result_text_for_seed(provider_result.to_dict())
+
+    return ""
 
 def _build_conductor_index(
     child_contribution_index: list[dict[str, Any]],
@@ -395,6 +519,7 @@ class CrankshaftMainWindow(QMainWindow):
         self.active_node_id: str = ""
         self.latest_bootstrap_result = None
         self.latest_bridge_result = None
+        self.latest_seed_decomposition_result: dict[str, Any] = {}
         self.latest_run_capture_save_result = None
         self.step_carryforward_state = make_initial_step_carryforward_state()
         self.runtime_history_state = make_initial_runtime_history_state()
@@ -1006,6 +1131,569 @@ class CrankshaftMainWindow(QMainWindow):
         self.workflow_by_node_id[root_node_id] = root_workflow
         self.runtime_child_question_plan = None
         self.runtime_pending_leaf_task_ids = []
+
+    def _seed_decomposition_pending_root_node(self) -> Any:
+        tree = self.map_panel.tree
+
+        if tree is None:
+            return None
+
+        root_node_id = getattr(tree, "root_objective_node_id", "") or ""
+
+        if not root_node_id:
+            return None
+
+        root_node = tree.nodes_by_id.get(root_node_id)
+
+        if root_node is None:
+            return None
+
+        root_metadata = getattr(root_node, "metadata", {}) or {}
+
+        if not isinstance(root_metadata, dict):
+            return None
+
+        if not bool(root_metadata.get("v6_17_seed_decomposition_pending", False)):
+            return None
+
+        if bool(root_metadata.get("v6_17_seed_decomposition_complete", False)):
+            return None
+
+        return root_node
+
+    def _run_seed_decomposition_provider_call(
+        self,
+        *,
+        root_node_id: str,
+        config: Any,
+    ) -> dict[str, Any]:
+        tree = self.map_panel.tree
+
+        root_node = (
+            tree.nodes_by_id.get(root_node_id)
+            if tree is not None and root_node_id
+            else None
+        )
+
+        if root_node is None:
+            return {
+                "succeeded": False,
+                "blocking_flags": ["v6_17_missing_seed_root_node"],
+                "warning_flags": [],
+                "domains": [],
+                "raw_text": "",
+            }
+
+        prompt_result = build_seed_decomposition_prompt(
+            node=root_node,
+            artifact_type="a structured artifact",
+        )
+        prompt_blockers = validate_crankshaft_prompt_build_result(prompt_result)
+
+        if prompt_blockers:
+            return {
+                "succeeded": False,
+                "blocking_flags": [f"prompt:{flag}" for flag in prompt_blockers],
+                "warning_flags": list(prompt_result.warning_flags),
+                "domains": [],
+                "raw_text": "",
+                "prompt_text": prompt_result.prompt_text,
+                "prompt_record": prompt_result.prompt_record.to_dict(),
+            }
+
+        bridge_result = call_provider_bridge(
+            prompt=prompt_result.prompt_text,
+            config=config,
+            context={
+                "v6_17_seed_decomposition": True,
+                "v5_45_decision_point": "seed_decomposition",
+                "node_id": getattr(root_node, "objective_node_id", root_node_id),
+                "node_label": getattr(root_node, "label", root_node_id),
+            },
+            prompt_ref=f"v6_17_seed_decomposition_prompt_{root_node_id}",
+            output_ref=f"v6_17_seed_decomposition_output_{root_node_id}",
+        )
+        bridge_blockers = validate_provider_bridge_result(bridge_result)
+
+        provider_result = getattr(bridge_result, "provider_result", None)
+        raw_text = (
+            _provider_result_text_for_seed(provider_result)
+            or _provider_result_text_for_seed(bridge_result)
+        )
+        domains = _parse_seed_decomposition(raw_text)
+
+        blocking_flags: list[str] = []
+        warning_flags: list[str] = list(getattr(bridge_result, "warning_flags", []) or [])
+
+        if bridge_blockers:
+            blocking_flags.extend(
+                f"bridge_validation:{flag}"
+                for flag in bridge_blockers
+            )
+
+        if getattr(bridge_result, "status", "") != CRANKSHAFT_PROVIDER_BRIDGE_STATUS_SUCCESS:
+            blocking_flags.append(
+                f"provider_bridge_status:{getattr(bridge_result, 'status', 'unknown')}"
+            )
+            blocking_flags.extend(
+                list(getattr(bridge_result, "blocking_flags", []) or [])
+            )
+
+        if len(domains) < 4:
+            blocking_flags.append("v6_17_seed_domain_count_below_4")
+
+        return {
+            "succeeded": not blocking_flags,
+            "blocking_flags": blocking_flags,
+            "warning_flags": warning_flags,
+            "domains": domains,
+            "domain_count": len(domains),
+            "raw_text": raw_text,
+            "prompt_text": prompt_result.prompt_text,
+            "prompt_record": prompt_result.prompt_record.to_dict(),
+            "provider_bridge_result": (
+                bridge_result.to_dict()
+                if hasattr(bridge_result, "to_dict")
+                else {}
+            ),
+            "v6_17_seed_decomposition": True,
+        }
+
+    def _start_seed_decomposition_worker_if_needed(self) -> bool:
+        root_node = self._seed_decomposition_pending_root_node()
+
+        if root_node is None:
+            return False
+
+        if self.live_call_running:
+            return True
+
+        if not self._live_provider_enabled_for_runtime():
+            self.top_bar.stop_play_for_runtime_stop("blocked")
+            self.status_bar.show_blocked(
+                "V6.17 seed decomposition is pending, but Live Provider is OFF. "
+                "Enable Live Provider before starting the seed step."
+            )
+            return True
+
+        root_node_id = getattr(root_node, "objective_node_id", "") or ""
+
+        if not root_node_id:
+            self.top_bar.stop_play_for_runtime_stop("blocked")
+            self.status_bar.show_blocked(
+                "V6.17 seed decomposition blocked — root node id missing."
+            )
+            return True
+
+        run_kwargs = {
+            "root_node_id": root_node_id,
+            "config": self._live_provider_runtime_config(),
+        }
+
+        self.live_step_thread = QThread(self)
+        self.live_step_worker = CrankshaftLiveStepWorker(
+            run_callable=self._run_seed_decomposition_provider_call,
+            run_kwargs=run_kwargs,
+        )
+        self.live_step_worker.moveToThread(self.live_step_thread)
+
+        self.live_step_thread.started.connect(self.live_step_worker.run)
+        self.live_step_worker.finished.connect(self._handle_seed_decomposition_finished)
+        self.live_step_worker.failed.connect(self._handle_seed_decomposition_failed)
+        self.live_step_worker.finished.connect(self.live_step_thread.quit)
+        self.live_step_worker.failed.connect(self.live_step_thread.quit)
+        self.live_step_thread.finished.connect(self.live_step_worker.deleteLater)
+        self.live_step_thread.finished.connect(self.live_step_thread.deleteLater)
+        self.live_step_thread.finished.connect(self._clear_live_step_worker_refs)
+
+        self._set_live_call_running(True)
+        self.status_bar.show_running("V6.17 seed decomposition — waiting for qwen3.")
+        self.live_step_thread.start()
+
+        return True
+
+    def _build_seed_child_question_plan(
+        self,
+        root_node: Any,
+    ) -> Optional[CrankshaftUiDemoChildQuestionPlan]:
+        tree = self.map_panel.tree
+
+        if tree is None or root_node is None:
+            return None
+
+        root_node_id = getattr(root_node, "objective_node_id", "") or ""
+        root_label = getattr(root_node, "label", root_node_id)
+
+        child_ids = list(getattr(root_node, "child_objective_node_ids", []) or [])
+
+        if not child_ids:
+            return None
+
+        first_child_id = child_ids[0]
+        first_child = tree.nodes_by_id.get(first_child_id)
+
+        if first_child is None:
+            return None
+
+        first_child_label = getattr(first_child, "label", first_child_id)
+
+        return CrankshaftUiDemoChildQuestionPlan(
+            plan_id=f"v6_17_seed_route_plan_{root_node_id}_to_{first_child_id}",
+            planned_question_count=1,
+            source_node_id=root_node_id,
+            source_node_label=root_label,
+            target_node_id=first_child_id,
+            target_node_label=first_child_label,
+            question_text=(
+                f"{root_label} has established seed domains. Route the next "
+                f"question to {first_child_label}, or to the existing seed "
+                "domain best positioned to grow depth next."
+            ),
+        )
+
+    def _apply_seed_decomposition_payload(self, payload: dict[str, Any]) -> int:
+        tree = self.map_panel.tree
+
+        if tree is None:
+            return 0
+
+        root_node_id = getattr(tree, "root_objective_node_id", "") or ""
+
+        if not root_node_id:
+            return 0
+
+        root_node = tree.nodes_by_id.get(root_node_id)
+
+        if root_node is None:
+            return 0
+
+        root_metadata = getattr(root_node, "metadata", {}) or {}
+
+        if not isinstance(root_metadata, dict):
+            root_metadata = {}
+            root_node.metadata = root_metadata
+
+        domains = list(payload.get("domains", []) or [])
+        seen_labels: set[str] = set()
+        added_count = 0
+
+        for index, domain in enumerate(domains, start=1):
+            if not isinstance(domain, dict):
+                continue
+
+            label = _v6_17_clean_text(domain.get("label", ""))
+            purpose = _v6_17_clean_text(domain.get("purpose", ""))
+
+            if not label:
+                continue
+
+            label_key = label.lower()
+
+            if label_key in seen_labels:
+                continue
+
+            seen_labels.add(label_key)
+
+            child_node = tree.add_child_node(
+                parent_objective_node_id=root_node.objective_node_id,
+                label=label,
+                description=purpose or label,
+                status=OBJECTIVE_NODE_STATUS_PROPOSED,
+                created_by=CRANKSHAFT_UI_VERSION,
+                notes="V6.17 seed decomposition domain. Structure only; organic growth fills depth.",
+                metadata={
+                    "organic_growth_enabled": True,
+                    "v6_5_organically_grown": True,
+                    "v6_11_recursive_depth_enabled": True,
+                    "v6_17_seed_node": True,
+                    "v6_17_seed_exempt": True,
+                    "v6_17_seed_domain_index": index,
+                    "v6_17_seed_parent_node_id": root_node.objective_node_id,
+                    "v6_17_seed_decomposition_result": True,
+                },
+            )
+
+            child_node.metadata["v6_17_seed_node"] = True
+            child_node.metadata["v6_17_seed_exempt"] = True
+            child_node.metadata["organic_growth_enabled"] = True
+            added_count += 1
+
+        root_metadata["v6_17_seed_decomposition_pending"] = False
+        root_metadata["v6_17_seed_decomposition_complete"] = True
+        root_metadata["v6_17_seed_domain_count"] = added_count
+        root_metadata["v6_17_seed_raw_response"] = _v6_17_clean_text(
+            payload.get("raw_text", "")
+        )[:2000]
+
+        bootstrap_result = bootstrap_crankshaft_workflow(
+            tree=tree,
+            registry=self.runtime_registry,
+        )
+        self.latest_bootstrap_result = bootstrap_result
+
+        if bootstrap_result.updated_registry is not None:
+            self.runtime_registry = bootstrap_result.updated_registry
+
+        if bootstrap_result.workflow is not None:
+            self.runtime_workflow = bootstrap_result.workflow
+            self.active_node_id = (
+                getattr(self.runtime_workflow, "source_node_id", "") or root_node_id
+            )
+            self.workflow_by_node_id[self.active_node_id] = self.runtime_workflow
+
+        self.runtime_child_question_plan = self._build_seed_child_question_plan(root_node)
+        self.runtime_pending_leaf_task_ids = []
+
+        self.step_carryforward_state = make_initial_step_carryforward_state(
+            workflow=self.runtime_workflow,
+            objective_tree=tree,
+        )
+
+        return added_count
+
+    def _handle_seed_decomposition_finished(self, payload: Any) -> None:
+        self._set_live_call_running(False)
+
+        if not isinstance(payload, dict):
+            self.top_bar.stop_play_for_runtime_stop("blocked")
+            self.status_bar.show_blocked(
+                "V6.17 seed decomposition blocked — invalid provider payload."
+            )
+            return
+
+        self.latest_seed_decomposition_result = dict(payload)
+
+        if not bool(payload.get("succeeded", False)):
+            blockers = list(payload.get("blocking_flags", []) or ["unknown_seed_failure"])
+            self.top_bar.stop_play_for_runtime_stop("blocked")
+            self.global_step_count += 1
+            self.global_session_history.append(
+                {
+                    "global_step": self.global_step_count,
+                    "node_id": getattr(
+                        self._seed_decomposition_pending_root_node(),
+                        "objective_node_id",
+                        "",
+                    ),
+                    "node_label": getattr(
+                        self._seed_decomposition_pending_root_node(),
+                        "label",
+                        "root",
+                    ),
+                    "step_type": "seed_decomposition",
+                    "result_ref": "v6_17_seed_decomposition_blocked",
+                    "stop_reason": "blocked",
+                    "blocking_flags": blockers,
+                    "v6_17_seed_decomposition": True,
+                }
+            )
+            self.handle_refresh_requested(check_provider_status=False)
+            self.status_bar.show_blocked(
+                "V6.17 seed decomposition blocked — "
+                + ", ".join(blockers)
+            )
+            return
+
+        added_count = self._apply_seed_decomposition_payload(payload)
+
+        self.global_step_count += 1
+        self.global_session_history.append(
+            {
+                "global_step": self.global_step_count,
+                "node_id": getattr(self.runtime_workflow, "source_node_id", ""),
+                "node_label": getattr(self.runtime_workflow, "source_node_label", "root"),
+                "step_type": "seed_decomposition",
+                "result_ref": "v6_17_seed_decomposition_result",
+                "stop_reason": "seed_decomposition_complete",
+                "seed_domain_count": added_count,
+                "seed_domains": list(payload.get("domains", []) or []),
+                "v6_17_seed_decomposition": True,
+            }
+        )
+
+        self.handle_refresh_requested(check_provider_status=False)
+
+        if self.top_bar.is_playing():
+            self.top_bar.set_run_state("playing")
+        else:
+            self.top_bar.set_run_state("ready")
+
+        self.status_bar.show_ready(
+            f"V6.17 seed decomposition complete — added {added_count} seed domains."
+        )
+
+    def _handle_seed_decomposition_failed(self, message: str) -> None:
+        self._set_live_call_running(False)
+        self.top_bar.stop_play_for_runtime_stop("blocked")
+        self.status_bar.show_error(
+            f"V6.17 seed decomposition failed before provider result: {message}"
+        )
+
+    def _mark_v6_17_seed_interpretation_done_if_needed(
+        self,
+        result: Any = None,
+    ) -> None:
+        """
+        V6.17 repair: consume the seed-node first-wake exemption after the
+        seed node's first successful live objective interpretation.
+
+        The first implementation only trusted carryforward last_owner_node_id.
+        In the live route path that ownership can lag or point at the routing
+        parent. This repair also inspects the just-completed bridge result and
+        marks whichever referenced ObjectiveTree node is actually seed-exempt.
+        """
+        result_ref = ""
+
+        if result is not None:
+            result_ref = _v6_17_clean_text(getattr(result, "last_result_ref", ""))
+
+        if not result_ref and self.step_carryforward_state is not None:
+            result_ref = _v6_17_clean_text(
+                getattr(self.step_carryforward_state, "last_result_ref", "")
+            )
+
+        if result_ref != "live_objective_interpretation_result":
+            return
+
+        tree = self.map_panel.tree
+
+        if tree is None:
+            return
+
+        candidate_node_ids: list[str] = []
+
+        def add_candidate(value: Any) -> None:
+            cleaned_value = _v6_17_clean_text(value)
+
+            if not cleaned_value:
+                return
+
+            if cleaned_value in candidate_node_ids:
+                return
+
+            candidate_node_ids.append(cleaned_value)
+
+        def add_from_mapping_or_object(value: Any) -> None:
+            if value is None:
+                return
+
+            for key in (
+                "node_id",
+                "owner_node_id",
+                "source_node_id",
+                "child_node_id",
+                "target_node_id",
+                "last_owner_node_id",
+            ):
+                if isinstance(value, dict):
+                    add_candidate(value.get(key, ""))
+                else:
+                    add_candidate(getattr(value, key, ""))
+
+            metadata = (
+                value.get("metadata", {})
+                if isinstance(value, dict)
+                else getattr(value, "metadata", {})
+            ) or {}
+
+            if isinstance(metadata, dict):
+                for key in (
+                    "node_id",
+                    "owner_node_id",
+                    "source_node_id",
+                    "child_node_id",
+                    "target_node_id",
+                    "parent_node_id",
+                ):
+                    add_candidate(metadata.get(key, ""))
+
+            for refs_key in ("target_refs", "source_refs", "workflow_refs"):
+                refs = (
+                    value.get(refs_key, [])
+                    if isinstance(value, dict)
+                    else getattr(value, refs_key, [])
+                ) or []
+
+                for ref in list(refs):
+                    if isinstance(ref, dict):
+                        add_candidate(ref.get("ref_id", ""))
+                    else:
+                        add_candidate(getattr(ref, "ref_id", ""))
+
+        if self.step_carryforward_state is not None:
+            add_candidate(
+                getattr(self.step_carryforward_state, "last_owner_node_id", "")
+            )
+
+        add_candidate(self.active_node_id)
+
+        if self.runtime_workflow is not None:
+            add_candidate(getattr(self.runtime_workflow, "source_node_id", ""))
+
+        add_from_mapping_or_object(result)
+
+        selected_step = getattr(result, "selected_step", None) if result is not None else None
+        add_from_mapping_or_object(selected_step)
+
+        loop_report = getattr(result, "loop_run_report", None) if result is not None else None
+        one_step_results = list(getattr(loop_report, "one_step_results", []) or [])
+
+        for one_step_result in one_step_results:
+            add_from_mapping_or_object(one_step_result)
+
+            nested_selected_step = getattr(one_step_result, "selected_step", None)
+            add_from_mapping_or_object(nested_selected_step)
+
+            execution_result = getattr(one_step_result, "execution_result", None)
+            add_from_mapping_or_object(execution_result)
+
+            executed_step = getattr(execution_result, "executed_step", None)
+            add_from_mapping_or_object(executed_step)
+
+            handler_result = getattr(execution_result, "handler_result", None)
+            add_from_mapping_or_object(handler_result)
+
+            handler_metadata = (
+                getattr(handler_result, "metadata", {}) if handler_result is not None else {}
+            ) or {}
+
+            if isinstance(handler_metadata, dict):
+                add_from_mapping_or_object(handler_metadata)
+
+                parsed_output = handler_metadata.get("parsed_output", None)
+                add_from_mapping_or_object(parsed_output)
+
+                live_interpretation = handler_metadata.get(
+                    "live_objective_interpretation",
+                    None,
+                )
+                add_from_mapping_or_object(live_interpretation)
+
+        for node_id in candidate_node_ids:
+            node = tree.nodes_by_id.get(node_id)
+
+            if node is None:
+                continue
+
+            metadata = getattr(node, "metadata", {}) or {}
+
+            if not isinstance(metadata, dict):
+                metadata = {}
+                node.metadata = metadata
+
+            if not bool(metadata.get("v6_17_seed_exempt", False)):
+                continue
+
+            if bool(metadata.get("v6_17_seed_first_interpretation_done", False)):
+                return
+
+            metadata["v6_17_seed_first_interpretation_done"] = True
+            metadata["v6_17_seed_first_interpretation_result_ref"] = result_ref
+            metadata["v6_17_seed_first_interpretation_global_step"] = self.global_step_count
+            metadata["v6_17_seed_first_interpretation_marker_source"] = (
+                "bridge_result_candidate_scan"
+            )
+            return
 
     def handle_map_node_selected(self, node_id: str) -> None:
         self.diagnostic_panel.select_node(node_id)
@@ -3129,6 +3817,12 @@ class CrankshaftMainWindow(QMainWindow):
         if self.live_call_running:
             return
 
+        # V6.17: One-time root seed decomposition runs inside the live-worker
+        # seam so older live-mode tests still prove handle_step_requested()
+        # dispatches through _start_live_step_worker().
+        if self._start_seed_decomposition_worker_if_needed():
+            return
+
         run_kwargs = self._build_step_run_kwargs()
 
         self.live_step_thread = QThread(self)
@@ -3199,6 +3893,11 @@ class CrankshaftMainWindow(QMainWindow):
             workflow=self.runtime_workflow,
             child_question_plan=self.runtime_child_question_plan,
         )
+
+        # V6.17: Once a seed node has produced its first live interpretation,
+        # consume the one-time Model B exemption. Normal growth gates apply
+        # after this point.
+        self._mark_v6_17_seed_interpretation_done_if_needed(result)
 
         # V5.67.3: Capture root synthesis for use in the next cycle.
         # Use the node actually responsible for this completed step, not the

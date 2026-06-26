@@ -1137,12 +1137,23 @@ def _scan_organic_growth_route_candidate(
     if not isinstance(source_meta, dict):
         source_meta = {}
 
+    source_is_seed_exempt = bool(source_meta.get("v6_17_seed_exempt", False))
+    source_has_interpreted = bool(
+        source_meta.get("v6_17_seed_first_interpretation_done", False)
+    )
+    source_seed_first_wake_exempt = bool(
+        source_is_seed_exempt and not source_has_interpreted
+    )
+
+    if source_seed_first_wake_exempt:
+        local_warning_flags.append("v6_17_seed_exempt_first_wake_allowed")
+
     node_is_organically_grown = bool(
         source_meta.get("v6_5_organically_grown")
         or source_meta.get("v6_11_recursive_depth_enabled")
     )
 
-    if node_is_organically_grown:
+    if node_is_organically_grown and not source_seed_first_wake_exempt:
         node_has_contributed = any(
             isinstance(contribution, dict)
             and contribution.get("v5_73_child_contribution")
@@ -1181,7 +1192,7 @@ def _scan_organic_growth_route_candidate(
         pressure_source.get("source_count", 0) or 0
     )
 
-    if accumulated_chars < ORGANIC_GROWTH_PRESSURE_FLOOR_CHARS:
+    if accumulated_chars < ORGANIC_GROWTH_PRESSURE_FLOOR_CHARS and not source_seed_first_wake_exempt:
         local_warning_flags.append(
             "v6_12_growth_blocked_pressure_floor_"
             f"{accumulated_chars}_chars_below_"
@@ -1262,6 +1273,51 @@ def _scan_organic_growth_route_candidate(
             )
             return None
 
+    # V6.16: Depth-first priority check.
+    # Before allowing a new sibling proposal, check whether any existing
+    # organic children have contributed but have no children of their own.
+    # Those children deserve a depth-growth visit before this node grows wider.
+    # Block the new proposal and fall through to the regular route scanner.
+    nodes_by_id_v616 = getattr(objective_tree, "nodes_by_id", {}) or {}
+
+    depth_eligible_children: list[str] = []
+
+    for child_id in source_child_ids:
+        if child_id not in contributed_child_ids:
+            continue
+
+        child_node_v616 = nodes_by_id_v616.get(child_id)
+
+        if child_node_v616 is None:
+            continue
+
+        child_meta_v616 = getattr(child_node_v616, "metadata", {}) or {}
+
+        if not isinstance(child_meta_v616, dict):
+            child_meta_v616 = {}
+
+        if not (
+            child_meta_v616.get("v6_5_organically_grown")
+            or child_meta_v616.get("v6_11_recursive_depth_enabled")
+        ):
+            continue
+
+        child_own_children = list(
+            getattr(child_node_v616, "child_objective_node_ids", []) or []
+        )
+
+        if not child_own_children:
+            child_label_v616 = _clean_text(
+                getattr(child_node_v616, "label", "")
+            )
+            depth_eligible_children.append(child_label_v616 or child_id)
+
+    if depth_eligible_children:
+        local_warning_flags.append(
+            "v6_16_new_sibling_blocked_depth_eligible_children_exist"
+        )
+        return None
+
     live_objective_interpretation = _live_candidate_material_payload(
         live_candidate_material_by_decision_point,
         "objective_interpretation",
@@ -1318,6 +1374,9 @@ def _scan_organic_growth_route_candidate(
         "v6_14_uncontributed_organic_children": [],
         "v6_14_1_self_contribution_check_passed": True,
         "v6_14_1_node_is_organically_grown": node_is_organically_grown,
+        "v6_17_seed_exempt": source_is_seed_exempt,
+        "v6_17_seed_first_interpretation_done": source_has_interpreted,
+        "v6_17_seed_exempt_first_wake_allowed": source_seed_first_wake_exempt,
         "v6_8_2_node_depth_injected": True,
         "v6_5_source_node_is_organic_growth_node": bool(
             source_metadata.get("v6_5_organic_growth_node", False)

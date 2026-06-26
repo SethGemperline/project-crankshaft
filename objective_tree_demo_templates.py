@@ -152,13 +152,10 @@ def _add_leaf_candidate(
 
 def build_default_novel_objective_tree() -> ObjectiveTree:
     """
-    V6.8.6: Two-node organic growth demo tree.
+    V6.17: Root-only organic seed demo tree.
 
-    Story Outline (root, organic_growth_enabled) ->
-    Story Foundation (organic_growth_enabled, no predefined children).
-
-    Story Foundation proposes its own children organically.
-    Proposed children receive organic_growth_enabled: False.
+    Story Outline starts with no pre-built children. The first live UI step
+    performs seed decomposition and creates 4-6 top-level seed domains.
     """
 
     tree = make_objective_tree(
@@ -179,25 +176,7 @@ def build_default_novel_objective_tree() -> ObjectiveTree:
 
     root.metadata["organic_growth_enabled"] = True
     root.metadata["v6_7_root_organic_growth"] = True
-
-    story_foundation = tree.add_child_node(
-        parent_objective_node_id=root.objective_node_id,
-        label="Story Foundation",
-        description=(
-            "Establish the foundational narrative elements: premise, genre, "
-            "theme, tone, and reader promise."
-        ),
-        status=OBJECTIVE_NODE_STATUS_PROPOSED,
-        created_by=DEFAULT_NOVEL_OBJECTIVE_TREE_TEMPLATE_VERSION,
-        metadata=_template_metadata(
-            structural_level="workstream",
-            template_role="workstream_parent",
-        ),
-    )
-
-    story_foundation.metadata["organic_growth_enabled"] = True
-    story_foundation.metadata["v6_5_organic_growth_node"] = True
-    story_foundation.metadata["v6_8_6_two_node_template"] = True
+    root.metadata["v6_17_seed_decomposition_pending"] = True
 
     validation = validate_objective_tree(tree)
 

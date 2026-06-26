@@ -39,11 +39,13 @@ CRANKSHAFT_PROMPT_TYPE_CHILD_PROPOSAL = "child_proposal"
 CRANKSHAFT_PROMPT_TYPE_ANSWER_SYNTHESIS = "answer_synthesis"
 CRANKSHAFT_PROMPT_TYPE_COMPOUND_ARTIFACT = "compound_artifact"
 CRANKSHAFT_PROMPT_TYPE_COHERENCE_REVIEW = "coherence_review"
+CRANKSHAFT_PROMPT_TYPE_SEED_DECOMPOSITION = "seed_decomposition"
 
 CRANKSHAFT_PROMPT_SECTION_INTERPRETATION = "INTERPRETATION"
 CRANKSHAFT_PROMPT_SECTION_PROPOSAL = "PROPOSAL"
 CRANKSHAFT_PROMPT_SECTION_SYNTHESIS = "SYNTHESIS"
 CRANKSHAFT_PROMPT_SECTION_FULL_TEXT = "FULL_TEXT"
+CRANKSHAFT_PROMPT_SECTION_SEED_DECOMPOSITION = "SEED_DECOMPOSITION"
 
 NO_PARENT_OBJECTIVE_LABEL = "root"
 
@@ -659,6 +661,71 @@ def build_leaf_execution_prompt(
         blocking_flags=blockers,
     )
 
+def build_seed_decomposition_prompt(
+    *,
+    node: Any,
+    artifact_type: str = "",
+) -> CrankshaftPromptBuildResult:
+    """
+    V6.17: Build the one-time root seed decomposition prompt.
+
+    This is a prompt-build-only function. It does not call the provider,
+    parse output, or mutate ObjectiveTree structure.
+    """
+    blockers = _common_blockers(node)
+
+    node_label = _node_label(node)
+    node_description = _node_description(node) or node_label
+    artifact_hint = _clean_text(artifact_type) or "a structured artifact"
+
+    prompt_lines = [
+        "You are a reasoning agent within an objective hierarchy. /no_think",
+        "Respond with exactly one section: SEED_DECOMPOSITION: [your domains]",
+        "",
+        "=== YOUR OBJECTIVE ===",
+        f"Agent: {node_label}",
+        f"Objective: {node_description}",
+        f"You will produce: {artifact_hint}",
+        "",
+        "=== YOUR TASK ===",
+        "Identify the 4 to 6 primary domains needed to address this objective.",
+        "Each domain should be a distinct area of work — not a step, not a subtask,",
+        "but a genuine conceptual area that requires its own dedicated reasoning.",
+        "Do not produce content. Produce structure only.",
+        "",
+        "For each domain provide:",
+        "DOMAIN: [short label]",
+        "PURPOSE: [one sentence — what this domain covers and why it is needed]",
+        "",
+        "SEED_DECOMPOSITION: [list your domains below]",
+    ]
+
+    prompt_text = "\n".join(prompt_lines)
+
+    prompt_record = _record(
+        prompt_type=CRANKSHAFT_PROMPT_TYPE_SEED_DECOMPOSITION,
+        node=node,
+        parent_node=None,
+        task_description=node_description,
+        parent_context="",
+        expected_output_section=CRANKSHAFT_PROMPT_SECTION_SEED_DECOMPOSITION,
+        structured_output_required=True,
+        thinking_mode_disabled=True,
+        prompt_text=prompt_text,
+        blocking_flags=blockers,
+        metadata={
+            "v6_17_seed_decomposition_prompt": True,
+            "v6_17_objective": node_description,
+            "v6_17_artifact_hint": artifact_hint,
+            "v6_17_structure_only": True,
+        },
+    )
+
+    return _result(
+        prompt_text=prompt_text,
+        prompt_record=prompt_record,
+        blocking_flags=blockers,
+    )
 
 def build_objective_interpretation_prompt(
     *,
@@ -777,7 +844,7 @@ def build_objective_interpretation_prompt(
         f"child_proposal_available: {str(bool(child_proposal_available)).lower()}",
         "",
         "=== MY TASK ===",
-        f"Objective: {node_label}",
+        f"Objective: {responsibility}",
         f"What my parent needs from me: {cleaned_context or '[no specific directive provided]'}",
         "",
         "Reason about your state above before responding.",
@@ -1183,7 +1250,7 @@ def build_answer_synthesis_prompt(
 
     prompt_text = "\n".join(
         [
-            "You are an agent working on a specific objective within a larger objective tree. /no_think",
+            "You are a reasoning agent within an objective hierarchy. /no_think",
             "",
             f"Your objective: {_node_label(node)}",
             f"Your parent objective: {_parent_node_label(parent_node)}",
