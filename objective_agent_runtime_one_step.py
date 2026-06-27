@@ -289,6 +289,7 @@ def run_objective_agent_runtime_one_step(
     ready_answer_consumption_result: Any = None,
     missing_owner_records: Optional[list[Any]] = None,
     live_candidate_material_by_decision_point: Optional[dict[str, Any]] = None,
+    child_contribution_index: Optional[list[Any]] = None,
     objective_tree: Any = None,
 ) -> ObjectiveAgentRuntimeOneStepResult:
     """
@@ -341,6 +342,7 @@ def run_objective_agent_runtime_one_step(
         ready_answer_consumption_result=ready_answer_consumption_result,
         missing_owner_records=list(missing_owner_records or []),
         live_candidate_material_by_decision_point=live_candidate_material_by_decision_point,
+        child_contribution_index=list(child_contribution_index or []),
         objective_tree=objective_tree,
     )
     

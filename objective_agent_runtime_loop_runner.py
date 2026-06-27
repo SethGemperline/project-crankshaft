@@ -378,7 +378,10 @@ def run_objective_agent_runtime_bounded_loop(
         backbone_step_inputs = {
             key: value
             for key, value in step_inputs.items()
-            if key != "live_candidate_material_by_decision_point"
+            if key not in {
+                "live_candidate_material_by_decision_point",
+                "child_contribution_index",
+            }
         }
 
         one_step_result = run_objective_agent_runtime_one_step(
@@ -390,6 +393,9 @@ def run_objective_agent_runtime_bounded_loop(
             step_handlers=dict(step_handlers or {}),
             live_candidate_material_by_decision_point=step_inputs.get(
                 "live_candidate_material_by_decision_point"
+            ),
+            child_contribution_index=list(
+                step_inputs.get("child_contribution_index", []) or []
             ),
             **backbone_step_inputs,
         )

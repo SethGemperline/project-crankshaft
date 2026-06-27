@@ -152,17 +152,37 @@ def _add_leaf_candidate(
 
 def build_default_novel_objective_tree() -> ObjectiveTree:
     """
-    V6.17: Root-only organic seed demo tree.
+    V6.18: Seed-node bootstrap demo tree.
 
-    Story Outline starts with no pre-built children. The first live UI step
-    performs seed decomposition and creates 4-6 top-level seed domains.
+    Seed is the ObjectiveTree root. Story Outline is now Seed's child and
+    retains the V6.17 seed decomposition bootstrap metadata.
     """
 
     tree = make_objective_tree(
         label="Demo Template: Write a Novel",
     )
 
-    root = tree.add_root_node(
+    seed = tree.add_root_node(
+        label="Seed",
+        objective_field_ref="demo_novel_seed_growth_conductor",
+        description=(
+            "Centralized growth conductor. Evaluates tree state and decides "
+            "where growth is needed. Does not execute domain work."
+        ),
+        status=OBJECTIVE_NODE_STATUS_ACTIVE,
+        created_by=DEFAULT_NOVEL_OBJECTIVE_TREE_TEMPLATE_VERSION,
+        metadata=_template_metadata(
+            structural_level="seed",
+            template_role="seed_conductor",
+        ),
+    )
+
+    seed.metadata["v6_18_seed_node"] = True
+    seed.metadata["seed_conductor_active"] = False
+    seed.metadata["structural_level"] = "seed"
+
+    root = tree.add_child_node(
+        parent_objective_node_id=seed.objective_node_id,
         label="Story Outline",
         objective_field_ref="demo_novel_root_write_a_novel",
         description="Write a complete novel outline.",

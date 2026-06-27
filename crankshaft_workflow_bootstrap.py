@@ -226,6 +226,40 @@ def _first_child_node(tree: Any, root: Any) -> Any:
 
     return None
 
+def _node_metadata(node: Any) -> dict[str, Any]:
+    if node is None:
+        return {}
+
+    metadata = getattr(node, "metadata", {}) or {}
+
+    if isinstance(metadata, dict):
+        return dict(metadata)
+
+    return {}
+
+
+def _is_v6_18_seed_node(node: Any) -> bool:
+    return bool(_node_metadata(node).get("v6_18_seed_node", False))
+
+
+def _runtime_root_node(tree: Any) -> Any:
+    """
+    V6.18: Seed may be the ObjectiveTree structural root, but it is not the
+    normal runtime reasoning root. The first direct child of Seed remains the
+    active reasoning root for bootstrap/runtime work.
+    """
+    structural_root = _root_node(tree)
+
+    if structural_root is None:
+        return None
+
+    if _is_v6_18_seed_node(structural_root):
+        seed_child = _first_child_node(tree, structural_root)
+
+        if seed_child is not None:
+            return seed_child
+
+    return structural_root
 
 def _state_with_bootstrap_metadata(
     *,
@@ -361,7 +395,7 @@ def bootstrap_crankshaft_workflow(
     if registry is None:
         registry = make_objective_agent_registry()
 
-    root = _root_node(tree)
+    root = _runtime_root_node(tree)
 
     if root is None:
         blocking_flags.append("workflow_bootstrap_missing_root_node")

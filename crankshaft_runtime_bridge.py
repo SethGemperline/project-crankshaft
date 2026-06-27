@@ -34,7 +34,10 @@ from objective_agent_v540_handler_registry import (
     make_v540_stub_handler_registry,
     validate_v540_handler_registry_population_report,
 )
-from crankshaft_live_handler_registry import make_crankshaft_live_handler_registry
+from crankshaft_live_handler_registry import (
+    make_crankshaft_live_handler_registry,
+    register_v6_18_seed_check_handler,
+)
 
 # ============================================================
 # PROJECT CRANKSHAFT V5.41.1
@@ -143,6 +146,7 @@ def _default_step_input_provider(
     child_question_plan: Any = None,
     child_route_execution_result: Any = None,
     live_candidate_material_by_decision_point: Optional[dict[str, Any]] = None,
+    child_contribution_index: Optional[list[Any]] = None,
     leaf_need_plan: Any = None,
     leaf_realization_result: Any = None,
     pending_leaf_task_ids: Optional[list[str]] = None,
@@ -206,6 +210,7 @@ def _default_step_input_provider(
             "ready_answer_result": ready_answer_result,
             "ready_answer_consumption_result": ready_answer_consumption_result,
             "missing_owner_records": list(missing_owner_records or []),
+            "child_contribution_index": list(child_contribution_index or []),
             "objective_tree": objective_tree,
         }
 
@@ -284,6 +289,9 @@ def build_crankshaft_handler_registry(
         )
     else:
         handler_registry = make_v540_stub_handler_registry()
+        handler_registry = register_v6_18_seed_check_handler(
+            registry=handler_registry,
+        )
 
     handler_registry_blockers = validate_runtime_handler_registry(handler_registry)
 
@@ -462,6 +470,7 @@ def run_crankshaft_one_step(
     child_question_plan: Any = None,
     child_route_execution_result: Any = None,
     live_candidate_material_by_decision_point: Optional[dict[str, Any]] = None,
+    child_contribution_index: Optional[list[Any]] = None,
     leaf_need_plan: Any = None,
     leaf_realization_result: Any = None,
     pending_leaf_task_ids: Optional[list[str]] = None,
@@ -605,6 +614,7 @@ def run_crankshaft_one_step(
                 child_question_plan=child_question_plan,
                 child_route_execution_result=child_route_execution_result,
                 live_candidate_material_by_decision_point=live_candidate_material_by_decision_point,
+                child_contribution_index=list(child_contribution_index or []),
                 leaf_need_plan=leaf_need_plan,
                 leaf_realization_result=leaf_realization_result,
                 pending_leaf_task_ids=pending_leaf_task_ids,

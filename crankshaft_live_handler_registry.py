@@ -34,6 +34,7 @@ from crankshaft_provider_bridge import (
     ProviderGenerateTransport,
     ProviderModelCheckTransport,
 )
+from objective_agent_runtime_executor import make_runtime_step_handler_result
 from objective_agent_runtime_handler_registry import (
     ObjectiveAgentRuntimeHandlerRegistry,
     register_runtime_step_handler_direct,
@@ -47,6 +48,7 @@ from objective_agent_runtime_step import (
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_COMPOUND_ARTIFACT,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_EXECUTE_LEAF,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ROUTE_CHILD_QUESTION,
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_SEED_CHECK,
 )
 from objective_agent_v540_handler_registry import make_v540_stub_handler_registry
 from objective_agent_v540_stub_handlers import get_v540_stub_handler_for_step_type
@@ -79,6 +81,8 @@ from objective_agent_v540_stub_handlers import get_v540_stub_handler_for_step_ty
 CRANKSHAFT_LIVE_HANDLER_REGISTRY_VERSION = "v5_45_9_live_handler_runtime_wiring"
 CRANKSHAFT_LIVE_HANDLER_REGISTRY_ID = "v5_45_9_live_over_stub_handler_registry"
 
+CRANKSHAFT_SEED_CHECK_HANDLER_ID = "v6_18_seed_check_stub_handler"
+CRANKSHAFT_SEED_CHECK_RESULT_REF = "seed_check_stub_result"
 
 @dataclass(frozen=True)
 class CrankshaftLiveHandlerRegistryReport:
@@ -195,6 +199,147 @@ def make_live_route_child_question_handler(
 
     return handler
 
+def _first_ref_id(refs: Any) -> str:
+    for ref in list(refs or []):
+        if isinstance(ref, dict):
+            ref_id = _clean_text(ref.get("ref_id", ""))
+        else:
+            ref_id = _clean_text(getattr(ref, "ref_id", ""))
+
+        if ref_id:
+            return ref_id
+
+    return ""
+
+
+def make_v6_18_seed_check_handler():
+    """
+    V6.18: Deterministic Seed conductor bootstrap handler.
+
+    This is intentionally a stub. It does not call the provider, does not grow
+    nodes, and does not mutate ObjectiveTree structure. The UI observes the
+    result and records Seed metadata for visibility.
+    """
+
+    def handler(step: Any):
+        step_type = _clean_text(getattr(step, "step_type", ""))
+
+        if step_type != OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_SEED_CHECK:
+            return make_runtime_step_handler_result(
+                handler_id=CRANKSHAFT_SEED_CHECK_HANDLER_ID,
+                succeeded=False,
+                result_ref="seed_check_wrong_step_type",
+                result_summary="Seed check handler received the wrong step type.",
+                mutated_agent_registry=False,
+                mutated_leaf_registry=False,
+                mutated_workflow=False,
+                mutated_node_metadata=False,
+                created_runtime_tasks=False,
+                mutated_runtime_topology=False,
+                mutated_objective_tree_structure=False,
+                started_recursive_execution=False,
+                called_live_provider=False,
+                routed_or_controlled_judgment=False,
+                blocking_flags=["seed_check_handler_wrong_step_type"],
+                metadata={
+                    "v6_18_seed_check_handler": True,
+                    "received_step_type": step_type,
+                },
+            )
+
+        metadata = dict(getattr(step, "metadata", {}) or {})
+        ready_answer_id = (
+            _clean_text(metadata.get("v6_18_ready_answer_id", ""))
+            or _first_ref_id(getattr(step, "source_refs", []))
+        )
+
+        root_child_node_id = _clean_text(
+            metadata.get("v6_18_root_child_node_id", "")
+        )
+        root_child_node_label = _clean_text(
+            metadata.get("v6_18_root_child_node_label", "")
+        )
+        seed_node_id = _clean_text(metadata.get("v6_18_seed_node_id", ""))
+        seed_node_label = _clean_text(
+            metadata.get("v6_18_seed_node_label", "")
+        ) or "Seed"
+
+        return make_runtime_step_handler_result(
+            handler_id=CRANKSHAFT_SEED_CHECK_HANDLER_ID,
+            succeeded=True,
+            result_ref=CRANKSHAFT_SEED_CHECK_RESULT_REF,
+            result_summary=(
+                "Seed conductor bootstrap check complete — conductor inactive; "
+                "returning control to current root child."
+            ),
+            mutated_agent_registry=False,
+            mutated_leaf_registry=False,
+            mutated_workflow=False,
+            mutated_node_metadata=False,
+            created_runtime_tasks=False,
+            mutated_runtime_topology=False,
+            mutated_objective_tree_structure=False,
+            started_recursive_execution=False,
+            called_live_provider=False,
+            routed_or_controlled_judgment=False,
+            metadata={
+                "v6_18_seed_check_handler": True,
+                "v6_18_seed_check_stub_result": True,
+                "seed_check_complete": True,
+                "seed_conducted": False,
+                "seed_conductor_active": bool(
+                    metadata.get("seed_conductor_active", False)
+                ),
+                "reason": (
+                    metadata.get("reason")
+                    or "conductor_not_yet_active"
+                ),
+                "ready_answer_id": ready_answer_id,
+                "seed_node_id": seed_node_id,
+                "seed_node_label": seed_node_label,
+                "root_child_node_id": root_child_node_id,
+                "root_child_node_label": root_child_node_label,
+                "returns_control_to_node_id": root_child_node_id,
+                "returns_control_to_node_label": root_child_node_label,
+                "calls_live_provider": False,
+                "mutates_objective_tree_structure": False,
+                "creates_runtime_tasks": False,
+            },
+        )
+
+    return handler
+
+
+def register_v6_18_seed_check_handler(
+    *,
+    registry: ObjectiveAgentRuntimeHandlerRegistry,
+) -> ObjectiveAgentRuntimeHandlerRegistry:
+    return register_runtime_step_handler_direct(
+        registry=registry,
+        step_type=OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_SEED_CHECK,
+        handler_id=CRANKSHAFT_SEED_CHECK_HANDLER_ID,
+        handler=make_v6_18_seed_check_handler(),
+        description=(
+            "V6.18 deterministic seed_check handler. Wakes Seed at the root "
+            "synthesis seam, logs a stub result, and performs no growth."
+        ),
+        expected_result_ref=CRANKSHAFT_SEED_CHECK_RESULT_REF,
+        enabled=True,
+        may_mutate_agent_registry=False,
+        may_mutate_leaf_registry=False,
+        may_mutate_workflow=False,
+        may_mutate_node_metadata=False,
+        metadata={
+            "v6_18_seed_check_handler_registered": True,
+            "live_provider_enabled": False,
+            "provider_call_deferred_until_step_execution": False,
+            "deterministic_seed_stub_handler": True,
+            "seed_conducted": False,
+            "mutates_objective_tree_structure": False,
+            "calls_live_provider": False,
+            "creates_runtime_tasks": False,
+        },
+    )
 
 def make_crankshaft_live_handler_registry(
     *,
@@ -392,6 +537,8 @@ def make_crankshaft_live_handler_registry(
             "deterministic_consume_handler": True,
         },
     )
+
+    registry = register_v6_18_seed_check_handler(registry=registry)
 
     return registry
 

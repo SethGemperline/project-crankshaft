@@ -1073,14 +1073,17 @@ class CrankshaftMainWindow(QMainWindow):
         if tree is None:
             return
 
-        root_node_id = getattr(tree, "root_objective_node_id", "") or ""
-
-        if not root_node_id:
+        if self._seed_decomposition_pending_root_node() is not None:
             return
 
-        root_node = tree.nodes_by_id.get(root_node_id)
+        root_node = self._v6_18_reasoning_root_node()
 
         if root_node is None:
+            return
+
+        root_node_id = getattr(root_node, "objective_node_id", "") or ""
+
+        if not root_node_id:
             return
 
         root_metadata = getattr(root_node, "metadata", {}) or {}
@@ -1138,12 +1141,7 @@ class CrankshaftMainWindow(QMainWindow):
         if tree is None:
             return None
 
-        root_node_id = getattr(tree, "root_objective_node_id", "") or ""
-
-        if not root_node_id:
-            return None
-
-        root_node = tree.nodes_by_id.get(root_node_id)
+        root_node = self._v6_18_reasoning_root_node()
 
         if root_node is None:
             return None
@@ -1357,14 +1355,17 @@ class CrankshaftMainWindow(QMainWindow):
         if tree is None:
             return 0
 
-        root_node_id = getattr(tree, "root_objective_node_id", "") or ""
-
-        if not root_node_id:
-            return 0
-
-        root_node = tree.nodes_by_id.get(root_node_id)
+        root_node = (
+            self._seed_decomposition_pending_root_node()
+            or self._v6_18_reasoning_root_node()
+        )
 
         if root_node is None:
+            return 0
+
+        root_node_id = getattr(root_node, "objective_node_id", "") or ""
+
+        if not root_node_id:
             return 0
 
         root_metadata = getattr(root_node, "metadata", {}) or {}
@@ -1694,6 +1695,272 @@ class CrankshaftMainWindow(QMainWindow):
                 "bridge_result_candidate_scan"
             )
             return
+        
+    def _v6_18_seed_node(self) -> Any:
+        tree = self.map_panel.tree
+
+        if tree is None:
+            return None
+
+        for node in tree.nodes_by_id.values():
+            metadata = getattr(node, "metadata", {}) or {}
+
+            if not isinstance(metadata, dict):
+                continue
+
+            if metadata.get("v6_18_seed_node"):
+                return node
+
+        return None
+    
+    def _v6_18_reasoning_root_node(self) -> Any:
+        """
+        V6.18: Seed is the structural tree root. Its first direct child is the
+        normal reasoning/runtime root.
+        """
+        tree = self.map_panel.tree
+
+        if tree is None:
+            return None
+
+        structural_root_id = getattr(tree, "root_objective_node_id", "") or ""
+
+        if not structural_root_id:
+            return None
+
+        structural_root = tree.nodes_by_id.get(structural_root_id)
+
+        if structural_root is None:
+            return None
+
+        structural_metadata = getattr(structural_root, "metadata", {}) or {}
+
+        if (
+            isinstance(structural_metadata, dict)
+            and structural_metadata.get("v6_18_seed_node")
+        ):
+            for child_id in list(
+                getattr(structural_root, "child_objective_node_ids", []) or []
+            ):
+                child_node = tree.nodes_by_id.get(child_id)
+
+                if child_node is not None:
+                    return child_node
+
+        return structural_root
+
+    def _v6_18_reasoning_root_node_id(self) -> str:
+        reasoning_root = self._v6_18_reasoning_root_node()
+
+        if reasoning_root is None:
+            return ""
+
+        return getattr(reasoning_root, "objective_node_id", "") or ""
+
+    def _v6_18_latest_step_and_handler_metadata(
+        self,
+        result: Any,
+    ) -> tuple[Any, dict[str, Any]]:
+        selected_step = getattr(result, "selected_step", None)
+        handler_metadata: dict[str, Any] = {}
+
+        loop_report = getattr(result, "loop_run_report", None)
+        one_step_results = list(getattr(loop_report, "one_step_results", []) or [])
+
+        if one_step_results:
+            one_step_result = one_step_results[-1]
+
+            if selected_step is None:
+                selected_step = getattr(one_step_result, "selected_step", None)
+
+            execution_result = getattr(one_step_result, "execution_result", None)
+
+            if selected_step is None and execution_result is not None:
+                selected_step = getattr(execution_result, "executed_step", None)
+
+            handler_result = (
+                getattr(execution_result, "handler_result", None)
+                if execution_result is not None
+                else None
+            )
+            raw_metadata = (
+                getattr(handler_result, "metadata", {})
+                if handler_result is not None
+                else {}
+            ) or {}
+
+            if isinstance(raw_metadata, dict):
+                handler_metadata = dict(raw_metadata)
+
+        return selected_step, handler_metadata
+
+    def _v6_18_first_ref_id(self, refs: Any) -> str:
+        for ref in list(refs or []):
+            if isinstance(ref, dict):
+                ref_id = _v6_17_clean_text(ref.get("ref_id", ""))
+            else:
+                ref_id = _v6_17_clean_text(getattr(ref, "ref_id", ""))
+
+            if ref_id:
+                return ref_id
+
+        return ""
+
+    def _handle_v6_18_seed_check_result_if_needed(self, result: Any) -> bool:
+        selected_step_type = _v6_17_clean_text(
+            getattr(result, "selected_step_type", "")
+        )
+        result_ref = _v6_17_clean_text(getattr(result, "last_result_ref", ""))
+
+        if (
+            selected_step_type != "seed_check"
+            and result_ref != "seed_check_stub_result"
+        ):
+            return False
+
+        seed_node = self._v6_18_seed_node()
+
+        if seed_node is None:
+            return False
+
+        seed_metadata = getattr(seed_node, "metadata", {}) or {}
+
+        if not isinstance(seed_metadata, dict):
+            seed_metadata = {}
+            seed_node.metadata = seed_metadata
+
+        selected_step, handler_metadata = self._v6_18_latest_step_and_handler_metadata(
+            result
+        )
+        step_metadata = (
+            getattr(selected_step, "metadata", {})
+            if selected_step is not None
+            else {}
+        ) or {}
+
+        if not isinstance(step_metadata, dict):
+            step_metadata = {}
+
+        ready_answer_id = (
+            _v6_17_clean_text(handler_metadata.get("ready_answer_id", ""))
+            or _v6_17_clean_text(step_metadata.get("v6_18_ready_answer_id", ""))
+            or self._v6_18_first_ref_id(
+                getattr(selected_step, "source_refs", [])
+                if selected_step is not None
+                else []
+            )
+        )
+
+        root_child_node_id = (
+            _v6_17_clean_text(handler_metadata.get("root_child_node_id", ""))
+            or _v6_17_clean_text(
+                step_metadata.get("v6_18_root_child_node_id", "")
+            )
+        )
+        root_child_node_label = (
+            _v6_17_clean_text(handler_metadata.get("root_child_node_label", ""))
+            or _v6_17_clean_text(
+                step_metadata.get("v6_18_root_child_node_label", "")
+            )
+        )
+
+        prior_count = int(seed_metadata.get("v6_18_seed_check_count", 0) or 0)
+
+        seed_metadata["v6_18_seed_check_count"] = prior_count + 1
+        seed_metadata["v6_18_last_seed_check_result_ref"] = (
+            result_ref or "seed_check_stub_result"
+        )
+        seed_metadata["v6_18_last_seed_check_global_step"] = self.global_step_count
+        seed_metadata["v6_18_last_seed_check_ready_answer_id"] = ready_answer_id
+        seed_metadata["v6_18_last_seed_check_root_child_node_id"] = root_child_node_id
+        seed_metadata["v6_18_last_seed_check_root_child_node_label"] = root_child_node_label
+        seed_metadata["v6_18_seed_check_stub_result"] = True
+        seed_metadata["v6_18_seed_conducted"] = False
+        seed_metadata["seed_conductor_active"] = bool(
+            seed_metadata.get("seed_conductor_active", False)
+        )
+        seed_metadata["v6_18_last_seed_check_reason"] = (
+            _v6_17_clean_text(handler_metadata.get("reason", ""))
+            or "conductor_not_yet_active"
+        )
+        seed_metadata["v6_18_calls_live_provider"] = False
+        seed_metadata["v6_18_mutates_objective_tree_structure"] = False
+        seed_metadata["v6_18_creates_runtime_tasks"] = False
+
+        seed_node_id = getattr(seed_node, "objective_node_id", "") or ""
+        seed_label = getattr(seed_node, "label", "") or "Seed"
+
+        if self.global_session_history:
+            latest_history = self.global_session_history[-1]
+
+            if (
+                isinstance(latest_history, dict)
+                and latest_history.get("step_type") == "seed_check"
+            ):
+                latest_history["node_id"] = seed_node_id
+                latest_history["node_label"] = seed_label
+                latest_history["result_ref"] = result_ref or "seed_check_stub_result"
+                latest_history["stop_reason"] = "seed_check_complete"
+
+        if root_child_node_id:
+            root_child_workflow = self.workflow_by_node_id.get(root_child_node_id)
+
+            if root_child_workflow is not None:
+                workflow_metadata = dict(
+                    getattr(root_child_workflow, "metadata", {}) or {}
+                )
+                workflow_metadata["v6_18_returned_from_seed_check"] = True
+                workflow_metadata["v6_18_seed_check_result_ref"] = (
+                    result_ref or "seed_check_stub_result"
+                )
+
+                if hasattr(root_child_workflow, "__dataclass_fields__"):
+                    try:
+                        root_child_workflow = replace(
+                            root_child_workflow,
+                            complete_prerequisite_count=0,
+                            pending_prerequisite_count=0,
+                            ready_to_answer_uphill=False,
+                            metadata=workflow_metadata,
+                        )
+                    except TypeError:
+                        pass
+                else:
+                    try:
+                        setattr(root_child_workflow, "metadata", workflow_metadata)
+                        setattr(root_child_workflow, "complete_prerequisite_count", 0)
+                        setattr(root_child_workflow, "pending_prerequisite_count", 0)
+                        setattr(root_child_workflow, "ready_to_answer_uphill", False)
+                    except Exception:
+                        pass
+
+                self.workflow_by_node_id[root_child_node_id] = root_child_workflow
+                self.runtime_workflow = root_child_workflow
+                self.active_node_id = root_child_node_id
+
+                self.step_carryforward_state = make_initial_step_carryforward_state(
+                    workflow=root_child_workflow,
+                    objective_tree=self.map_panel.tree,
+                )
+
+                self.runtime_child_question_plan = None
+                self.runtime_pending_leaf_task_ids = []
+                self.runtime_cycle_count += 1
+                self._seed_next_cycle()
+
+        if not root_child_node_id:
+            self.runtime_child_question_plan = None
+
+        if self.top_bar.is_playing():
+            self.top_bar.set_run_state("playing")
+        else:
+            self.top_bar.set_run_state("ready")
+
+        self.status_bar.show_ready(
+            "V6.18 Seed check complete — conductor inactive; "
+            "returning control to current root child."
+        )
+        return True
 
     def handle_map_node_selected(self, node_id: str) -> None:
         self.diagnostic_panel.select_node(node_id)
@@ -1717,9 +1984,7 @@ class CrankshaftMainWindow(QMainWindow):
 
     def _build_ui_demo_child_question_plan(self) -> CrankshaftUiDemoChildQuestionPlan:
         tree = self.map_panel.tree
-        root_id = getattr(tree, "root_objective_node_id", "") or ""
-        root_node = tree.nodes_by_id.get(root_id)
-
+        root_node = self._v6_18_reasoning_root_node()
         child_node = None
 
         if root_node is not None:
@@ -1944,7 +2209,7 @@ class CrankshaftMainWindow(QMainWindow):
         if tree is None:
             return
 
-        root_node_id = getattr(tree, "root_objective_node_id", "") or ""
+        root_node_id = self._v6_18_reasoning_root_node_id()
         owner_node_id = (
             getattr(workflow, "source_node_id", "")
             or self.active_node_id
@@ -2208,11 +2473,7 @@ class CrankshaftMainWindow(QMainWindow):
         )
         context_text = str(pressure_entry.get("text", "") or "").strip()
 
-        root_node_id = (
-            getattr(tree, "root_objective_node_id", "")
-            if tree is not None
-            else ""
-        )
+        root_node_id = self._v6_18_reasoning_root_node_id()
 
         if (
             not context_text
@@ -3066,11 +3327,7 @@ class CrankshaftMainWindow(QMainWindow):
 
         tree = self.map_panel.tree
 
-        tree_root_node_id = (
-            getattr(tree, "root_objective_node_id", "")
-            if tree is not None
-            else ""
-        )
+        tree_root_node_id = self._v6_18_reasoning_root_node_id()
 
         if completed_child_node_id == tree_root_node_id:
             return
@@ -3430,11 +3687,7 @@ class CrankshaftMainWindow(QMainWindow):
         child_synthesis: str,
     ) -> None:
         tree = self.map_panel.tree if self.map_panel is not None else None
-        root_node_id = (
-            getattr(tree, "root_objective_node_id", "")
-            if tree is not None
-            else ""
-        )
+        root_node_id = self._v6_18_reasoning_root_node_id()
 
         accumulated_output = str(self.runtime_accumulated_output or "").strip()
 
@@ -3594,7 +3847,7 @@ class CrankshaftMainWindow(QMainWindow):
         if selected_node_id:
             return selected_node_id
 
-        return getattr(self.map_panel.tree, "root_objective_node_id", "") or ""
+        return self._v6_18_reasoning_root_node_id()
 
     def handle_refresh_requested(self, *, check_provider_status: bool = True) -> None:
         self.map_panel.refresh_from_sources(
@@ -3904,11 +4157,7 @@ class CrankshaftMainWindow(QMainWindow):
         # active carryforward workflow owner. During uphill propagation, the
         # carryforward workflow can still be owned by a child while the step
         # being recorded is the root's live_answer_synthesis_result.
-        tree_root_node_id = (
-            getattr(self.map_panel.tree, "root_objective_node_id", "")
-            if self.map_panel.tree is not None
-            else ""
-        )
+        tree_root_node_id = self._v6_18_reasoning_root_node_id()
         display_node_id = (
             self.step_carryforward_state.last_owner_node_id
             or self._current_runtime_display_node_id()
@@ -4157,6 +4406,14 @@ class CrankshaftMainWindow(QMainWindow):
                     "stop_reason": stop_reason,
                 }
             )
+
+        if self._handle_v6_18_seed_check_result_if_needed(result):
+            self.handle_refresh_requested(check_provider_status=False)
+
+            if self._pause_for_runtime_step_limit_if_needed():
+                return
+
+            return
 
         if self.step_carryforward_state.last_step_type == "consume_coherence_review":
             self._inject_coherence_review_for_synthesis()

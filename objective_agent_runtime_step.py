@@ -66,6 +66,12 @@ OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_REALIZE_LEAF_NEED = "realize_leaf_need"
 OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_EXECUTE_LEAF = "execute_leaf"
 OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_LEAF_RESULT = "consume_leaf_result"
 
+# V6.18: Seed conductor bootstrap check.
+# Runs when the current root child finishes a synthesis cycle.
+OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_SEED_CHECK = "seed_check"
+
+# V5.68: Spread system — parent compounding step.
+
 # V5.68: Spread system — parent compounding step.
 # After receiving a child result in a sequential spread cycle,
 # the parent may generate an integrating artifact before
@@ -95,6 +101,7 @@ OBJECTIVE_AGENT_RUNTIME_STEP_TYPES = [
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_REALIZE_LEAF_NEED,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_EXECUTE_LEAF,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_LEAF_RESULT,
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_SEED_CHECK,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_COMPOUND_ARTIFACT,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_CONSUME_COMPOUND_ARTIFACT,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_COHERENCE_REVIEW,

@@ -21,6 +21,7 @@ from objective_agent_runtime_step import (
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_REALIZE_LEAF_NEED,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ROLL_PREREQUISITE_READINESS,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ROUTE_CHILD_QUESTION,
+    OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_SEED_CHECK,
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_SURFACE_MISSING_OWNER,
     OBJECTIVE_AGENT_RUNTIME_STEP_VERSION,
     OBJECTIVE_AGENT_RUNTIME_STOP_BEHAVIOR_PAUSE_AFTER_STEP,
@@ -238,6 +239,17 @@ def _workflow_source_node_metadata(
 
     return {}
 
+def _workflow_source_is_v6_18_seed_node(
+    *,
+    workflow: Any,
+    objective_tree: Any,
+) -> bool:
+    metadata = _workflow_source_node_metadata(
+        workflow=workflow,
+        objective_tree=objective_tree,
+    )
+
+    return bool(metadata.get("v6_18_seed_node", False))
 
 def _workflow_source_organic_growth_enabled(
     *,
@@ -619,6 +631,301 @@ def _make_pause_step(
         blocking_flags=list(blocking_flags or []),
     )
 
+def _v6_18_node_id(node: Any) -> str:
+    if node is None:
+        return ""
+
+    if isinstance(node, dict):
+        return _clean_text(
+            node.get("objective_node_id", "")
+            or node.get("node_id", "")
+        )
+
+    return _clean_text(
+        getattr(node, "objective_node_id", "")
+        or getattr(node, "node_id", "")
+    )
+
+
+def _v6_18_node_label(node: Any) -> str:
+    if node is None:
+        return ""
+
+    if isinstance(node, dict):
+        return _clean_text(node.get("label", ""))
+
+    return _clean_text(getattr(node, "label", ""))
+
+
+def _v6_18_node_parent_id(node: Any) -> str:
+    if node is None:
+        return ""
+
+    if isinstance(node, dict):
+        return _clean_text(
+            node.get("parent_objective_node_id", "")
+            or node.get("parent_node_id", "")
+        )
+
+    return _clean_text(
+        getattr(node, "parent_objective_node_id", "")
+        or getattr(node, "parent_node_id", "")
+    )
+
+
+def _v6_18_node_metadata(node: Any) -> dict[str, Any]:
+    if node is None:
+        return {}
+
+    metadata = node.get("metadata", {}) if isinstance(node, dict) else getattr(
+        node,
+        "metadata",
+        {},
+    )
+
+    if isinstance(metadata, dict):
+        return dict(metadata)
+
+    return {}
+
+
+def _v6_18_nodes_by_id(objective_tree: Any) -> dict[str, Any]:
+    if objective_tree is None:
+        return {}
+
+    nodes_by_id = getattr(objective_tree, "nodes_by_id", {}) or {}
+
+    if isinstance(objective_tree, dict):
+        nodes_by_id = objective_tree.get("nodes_by_id", {}) or {}
+
+    if isinstance(nodes_by_id, dict):
+        return nodes_by_id
+
+    return {}
+
+
+def _v6_18_find_seed_node(objective_tree: Any) -> Any:
+    for node in _v6_18_nodes_by_id(objective_tree).values():
+        metadata = _v6_18_node_metadata(node)
+
+        if metadata.get("v6_18_seed_node"):
+            return node
+
+    return None
+
+
+def _v6_18_bool_field(value: Any, key: str) -> bool:
+    if value is None:
+        return False
+
+    if isinstance(value, dict):
+        return bool(value.get(key, False))
+
+    return bool(getattr(value, key, False))
+
+
+def _v6_18_child_contribution_count_for_parent(
+    *,
+    parent_node_id: str,
+    child_contribution_index: Optional[list[Any]] = None,
+    live_candidate_material_by_decision_point: Optional[dict[str, Any]] = None,
+) -> int:
+    cleaned_parent_node_id = _clean_text(parent_node_id)
+
+    if not cleaned_parent_node_id:
+        return 0
+
+    trusted_contributions = list(child_contribution_index or [])
+
+    episodic_index_candidate = _live_candidate_material_payload(
+        live_candidate_material_by_decision_point,
+        "episodic_index_candidate",
+    )
+
+    if episodic_index_candidate:
+        episodic_metadata = episodic_index_candidate.get("metadata", {}) or {}
+
+        if isinstance(episodic_metadata, dict):
+            raw_child_contribution_index = (
+                episodic_metadata.get("child_contribution_index") or []
+            )
+
+            if isinstance(raw_child_contribution_index, list):
+                trusted_contributions.extend(raw_child_contribution_index)
+
+    contributed_child_ids: set[str] = set()
+    contributed_child_labels: set[str] = set()
+
+    for contribution in trusted_contributions:
+        if not isinstance(contribution, dict):
+            continue
+
+        if not contribution.get("v5_73_child_contribution"):
+            continue
+
+        contribution_parent_id = _clean_text(
+            contribution.get("parent_node_id", "")
+        )
+
+        if contribution_parent_id != cleaned_parent_node_id:
+            continue
+
+        child_id = _clean_text(
+            contribution.get("contributing_child_node_id", "")
+        )
+        child_label = _clean_text(
+            contribution.get("contributing_child_label", "")
+        )
+
+        if child_id:
+            contributed_child_ids.add(child_id)
+
+        if child_label:
+            contributed_child_labels.add(child_label)
+
+    return max(len(contributed_child_ids), len(contributed_child_labels))
+
+
+def _scan_seed_check_candidate(
+    *,
+    scan_id: str,
+    workflow: Any,
+    ready_answer_result: Any,
+    objective_tree: Any = None,
+    child_contribution_index: Optional[list[Any]] = None,
+    live_candidate_material_by_decision_point: Optional[dict[str, Any]] = None,
+) -> Optional[ObjectiveAgentRuntimeStep]:
+    """
+    V6.18: Emit a seed_check candidate at the natural root synthesis seam.
+
+    The Seed node is the ObjectiveTree root. The current reasoning root
+    (Story Outline in the demo template) is a direct child of Seed. When that
+    root child has just built an uphill answer after receiving at least one
+    child contribution, the scanner gives Seed a chance to wake before the
+    runtime routes back down.
+    """
+    if not _artifact_present(ready_answer_result):
+        return None
+
+    if not _v6_18_bool_field(ready_answer_result, "built"):
+        return None
+
+    seed_node = _v6_18_find_seed_node(objective_tree)
+
+    if seed_node is None:
+        return None
+
+    seed_node_id = _v6_18_node_id(seed_node)
+
+    if not seed_node_id:
+        return None
+
+    nodes_by_id = _v6_18_nodes_by_id(objective_tree)
+    owner_node_id = _text_attr(workflow, "source_node_id")
+
+    if not owner_node_id:
+        return None
+
+    owner_node = nodes_by_id.get(owner_node_id)
+
+    if owner_node is None:
+        return None
+
+    if _v6_18_node_parent_id(owner_node) != seed_node_id:
+        return None
+
+    child_contribution_count = _v6_18_child_contribution_count_for_parent(
+        parent_node_id=owner_node_id,
+        child_contribution_index=child_contribution_index,
+        live_candidate_material_by_decision_point=live_candidate_material_by_decision_point,
+    )
+
+    if child_contribution_count <= 0:
+        return None
+
+    seed_metadata = _v6_18_node_metadata(seed_node)
+    owner_label = (
+        _text_attr(workflow, "source_node_label")
+        or _v6_18_node_label(owner_node)
+        or owner_node_id
+    )
+    seed_label = _v6_18_node_label(seed_node) or "Seed"
+    seed_conductor_active = bool(seed_metadata.get("seed_conductor_active", False))
+
+    ready_answer_id = (
+        _text_attr(ready_answer_result, "answer_id")
+        or _text_attr(ready_answer_result, "result_id")
+        or f"ready_answer_{owner_node_id}"
+    )
+
+    if (
+        _clean_text(seed_metadata.get("v6_18_last_seed_check_ready_answer_id", ""))
+        == ready_answer_id
+    ):
+        return None
+
+    return make_objective_agent_runtime_step(
+        step_id=f"{scan_id}_seed_check",
+        step_type=OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_SEED_CHECK,
+        status=OBJECTIVE_AGENT_RUNTIME_STEP_STATUS_ELIGIBLE,
+        title="Seed conductor check",
+        rationale="Root synthesis cycle complete — checking Seed for growth decisions.",
+        source_refs=[
+            make_runtime_step_ref(
+                ref_type="ready_uphill_answer_result",
+                ref_id=ready_answer_id,
+                label="Root synthesis cycle complete",
+                role="root_synthesis_cycle",
+                metadata={
+                    "root_node_id": owner_node_id,
+                    "root_node_label": owner_label,
+                    "child_contribution_count": child_contribution_count,
+                },
+            )
+        ],
+        target_refs=_agent_ref(
+            node_id=seed_node_id,
+            label=seed_label,
+            role="seed_conductor",
+        ),
+        workflow_refs=_workflow_ref(workflow),
+        expected_mutation=make_runtime_step_expected_mutation(
+            mutation_kind="seed_check",
+            mutation_summary="Run Seed conductor bootstrap check at root synthesis cycle boundary.",
+            expected_node_metadata_change="Seed check metadata may be refreshed by handler.",
+            expected_result_ref="seed_check_stub_result",
+            expected_completion_signal="seed_check_complete",
+        ),
+        boundary=make_runtime_step_boundary(
+            may_mutate_node_metadata=True,
+        ),
+        eligible=True,
+        eligibility_reason=(
+            "Root synthesis cycle complete — checking Seed for growth decisions"
+        ),
+        priority=110,
+        scanner_id=scan_id,
+        metadata={
+            "v6_18_seed_check": True,
+            "v6_18_root_synthesis_cycle_complete": True,
+            "v6_18_seed_node_id": seed_node_id,
+            "v6_18_seed_node_label": seed_label,
+            "v6_18_root_child_node_id": owner_node_id,
+            "v6_18_root_child_node_label": owner_label,
+            "v6_18_child_contribution_count": child_contribution_count,
+            "v6_18_ready_answer_id": ready_answer_id,
+            "seed_conductor_active": seed_conductor_active,
+            "seed_conducted": False,
+            "reason": (
+                ""
+                if seed_conductor_active
+                else "conductor_not_yet_active"
+            ),
+            "mutates_objective_tree_structure": False,
+            "calls_live_provider": False,
+            "creates_runtime_tasks": False,
+        },
+    )
 
 def _scan_route_child_question_candidate(
     *,
@@ -674,6 +981,12 @@ def _scan_route_child_question_candidate(
         _text_attr(workflow, "parent_source_node_label")
         or owner_label
     )
+
+    if _workflow_source_is_v6_18_seed_node(
+        workflow=workflow,
+        objective_tree=objective_tree,
+    ):
+        return None
 
     route_question_text = _text_attr(child_question_plan, "question_text")
 
@@ -1004,6 +1317,9 @@ def _scan_organic_growth_route_candidate(
         workflow=workflow,
         objective_tree=objective_tree,
     )
+
+    if bool(source_metadata.get("v6_18_seed_node", False)):
+        return None
 
     if not bool(source_metadata.get("organic_growth_enabled", False)):
         return None
@@ -2339,6 +2655,12 @@ def _scan_answer_uphill_candidate(
     if _bool_attr(ready_answer_result, "built"):
         return None
 
+    if _workflow_source_is_v6_18_seed_node(
+        workflow=workflow,
+        objective_tree=objective_tree,
+    ):
+        return None
+
     # V5.68.6: A parent cannot synthesize uphill while a sequential spread
     # child result is waiting to be compounded. The expected next step is:
     # compound_artifact -> consume_compound_artifact -> next spread child.
@@ -2885,6 +3207,14 @@ def scan_runtime_eligible_steps(
         inspected.append("missing_owner_records")
 
     scanners = [
+        _scan_seed_check_candidate(
+            scan_id=cleaned_scan_id,
+            workflow=workflow,
+            ready_answer_result=ready_answer_result,
+            objective_tree=objective_tree,
+            child_contribution_index=list(child_contribution_index or []),
+            live_candidate_material_by_decision_point=live_candidate_material_by_decision_point,
+        ),
         _scan_organic_growth_route_candidate(
             scan_id=cleaned_scan_id,
             workflow=workflow,
