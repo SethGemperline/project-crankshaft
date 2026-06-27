@@ -32,6 +32,7 @@ from objective_agent_prerequisite_runtime import build_bidirectional_growth_work
 from objective_agent_registry import make_objective_agent_registry
 from crankshaft_ui_status_bar import CrankshaftStatusBar
 from crankshaft_agent_prompt_builder import (
+    build_seed_conductor_prompt,
     build_seed_decomposition_prompt,
     validate_crankshaft_prompt_build_result,
 )
@@ -165,6 +166,146 @@ def _parse_seed_decomposition(response_text: str) -> list[dict[str, str]]:
 
     return cleaned_domains[:6]
 
+
+def _v6_19_normalize_seed_label(value: Any) -> str:
+    return "_".join(
+        _v6_17_clean_text(value)
+        .upper()
+        .replace("-", " ")
+        .split()
+    )
+
+
+def _v6_19_is_degenerate_seed_label(value: Any) -> bool:
+    normalized = _v6_19_normalize_seed_label(value)
+
+    return normalized in {
+        "",
+        "NONE",
+        "N_A",
+        "NA",
+        "N/A",
+        "UNKNOWN",
+        "NULL",
+    }
+
+
+def _parse_seed_conductor_output(
+    response_text: str,
+    story_outline_child_labels: Optional[list[str]] = None,
+) -> dict[str, Any]:
+    """
+    V6.19: Parse BRANCH:/CHILD:/PURPOSE: records from a SEED_GROWTH response.
+
+    This parser validates candidate material only. It does not mutate the
+    ObjectiveTree and does not promote raw provider output into trusted state.
+    """
+    raw_text = str(response_text or "")
+    known_child_labels = [
+        _v6_19_normalize_seed_label(label)
+        for label in list(story_outline_child_labels or [])
+        if _v6_19_normalize_seed_label(label)
+    ]
+    known_child_label_set = set(known_child_labels)
+
+    target_branch = ""
+    proposed_children: list[dict[str, str]] = []
+    current_child: Optional[dict[str, str]] = None
+    blocking_flags: list[str] = []
+    warning_flags: list[str] = []
+    in_section = False
+
+    for raw_line in raw_text.splitlines():
+        line = raw_line.strip()
+
+        if not line:
+            continue
+
+        if line.upper().startswith("SEED_GROWTH:"):
+            in_section = True
+            remainder = line.split(":", 1)[1].strip()
+
+            if remainder.upper().startswith("BRANCH:"):
+                line = remainder
+            else:
+                continue
+
+        if not in_section:
+            continue
+
+        if line.upper().startswith("BRANCH:"):
+            target_branch = _v6_19_normalize_seed_label(
+                line.split(":", 1)[1].strip()
+            )
+            continue
+
+        if line.upper().startswith("CHILD:"):
+            if current_child is not None:
+                proposed_children.append(current_child)
+
+            current_child = {
+                "label": _v6_19_normalize_seed_label(
+                    line.split(":", 1)[1].strip()
+                ),
+                "purpose": "",
+            }
+            continue
+
+        if line.upper().startswith("PURPOSE:") and current_child is not None:
+            current_child["purpose"] = _v6_17_clean_text(
+                line.split(":", 1)[1].strip()
+            )
+
+    if current_child is not None:
+        proposed_children.append(current_child)
+
+    if not target_branch:
+        blocking_flags.append("v6_19_missing_target_branch")
+    elif known_child_label_set and target_branch not in known_child_label_set:
+        blocking_flags.append("v6_19_unknown_target_branch")
+
+    cleaned_children: list[dict[str, str]] = []
+    seen_child_labels: set[str] = set()
+
+    for child in proposed_children:
+        label = _v6_19_normalize_seed_label(child.get("label", ""))
+        purpose = _v6_17_clean_text(child.get("purpose", ""))
+
+        if _v6_19_is_degenerate_seed_label(label):
+            blocking_flags.append("v6_19_degenerate_child_label")
+            continue
+
+        if label in seen_child_labels:
+            blocking_flags.append("v6_19_duplicate_child_label")
+            continue
+
+        seen_child_labels.add(label)
+        cleaned_children.append(
+            {
+                "label": label,
+                "purpose": purpose,
+            }
+        )
+
+    if len(cleaned_children) < 1:
+        blocking_flags.append("v6_19_seed_growth_child_count_below_1")
+
+    if len(cleaned_children) > 4:
+        blocking_flags.append("v6_19_seed_growth_child_count_above_4")
+
+    if blocking_flags:
+        cleaned_children = []
+
+    return {
+        "succeeded": not blocking_flags,
+        "target_branch": target_branch if not blocking_flags else "",
+        "proposed_children": cleaned_children,
+        "child_count": len(cleaned_children),
+        "blocking_flags": blocking_flags,
+        "warning_flags": warning_flags,
+        "raw_text": raw_text,
+        "v6_19_seed_conductor_parse": True,
+    }
 
 def _provider_result_text_for_seed(provider_result: Any) -> str:
     if provider_result is None:
@@ -520,6 +661,8 @@ class CrankshaftMainWindow(QMainWindow):
         self.latest_bootstrap_result = None
         self.latest_bridge_result = None
         self.latest_seed_decomposition_result: dict[str, Any] = {}
+        self.latest_seed_conductor_result: dict[str, Any] = {}
+        self.pending_seed_conductor_context: dict[str, Any] = {}
         self.latest_run_capture_save_result = None
         self.step_carryforward_state = make_initial_step_carryforward_state()
         self.runtime_history_state = make_initial_runtime_history_state()
@@ -1806,6 +1949,628 @@ class CrankshaftMainWindow(QMainWindow):
 
         return ""
 
+    def _v6_19_story_outline_child_nodes(
+        self,
+        story_outline_node: Any,
+    ) -> list[Any]:
+        tree = self.map_panel.tree
+
+        if tree is None or story_outline_node is None:
+            return []
+
+        child_nodes: list[Any] = []
+
+        for child_id in list(
+            getattr(story_outline_node, "child_objective_node_ids", []) or []
+        ):
+            child_node = tree.nodes_by_id.get(child_id)
+
+            if child_node is not None:
+                child_nodes.append(child_node)
+
+        return child_nodes
+
+    def _v6_19_story_outline_child_labels(
+        self,
+        story_outline_node: Any,
+    ) -> list[str]:
+        return [
+            str(getattr(child_node, "label", "") or "").strip()
+            for child_node in self._v6_19_story_outline_child_nodes(story_outline_node)
+            if str(getattr(child_node, "label", "") or "").strip()
+        ]
+
+    def _v6_19_update_latest_seed_check_history(
+        self,
+        *,
+        seed_node: Any,
+        result_ref: str,
+        stop_reason: str = "seed_check_complete",
+        extra: Optional[dict[str, Any]] = None,
+    ) -> None:
+        seed_node_id = getattr(seed_node, "objective_node_id", "") or ""
+        seed_label = getattr(seed_node, "label", "") or "Seed"
+
+        if not self.global_session_history:
+            return
+
+        latest_history = self.global_session_history[-1]
+
+        if not isinstance(latest_history, dict):
+            return
+
+        if latest_history.get("step_type") != "seed_check":
+            return
+
+        latest_history["node_id"] = seed_node_id
+        latest_history["node_label"] = seed_label
+        latest_history["result_ref"] = result_ref
+        latest_history["stop_reason"] = stop_reason
+
+        if extra:
+            latest_history.update(dict(extra))
+
+    def _v6_19_restore_runtime_after_seed_check(
+        self,
+        *,
+        root_child_node_id: str,
+        result_ref: str,
+    ) -> None:
+        if not root_child_node_id:
+            self.runtime_child_question_plan = None
+            return
+
+        root_child_workflow = self.workflow_by_node_id.get(root_child_node_id)
+
+        if root_child_workflow is None:
+            self.runtime_child_question_plan = None
+            return
+
+        workflow_metadata = dict(
+            getattr(root_child_workflow, "metadata", {}) or {}
+        )
+        workflow_metadata["v6_18_returned_from_seed_check"] = True
+        workflow_metadata["v6_18_seed_check_result_ref"] = result_ref
+        workflow_metadata["v6_19_returned_from_seed_conductor"] = True
+
+        if hasattr(root_child_workflow, "__dataclass_fields__"):
+            try:
+                root_child_workflow = replace(
+                    root_child_workflow,
+                    complete_prerequisite_count=0,
+                    pending_prerequisite_count=0,
+                    ready_to_answer_uphill=False,
+                    metadata=workflow_metadata,
+                )
+            except TypeError:
+                pass
+        else:
+            try:
+                setattr(root_child_workflow, "metadata", workflow_metadata)
+                setattr(root_child_workflow, "complete_prerequisite_count", 0)
+                setattr(root_child_workflow, "pending_prerequisite_count", 0)
+                setattr(root_child_workflow, "ready_to_answer_uphill", False)
+            except Exception:
+                pass
+
+        self.workflow_by_node_id[root_child_node_id] = root_child_workflow
+        self.runtime_workflow = root_child_workflow
+        self.active_node_id = root_child_node_id
+
+        self.step_carryforward_state = make_initial_step_carryforward_state(
+            workflow=root_child_workflow,
+            objective_tree=self.map_panel.tree,
+        )
+
+        self.runtime_child_question_plan = None
+        self.runtime_pending_leaf_task_ids = []
+        self.runtime_cycle_count += 1
+        self._seed_next_cycle()
+
+    def _run_seed_conductor_provider_call(
+        self,
+        *,
+        seed_node_id: str,
+        story_outline_node_id: str,
+        root_child_node_id: str,
+        root_child_node_label: str,
+        ready_answer_id: str,
+        seed_check_count: int,
+        child_contribution_index: list[dict[str, Any]],
+        config: Any,
+    ) -> dict[str, Any]:
+        tree = self.map_panel.tree
+
+        seed_node = (
+            tree.nodes_by_id.get(seed_node_id)
+            if tree is not None and seed_node_id
+            else None
+        )
+        story_outline_node = (
+            tree.nodes_by_id.get(story_outline_node_id)
+            if tree is not None and story_outline_node_id
+            else None
+        )
+
+        if seed_node is None:
+            return {
+                "succeeded": False,
+                "blocking_flags": ["v6_19_missing_seed_node"],
+                "warning_flags": [],
+                "raw_text": "",
+                "root_child_node_id": root_child_node_id,
+                "root_child_node_label": root_child_node_label,
+                "ready_answer_id": ready_answer_id,
+                "v6_19_seed_conductor": True,
+            }
+
+        if story_outline_node is None:
+            return {
+                "succeeded": False,
+                "blocking_flags": ["v6_19_missing_story_outline_node"],
+                "warning_flags": [],
+                "raw_text": "",
+                "root_child_node_id": root_child_node_id,
+                "root_child_node_label": root_child_node_label,
+                "ready_answer_id": ready_answer_id,
+                "v6_19_seed_conductor": True,
+            }
+
+        child_nodes = self._v6_19_story_outline_child_nodes(story_outline_node)
+        child_labels = self._v6_19_story_outline_child_labels(story_outline_node)
+
+        prompt_result = build_seed_conductor_prompt(
+            seed_node=seed_node,
+            story_outline_node=story_outline_node,
+            child_nodes=child_nodes,
+            child_contribution_index=list(child_contribution_index or []),
+            seed_check_count=seed_check_count,
+            artifact_type="a structured artifact",
+        )
+        prompt_blockers = validate_crankshaft_prompt_build_result(prompt_result)
+
+        if prompt_blockers:
+            return {
+                "succeeded": False,
+                "blocking_flags": [f"prompt:{flag}" for flag in prompt_blockers],
+                "warning_flags": list(prompt_result.warning_flags),
+                "raw_text": "",
+                "prompt_text": prompt_result.prompt_text,
+                "prompt_record": prompt_result.prompt_record.to_dict(),
+                "root_child_node_id": root_child_node_id,
+                "root_child_node_label": root_child_node_label,
+                "ready_answer_id": ready_answer_id,
+                "v6_19_seed_conductor": True,
+            }
+
+        bridge_result = call_provider_bridge(
+            prompt=prompt_result.prompt_text,
+            config=config,
+            context={
+                "v6_19_seed_conductor": True,
+                "v5_45_decision_point": "seed_conductor",
+                "seed_node_id": seed_node_id,
+                "seed_node_label": getattr(seed_node, "label", seed_node_id),
+                "story_outline_node_id": story_outline_node_id,
+                "story_outline_node_label": getattr(
+                    story_outline_node,
+                    "label",
+                    story_outline_node_id,
+                ),
+                "ready_answer_id": ready_answer_id,
+                "seed_check_count": seed_check_count,
+            },
+            prompt_ref=f"v6_19_seed_conductor_prompt_{seed_node_id}_{seed_check_count}",
+            output_ref=f"v6_19_seed_conductor_output_{seed_node_id}_{seed_check_count}",
+        )
+        bridge_blockers = validate_provider_bridge_result(bridge_result)
+
+        provider_result = getattr(bridge_result, "provider_result", None)
+        raw_text = (
+            _provider_result_text_for_seed(provider_result)
+            or _provider_result_text_for_seed(bridge_result)
+        )
+        parse_result = _parse_seed_conductor_output(
+            raw_text,
+            story_outline_child_labels=child_labels,
+        )
+
+        blocking_flags: list[str] = []
+        warning_flags: list[str] = list(getattr(bridge_result, "warning_flags", []) or [])
+
+        if bridge_blockers:
+            blocking_flags.extend(
+                f"bridge_validation:{flag}"
+                for flag in bridge_blockers
+            )
+
+        if getattr(bridge_result, "status", "") != CRANKSHAFT_PROVIDER_BRIDGE_STATUS_SUCCESS:
+            blocking_flags.append(
+                f"provider_bridge_status:{getattr(bridge_result, 'status', 'unknown')}"
+            )
+            blocking_flags.extend(
+                list(getattr(bridge_result, "blocking_flags", []) or [])
+            )
+
+        if not bool(parse_result.get("succeeded", False)):
+            blocking_flags.extend(
+                f"parse:{flag}"
+                for flag in list(parse_result.get("blocking_flags", []) or [])
+            )
+
+        return {
+            "succeeded": not blocking_flags,
+            "blocking_flags": blocking_flags,
+            "warning_flags": warning_flags,
+            "raw_text": raw_text,
+            "prompt_text": prompt_result.prompt_text,
+            "prompt_record": prompt_result.prompt_record.to_dict(),
+            "provider_bridge_result": (
+                bridge_result.to_dict()
+                if hasattr(bridge_result, "to_dict")
+                else {}
+            ),
+            "parse_result": parse_result,
+            "target_branch": parse_result.get("target_branch", ""),
+            "proposed_children": list(parse_result.get("proposed_children", []) or []),
+            "child_count": int(parse_result.get("child_count", 0) or 0),
+            "root_child_node_id": root_child_node_id,
+            "root_child_node_label": root_child_node_label,
+            "ready_answer_id": ready_answer_id,
+            "seed_check_count": seed_check_count,
+            "v6_19_seed_conductor": True,
+        }
+
+    def _apply_seed_conductor_payload(self, payload: dict[str, Any]) -> int:
+        tree = self.map_panel.tree
+
+        if tree is None:
+            return 0
+
+        story_outline_node = self._v6_18_reasoning_root_node()
+
+        if story_outline_node is None:
+            return 0
+
+        target_branch = _v6_19_normalize_seed_label(
+            payload.get("target_branch", "")
+        )
+
+        if not target_branch:
+            return 0
+
+        target_node = None
+        target_label = ""
+
+        for child_node in self._v6_19_story_outline_child_nodes(story_outline_node):
+            child_label = getattr(child_node, "label", "") or ""
+
+            if _v6_19_normalize_seed_label(child_label) == target_branch:
+                target_node = child_node
+                target_label = child_label
+                break
+
+        if target_node is None:
+            return 0
+
+        target_child_ids = list(
+            getattr(target_node, "child_objective_node_ids", []) or []
+        )
+
+        if target_child_ids:
+            return 0
+
+        proposed_children = list(payload.get("proposed_children", []) or [])
+        added_count = 0
+        seen_labels: set[str] = set()
+
+        for index, child in enumerate(proposed_children, start=1):
+            if not isinstance(child, dict):
+                continue
+
+            label = _v6_19_normalize_seed_label(child.get("label", ""))
+            purpose = _v6_17_clean_text(child.get("purpose", ""))
+
+            if not label:
+                continue
+
+            if label in seen_labels:
+                continue
+
+            seen_labels.add(label)
+
+            tree.add_child_node(
+                parent_objective_node_id=getattr(
+                    target_node,
+                    "objective_node_id",
+                    "",
+                ),
+                label=label,
+                description=purpose or label,
+                status=OBJECTIVE_NODE_STATUS_PROPOSED,
+                created_by=CRANKSHAFT_UI_VERSION,
+                notes=(
+                    "V6.19 Seed conductor child. Structure only; "
+                    "centralized Seed growth path."
+                ),
+                metadata={
+                    "organic_growth_enabled": False,
+                    "v6_17_seed_exempt": True,
+                    "v6_19_seed_conductor_child": True,
+                    "v6_19_seed_conductor_result": True,
+                    "v6_19_seed_parent_label": target_label or target_branch,
+                    "v6_19_seed_parent_node_id": getattr(
+                        target_node,
+                        "objective_node_id",
+                        "",
+                    ),
+                    "v6_19_seed_child_index": index,
+                    "v6_19_structure_only": True,
+                },
+            )
+            added_count += 1
+
+        return added_count
+
+    def _start_seed_conductor_worker(
+        self,
+        *,
+        seed_node_id: str,
+        story_outline_node_id: str,
+        root_child_node_id: str,
+        root_child_node_label: str,
+        ready_answer_id: str,
+        seed_check_count: int,
+    ) -> bool:
+        if self.live_call_running:
+            return True
+
+        if not self._live_provider_enabled_for_runtime():
+            return False
+
+        run_kwargs = {
+            "seed_node_id": seed_node_id,
+            "story_outline_node_id": story_outline_node_id,
+            "root_child_node_id": root_child_node_id,
+            "root_child_node_label": root_child_node_label,
+            "ready_answer_id": ready_answer_id,
+            "seed_check_count": seed_check_count,
+            "child_contribution_index": list(self.child_contribution_index or []),
+            "config": self._live_provider_runtime_config(),
+        }
+
+        self.pending_seed_conductor_context = dict(run_kwargs)
+
+        self.live_step_thread = QThread(self)
+        self.live_step_worker = CrankshaftLiveStepWorker(
+            run_callable=self._run_seed_conductor_provider_call,
+            run_kwargs=run_kwargs,
+        )
+        self.live_step_worker.moveToThread(self.live_step_thread)
+
+        self.live_step_thread.started.connect(self.live_step_worker.run)
+        self.live_step_worker.finished.connect(self._handle_seed_conductor_finished)
+        self.live_step_worker.failed.connect(self._handle_seed_conductor_failed)
+        self.live_step_worker.finished.connect(self.live_step_thread.quit)
+        self.live_step_worker.failed.connect(self.live_step_thread.quit)
+        self.live_step_thread.finished.connect(self.live_step_worker.deleteLater)
+        self.live_step_thread.finished.connect(self.live_step_thread.deleteLater)
+        self.live_step_thread.finished.connect(self._clear_live_step_worker_refs)
+
+        self._set_live_call_running(True)
+        self.status_bar.show_running("V6.19 Seed conductor — waiting for qwen3.")
+        self.live_step_thread.start()
+
+        return True
+
+    def _handle_seed_conductor_finished(self, payload: Any) -> None:
+        self._set_live_call_running(False)
+
+        seed_node = self._v6_18_seed_node()
+
+        if seed_node is None:
+            self.top_bar.stop_play_for_runtime_stop("blocked")
+            self.status_bar.show_blocked(
+                "V6.19 Seed conductor blocked — Seed node missing."
+            )
+            return
+
+        seed_metadata = getattr(seed_node, "metadata", {}) or {}
+
+        if not isinstance(seed_metadata, dict):
+            seed_metadata = {}
+            seed_node.metadata = seed_metadata
+
+        if not isinstance(payload, dict):
+            payload = {
+                "succeeded": False,
+                "blocking_flags": ["v6_19_invalid_seed_conductor_payload"],
+                "warning_flags": [],
+                "root_child_node_id": self.pending_seed_conductor_context.get(
+                    "root_child_node_id",
+                    "",
+                ),
+                "root_child_node_label": self.pending_seed_conductor_context.get(
+                    "root_child_node_label",
+                    "",
+                ),
+                "v6_19_seed_conductor": True,
+            }
+
+        self.latest_seed_conductor_result = dict(payload)
+
+        root_child_node_id = _v6_17_clean_text(
+            payload.get("root_child_node_id", "")
+            or self.pending_seed_conductor_context.get("root_child_node_id", "")
+        )
+        blockers = list(payload.get("blocking_flags", []) or [])
+        warnings = list(payload.get("warning_flags", []) or [])
+        raw_text = _v6_17_clean_text(payload.get("raw_text", ""))
+
+        seed_metadata["v6_19_seed_conductor"] = True
+        seed_metadata["v6_19_last_seed_conductor_global_step"] = self.global_step_count
+        seed_metadata["v6_19_last_seed_conductor_ready_answer_id"] = _v6_17_clean_text(
+            payload.get("ready_answer_id", "")
+            or self.pending_seed_conductor_context.get("ready_answer_id", "")
+        )
+        seed_metadata["v6_19_last_seed_conductor_raw_response"] = raw_text[:2000]
+        seed_metadata["v6_19_last_seed_conductor_blocking_flags"] = list(blockers)
+        seed_metadata["v6_19_last_seed_conductor_warning_flags"] = list(warnings)
+
+        if not bool(payload.get("succeeded", False)):
+            reason = ", ".join(blockers or ["unknown_seed_conductor_failure"])
+            seed_metadata["v6_18_seed_conducted"] = False
+            seed_metadata["v6_19_seed_conducted"] = False
+            seed_metadata["v6_19_last_seed_check_reason"] = reason
+            seed_metadata["v6_19_children_added"] = 0
+
+            self._v6_19_update_latest_seed_check_history(
+                seed_node=seed_node,
+                result_ref="seed_conductor_blocked",
+                extra={
+                    "v6_19_seed_conductor": True,
+                    "seed_conducted": False,
+                    "blocking_flags": list(blockers),
+                    "warning_flags": list(warnings),
+                },
+            )
+            self._v6_19_restore_runtime_after_seed_check(
+                root_child_node_id=root_child_node_id,
+                result_ref="seed_conductor_blocked",
+            )
+            self.handle_refresh_requested(check_provider_status=False)
+
+            if self.top_bar.is_playing():
+                self.top_bar.set_run_state("playing")
+            else:
+                self.top_bar.set_run_state("ready")
+
+            self.status_bar.show_ready(
+                "V6.19 Seed conductor did not grow this cycle — "
+                + reason
+            )
+            return
+
+        added_count = self._apply_seed_conductor_payload(payload)
+
+        seed_metadata["v6_19_target_branch"] = _v6_17_clean_text(
+            payload.get("target_branch", "")
+        )
+        seed_metadata["v6_19_proposed_child_count"] = int(
+            payload.get("child_count", 0) or 0
+        )
+        seed_metadata["v6_19_children_added"] = added_count
+
+        if added_count <= 0:
+            seed_metadata["v6_18_seed_conducted"] = False
+            seed_metadata["v6_19_seed_conducted"] = False
+            seed_metadata["v6_19_last_seed_check_reason"] = (
+                "v6_19_apply_seed_conductor_payload_added_zero_children"
+            )
+
+            self._v6_19_update_latest_seed_check_history(
+                seed_node=seed_node,
+                result_ref="seed_conductor_apply_blocked",
+                extra={
+                    "v6_19_seed_conductor": True,
+                    "seed_conducted": False,
+                    "v6_19_children_added": 0,
+                    "blocking_flags": [
+                        "v6_19_apply_seed_conductor_payload_added_zero_children"
+                    ],
+                },
+            )
+            self._v6_19_restore_runtime_after_seed_check(
+                root_child_node_id=root_child_node_id,
+                result_ref="seed_conductor_apply_blocked",
+            )
+            self.handle_refresh_requested(check_provider_status=False)
+
+            if self.top_bar.is_playing():
+                self.top_bar.set_run_state("playing")
+            else:
+                self.top_bar.set_run_state("ready")
+
+            self.status_bar.show_ready(
+                "V6.19 Seed conductor produced valid output, but added 0 children."
+            )
+            return
+
+        seed_metadata["seed_conductor_active"] = True
+        seed_metadata["v6_18_seed_conducted"] = True
+        seed_metadata["v6_19_seed_conducted"] = True
+        seed_metadata["v6_19_last_seed_check_reason"] = "seed_conductor_success"
+
+        self._v6_19_update_latest_seed_check_history(
+            seed_node=seed_node,
+            result_ref="seed_conductor_result",
+            extra={
+                "v6_19_seed_conductor": True,
+                "seed_conducted": True,
+                "v6_19_children_added": added_count,
+                "v6_19_target_branch": seed_metadata["v6_19_target_branch"],
+            },
+        )
+        self._v6_19_restore_runtime_after_seed_check(
+            root_child_node_id=root_child_node_id,
+            result_ref="seed_conductor_result",
+        )
+        self.handle_refresh_requested(check_provider_status=False)
+
+        if self.top_bar.is_playing():
+            self.top_bar.set_run_state("playing")
+        else:
+            self.top_bar.set_run_state("ready")
+
+        self.status_bar.show_ready(
+            f"V6.19 Seed conductor complete — added {added_count} children."
+        )
+
+    def _handle_seed_conductor_failed(self, message: str) -> None:
+        self._set_live_call_running(False)
+
+        seed_node = self._v6_18_seed_node()
+
+        if seed_node is not None:
+            seed_metadata = getattr(seed_node, "metadata", {}) or {}
+
+            if not isinstance(seed_metadata, dict):
+                seed_metadata = {}
+                seed_node.metadata = seed_metadata
+
+            seed_metadata["v6_19_seed_conductor"] = True
+            seed_metadata["v6_19_seed_conducted"] = False
+            seed_metadata["v6_19_last_seed_check_reason"] = message
+            seed_metadata["v6_19_children_added"] = 0
+
+            self._v6_19_update_latest_seed_check_history(
+                seed_node=seed_node,
+                result_ref="seed_conductor_failed",
+                extra={
+                    "v6_19_seed_conductor": True,
+                    "seed_conducted": False,
+                    "blocking_flags": [message],
+                },
+            )
+
+        self._v6_19_restore_runtime_after_seed_check(
+            root_child_node_id=self.pending_seed_conductor_context.get(
+                "root_child_node_id",
+                "",
+            ),
+            result_ref="seed_conductor_failed",
+        )
+        self.handle_refresh_requested(check_provider_status=False)
+
+        if self.top_bar.is_playing():
+            self.top_bar.set_run_state("playing")
+        else:
+            self.top_bar.set_run_state("ready")
+
+        self.status_bar.show_ready(
+            f"V6.19 Seed conductor failed before provider result: {message}"
+        )
+
     def _handle_v6_18_seed_check_result_if_needed(self, result: Any) -> bool:
         selected_step_type = _v6_17_clean_text(
             getattr(result, "selected_step_type", "")
@@ -1828,6 +2593,15 @@ class CrankshaftMainWindow(QMainWindow):
         if not isinstance(seed_metadata, dict):
             seed_metadata = {}
             seed_node.metadata = seed_metadata
+
+        story_outline_node = self._v6_18_reasoning_root_node()
+
+        if story_outline_node is None:
+            seed_metadata["v6_19_seed_conducted"] = False
+            seed_metadata["v6_19_last_seed_check_reason"] = (
+                "v6_19_missing_story_outline_node"
+            )
+            return True
 
         selected_step, handler_metadata = self._v6_18_latest_step_and_handler_metadata(
             result
@@ -1856,17 +2630,22 @@ class CrankshaftMainWindow(QMainWindow):
             or _v6_17_clean_text(
                 step_metadata.get("v6_18_root_child_node_id", "")
             )
+            or getattr(story_outline_node, "objective_node_id", "")
+            or ""
         )
         root_child_node_label = (
             _v6_17_clean_text(handler_metadata.get("root_child_node_label", ""))
             or _v6_17_clean_text(
                 step_metadata.get("v6_18_root_child_node_label", "")
             )
+            or getattr(story_outline_node, "label", "")
+            or "Story Outline"
         )
 
         prior_count = int(seed_metadata.get("v6_18_seed_check_count", 0) or 0)
+        next_count = prior_count + 1
 
-        seed_metadata["v6_18_seed_check_count"] = prior_count + 1
+        seed_metadata["v6_18_seed_check_count"] = next_count
         seed_metadata["v6_18_last_seed_check_result_ref"] = (
             result_ref or "seed_check_stub_result"
         )
@@ -1874,91 +2653,92 @@ class CrankshaftMainWindow(QMainWindow):
         seed_metadata["v6_18_last_seed_check_ready_answer_id"] = ready_answer_id
         seed_metadata["v6_18_last_seed_check_root_child_node_id"] = root_child_node_id
         seed_metadata["v6_18_last_seed_check_root_child_node_label"] = root_child_node_label
-        seed_metadata["v6_18_seed_check_stub_result"] = True
-        seed_metadata["v6_18_seed_conducted"] = False
-        seed_metadata["seed_conductor_active"] = bool(
-            seed_metadata.get("seed_conductor_active", False)
-        )
-        seed_metadata["v6_18_last_seed_check_reason"] = (
-            _v6_17_clean_text(handler_metadata.get("reason", ""))
-            or "conductor_not_yet_active"
-        )
-        seed_metadata["v6_18_calls_live_provider"] = False
+        seed_metadata["v6_18_seed_check_stub_result"] = False
+        seed_metadata["v6_18_calls_live_provider"] = True
         seed_metadata["v6_18_mutates_objective_tree_structure"] = False
         seed_metadata["v6_18_creates_runtime_tasks"] = False
+        seed_metadata["v6_19_seed_conductor"] = True
+        seed_metadata["v6_19_seed_conductor_active_before_run"] = bool(
+            seed_metadata.get("seed_conductor_active", False)
+        )
+
+        self._v6_19_update_latest_seed_check_history(
+            seed_node=seed_node,
+            result_ref="seed_conductor_pending",
+            extra={
+                "v6_19_seed_conductor": True,
+                "seed_conducted": False,
+            },
+        )
 
         seed_node_id = getattr(seed_node, "objective_node_id", "") or ""
-        seed_label = getattr(seed_node, "label", "") or "Seed"
+        story_outline_node_id = (
+            getattr(story_outline_node, "objective_node_id", "") or ""
+        )
 
-        if self.global_session_history:
-            latest_history = self.global_session_history[-1]
+        if not self._live_provider_enabled_for_runtime():
+            seed_metadata["v6_18_seed_conducted"] = False
+            seed_metadata["v6_19_seed_conducted"] = False
+            seed_metadata["v6_19_last_seed_check_reason"] = (
+                "v6_19_live_provider_disabled"
+            )
+            seed_metadata["v6_19_children_added"] = 0
 
-            if (
-                isinstance(latest_history, dict)
-                and latest_history.get("step_type") == "seed_check"
-            ):
-                latest_history["node_id"] = seed_node_id
-                latest_history["node_label"] = seed_label
-                latest_history["result_ref"] = result_ref or "seed_check_stub_result"
-                latest_history["stop_reason"] = "seed_check_complete"
+            self._v6_19_update_latest_seed_check_history(
+                seed_node=seed_node,
+                result_ref="seed_conductor_blocked",
+                extra={
+                    "v6_19_seed_conductor": True,
+                    "seed_conducted": False,
+                    "blocking_flags": ["v6_19_live_provider_disabled"],
+                },
+            )
+            self._v6_19_restore_runtime_after_seed_check(
+                root_child_node_id=root_child_node_id,
+                result_ref="seed_conductor_blocked",
+            )
+            self.status_bar.show_ready(
+                "V6.19 Seed conductor skipped — Live Provider is disabled."
+            )
+            return True
 
-        if root_child_node_id:
-            root_child_workflow = self.workflow_by_node_id.get(root_child_node_id)
+        worker_started = self._start_seed_conductor_worker(
+            seed_node_id=seed_node_id,
+            story_outline_node_id=story_outline_node_id,
+            root_child_node_id=root_child_node_id,
+            root_child_node_label=root_child_node_label,
+            ready_answer_id=ready_answer_id,
+            seed_check_count=next_count,
+        )
 
-            if root_child_workflow is not None:
-                workflow_metadata = dict(
-                    getattr(root_child_workflow, "metadata", {}) or {}
-                )
-                workflow_metadata["v6_18_returned_from_seed_check"] = True
-                workflow_metadata["v6_18_seed_check_result_ref"] = (
-                    result_ref or "seed_check_stub_result"
-                )
+        if not worker_started:
+            seed_metadata["v6_18_seed_conducted"] = False
+            seed_metadata["v6_19_seed_conducted"] = False
+            seed_metadata["v6_19_last_seed_check_reason"] = (
+                "v6_19_seed_conductor_worker_not_started"
+            )
+            seed_metadata["v6_19_children_added"] = 0
 
-                if hasattr(root_child_workflow, "__dataclass_fields__"):
-                    try:
-                        root_child_workflow = replace(
-                            root_child_workflow,
-                            complete_prerequisite_count=0,
-                            pending_prerequisite_count=0,
-                            ready_to_answer_uphill=False,
-                            metadata=workflow_metadata,
-                        )
-                    except TypeError:
-                        pass
-                else:
-                    try:
-                        setattr(root_child_workflow, "metadata", workflow_metadata)
-                        setattr(root_child_workflow, "complete_prerequisite_count", 0)
-                        setattr(root_child_workflow, "pending_prerequisite_count", 0)
-                        setattr(root_child_workflow, "ready_to_answer_uphill", False)
-                    except Exception:
-                        pass
+            self._v6_19_update_latest_seed_check_history(
+                seed_node=seed_node,
+                result_ref="seed_conductor_blocked",
+                extra={
+                    "v6_19_seed_conductor": True,
+                    "seed_conducted": False,
+                    "blocking_flags": ["v6_19_seed_conductor_worker_not_started"],
+                },
+            )
+            self._v6_19_restore_runtime_after_seed_check(
+                root_child_node_id=root_child_node_id,
+                result_ref="seed_conductor_blocked",
+            )
+            self.status_bar.show_ready(
+                "V6.19 Seed conductor skipped — worker did not start."
+            )
+            return True
 
-                self.workflow_by_node_id[root_child_node_id] = root_child_workflow
-                self.runtime_workflow = root_child_workflow
-                self.active_node_id = root_child_node_id
-
-                self.step_carryforward_state = make_initial_step_carryforward_state(
-                    workflow=root_child_workflow,
-                    objective_tree=self.map_panel.tree,
-                )
-
-                self.runtime_child_question_plan = None
-                self.runtime_pending_leaf_task_ids = []
-                self.runtime_cycle_count += 1
-                self._seed_next_cycle()
-
-        if not root_child_node_id:
-            self.runtime_child_question_plan = None
-
-        if self.top_bar.is_playing():
-            self.top_bar.set_run_state("playing")
-        else:
-            self.top_bar.set_run_state("ready")
-
-        self.status_bar.show_ready(
-            "V6.18 Seed check complete — conductor inactive; "
-            "returning control to current root child."
+        self.status_bar.show_running(
+            "V6.19 Seed conductor running — waiting for qwen3."
         )
         return True
 

@@ -785,6 +785,120 @@ def _v6_18_child_contribution_count_for_parent(
 
     return max(len(contributed_child_ids), len(contributed_child_labels))
 
+def _v6_19_child_contribution_cycle_signature_for_parent(
+    *,
+    parent_node_id: str,
+    ready_answer_id: str,
+    child_contribution_index: Optional[list[Any]] = None,
+    live_candidate_material_by_decision_point: Optional[dict[str, Any]] = None,
+) -> str:
+    """
+    V6.19 Section 3.4: Build a Seed-check cycle signature.
+
+    V6.18 deduped Seed checks by ready_answer_id only. In the live V6.19 loop,
+    that id can remain stable across multiple Story Outline synthesis cycles,
+    which prevents Seed from waking again after later child contributions.
+
+    This signature uses trusted child-contribution events for the reasoning root.
+    When another child contribution is absorbed, the signature changes and Seed
+    may run once for that new synthesis cycle.
+    """
+    cleaned_parent_node_id = _clean_text(parent_node_id)
+    cleaned_ready_answer_id = _clean_text(ready_answer_id)
+
+    if not cleaned_parent_node_id:
+        return ""
+
+    trusted_contributions = list(child_contribution_index or [])
+
+    episodic_index_candidate = _live_candidate_material_payload(
+        live_candidate_material_by_decision_point,
+        "episodic_index_candidate",
+    )
+
+    if episodic_index_candidate:
+        episodic_metadata = episodic_index_candidate.get("metadata", {}) or {}
+
+        if isinstance(episodic_metadata, dict):
+            raw_child_contribution_index = (
+                episodic_metadata.get("child_contribution_index") or []
+            )
+
+            if isinstance(raw_child_contribution_index, list):
+                trusted_contributions.extend(raw_child_contribution_index)
+
+    contribution_events: list[tuple[str, str, str, str, str]] = []
+    seen_event_keys: set[tuple[str, str, str, str, str]] = set()
+
+    for contribution in trusted_contributions:
+        if not isinstance(contribution, dict):
+            continue
+
+        if not contribution.get("v5_73_child_contribution"):
+            continue
+
+        contribution_parent_id = _clean_text(
+            contribution.get("parent_node_id", "")
+        )
+
+        if contribution_parent_id != cleaned_parent_node_id:
+            continue
+
+        child_id = _clean_text(
+            contribution.get("contributing_child_node_id", "")
+        )
+        child_label = _clean_text(
+            contribution.get("contributing_child_label", "")
+        )
+        contribution_cycle = _clean_text(
+            contribution.get("contribution_cycle", "")
+        )
+        source_result_ref = _clean_text(
+            contribution.get("source_result_ref", "")
+        )
+        summary_prefix = _clean_text(
+            contribution.get("contribution_synthesis_summary", "")
+        )[:120]
+
+        event_key = (
+            child_id,
+            child_label,
+            contribution_cycle,
+            source_result_ref,
+            summary_prefix,
+        )
+
+        if event_key in seen_event_keys:
+            continue
+
+        seen_event_keys.add(event_key)
+        contribution_events.append(event_key)
+
+    if not contribution_events:
+        return (
+            f"{cleaned_ready_answer_id or 'ready_answer'}"
+            f"|parent:{cleaned_parent_node_id}"
+            "|events:0"
+        )
+
+    latest_child_id, latest_child_label, latest_cycle, latest_ref, latest_summary = (
+        contribution_events[-1]
+    )
+
+    latest_child = latest_child_id or latest_child_label or "unknown_child"
+    latest_cycle = latest_cycle or "unknown_cycle"
+    latest_ref = latest_ref or "unknown_ref"
+    latest_summary_len = len(latest_summary or "")
+
+    return (
+        f"{cleaned_ready_answer_id or 'ready_answer'}"
+        f"|parent:{cleaned_parent_node_id}"
+        f"|events:{len(contribution_events)}"
+        f"|latest_cycle:{latest_cycle}"
+        f"|latest_child:{latest_child}"
+        f"|latest_ref:{latest_ref}"
+        f"|latest_summary_len:{latest_summary_len}"
+    )
 
 def _scan_seed_check_candidate(
     *,
@@ -796,13 +910,12 @@ def _scan_seed_check_candidate(
     live_candidate_material_by_decision_point: Optional[dict[str, Any]] = None,
 ) -> Optional[ObjectiveAgentRuntimeStep]:
     """
-    V6.18: Emit a seed_check candidate at the natural root synthesis seam.
+    V6.18/V6.19: Emit a seed_check candidate at the natural root synthesis seam.
 
-    The Seed node is the ObjectiveTree root. The current reasoning root
-    (Story Outline in the demo template) is a direct child of Seed. When that
-    root child has just built an uphill answer after receiving at least one
-    child contribution, the scanner gives Seed a chance to wake before the
-    runtime routes back down.
+    V6.19 Section 3.4 changes dedup from "same ready answer id" to
+    "same trusted synthesis-cycle signature." This allows Seed to run once after
+    each new Story Outline child contribution is absorbed, while still blocking
+    duplicate Seed checks for the same synthesis cycle.
     """
     if not _artifact_present(ready_answer_result):
         return None
@@ -852,11 +965,18 @@ def _scan_seed_check_candidate(
     seed_label = _v6_18_node_label(seed_node) or "Seed"
     seed_conductor_active = bool(seed_metadata.get("seed_conductor_active", False))
 
-    ready_answer_id = (
+    ready_answer_base_id = (
         _text_attr(ready_answer_result, "answer_id")
         or _text_attr(ready_answer_result, "result_id")
         or f"ready_answer_{owner_node_id}"
     )
+    seed_check_cycle_signature = _v6_19_child_contribution_cycle_signature_for_parent(
+        parent_node_id=owner_node_id,
+        ready_answer_id=ready_answer_base_id,
+        child_contribution_index=child_contribution_index,
+        live_candidate_material_by_decision_point=live_candidate_material_by_decision_point,
+    )
+    ready_answer_id = seed_check_cycle_signature or ready_answer_base_id
 
     if (
         _clean_text(seed_metadata.get("v6_18_last_seed_check_ready_answer_id", ""))
@@ -880,6 +1000,9 @@ def _scan_seed_check_candidate(
                     "root_node_id": owner_node_id,
                     "root_node_label": owner_label,
                     "child_contribution_count": child_contribution_count,
+                    "v6_19_ready_answer_base_id": ready_answer_base_id,
+                    "v6_19_seed_check_cycle_signature": seed_check_cycle_signature,
+                    "v6_19_seed_dedup_guard": "contribution_cycle_signature",
                 },
             )
         ],
@@ -914,6 +1037,9 @@ def _scan_seed_check_candidate(
             "v6_18_root_child_node_label": owner_label,
             "v6_18_child_contribution_count": child_contribution_count,
             "v6_18_ready_answer_id": ready_answer_id,
+            "v6_19_ready_answer_base_id": ready_answer_base_id,
+            "v6_19_seed_check_cycle_signature": seed_check_cycle_signature,
+            "v6_19_seed_dedup_guard": "contribution_cycle_signature",
             "seed_conductor_active": seed_conductor_active,
             "seed_conducted": False,
             "reason": (

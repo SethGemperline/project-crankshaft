@@ -40,12 +40,14 @@ CRANKSHAFT_PROMPT_TYPE_ANSWER_SYNTHESIS = "answer_synthesis"
 CRANKSHAFT_PROMPT_TYPE_COMPOUND_ARTIFACT = "compound_artifact"
 CRANKSHAFT_PROMPT_TYPE_COHERENCE_REVIEW = "coherence_review"
 CRANKSHAFT_PROMPT_TYPE_SEED_DECOMPOSITION = "seed_decomposition"
+CRANKSHAFT_PROMPT_TYPE_SEED_CONDUCTOR = "seed_conductor"
 
 CRANKSHAFT_PROMPT_SECTION_INTERPRETATION = "INTERPRETATION"
 CRANKSHAFT_PROMPT_SECTION_PROPOSAL = "PROPOSAL"
 CRANKSHAFT_PROMPT_SECTION_SYNTHESIS = "SYNTHESIS"
 CRANKSHAFT_PROMPT_SECTION_FULL_TEXT = "FULL_TEXT"
 CRANKSHAFT_PROMPT_SECTION_SEED_DECOMPOSITION = "SEED_DECOMPOSITION"
+CRANKSHAFT_PROMPT_SECTION_SEED_GROWTH = "SEED_GROWTH"
 
 NO_PARENT_OBJECTIVE_LABEL = "root"
 
@@ -651,6 +653,208 @@ def build_leaf_execution_prompt(
         metadata={
             "v6_2_artifact_type_present": bool(cleaned_artifact_type),
             "v6_2_artifact_type": cleaned_artifact_type or "",
+        },
+    )
+
+    return _result(
+        prompt_text=prompt_text,
+        prompt_record=prompt_record,
+        warning_flags=warnings,
+        blocking_flags=blockers,
+    )
+
+def _node_has_children(node: Any) -> bool:
+    for attr_name in (
+        "child_objective_node_ids",
+        "child_node_ids",
+        "children",
+        "child_nodes",
+    ):
+        value = getattr(node, attr_name, None)
+
+        if value:
+            try:
+                return len(value) > 0
+            except TypeError:
+                return True
+
+    return False
+
+
+def _seed_conductor_contribution_summary_by_label(
+    child_contribution_index: Optional[list[dict[str, Any]]],
+) -> dict[str, str]:
+    summaries: dict[str, str] = {}
+
+    for entry in list(child_contribution_index or []):
+        if not isinstance(entry, dict):
+            continue
+
+        label = _clean_text(
+            entry.get("contributing_child_label")
+            or entry.get("node_label")
+            or entry.get("label")
+            or entry.get("source_node_label")
+        )
+
+        if not label:
+            continue
+
+        summary = _clean_text(
+            entry.get("summary")
+            or entry.get("synthesis_summary")
+            or entry.get("child_summary")
+            or entry.get("text")
+            or entry.get("output")
+            or entry.get("result")
+        )
+
+        if not summary:
+            summary = "[contributed, but no summary text was recorded]"
+
+        if len(summary) > 400:
+            summary = summary[:400].rstrip() + "..."
+
+        summaries[label] = summary
+
+    return summaries
+
+
+def _seed_conductor_tree_state_lines(
+    child_nodes: list[Any],
+    child_contribution_index: Optional[list[dict[str, Any]]],
+) -> list[str]:
+    contribution_by_label = _seed_conductor_contribution_summary_by_label(
+        child_contribution_index
+    )
+    lines: list[str] = []
+
+    for index, child_node in enumerate(list(child_nodes or []), start=1):
+        label = _node_label(child_node)
+        has_children = "yes" if _node_has_children(child_node) else "no"
+        contribution_summary = contribution_by_label.get(
+            label,
+            "not yet contributed",
+        )
+
+        lines.append(f"{index}. BRANCH: {label}")
+        lines.append(f"   has_children: {has_children}")
+        lines.append(f"   contribution_summary: {contribution_summary}")
+
+    return lines or ["[no Story Outline child branches available]"]
+
+def build_seed_conductor_prompt(
+    *,
+    seed_node: Any,
+    story_outline_node: Any,
+    child_nodes: list[Any],
+    child_contribution_index: list[dict[str, Any]],
+    seed_check_count: int = 0,
+    artifact_type: str = "",
+) -> CrankshaftPromptBuildResult:
+    """
+    V6.19: Build the Seed conductor growth prompt.
+
+    This is a prompt-build-only function. It does not call the provider,
+    parse output, or mutate ObjectiveTree structure.
+    """
+    blockers: list[str] = []
+    warnings: list[str] = []
+
+    if seed_node is None:
+        blockers.append("missing_seed_node")
+    elif not _node_id(seed_node):
+        blockers.append("missing_seed_objective_node_id")
+
+    if story_outline_node is None:
+        blockers.append("missing_story_outline_node")
+
+    child_nodes = list(child_nodes or [])
+
+    if not child_nodes:
+        blockers.append("missing_story_outline_child_nodes")
+
+    cleaned_artifact_type = _clean_text(artifact_type) or "a structured artifact"
+    safe_seed_check_count = _safe_int(seed_check_count, fallback=0)
+
+    seed_label = _node_label(seed_node) if seed_node is not None else "Seed"
+    story_outline_label = (
+        _node_label(story_outline_node)
+        if story_outline_node is not None
+        else "Story Outline"
+    )
+
+    tree_state_lines = _seed_conductor_tree_state_lines(
+        child_nodes=child_nodes,
+        child_contribution_index=child_contribution_index,
+    )
+
+    prompt_lines = [
+        "You are the Seed conductor for an objective hierarchy. /no_think",
+        "Respond with exactly one section: SEED_GROWTH: [your proposals]",
+        "",
+        "=== IDENTITY ===",
+        f"Seed node: {seed_label}",
+        f"Reasoning root below Seed: {story_outline_label}",
+        "You are a growth conductor, not a domain worker.",
+        "You do not write content.",
+        "You decide where the tree needs controlled depth.",
+        "",
+        "=== CURRENT TREE STATE ===",
+        f"Artifact target: {cleaned_artifact_type}",
+        f"Seed check count before this run: {safe_seed_check_count}",
+        "",
+        "Direct children of Story Outline:",
+        *tree_state_lines,
+        "",
+        "=== TASK ===",
+        "Identify exactly ONE branch that currently has no children.",
+        "Only choose a branch that has contributed uphill at least once.",
+        "Do not grow a branch marked contribution_summary: not yet contributed.",
+        "Do not grow a branch whose has_children value is yes.",
+        "Propose 2 to 3 children for the selected branch.",
+        "The proposed children must be structural domains, not final content.",
+        "",
+        "=== OUTPUT RULES ===",
+        "Respond with exactly one section.",
+        "Do not include analysis, explanation, markdown, or extra sections.",
+        "Use this exact format:",
+        "",
+        "SEED_GROWTH:",
+        "BRANCH: [target branch label]",
+        "CHILD: [short label]",
+        "PURPOSE: [one sentence]",
+        "CHILD: [short label]",
+        "PURPOSE: [one sentence]",
+    ]
+
+    prompt_text = "\n".join(prompt_lines)
+
+    prompt_record = _record(
+        prompt_type=CRANKSHAFT_PROMPT_TYPE_SEED_CONDUCTOR,
+        node=seed_node,
+        parent_node=None,
+        task_description=f"Conduct growth for {story_outline_label}",
+        parent_context="",
+        child_nodes=child_nodes,
+        expected_output_section=CRANKSHAFT_PROMPT_SECTION_SEED_GROWTH,
+        structured_output_required=True,
+        thinking_mode_disabled=True,
+        prompt_text=prompt_text,
+        warning_flags=warnings,
+        blocking_flags=blockers,
+        metadata={
+            "v6_19_seed_conductor_prompt": True,
+            "v6_19_structure_only": True,
+            "v6_19_seed_check_count": safe_seed_check_count,
+            "v6_19_story_outline_node_id": (
+                _node_id(story_outline_node)
+                if story_outline_node is not None
+                else ""
+            ),
+            "v6_19_story_outline_label": story_outline_label,
+            "v6_19_story_outline_child_count": len(child_nodes),
+            "v6_19_artifact_type": cleaned_artifact_type,
         },
     )
 
