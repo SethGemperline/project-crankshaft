@@ -2440,6 +2440,9 @@ class CrankshaftMainWindow(QMainWindow):
             )
             self.handle_refresh_requested(check_provider_status=False)
 
+            if self._pause_for_runtime_step_limit_if_needed():
+                return
+
             if self.top_bar.is_playing():
                 self.top_bar.set_run_state("playing")
             else:
@@ -2486,6 +2489,9 @@ class CrankshaftMainWindow(QMainWindow):
             )
             self.handle_refresh_requested(check_provider_status=False)
 
+            if self._pause_for_runtime_step_limit_if_needed():
+                return
+
             if self.top_bar.is_playing():
                 self.top_bar.set_run_state("playing")
             else:
@@ -2516,6 +2522,9 @@ class CrankshaftMainWindow(QMainWindow):
             result_ref="seed_conductor_result",
         )
         self.handle_refresh_requested(check_provider_status=False)
+
+        if self._pause_for_runtime_step_limit_if_needed():
+            return
 
         if self.top_bar.is_playing():
             self.top_bar.set_run_state("playing")
@@ -2561,6 +2570,9 @@ class CrankshaftMainWindow(QMainWindow):
             result_ref="seed_conductor_failed",
         )
         self.handle_refresh_requested(check_provider_status=False)
+
+        if self._pause_for_runtime_step_limit_if_needed():
+            return
 
         if self.top_bar.is_playing():
             self.top_bar.set_run_state("playing")

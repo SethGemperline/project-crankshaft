@@ -174,9 +174,9 @@ class CrankshaftRunControlsBar(QFrame):
 
         self.step_limit_spinbox = QSpinBox()
         self.step_limit_spinbox.setObjectName("crankshaft_step_limit_spinbox")
-        self.step_limit_spinbox.setRange(10, 500)
+        self.step_limit_spinbox.setRange(10, 999)
         self.step_limit_spinbox.setValue(50)
-        self.step_limit_spinbox.setFixedWidth(72)
+        self.step_limit_spinbox.setFixedWidth(96)
 
         self.step_limit_enabled_checkbox = QCheckBox("Enable step limit")
         self.step_limit_enabled_checkbox.setObjectName(

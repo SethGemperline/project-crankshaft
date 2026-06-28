@@ -322,6 +322,71 @@ def _trusted_child_contribution_records(
 
     return trusted
 
+def _v6_20_child_node_id(child_node: Any) -> str:
+    if isinstance(child_node, dict):
+        return _clean_text(
+            child_node.get("objective_node_id")
+            or child_node.get("node_id")
+            or ""
+        )
+
+    return _clean_text(
+        getattr(child_node, "objective_node_id", "")
+        or getattr(child_node, "node_id", "")
+    )
+
+
+def _v6_20_unvisited_child_count(
+    child_nodes: list[Any],
+    child_contribution_index: Optional[list[dict[str, Any]]] = None,
+) -> int:
+    """
+    V6.20: Count children that have not contributed uphill yet.
+
+    Sequential spread should be the default routing signal when multiple
+    existing children remain unvisited. This helper reads trusted contribution
+    records only and does not add context packing or mutate state.
+    """
+    child_nodes = list(child_nodes or [])
+
+    if not child_nodes:
+        return 0
+
+    trusted_contributions = _trusted_child_contribution_records(
+        child_contribution_index
+    )
+    contributed_child_node_ids: set[str] = set()
+    contributed_child_labels: set[str] = set()
+
+    for contribution in trusted_contributions:
+        child_id = _clean_text(
+            contribution.get("contributing_child_node_id", "")
+        )
+        child_label = _clean_text(
+            contribution.get("contributing_child_label", "")
+        )
+
+        if child_id:
+            contributed_child_node_ids.add(child_id)
+
+        if child_label:
+            contributed_child_labels.add(child_label)
+
+    visited_count = 0
+
+    for child_node in child_nodes:
+        child_id = _v6_20_child_node_id(child_node)
+        child_label = _node_label(child_node)
+
+        if child_id and child_id in contributed_child_node_ids:
+            visited_count += 1
+            continue
+
+        if child_label and child_label in contributed_child_labels:
+            visited_count += 1
+
+    return max(0, len(child_nodes) - visited_count)
+
 def _sibling_awareness_lines(
     sibling_nodes: list[Any],
     child_contribution_index: Optional[list[dict[str, Any]]] = None,
@@ -1164,6 +1229,13 @@ def build_child_proposal_prompt(
         blockers.append("missing_objective_interpretation")
 
     child_nodes = list(child_nodes or [])
+    v6_20_unvisited_count = _v6_20_unvisited_child_count(
+        child_nodes,
+        child_contribution_index,
+    )
+    v6_20_multi_child_sequential_default = bool(
+        spread_eligible and v6_20_unvisited_count > 1
+    )
 
     if not child_nodes and not child_proposal_available:
         warnings.append("missing_child_nodes_for_proposal")
@@ -1212,12 +1284,24 @@ def build_child_proposal_prompt(
             ]
         )
 
+    v6_20_sequential_instruction_lines: list[str] = []
+
+    if v6_20_multi_child_sequential_default:
+        v6_20_sequential_instruction_lines.extend(
+            [
+                "",
+                "Route to ALL children that need this directive using sequential mode.",
+                "List each as a separate TARGET line. ROUTING_MODE: sequential",
+            ]
+        )
+
     proposal_lines.extend(
         [
             "",
             "Route the next question to the child best positioned to address",
             "what is still missing. If no child covers it and growth is available,",
             "propose a new child domain.",
+            *v6_20_sequential_instruction_lines,
             "",
             "TARGET: [child node label]",
             "PROPOSAL: [the specific question or task for that child]",
@@ -1226,11 +1310,15 @@ def build_child_proposal_prompt(
         ]
     )
 
-    if spread_eligible:
+    if v6_20_multi_child_sequential_default:
         proposal_lines.extend(
             [
                 "",
-                "ROUTING_MODE: [optional — sequential or parallel only when multiple children are required]",
+                (
+                    "ROUTING_MODE: sequential   "
+                    "(use this when routing to multiple children — sequential "
+                    "means each child receives prior results as context before running)"
+                ),
             ]
         )
 
@@ -1294,6 +1382,13 @@ def build_child_proposal_prompt(
             "v6_10_prompt_bias_removed": True,
             "v6_10_behavioral_directives_stripped": True,
             "v6_15_child_proposal_prompt_redesign": True,
+            "v6_20_sequential_default_signal": bool(
+                v6_20_multi_child_sequential_default
+            ),
+            "v6_20_unvisited_child_count": v6_20_unvisited_count,
+            "v6_20_routing_mode_line_included": bool(
+                v6_20_multi_child_sequential_default
+            ),
         },
     )
 

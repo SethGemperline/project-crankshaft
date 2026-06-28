@@ -1402,25 +1402,10 @@ def _scan_organic_growth_route_candidate(
     if _bool_attr(child_route_execution_result, "executed"):
         return None
 
-    # V6.6.4: Once a sequential spread has completed, the organic parent
-    # should synthesize upward instead of replaying completed children.
-    if bool(spread_cycle_complete):
-        return None
-
-    if _clean_text(spread_routing_mode) == "sequential":
-        target_set = {
-            _clean_text(child_id)
-            for child_id in list(spread_target_children or [])
-            if _clean_text(child_id)
-        }
-        completed_set = {
-            _clean_text(child_id)
-            for child_id in list(spread_completed_children or [])
-            if _clean_text(child_id)
-        }
-
-        if target_set and target_set.issubset(completed_set):
-            return None
+    # V6.20: Sequential sweep completion/subset checks are evaluated after
+    # the sweep-aware pulse-to-root guard below. That lets a completed sweep
+    # with workflow.ready_to_answer_uphill report the normal pulse block,
+    # while an incomplete sweep can defer that block and continue routing.
 
     # V6.6.2: If a sequential child result is waiting to be integrated,
     # the parent must compound/consume it before asking or proposing again.
@@ -1452,14 +1437,58 @@ def _scan_organic_growth_route_candidate(
 
     local_warning_flags = warning_flags if warning_flags is not None else []
 
+    # V6.20: A sequential spread must be allowed to finish before the
+    # pulse-to-root rule forces the parent to synthesize. If a sequential
+    # spread is active and there are pending targets, defer this block and
+    # allow the next spread route to be selected. Outside an active incomplete
+    # sequential sweep, preserve the V6.7 pulse-to-root behavior.
+    v6_20_spread_target_children = [
+        _clean_text(child_id)
+        for child_id in list(spread_target_children or [])
+        if _clean_text(child_id)
+    ]
+    v6_20_spread_completed_children = {
+        _clean_text(child_id)
+        for child_id in list(spread_completed_children or [])
+        if _clean_text(child_id)
+    }
+    v6_20_pending_spread_children = [
+        child_id
+        for child_id in v6_20_spread_target_children
+        if child_id not in v6_20_spread_completed_children
+    ]
+    v6_20_sequential_sweep_in_progress = (
+        _clean_text(spread_routing_mode) == "sequential"
+        and not bool(spread_cycle_complete)
+        and bool(v6_20_pending_spread_children)
+    )
+
     # V6.7: Pulse-to-root priority rule.
     # If this organic node is ready to answer uphill, do not allow another
-    # organic route/proposal step to outrank the uphill pulse.
+    # organic route/proposal step to outrank the uphill pulse unless V6.20 has
+    # detected an active incomplete sequential spread.
     if _bool_attr(workflow, "ready_to_answer_uphill"):
-        local_warning_flags.append(
-            "v6_7_organic_route_blocked_pending_uphill_pulse"
-        )
+        if v6_20_sequential_sweep_in_progress:
+            local_warning_flags.append(
+                "v6_20_pulse_to_root_deferred_sweep_in_progress"
+            )
+        else:
+            local_warning_flags.append(
+                "v6_7_organic_route_blocked_pending_uphill_pulse"
+            )
+            return None
+
+    # V6.6.4: Once a sequential spread has completed, the organic parent
+    # should synthesize upward instead of replaying completed children.
+    if bool(spread_cycle_complete):
         return None
+
+    if _clean_text(spread_routing_mode) == "sequential":
+        target_set = set(v6_20_spread_target_children)
+        completed_set = set(v6_20_spread_completed_children)
+
+        if target_set and target_set.issubset(completed_set):
+            return None
 
     owner_node_id = (
         _text_attr(workflow, "source_node_id")
@@ -1819,6 +1848,17 @@ def _scan_organic_growth_route_candidate(
         "v6_17_seed_exempt": source_is_seed_exempt,
         "v6_17_seed_first_interpretation_done": source_has_interpreted,
         "v6_17_seed_exempt_first_wake_allowed": source_seed_first_wake_exempt,
+        "v6_20_sequential_sweep_in_progress": v6_20_sequential_sweep_in_progress,
+        "v6_20_pending_spread_children": list(v6_20_pending_spread_children),
+        "v6_20_next_pending_spread_child": (
+            v6_20_pending_spread_children[0]
+            if v6_20_pending_spread_children
+            else ""
+        ),
+        "v6_20_pulse_to_root_deferred_for_sweep": bool(
+            _bool_attr(workflow, "ready_to_answer_uphill")
+            and v6_20_sequential_sweep_in_progress
+        ),
         "v6_8_2_node_depth_injected": True,
         "v6_5_source_node_is_organic_growth_node": bool(
             source_metadata.get("v6_5_organic_growth_node", False)
