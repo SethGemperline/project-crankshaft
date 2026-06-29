@@ -4,6 +4,8 @@ from dataclasses import dataclass, asdict, field
 from typing import Dict, List
 
 from objective_tree import (
+    BRANCH_COMPLETION_STATE_ACTIVE,
+    BRANCH_COMPLETION_STATE_KEY,
     OBJECTIVE_NODE_STATUS_ACTIVE,
     OBJECTIVE_NODE_STATUS_PROPOSED,
     ObjectiveTree,
@@ -67,6 +69,7 @@ def _template_metadata(
     display_only_leaf_candidate: bool = False,
 ) -> dict:
     return {
+        BRANCH_COMPLETION_STATE_KEY: BRANCH_COMPLETION_STATE_ACTIVE,
         DEFAULT_NOVEL_TEMPLATE_METADATA_KEY: {
             "template_version": DEFAULT_NOVEL_OBJECTIVE_TREE_TEMPLATE_VERSION,
             "template_name": "Default Multi-Level Novel Template",

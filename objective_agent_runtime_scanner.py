@@ -33,6 +33,13 @@ from objective_agent_runtime_step import (
     validate_objective_agent_runtime_step,
 )
 
+from objective_tree import (
+    BRANCH_COMPLETION_STATE_ACTIVE,
+    BRANCH_COMPLETION_STATE_CONTRIBUTED,
+    BRANCH_COMPLETION_STATE_KEY,
+    BRANCH_COMPLETION_STATE_SEEDED,
+)
+
 
 # ============================================================
 # PROJECT CRANKSHAFT V5.25.2
@@ -689,6 +696,96 @@ def _v6_18_node_metadata(node: Any) -> dict[str, Any]:
     return {}
 
 
+def _v6_22_node_metadata_ref(node: Any) -> dict[str, Any]:
+    if node is None:
+        return {}
+
+    if isinstance(node, dict):
+        metadata = node.get("metadata", None)
+
+        if not isinstance(metadata, dict):
+            metadata = {}
+            node["metadata"] = metadata
+
+        return metadata
+
+    metadata = getattr(node, "metadata", None)
+
+    if not isinstance(metadata, dict):
+        metadata = {}
+
+        try:
+            setattr(node, "metadata", metadata)
+        except Exception:
+            return {}
+
+    return metadata
+
+def _v6_22_mark_seeded_node_active(node: Any) -> dict[str, Any]:
+    metadata = _v6_22_node_metadata_ref(node)
+    node_id = _v6_18_node_id(node)
+    node_label = _v6_18_node_label(node)
+
+    current_state = _clean_text(
+        metadata.get(BRANCH_COMPLETION_STATE_KEY, "")
+    )
+
+    result = {
+        "node_id": node_id,
+        "node_label": node_label,
+        "previous_state": current_state,
+        "current_state": current_state,
+        "transitioned": False,
+        "missing_state": False,
+        "repaired_missing_state": False,
+    }
+
+    if node is None:
+        result["missing_state"] = True
+        return result
+
+    if current_state == BRANCH_COMPLETION_STATE_SEEDED:
+        metadata[BRANCH_COMPLETION_STATE_KEY] = BRANCH_COMPLETION_STATE_ACTIVE
+        metadata["v6_22_branch_completion_last_transition"] = (
+            "seeded_to_active"
+        )
+        metadata["v6_22_branch_completion_last_transition_reason"] = (
+            "runtime_candidate_selected"
+        )
+
+        result["current_state"] = BRANCH_COMPLETION_STATE_ACTIVE
+        result["transitioned"] = True
+        return result
+
+    if not current_state:
+        metadata[BRANCH_COMPLETION_STATE_KEY] = BRANCH_COMPLETION_STATE_ACTIVE
+        metadata["v6_22_branch_completion_last_transition"] = (
+            "missing_to_active"
+        )
+        metadata["v6_22_branch_completion_last_transition_reason"] = (
+            "runtime_candidate_selected"
+        )
+        metadata["v6_22_branch_completion_repaired_missing_state"] = True
+
+        result["current_state"] = BRANCH_COMPLETION_STATE_ACTIVE
+        result["transitioned"] = True
+        result["repaired_missing_state"] = True
+        return result
+
+    return result
+
+
+def _v6_22_mark_seeded_node_active_by_id(
+    *,
+    objective_tree: Any,
+    node_id: str,
+) -> dict[str, Any]:
+    nodes_by_id = _v6_18_nodes_by_id(objective_tree)
+    node = nodes_by_id.get(_clean_text(node_id))
+
+    return _v6_22_mark_seeded_node_active(node)
+
+
 def _v6_18_nodes_by_id(objective_tree: Any) -> dict[str, Any]:
     if objective_tree is None:
         return {}
@@ -702,6 +799,342 @@ def _v6_18_nodes_by_id(objective_tree: Any) -> dict[str, Any]:
         return nodes_by_id
 
     return {}
+
+
+def _v6_22_node_completion_state(node: Any) -> str:
+    metadata = _v6_18_node_metadata(node)
+
+    return _clean_text(metadata.get(BRANCH_COMPLETION_STATE_KEY, ""))
+
+
+def _v6_22_node_child_ids(node: Any) -> list[str]:
+    if node is None:
+        return []
+
+    if isinstance(node, dict):
+        raw_child_ids = node.get("child_objective_node_ids", []) or []
+    else:
+        raw_child_ids = getattr(node, "child_objective_node_ids", []) or []
+
+    return [
+        _clean_text(child_id)
+        for child_id in list(raw_child_ids or [])
+        if _clean_text(child_id)
+    ]
+
+
+def _v6_22_node_has_pending_depth(node: Any, objective_tree: Any) -> bool:
+    if _v6_22_node_completion_state(node) != BRANCH_COMPLETION_STATE_CONTRIBUTED:
+        return False
+
+    nodes_by_id = _v6_18_nodes_by_id(objective_tree)
+
+    for child_id in _v6_22_node_child_ids(node):
+        child_node = nodes_by_id.get(child_id)
+
+        if child_node is None:
+            continue
+
+        if _v6_22_node_completion_state(child_node) == BRANCH_COMPLETION_STATE_SEEDED:
+            return True
+
+    return False
+
+
+def _v6_22_branch_routing_priority_record(
+    *,
+    node: Any,
+    objective_tree: Any,
+    original_index: int,
+) -> dict[str, Any]:
+    state = _v6_22_node_completion_state(node)
+    has_pending_depth = _v6_22_node_has_pending_depth(node, objective_tree)
+
+    if state == BRANCH_COMPLETION_STATE_ACTIVE:
+        priority_rank = 1
+        priority_label = "active"
+    elif has_pending_depth:
+        priority_rank = 2
+        priority_label = "pending_depth"
+    elif state == BRANCH_COMPLETION_STATE_CONTRIBUTED:
+        priority_rank = 3
+        priority_label = "contributed"
+    elif state == BRANCH_COMPLETION_STATE_SEEDED:
+        priority_rank = 4
+        priority_label = "seeded"
+    else:
+        priority_rank = 5
+        priority_label = "missing"
+
+    return {
+        "node_id": _v6_18_node_id(node),
+        "node_label": _v6_18_node_label(node),
+        "branch_completion_state": state,
+        "has_pending_depth": has_pending_depth,
+        "routing_priority_rank": priority_rank,
+        "routing_priority_label": priority_label,
+        "original_index": original_index,
+    }
+
+
+def _v6_22_contextual_child_priority_record(
+    *,
+    priority_record: dict[str, Any],
+    owner_node: Any = None,
+    objective_tree: Any = None,
+) -> dict[str, Any]:
+    updated_record = dict(priority_record)
+    owner_has_pending_depth = _v6_22_node_has_pending_depth(
+        owner_node,
+        objective_tree,
+    )
+
+    if not owner_has_pending_depth:
+        return updated_record
+
+    state = _clean_text(updated_record.get("branch_completion_state", ""))
+    has_pending_depth = bool(updated_record.get("has_pending_depth", False))
+    base_priority_rank = int(
+        updated_record.get("routing_priority_rank", 99) or 99
+    )
+    base_priority_label = _clean_text(
+        updated_record.get("routing_priority_label", "")
+    )
+
+    if state == BRANCH_COMPLETION_STATE_ACTIVE:
+        priority_rank = 1
+        priority_label = "active"
+    elif state == BRANCH_COMPLETION_STATE_SEEDED:
+        priority_rank = 2
+        priority_label = "seeded_pending_depth_drain"
+    elif has_pending_depth:
+        priority_rank = 3
+        priority_label = "pending_depth"
+    elif state == BRANCH_COMPLETION_STATE_CONTRIBUTED:
+        priority_rank = 4
+        priority_label = "contributed"
+    else:
+        priority_rank = 5
+        priority_label = base_priority_label or "missing"
+
+    updated_record["routing_priority_rank"] = priority_rank
+    updated_record["routing_priority_label"] = priority_label
+    updated_record["v6_22_owner_pending_depth_child_priority_applied"] = True
+    updated_record["v6_22_owner_pending_depth_child_priority_mode"] = (
+        "direct_seeded_children_before_contributed"
+    )
+    updated_record["v6_22_base_routing_priority_rank"] = base_priority_rank
+    updated_record["v6_22_base_routing_priority_label"] = base_priority_label
+
+    return updated_record
+
+
+def _v6_22_sequential_sweep_in_progress(
+    *,
+    spread_routing_mode: str = "",
+    spread_target_children: Optional[list[str]] = None,
+    spread_completed_children: Optional[list[str]] = None,
+    spread_cycle_complete: bool = False,
+) -> bool:
+    if _clean_text(spread_routing_mode) != "sequential":
+        return False
+
+    if bool(spread_cycle_complete):
+        return False
+
+    target_children = [
+        _clean_text(child_id)
+        for child_id in list(spread_target_children or [])
+        if _clean_text(child_id)
+    ]
+    completed_children = {
+        _clean_text(child_id)
+        for child_id in list(spread_completed_children or [])
+        if _clean_text(child_id)
+    }
+
+    return any(child_id not in completed_children for child_id in target_children)
+
+
+def _v6_22_order_child_nodes_for_routing(
+    *,
+    child_nodes: list[Any],
+    objective_tree: Any,
+    owner_node: Any = None,
+    spread_routing_mode: str = "",
+    spread_target_children: Optional[list[str]] = None,
+    spread_completed_children: Optional[list[str]] = None,
+    spread_cycle_complete: bool = False,
+) -> tuple[list[Any], list[dict[str, Any]], bool]:
+    child_nodes = list(child_nodes or [])
+
+    priority_records = [
+        _v6_22_contextual_child_priority_record(
+            priority_record=_v6_22_branch_routing_priority_record(
+                node=child_node,
+                objective_tree=objective_tree,
+                original_index=index,
+            ),
+            owner_node=owner_node,
+            objective_tree=objective_tree,
+        )
+        for index, child_node in enumerate(child_nodes)
+    ]
+
+    if _v6_22_sequential_sweep_in_progress(
+        spread_routing_mode=spread_routing_mode,
+        spread_target_children=spread_target_children,
+        spread_completed_children=spread_completed_children,
+        spread_cycle_complete=spread_cycle_complete,
+    ):
+        return child_nodes, priority_records, False
+
+    ordered_pairs = sorted(
+        zip(child_nodes, priority_records),
+        key=lambda pair: (
+            int(pair[1].get("routing_priority_rank", 99) or 99),
+            int(pair[1].get("original_index", 0) or 0),
+        ),
+    )
+
+    ordered_nodes = [node for node, _record in ordered_pairs]
+    ordered_records = [dict(_record) for _node, _record in ordered_pairs]
+    reordered = [id(node) for node in ordered_nodes] != [id(node) for node in child_nodes]
+
+    return ordered_nodes, ordered_records, reordered
+
+
+def _v6_22_branch_priority_context_lines(
+    priority_records: list[dict[str, Any]],
+) -> list[str]:
+    if not priority_records:
+        return []
+
+    if any(
+        bool(record.get("v6_22_owner_pending_depth_child_priority_applied", False))
+        for record in priority_records
+    ):
+        lines = [
+            "V6.22 branch routing priority is in pending-depth drain mode: active first, direct seeded children second, pending_depth third, contributed fourth.",
+            "Use the first eligible branch in this priority list before lower-priority branches:",
+        ]
+    else:
+        lines = [
+            "V6.22 branch routing priority is active first, pending_depth second, contributed third, seeded last.",
+            "Use the first eligible branch in this priority list before lower-priority branches:",
+        ]
+
+    for record in priority_records[:8]:
+        label = _clean_text(record.get("node_label", "")) or _clean_text(
+            record.get("node_id", "")
+        )
+        state = _clean_text(record.get("branch_completion_state", "")) or "missing"
+        priority_label = _clean_text(record.get("routing_priority_label", ""))
+        pending_depth = "yes" if bool(record.get("has_pending_depth", False)) else "no"
+
+        lines.append(
+            f"- {label}: priority={priority_label}, "
+            f"completion_state={state}, pending_depth={pending_depth}"
+        )
+
+    return lines
+
+
+def _v6_22_priority_target_context_text(
+    *,
+    priority_record: dict[str, Any],
+    priority_records: list[dict[str, Any]],
+    original_route_text: str = "",
+) -> str:
+    target_label = _clean_text(priority_record.get("node_label", ""))
+    target_id = _clean_text(priority_record.get("node_id", ""))
+    target_name = target_label or target_id
+
+    if not target_name:
+        return _clean_text(original_route_text)
+
+    priority_label = _clean_text(
+        priority_record.get("routing_priority_label", "")
+    ) or "unknown"
+    pending_depth = (
+        "yes"
+        if bool(priority_record.get("has_pending_depth", False))
+        else "no"
+    )
+
+    lines = [
+        f"V6.22 ROUTING PRIORITY OVERRIDE: Route the next question to {target_name}.",
+        (
+            f"{target_name} is the highest-priority branch now available "
+            f"(priority={priority_label}, pending_depth={pending_depth})."
+        ),
+        (
+            "Ignore any older route text that names a different branch; "
+            "that older text is secondary context only."
+        ),
+        f"TARGET must be exactly: {target_name}",
+    ]
+
+    original_text = _clean_text(original_route_text)
+
+    if original_text:
+        lines.extend(
+            [
+                "",
+                "Older route request / secondary context:",
+                original_text,
+            ]
+        )
+
+    priority_context = "\n".join(
+        _v6_22_branch_priority_context_lines(priority_records)
+    ).strip()
+
+    if priority_context:
+        lines.extend(
+            [
+                "",
+                priority_context,
+            ]
+        )
+
+    return "\n".join(lines).strip()
+
+
+def _v6_22_retarget_proposal_text(
+    *,
+    proposal_text: str,
+    target_label: str,
+) -> tuple[str, bool]:
+    cleaned_target_label = _clean_text(target_label)
+    cleaned_proposal_text = _clean_text(proposal_text)
+
+    if not cleaned_target_label:
+        return cleaned_proposal_text, False
+
+    lines = list(cleaned_proposal_text.splitlines())
+
+    for index, line in enumerate(lines):
+        stripped_line = _clean_text(line)
+
+        if not stripped_line.upper().startswith("TARGET:"):
+            continue
+
+        current_target = _clean_text(stripped_line.split(":", 1)[1])
+
+        if current_target == cleaned_target_label:
+            return "\n".join(lines).strip(), False
+
+        lines[index] = f"TARGET: {cleaned_target_label}"
+        return "\n".join(lines).strip(), True
+
+    if not lines:
+        return f"TARGET: {cleaned_target_label}", True
+
+    return (
+        f"TARGET: {cleaned_target_label}\n"
+        f"{cleaned_proposal_text}"
+    ).strip(), True
 
 
 def _v6_18_find_seed_node(objective_tree: Any) -> Any:
@@ -908,6 +1341,7 @@ def _scan_seed_check_candidate(
     objective_tree: Any = None,
     child_contribution_index: Optional[list[Any]] = None,
     live_candidate_material_by_decision_point: Optional[dict[str, Any]] = None,
+    warning_flags: Optional[list[str]] = None,
 ) -> Optional[ObjectiveAgentRuntimeStep]:
     """
     V6.18/V6.19: Emit a seed_check candidate at the natural root synthesis seam.
@@ -954,6 +1388,51 @@ def _scan_seed_check_candidate(
     )
 
     if child_contribution_count <= 0:
+        return None
+
+    local_warning_flags = warning_flags if warning_flags is not None else []
+    v6_22_seed_branch_records: list[dict[str, Any]] = []
+    v6_22_seed_depth_clear_contributed_branch_records: list[dict[str, Any]] = []
+    v6_22_seed_pending_depth_branch_records: list[dict[str, Any]] = []
+
+    for child_id in _v6_22_node_child_ids(owner_node):
+        child_node = nodes_by_id.get(child_id)
+
+        if child_node is None:
+            continue
+
+        child_state = _v6_22_node_completion_state(child_node)
+        child_has_pending_depth = _v6_22_node_has_pending_depth(
+            child_node,
+            objective_tree,
+        )
+        child_record = {
+            "node_id": _v6_18_node_id(child_node),
+            "node_label": _v6_18_node_label(child_node),
+            "branch_completion_state": child_state,
+            "has_pending_depth": child_has_pending_depth,
+            "child_count": len(_v6_22_node_child_ids(child_node)),
+            "seed_growth_eligible": bool(
+                child_state == BRANCH_COMPLETION_STATE_CONTRIBUTED
+                and not child_has_pending_depth
+            ),
+        }
+
+        v6_22_seed_branch_records.append(child_record)
+
+        if child_state != BRANCH_COMPLETION_STATE_CONTRIBUTED:
+            continue
+
+        if child_has_pending_depth:
+            v6_22_seed_pending_depth_branch_records.append(child_record)
+            continue
+
+        v6_22_seed_depth_clear_contributed_branch_records.append(child_record)
+
+    if not v6_22_seed_depth_clear_contributed_branch_records:
+        if v6_22_seed_pending_depth_branch_records:
+            local_warning_flags.append("v6_22_seed_blocked_pending_depth_exists")
+
         return None
 
     seed_metadata = _v6_18_node_metadata(seed_node)
@@ -1040,6 +1519,20 @@ def _scan_seed_check_candidate(
             "v6_19_ready_answer_base_id": ready_answer_base_id,
             "v6_19_seed_check_cycle_signature": seed_check_cycle_signature,
             "v6_19_seed_dedup_guard": "contribution_cycle_signature",
+            "v6_22_seed_eligibility_checked": True,
+            "v6_22_seed_branch_records": v6_22_seed_branch_records,
+            "v6_22_seed_depth_clear_contributed_branch_count": len(
+                v6_22_seed_depth_clear_contributed_branch_records
+            ),
+            "v6_22_seed_depth_clear_contributed_branches": (
+                v6_22_seed_depth_clear_contributed_branch_records
+            ),
+            "v6_22_seed_pending_depth_branch_count": len(
+                v6_22_seed_pending_depth_branch_records
+            ),
+            "v6_22_seed_pending_depth_branches": (
+                v6_22_seed_pending_depth_branch_records
+            ),
             "seed_conductor_active": seed_conductor_active,
             "seed_conducted": False,
             "reason": (
@@ -1061,6 +1554,10 @@ def _scan_route_child_question_candidate(
     workflow: Any,
     live_candidate_material_by_decision_point: Optional[dict[str, Any]] = None,
     objective_tree: Any = None,
+    spread_routing_mode: str = "",
+    spread_target_children: Optional[list[str]] = None,
+    spread_completed_children: Optional[list[str]] = None,
+    spread_cycle_complete: bool = False,
 ) -> Optional[ObjectiveAgentRuntimeStep]:
     if not _artifact_present(child_question_plan):
         return None
@@ -1146,6 +1643,27 @@ def _scan_route_child_question_candidate(
         "v5_60_1_route_owner_is_workflow_source": True,
         "v6_15_2_interpretation_context_neutralized": True,
     }
+
+    v6_22_route_transition = _v6_22_mark_seeded_node_active_by_id(
+        objective_tree=objective_tree,
+        node_id=owner_node_id,
+    )
+    step_metadata["v6_22_branch_completion_transition_checked"] = True
+    step_metadata["v6_22_branch_completion_transitioned_to_active"] = bool(
+        v6_22_route_transition.get("transitioned", False)
+    )
+    step_metadata["v6_22_branch_completion_missing_state"] = bool(
+        v6_22_route_transition.get("missing_state", False)
+    )
+    step_metadata["v6_22_branch_completion_previous_state"] = (
+        v6_22_route_transition.get("previous_state", "")
+    )
+    step_metadata["v6_22_branch_completion_current_state"] = (
+        v6_22_route_transition.get("current_state", "")
+    )
+    step_metadata["v6_22_branch_completion_repaired_missing_state"] = bool(
+        v6_22_route_transition.get("repaired_missing_state", False)
+    )
 
     if route_question_text:
         step_metadata["route_question_text"] = route_question_text
@@ -1270,13 +1788,64 @@ def _scan_route_child_question_candidate(
                 child_ids = list(
                     getattr(source_node, "child_objective_node_ids", []) or []
                 )
-                child_node_dicts: list[dict[str, Any]] = []
+                child_nodes_for_routing: list[Any] = []
 
                 for child_id in child_ids:
                     child = nodes_by_id.get(child_id)
 
                     if child is None:
                         continue
+
+                    child_nodes_for_routing.append(child)
+
+                (
+                    ordered_child_nodes,
+                    v6_22_priority_records,
+                    v6_22_priority_reordered,
+                ) = _v6_22_order_child_nodes_for_routing(
+                    child_nodes=child_nodes_for_routing,
+                    objective_tree=objective_tree,
+                    owner_node=source_node,
+                    spread_routing_mode=spread_routing_mode,
+                    spread_target_children=spread_target_children,
+                    spread_completed_children=spread_completed_children,
+                    spread_cycle_complete=spread_cycle_complete,
+                )
+
+                child_node_dicts: list[dict[str, Any]] = []
+                v6_22_priority_record_by_node_id = {
+                    _clean_text(record.get("node_id", "")): dict(record)
+                    for record in v6_22_priority_records
+                    if _clean_text(record.get("node_id", ""))
+                }
+
+                for child in ordered_child_nodes:
+                    child_id = _v6_18_node_id(child)
+
+                    if not child_id:
+                        continue
+
+                    child_priority = v6_22_priority_record_by_node_id.get(
+                        child_id,
+                        _v6_22_branch_routing_priority_record(
+                            node=child,
+                            objective_tree=objective_tree,
+                            original_index=len(child_node_dicts),
+                        ),
+                    )
+                    child_metadata = dict(getattr(child, "metadata", {}) or {})
+                    child_metadata["v6_22_branch_completion_state"] = (
+                        child_priority.get("branch_completion_state", "")
+                    )
+                    child_metadata["v6_22_branch_has_pending_depth"] = bool(
+                        child_priority.get("has_pending_depth", False)
+                    )
+                    child_metadata["v6_22_branch_routing_priority_label"] = (
+                        child_priority.get("routing_priority_label", "")
+                    )
+                    child_metadata["v6_22_branch_routing_priority_rank"] = (
+                        child_priority.get("routing_priority_rank", 99)
+                    )
 
                     child_node_dicts.append(
                         {
@@ -1285,7 +1854,7 @@ def _scan_route_child_question_candidate(
                             "label": getattr(child, "label", child_id),
                             "description": getattr(child, "description", ""),
                             "parent_objective_node_id": active_source_node_id,
-                            "metadata": dict(getattr(child, "metadata", {}) or {}),
+                            "metadata": child_metadata,
                         }
                     )
 
@@ -1293,12 +1862,81 @@ def _scan_route_child_question_candidate(
                     step_metadata["child_nodes"] = child_node_dicts
                     step_metadata["v5_60_child_roster_injected"] = True
                     step_metadata["v5_60_child_count"] = len(child_node_dicts)
+                    step_metadata["v6_22_branch_routing_priority_applied"] = True
+                    step_metadata["v6_22_branch_routing_priority_reordered"] = (
+                        v6_22_priority_reordered
+                    )
+                    step_metadata["v6_22_branch_routing_priority_order"] = (
+                        v6_22_priority_records
+                    )
+                    step_metadata["v6_22_branch_routing_priority_context"] = (
+                        _v6_22_branch_priority_context_lines(
+                            v6_22_priority_records
+                        )
+                    )
+
+                    if v6_22_priority_records:
+                        first_priority = v6_22_priority_records[0]
+                        step_metadata["fallback_target_node_id"] = (
+                            first_priority.get("node_id", "")
+                        )
+                        step_metadata["fallback_target_node_label"] = (
+                            first_priority.get("node_label", "")
+                        )
+                        step_metadata["v6_22_priority_target_node_id"] = (
+                            first_priority.get("node_id", "")
+                        )
+                        step_metadata["v6_22_priority_target_node_label"] = (
+                            first_priority.get("node_label", "")
+                        )
+
+                        original_route_question_text = _clean_text(
+                            step_metadata.get("parent_context", "")
+                            or route_question_text
+                        )
+                        priority_context = _v6_22_priority_target_context_text(
+                            priority_record=first_priority,
+                            priority_records=v6_22_priority_records,
+                            original_route_text=original_route_question_text,
+                        )
+
+                        if priority_context:
+                            step_metadata["parent_context"] = priority_context
+                            step_metadata["route_question_text"] = priority_context
+                            step_metadata["v6_22_priority_route_override_applied"] = True
+                            step_metadata["v6_22_priority_original_route_question_text"] = (
+                                original_route_question_text
+                            )
 
     if live_objective_interpretation and live_child_proposal:
         # V5.48 / V5.60: Auto-accept proposal. No human review gate.
         # V5.60 child roster metadata stays on the same route step.
-        proposal_parsed_text = _clean_text(live_child_proposal.get("parsed_text"))
+        original_proposal_parsed_text = _clean_text(
+            live_child_proposal.get("parsed_text")
+        )
+        proposal_parsed_text = original_proposal_parsed_text
         proposal_ref = _clean_text(live_child_proposal.get("source_result_ref"))
+
+        priority_target_label = _clean_text(
+            step_metadata.get("v6_22_priority_target_node_label", "")
+        )
+
+        if priority_target_label:
+            (
+                proposal_parsed_text,
+                proposal_retargeted,
+            ) = _v6_22_retarget_proposal_text(
+                proposal_text=proposal_parsed_text,
+                target_label=priority_target_label,
+            )
+            step_metadata["v6_22_priority_accepted_proposal_retargeted"] = bool(
+                proposal_retargeted
+            )
+            step_metadata["v6_22_priority_original_accepted_proposal_text"] = (
+                original_proposal_parsed_text
+            )
+        else:
+            step_metadata["v6_22_priority_accepted_proposal_retargeted"] = False
 
         step_metadata.update(
             {
@@ -1815,6 +2453,11 @@ def _scan_organic_growth_route_candidate(
         except (TypeError, ValueError):
             owner_node_depth = 0
 
+    v6_22_organic_route_transition = _v6_22_mark_seeded_node_active(source_node)
+
+    if bool(v6_22_organic_route_transition.get("missing_state", False)):
+        local_warning_flags.append("v6_22_missing_branch_completion_state")
+
     step_metadata: dict[str, Any] = {
         "node_id": owner_node_id,
         "node_label": owner_label,
@@ -1864,6 +2507,22 @@ def _scan_organic_growth_route_candidate(
             source_metadata.get("v6_5_organic_growth_node", False)
             or source_metadata.get("v6_5_organically_grown", False)
         ),
+        "v6_22_branch_completion_transition_checked": True,
+        "v6_22_branch_completion_transitioned_to_active": bool(
+            v6_22_organic_route_transition.get("transitioned", False)
+        ),
+        "v6_22_branch_completion_missing_state": bool(
+            v6_22_organic_route_transition.get("missing_state", False)
+        ),
+        "v6_22_branch_completion_previous_state": (
+            v6_22_organic_route_transition.get("previous_state", "")
+        ),
+        "v6_22_branch_completion_current_state": (
+            v6_22_organic_route_transition.get("current_state", "")
+        ),
+        "v6_22_branch_completion_repaired_missing_state": bool(
+            v6_22_organic_route_transition.get("repaired_missing_state", False)
+        ),
     }
 
     # V6.6.2: Organic parents are only empty before their first growth.
@@ -1876,12 +2535,62 @@ def _scan_organic_growth_route_candidate(
         child_ids = list(
             getattr(source_node, "child_objective_node_ids", []) or []
         )
+        child_nodes_for_routing: list[Any] = []
 
         for child_id in child_ids:
             child = nodes_by_id.get(child_id)
 
             if child is None:
                 continue
+
+            child_nodes_for_routing.append(child)
+
+        (
+            ordered_child_nodes,
+            v6_22_priority_records,
+            v6_22_priority_reordered,
+        ) = _v6_22_order_child_nodes_for_routing(
+            child_nodes=child_nodes_for_routing,
+            objective_tree=objective_tree,
+            owner_node=source_node,
+            spread_routing_mode=spread_routing_mode,
+            spread_target_children=spread_target_children,
+            spread_completed_children=spread_completed_children,
+            spread_cycle_complete=spread_cycle_complete,
+        )
+        v6_22_priority_record_by_node_id = {
+            _clean_text(record.get("node_id", "")): dict(record)
+            for record in v6_22_priority_records
+            if _clean_text(record.get("node_id", ""))
+        }
+
+        for child in ordered_child_nodes:
+            child_id = _v6_18_node_id(child)
+
+            if not child_id:
+                continue
+
+            child_priority = v6_22_priority_record_by_node_id.get(
+                child_id,
+                _v6_22_branch_routing_priority_record(
+                    node=child,
+                    objective_tree=objective_tree,
+                    original_index=len(child_node_dicts),
+                ),
+            )
+            child_metadata = dict(getattr(child, "metadata", {}) or {})
+            child_metadata["v6_22_branch_completion_state"] = (
+                child_priority.get("branch_completion_state", "")
+            )
+            child_metadata["v6_22_branch_has_pending_depth"] = bool(
+                child_priority.get("has_pending_depth", False)
+            )
+            child_metadata["v6_22_branch_routing_priority_label"] = (
+                child_priority.get("routing_priority_label", "")
+            )
+            child_metadata["v6_22_branch_routing_priority_rank"] = (
+                child_priority.get("routing_priority_rank", 99)
+            )
 
             child_node_dicts.append(
                 {
@@ -1890,14 +2599,60 @@ def _scan_organic_growth_route_candidate(
                     "label": getattr(child, "label", child_id),
                     "description": getattr(child, "description", ""),
                     "parent_objective_node_id": owner_node_id,
-                    "metadata": dict(getattr(child, "metadata", {}) or {}),
+                    "metadata": child_metadata,
                 }
             )
+    else:
+        v6_22_priority_records = []
+        v6_22_priority_reordered = False
 
     if child_node_dicts:
         step_metadata["child_nodes"] = child_node_dicts
         step_metadata["v6_6_2_organic_child_roster_injected"] = True
         step_metadata["v6_6_2_organic_child_count"] = len(child_node_dicts)
+        step_metadata["v6_22_branch_routing_priority_applied"] = True
+        step_metadata["v6_22_branch_routing_priority_reordered"] = (
+            v6_22_priority_reordered
+        )
+        step_metadata["v6_22_branch_routing_priority_order"] = (
+            v6_22_priority_records
+        )
+        step_metadata["v6_22_branch_routing_priority_context"] = (
+            _v6_22_branch_priority_context_lines(v6_22_priority_records)
+        )
+
+        if v6_22_priority_records:
+            first_priority = v6_22_priority_records[0]
+            step_metadata["fallback_target_node_id"] = (
+                first_priority.get("node_id", "")
+            )
+            step_metadata["fallback_target_node_label"] = (
+                first_priority.get("node_label", "")
+            )
+            step_metadata["v6_22_priority_target_node_id"] = (
+                first_priority.get("node_id", "")
+            )
+            step_metadata["v6_22_priority_target_node_label"] = (
+                first_priority.get("node_label", "")
+            )
+
+            original_route_question_text = _clean_text(
+                step_metadata.get("parent_context", "")
+                or route_question_text
+            )
+            priority_context = _v6_22_priority_target_context_text(
+                priority_record=first_priority,
+                priority_records=v6_22_priority_records,
+                original_route_text=original_route_question_text,
+            )
+
+            if priority_context:
+                step_metadata["parent_context"] = priority_context
+                step_metadata["route_question_text"] = priority_context
+                step_metadata["v6_22_priority_route_override_applied"] = True
+                step_metadata["v6_22_priority_original_route_question_text"] = (
+                    original_route_question_text
+                )
     else:
         step_metadata["v6_5_no_predefined_children_expected"] = True
         step_metadata["v6_5_child_roster_intentionally_empty"] = True
@@ -1960,8 +2715,32 @@ def _scan_organic_growth_route_candidate(
         )
 
     if live_objective_interpretation and live_child_proposal:
-        proposal_parsed_text = _clean_text(live_child_proposal.get("parsed_text"))
+        original_proposal_parsed_text = _clean_text(
+            live_child_proposal.get("parsed_text")
+        )
+        proposal_parsed_text = original_proposal_parsed_text
         proposal_ref = _clean_text(live_child_proposal.get("source_result_ref"))
+
+        priority_target_label = _clean_text(
+            step_metadata.get("v6_22_priority_target_node_label", "")
+        )
+
+        if priority_target_label:
+            (
+                proposal_parsed_text,
+                proposal_retargeted,
+            ) = _v6_22_retarget_proposal_text(
+                proposal_text=proposal_parsed_text,
+                target_label=priority_target_label,
+            )
+            step_metadata["v6_22_priority_accepted_proposal_retargeted"] = bool(
+                proposal_retargeted
+            )
+            step_metadata["v6_22_priority_original_accepted_proposal_text"] = (
+                original_proposal_parsed_text
+            )
+        else:
+            step_metadata["v6_22_priority_accepted_proposal_retargeted"] = False
 
         step_metadata.update(
             {
@@ -2362,6 +3141,11 @@ def _scan_execute_leaf_candidate(
     if _bool_attr(leaf_execution_result, "executed"):
         return None
 
+    v6_22_execute_leaf_transition = _v6_22_mark_seeded_node_active(source_node)
+
+    if bool(v6_22_execute_leaf_transition.get("missing_state", False)):
+        local_warning_flags.append("v6_22_missing_branch_completion_state")
+
     leaf_task_label = (
         _text_attr(workflow, "source_node_label")
         or "Pending leaf task"
@@ -2419,6 +3203,22 @@ def _scan_execute_leaf_candidate(
             "v6_2_artifact_type_injected": bool(artifact_type),
             "v5_62_6_leaf_task_grounded": True,
             "v5_65_organic_leaf_task": True,
+            "v6_22_branch_completion_transition_checked": True,
+            "v6_22_branch_completion_transitioned_to_active": bool(
+                v6_22_execute_leaf_transition.get("transitioned", False)
+            ),
+            "v6_22_branch_completion_missing_state": bool(
+                v6_22_execute_leaf_transition.get("missing_state", False)
+            ),
+            "v6_22_branch_completion_previous_state": (
+                v6_22_execute_leaf_transition.get("previous_state", "")
+            ),
+            "v6_22_branch_completion_current_state": (
+                v6_22_execute_leaf_transition.get("current_state", "")
+            ),
+            "v6_22_branch_completion_repaired_missing_state": bool(
+                v6_22_execute_leaf_transition.get("repaired_missing_state", False)
+            ),
             "v6_11_1a_organic_leaf_execution_unblocked": bool(
                 source_is_organic_growth_node
             ),
@@ -3380,6 +4180,7 @@ def scan_runtime_eligible_steps(
             objective_tree=objective_tree,
             child_contribution_index=list(child_contribution_index or []),
             live_candidate_material_by_decision_point=live_candidate_material_by_decision_point,
+            warning_flags=warning_flags,
         ),
         _scan_organic_growth_route_candidate(
             scan_id=cleaned_scan_id,
@@ -3404,6 +4205,10 @@ def scan_runtime_eligible_steps(
             workflow=workflow,
             live_candidate_material_by_decision_point=live_candidate_material_by_decision_point,
             objective_tree=objective_tree,
+            spread_routing_mode=spread_routing_mode,
+            spread_target_children=list(spread_target_children or []),
+            spread_completed_children=list(spread_completed_children or []),
+            spread_cycle_complete=bool(spread_cycle_complete),
         ),
         _scan_realize_leaf_need_candidate(
             scan_id=cleaned_scan_id,

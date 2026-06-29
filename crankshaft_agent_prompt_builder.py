@@ -3,6 +3,12 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from typing import Any, Optional
 
+from objective_tree import (
+    BRANCH_COMPLETION_STATE_CONTRIBUTED,
+    BRANCH_COMPLETION_STATE_KEY,
+    BRANCH_COMPLETION_STATE_SEEDED,
+)
+
 
 # ============================================================
 # PROJECT CRANKSHAFT V5.45.1
@@ -746,6 +752,86 @@ def _node_has_children(node: Any) -> bool:
     return False
 
 
+def _node_metadata(node: Any) -> dict[str, Any]:
+    if node is None:
+        return {}
+
+    metadata = getattr(node, "metadata", {}) or {}
+
+    if isinstance(node, dict):
+        metadata = node.get("metadata", {}) or {}
+
+    if isinstance(metadata, dict):
+        return dict(metadata)
+
+    return {}
+
+
+def _node_child_ids(node: Any) -> list[str]:
+    if node is None:
+        return []
+
+    if isinstance(node, dict):
+        raw_child_ids = node.get("child_objective_node_ids", []) or []
+    else:
+        raw_child_ids = getattr(node, "child_objective_node_ids", []) or []
+
+    return [
+        _clean_text(child_id)
+        for child_id in list(raw_child_ids or [])
+        if _clean_text(child_id)
+    ]
+
+
+def _nodes_by_id_from_objective_tree(objective_tree: Any) -> dict[str, Any]:
+    if objective_tree is None:
+        return {}
+
+    nodes_by_id = getattr(objective_tree, "nodes_by_id", {}) or {}
+
+    if isinstance(objective_tree, dict):
+        nodes_by_id = objective_tree.get("nodes_by_id", {}) or {}
+
+    if isinstance(nodes_by_id, dict):
+        return nodes_by_id
+
+    return {}
+
+
+def _seed_conductor_branch_completion_state(node: Any) -> str:
+    metadata = _node_metadata(node)
+
+    return _clean_text(metadata.get(BRANCH_COMPLETION_STATE_KEY, ""))
+
+
+def _seed_conductor_branch_has_pending_depth(
+    *,
+    node: Any,
+    objective_tree: Any,
+) -> bool:
+    if (
+        _seed_conductor_branch_completion_state(node)
+        != BRANCH_COMPLETION_STATE_CONTRIBUTED
+    ):
+        return False
+
+    nodes_by_id = _nodes_by_id_from_objective_tree(objective_tree)
+
+    for child_id in _node_child_ids(node):
+        child_node = nodes_by_id.get(child_id)
+
+        if child_node is None:
+            continue
+
+        if (
+            _seed_conductor_branch_completion_state(child_node)
+            == BRANCH_COMPLETION_STATE_SEEDED
+        ):
+            return True
+
+    return False
+
+
 def _seed_conductor_contribution_summary_by_label(
     child_contribution_index: Optional[list[dict[str, Any]]],
 ) -> dict[str, str]:
@@ -788,6 +874,7 @@ def _seed_conductor_contribution_summary_by_label(
 def _seed_conductor_tree_state_lines(
     child_nodes: list[Any],
     child_contribution_index: Optional[list[dict[str, Any]]],
+    objective_tree: Any = None,
 ) -> list[str]:
     contribution_by_label = _seed_conductor_contribution_summary_by_label(
         child_contribution_index
@@ -796,14 +883,28 @@ def _seed_conductor_tree_state_lines(
 
     for index, child_node in enumerate(list(child_nodes or []), start=1):
         label = _node_label(child_node)
+        completion_state = (
+            _seed_conductor_branch_completion_state(child_node)
+            or "missing"
+        )
         has_children = "yes" if _node_has_children(child_node) else "no"
+        has_pending_depth = (
+            "yes"
+            if _seed_conductor_branch_has_pending_depth(
+                node=child_node,
+                objective_tree=objective_tree,
+            )
+            else "no"
+        )
         contribution_summary = contribution_by_label.get(
             label,
             "not yet contributed",
         )
 
         lines.append(f"{index}. BRANCH: {label}")
+        lines.append(f"   completion_state: {completion_state}")
         lines.append(f"   has_children: {has_children}")
+        lines.append(f"   has_pending_depth: {has_pending_depth}")
         lines.append(f"   contribution_summary: {contribution_summary}")
 
     return lines or ["[no Story Outline child branches available]"]
@@ -816,6 +917,7 @@ def build_seed_conductor_prompt(
     child_contribution_index: list[dict[str, Any]],
     seed_check_count: int = 0,
     artifact_type: str = "",
+    objective_tree: Any = None,
 ) -> CrankshaftPromptBuildResult:
     """
     V6.19: Build the Seed conductor growth prompt.
@@ -852,6 +954,7 @@ def build_seed_conductor_prompt(
     tree_state_lines = _seed_conductor_tree_state_lines(
         child_nodes=child_nodes,
         child_contribution_index=child_contribution_index,
+        objective_tree=objective_tree,
     )
 
     prompt_lines = [
@@ -889,7 +992,10 @@ def build_seed_conductor_prompt(
         "3. PRIORITY: Which single branch most needs depth right now?",
         "   Choose the branch whose reasoning is thinnest relative to",
         "   what the objective requires from that domain.",
-        "   Do not choose a branch that already has children.",
+        "   Do not choose a branch marked has_pending_depth: yes.",
+        "   That branch already has unvisited children that need to be worked before it grows further.",
+        "   A branch with has_children: yes can still be eligible if has_pending_depth is no.",
+        "   Existing fully contributed children do not block future Seed growth by themselves.",
         "   Do not choose a branch that has not yet contributed.",
         "",
         "4. SHAPE: What kind of depth does the chosen branch need?",
@@ -899,7 +1005,8 @@ def build_seed_conductor_prompt(
         "",
         "=== TASK ===",
         "Apply your diagnostic reasoning above.",
-        "Select the single branch that most needs depth.",
+        "Only propose growth for branches with completion_state: contributed AND has_pending_depth: no.",
+        "Select the single eligible branch that most needs depth.",
         "Propose 2-3 children that address the specific weakness or gap",
         "you identified in that branch's reasoning.",
         "The proposed children must be structural reasoning domains, not final content.",
@@ -947,6 +1054,8 @@ def build_seed_conductor_prompt(
             "v6_19_story_outline_label": story_outline_label,
             "v6_19_story_outline_child_count": len(child_nodes),
             "v6_19_artifact_type": cleaned_artifact_type,
+            "v6_22_seed_conductor_branch_state_display": True,
+            "v6_22_seed_growth_requires_contributed_depth_clear_branch": True,
         },
     )
 

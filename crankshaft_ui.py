@@ -41,7 +41,13 @@ from crankshaft_provider_bridge import (
     call_provider_bridge,
     validate_provider_bridge_result,
 )
-from objective_tree import OBJECTIVE_NODE_STATUS_PROPOSED
+from objective_tree import (
+    BRANCH_COMPLETION_STATE_ACTIVE,
+    BRANCH_COMPLETION_STATE_CONTRIBUTED,
+    BRANCH_COMPLETION_STATE_KEY,
+    BRANCH_COMPLETION_STATE_SEEDED,
+    OBJECTIVE_NODE_STATUS_PROPOSED,
+)
 from crankshaft_ollama_config import (
     CRANKSHAFT_OLLAMA_STATUS_CONNECTED,
     CRANKSHAFT_OLLAMA_STATUS_MALFORMED,
@@ -1046,6 +1052,364 @@ class CrankshaftMainWindow(QMainWindow):
 
         self.status_bar.show_ready("Handler registry rebuilt and ready.")
 
+    def _v6_22_node_metadata_ref(self, node: Any) -> dict[str, Any]:
+        if node is None:
+            return {}
+
+        if isinstance(node, dict):
+            metadata = node.get("metadata", None)
+
+            if not isinstance(metadata, dict):
+                metadata = {}
+                node["metadata"] = metadata
+
+            return metadata
+
+        metadata = getattr(node, "metadata", None)
+
+        if not isinstance(metadata, dict):
+            metadata = {}
+
+            try:
+                setattr(node, "metadata", metadata)
+            except Exception:
+                return {}
+
+        return metadata
+
+
+    def _v6_22_mark_seeded_node_active(
+        self,
+        node: Any,
+        *,
+        reason: str,
+    ) -> bool:
+        if node is None:
+            return False
+
+        metadata = self._v6_22_node_metadata_ref(node)
+
+        current_state = _v6_17_clean_text(
+            metadata.get(BRANCH_COMPLETION_STATE_KEY, "")
+        )
+
+        if current_state == BRANCH_COMPLETION_STATE_SEEDED:
+            metadata[BRANCH_COMPLETION_STATE_KEY] = BRANCH_COMPLETION_STATE_ACTIVE
+            metadata["v6_22_branch_completion_last_transition"] = (
+                "seeded_to_active"
+            )
+            metadata["v6_22_branch_completion_last_transition_reason"] = reason
+            metadata["v6_22_branch_completion_last_transition_global_step"] = (
+                self.global_step_count
+            )
+            return True
+
+        if not current_state:
+            metadata[BRANCH_COMPLETION_STATE_KEY] = BRANCH_COMPLETION_STATE_ACTIVE
+            metadata["v6_22_branch_completion_last_transition"] = (
+                "missing_to_active"
+            )
+            metadata["v6_22_branch_completion_last_transition_reason"] = reason
+            metadata["v6_22_branch_completion_last_transition_global_step"] = (
+                self.global_step_count
+            )
+            metadata["v6_22_branch_completion_repaired_missing_state"] = True
+            return True
+
+        return False
+
+
+    def _v6_22_mark_node_contributed_after_uphill_consumption(
+        self,
+        node: Any,
+        *,
+        result_ref: str,
+    ) -> bool:
+        if node is None:
+            return False
+
+        metadata = self._v6_22_node_metadata_ref(node)
+
+        current_state = _v6_17_clean_text(
+            metadata.get(BRANCH_COMPLETION_STATE_KEY, "")
+        )
+
+        if current_state == BRANCH_COMPLETION_STATE_ACTIVE:
+            metadata[BRANCH_COMPLETION_STATE_KEY] = (
+                BRANCH_COMPLETION_STATE_CONTRIBUTED
+            )
+            metadata["v6_22_branch_completion_last_transition"] = (
+                "active_to_contributed"
+            )
+            metadata["v6_22_branch_completion_last_transition_reason"] = (
+                "uphill_answer_consumed"
+            )
+            metadata["v6_22_branch_completion_last_transition_result_ref"] = (
+                result_ref
+            )
+            metadata["v6_22_branch_completion_last_transition_global_step"] = (
+                self.global_step_count
+            )
+            return True
+
+        if current_state == BRANCH_COMPLETION_STATE_CONTRIBUTED:
+            metadata["v6_22_branch_completion_last_contribution_result_ref"] = (
+                result_ref
+            )
+            metadata["v6_22_branch_completion_last_contribution_global_step"] = (
+                self.global_step_count
+            )
+            return False
+
+        if current_state == BRANCH_COMPLETION_STATE_SEEDED:
+            metadata["v6_22_contribution_blocked_from_seeded_warning"] = True
+            metadata["v6_22_contribution_blocked_result_ref"] = result_ref
+            metadata["v6_22_contribution_blocked_global_step"] = (
+                self.global_step_count
+            )
+            return False
+
+        if not current_state:
+            metadata[BRANCH_COMPLETION_STATE_KEY] = (
+                BRANCH_COMPLETION_STATE_CONTRIBUTED
+            )
+            metadata["v6_22_branch_completion_last_transition"] = (
+                "missing_to_contributed"
+            )
+            metadata["v6_22_branch_completion_last_transition_reason"] = (
+                "uphill_answer_consumed"
+            )
+            metadata["v6_22_branch_completion_last_transition_result_ref"] = (
+                result_ref
+            )
+            metadata["v6_22_branch_completion_last_transition_global_step"] = (
+                self.global_step_count
+            )
+            metadata["v6_22_branch_completion_repaired_missing_state"] = True
+            return True
+
+        return False
+
+    def _v6_22_mark_missing_branch_completion_states_active(
+        self,
+        *,
+        reason: str,
+    ) -> list[dict[str, Any]]:
+        tree = getattr(self.map_panel, "tree", None)
+
+        if tree is None:
+            return []
+
+        nodes_by_id = getattr(tree, "nodes_by_id", {}) or {}
+
+        if not isinstance(nodes_by_id, dict):
+            return []
+
+        repaired_nodes: list[dict[str, Any]] = []
+
+        for node_id, node in nodes_by_id.items():
+            if node is None:
+                continue
+
+            metadata = self._v6_22_node_metadata_ref(node)
+            current_state = _v6_17_clean_text(
+                metadata.get(BRANCH_COMPLETION_STATE_KEY, "")
+            )
+
+            if current_state:
+                continue
+
+            metadata[BRANCH_COMPLETION_STATE_KEY] = BRANCH_COMPLETION_STATE_ACTIVE
+            metadata["v6_22_branch_completion_last_transition"] = (
+                "missing_to_active"
+            )
+            metadata["v6_22_branch_completion_last_transition_reason"] = reason
+            metadata["v6_22_branch_completion_last_transition_global_step"] = (
+                self.global_step_count
+            )
+            metadata["v6_22_branch_completion_repaired_missing_state"] = True
+
+            repaired_nodes.append(
+                {
+                    "node_id": node_id,
+                    "node_label": getattr(node, "label", node_id),
+                    "branch_completion_state": BRANCH_COMPLETION_STATE_ACTIVE,
+                    "repair_reason": reason,
+                }
+            )
+
+        return repaired_nodes
+
+    def _v6_22_branch_completion_state_snapshot(self) -> dict[str, dict[str, Any]]:
+        tree = getattr(self.map_panel, "tree", None)
+
+        if tree is None:
+            return {}
+
+        nodes_by_id = getattr(tree, "nodes_by_id", {}) or {}
+
+        if not isinstance(nodes_by_id, dict):
+            return {}
+
+        snapshot: dict[str, dict[str, Any]] = {}
+
+        for node_id, node in nodes_by_id.items():
+            metadata = self._v6_22_node_metadata_ref(node)
+            completion_state = _v6_17_clean_text(
+                metadata.get(BRANCH_COMPLETION_STATE_KEY, "")
+            )
+
+            snapshot[node_id] = {
+                "label": getattr(node, "label", node_id),
+                "depth": getattr(node, "depth", 0),
+                "parent_objective_node_id": getattr(
+                    node,
+                    "parent_objective_node_id",
+                    "",
+                )
+                or "",
+                "child_count": len(
+                    list(getattr(node, "child_objective_node_ids", []) or [])
+                ),
+                "branch_completion_state": completion_state,
+                "missing_branch_completion_state": not bool(completion_state),
+                "v6_19_seed_conductor_child": bool(
+                    metadata.get("v6_19_seed_conductor_child", False)
+                ),
+                "v6_17_seed_node": bool(
+                    metadata.get("v6_17_seed_node", False)
+                ),
+            }
+
+        return snapshot
+
+    def _v6_22_node_child_ids(self, node: Any) -> list[str]:
+        if node is None:
+            return []
+
+        return [
+            _v6_17_clean_text(child_id)
+            for child_id in list(
+                getattr(node, "child_objective_node_ids", []) or []
+            )
+            if _v6_17_clean_text(child_id)
+        ]
+
+    def _v6_22_node_completion_state(self, node: Any) -> str:
+        metadata = self._v6_22_node_metadata_ref(node)
+
+        return _v6_17_clean_text(metadata.get(BRANCH_COMPLETION_STATE_KEY, ""))
+
+    def _v6_22_node_has_pending_depth(
+        self,
+        node: Any,
+        tree: Any,
+    ) -> bool:
+        if self._v6_22_node_completion_state(node) != BRANCH_COMPLETION_STATE_CONTRIBUTED:
+            return False
+
+        nodes_by_id = getattr(tree, "nodes_by_id", {}) or {}
+
+        if not isinstance(nodes_by_id, dict):
+            return False
+
+        for child_id in self._v6_22_node_child_ids(node):
+            child_node = nodes_by_id.get(child_id)
+
+            if child_node is None:
+                continue
+
+            if self._v6_22_node_completion_state(child_node) == BRANCH_COMPLETION_STATE_SEEDED:
+                return True
+
+        return False
+
+    def _v6_22_seed_eligibility_snapshot(self) -> dict[str, Any]:
+        tree = getattr(self.map_panel, "tree", None)
+
+        if tree is None:
+            return {
+                "v6_22_seed_eligibility_checked": False,
+                "v6_22_seed_eligibility_unavailable_reason": "missing_tree",
+            }
+
+        story_outline_node = self._v6_18_reasoning_root_node()
+
+        if story_outline_node is None:
+            return {
+                "v6_22_seed_eligibility_checked": False,
+                "v6_22_seed_eligibility_unavailable_reason": (
+                    "missing_reasoning_root"
+                ),
+            }
+
+        nodes_by_id = getattr(tree, "nodes_by_id", {}) or {}
+
+        if not isinstance(nodes_by_id, dict):
+            return {
+                "v6_22_seed_eligibility_checked": False,
+                "v6_22_seed_eligibility_unavailable_reason": (
+                    "missing_nodes_by_id"
+                ),
+            }
+
+        branch_records: list[dict[str, Any]] = []
+        depth_clear_contributed_branches: list[dict[str, Any]] = []
+        pending_depth_branches: list[dict[str, Any]] = []
+
+        for child_id in self._v6_22_node_child_ids(story_outline_node):
+            child_node = nodes_by_id.get(child_id)
+
+            if child_node is None:
+                continue
+
+            child_state = self._v6_22_node_completion_state(child_node)
+            child_has_pending_depth = self._v6_22_node_has_pending_depth(
+                child_node,
+                tree,
+            )
+            child_record = {
+                "node_id": getattr(child_node, "objective_node_id", child_id),
+                "node_label": getattr(child_node, "label", child_id),
+                "branch_completion_state": child_state,
+                "has_pending_depth": child_has_pending_depth,
+                "child_count": len(self._v6_22_node_child_ids(child_node)),
+                "seed_growth_eligible": bool(
+                    child_state == BRANCH_COMPLETION_STATE_CONTRIBUTED
+                    and not child_has_pending_depth
+                ),
+            }
+
+            branch_records.append(child_record)
+
+            if child_state != BRANCH_COMPLETION_STATE_CONTRIBUTED:
+                continue
+
+            if child_has_pending_depth:
+                pending_depth_branches.append(child_record)
+                continue
+
+            depth_clear_contributed_branches.append(child_record)
+
+        return {
+            "v6_22_seed_eligibility_checked": True,
+            "v6_22_seed_branch_records": branch_records,
+            "v6_22_seed_depth_clear_contributed_branch_count": len(
+                depth_clear_contributed_branches
+            ),
+            "v6_22_seed_depth_clear_contributed_branches": (
+                depth_clear_contributed_branches
+            ),
+            "v6_22_seed_pending_depth_branch_count": len(
+                pending_depth_branches
+            ),
+            "v6_22_seed_pending_depth_branches": pending_depth_branches,
+            "v6_22_seed_pending_depth_exists": bool(pending_depth_branches),
+            "v6_22_seed_blocked_pending_depth_exists": bool(
+                pending_depth_branches
+                and not depth_clear_contributed_branches
+            ),
+        }
     def handle_save_run_capture_requested(self) -> None:
         packet = make_crankshaft_run_capture(
             runtime_history_state=self.runtime_history_state,
@@ -1061,6 +1425,12 @@ class CrankshaftMainWindow(QMainWindow):
                 "runtime_step_limit": self.runtime_step_limit,
                 "runtime_step_limit_enabled": self.runtime_step_limit_enabled,
                 "runtime_cycle_count": self.runtime_cycle_count,
+                "v6_22_branch_completion_state_by_node_id": (
+                    self._v6_22_branch_completion_state_snapshot()
+                ),
+                "v6_22_seed_eligibility_snapshot": (
+                    self._v6_22_seed_eligibility_snapshot()
+                ),
                 "loop_complete": getattr(
                     self.step_carryforward_state,
                     "loop_complete",
@@ -1554,12 +1924,16 @@ class CrankshaftMainWindow(QMainWindow):
                     "v6_17_seed_domain_index": index,
                     "v6_17_seed_parent_node_id": root_node.objective_node_id,
                     "v6_17_seed_decomposition_result": True,
+                    BRANCH_COMPLETION_STATE_KEY: BRANCH_COMPLETION_STATE_ACTIVE,
                 },
             )
 
             child_node.metadata["v6_17_seed_node"] = True
             child_node.metadata["v6_17_seed_exempt"] = True
             child_node.metadata["organic_growth_enabled"] = True
+            child_node.metadata[BRANCH_COMPLETION_STATE_KEY] = (
+                BRANCH_COMPLETION_STATE_ACTIVE
+            )
             added_count += 1
 
         root_metadata["v6_17_seed_decomposition_pending"] = False
@@ -2126,6 +2500,7 @@ class CrankshaftMainWindow(QMainWindow):
             child_contribution_index=list(child_contribution_index or []),
             seed_check_count=seed_check_count,
             artifact_type="a structured artifact",
+            objective_tree=tree,
         )
         prompt_blockers = validate_crankshaft_prompt_build_result(prompt_result)
 
@@ -2253,12 +2628,49 @@ class CrankshaftMainWindow(QMainWindow):
         if target_node is None:
             return 0
 
+        target_metadata = self._v6_22_node_metadata_ref(target_node)
+        target_state = _v6_17_clean_text(
+            target_metadata.get(BRANCH_COMPLETION_STATE_KEY, "")
+        )
+
+        if target_state != BRANCH_COMPLETION_STATE_CONTRIBUTED:
+            target_metadata["v6_22_seed_apply_blocked_state"] = target_state
+            return 0
+
         target_child_ids = list(
             getattr(target_node, "child_objective_node_ids", []) or []
         )
+        existing_child_labels: set[str] = set()
 
-        if target_child_ids:
-            return 0
+        for target_child_id in target_child_ids:
+            target_child_node = tree.nodes_by_id.get(target_child_id)
+
+            if target_child_node is None:
+                continue
+
+            target_child_label = _v6_19_normalize_seed_label(
+                getattr(target_child_node, "label", target_child_id)
+            )
+
+            if target_child_label:
+                existing_child_labels.add(target_child_label)
+
+            target_child_metadata = self._v6_22_node_metadata_ref(target_child_node)
+            target_child_state = _v6_17_clean_text(
+                target_child_metadata.get(BRANCH_COMPLETION_STATE_KEY, "")
+            )
+
+            if target_child_state == BRANCH_COMPLETION_STATE_SEEDED:
+                target_metadata["v6_22_seed_apply_blocked_pending_depth"] = True
+                target_metadata["v6_22_seed_apply_blocked_child_node_id"] = (
+                    target_child_id
+                )
+                return 0
+
+        target_metadata["v6_22_seed_apply_checked"] = True
+        target_metadata["v6_22_seed_apply_existing_child_count"] = len(
+            target_child_ids
+        )
 
         proposed_children = list(payload.get("proposed_children", []) or [])
         added_count = 0
@@ -2275,6 +2687,9 @@ class CrankshaftMainWindow(QMainWindow):
                 continue
 
             if label in seen_labels:
+                continue
+
+            if label in existing_child_labels:
                 continue
 
             seen_labels.add(label)
@@ -2306,6 +2721,7 @@ class CrankshaftMainWindow(QMainWindow):
                     ),
                     "v6_19_seed_child_index": index,
                     "v6_19_structure_only": True,
+                    BRANCH_COMPLETION_STATE_KEY: BRANCH_COMPLETION_STATE_SEEDED,
                 },
             )
             added_count += 1
@@ -2627,6 +3043,25 @@ class CrankshaftMainWindow(QMainWindow):
         if not isinstance(step_metadata, dict):
             step_metadata = {}
 
+        v6_22_seed_eligibility_context_keys = [
+            "v6_22_seed_eligibility_checked",
+            "v6_22_seed_branch_records",
+            "v6_22_seed_depth_clear_contributed_branch_count",
+            "v6_22_seed_depth_clear_contributed_branches",
+            "v6_22_seed_pending_depth_branch_count",
+            "v6_22_seed_pending_depth_branches",
+        ]
+        v6_22_seed_eligibility_context = {
+            key: step_metadata.get(key)
+            for key in v6_22_seed_eligibility_context_keys
+            if key in step_metadata
+        }
+
+        if not v6_22_seed_eligibility_context:
+            v6_22_seed_eligibility_context = (
+                self._v6_22_seed_eligibility_snapshot()
+            )
+
         ready_answer_id = (
             _v6_17_clean_text(handler_metadata.get("ready_answer_id", ""))
             or _v6_17_clean_text(step_metadata.get("v6_18_ready_answer_id", ""))
@@ -2674,12 +3109,21 @@ class CrankshaftMainWindow(QMainWindow):
             seed_metadata.get("seed_conductor_active", False)
         )
 
+        if v6_22_seed_eligibility_context:
+            seed_metadata["v6_22_last_seed_eligibility_context"] = dict(
+                v6_22_seed_eligibility_context
+            )
+
+            for key, value in v6_22_seed_eligibility_context.items():
+                seed_metadata[key] = value
+
         self._v6_19_update_latest_seed_check_history(
             seed_node=seed_node,
             result_ref="seed_conductor_pending",
             extra={
                 "v6_19_seed_conductor": True,
                 "seed_conducted": False,
+                **dict(v6_22_seed_eligibility_context or {}),
             },
         )
 
@@ -3573,6 +4017,10 @@ class CrankshaftMainWindow(QMainWindow):
             return
 
         child_node = tree.nodes_by_id[child_node_id]
+        self._v6_22_mark_seeded_node_active(
+            child_node,
+            reason="activate_child_node",
+        )
         parent_node_id = self.active_node_id or (
             getattr(self.runtime_workflow, "source_node_id", "") or ""
         )
@@ -4166,6 +4614,11 @@ class CrankshaftMainWindow(QMainWindow):
             if contrib_node is not None
             else ""
         ) or completed_child_node_id
+
+        self._v6_22_mark_node_contributed_after_uphill_consumption(
+            contrib_node,
+            result_ref=source_result_ref,
+        )
 
         parent_node = (
             tree.nodes_by_id.get(parent_id)
@@ -4943,6 +5396,15 @@ class CrankshaftMainWindow(QMainWindow):
         # consume the one-time Model B exemption. Normal growth gates apply
         # after this point.
         self._mark_v6_17_seed_interpretation_done_if_needed(result)
+
+        if (
+            self.step_carryforward_state.last_step_type == "route_child_question"
+            and _v6_17_clean_text(getattr(result, "last_result_ref", ""))
+            == "child_question_route_execution_result"
+        ):
+            self._v6_22_mark_missing_branch_completion_states_active(
+                reason="route_child_question_created_normal_node",
+            )
 
         # V5.67.3: Capture root synthesis for use in the next cycle.
         # Use the node actually responsible for this completed step, not the
