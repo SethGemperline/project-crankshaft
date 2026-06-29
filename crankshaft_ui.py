@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sys
+import uuid
 from dataclasses import asdict, dataclass, field, replace
 from typing import Any, Optional
 
@@ -31,6 +32,7 @@ from crankshaft_ui_run_controls import CrankshaftRunControlsBar
 from objective_agent_prerequisite_runtime import build_bidirectional_growth_workflow_unit
 from objective_agent_registry import make_objective_agent_registry
 from crankshaft_ui_status_bar import CrankshaftStatusBar
+from crankshaft_trunk_store import Commitment, TrunkStore
 from crankshaft_agent_prompt_builder import (
     build_seed_conductor_prompt,
     build_seed_decomposition_prompt,
@@ -673,6 +675,7 @@ class CrankshaftMainWindow(QMainWindow):
         self.step_carryforward_state = make_initial_step_carryforward_state()
         self.runtime_history_state = make_initial_runtime_history_state()
         self.trace_registry = make_crankshaft_trace_registry()
+        self.trunk_store = TrunkStore()
         self.handler_registry = None
         self.handler_registry_blocking_flags = []
         self.rebuild_handler_registry()
@@ -1431,6 +1434,7 @@ class CrankshaftMainWindow(QMainWindow):
                 "v6_22_seed_eligibility_snapshot": (
                     self._v6_22_seed_eligibility_snapshot()
                 ),
+                "v7_1_trunk_commitment_count": self.trunk_store.count(),
                 "loop_complete": getattr(
                     self.step_carryforward_state,
                     "loop_complete",
@@ -4667,6 +4671,28 @@ class CrankshaftMainWindow(QMainWindow):
                 return
 
         self.child_contribution_index.append(contribution_entry)
+
+        producing_node = (
+            tree.nodes_by_id.get(completed_child_node_id)
+            if tree is not None and completed_child_node_id
+            else None
+        )
+        node_depth = (
+            int(getattr(producing_node, "depth", 0) or 0)
+            if producing_node is not None
+            else 0
+        )
+
+        commitment = Commitment(
+            commitment_id=str(uuid.uuid4()),
+            text=synthesis_summary,
+            node_key=completed_child_node_id,
+            depth=node_depth,
+            cycle=self.runtime_cycle_count,
+            type_tag="reasoning",
+            superseded_by=None,
+        )
+        self.trunk_store.write_commitment(commitment)
 
     def _inject_compound_artifact_for_synthesis(self) -> None:
         compound = str(
