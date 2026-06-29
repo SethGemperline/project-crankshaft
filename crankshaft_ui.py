@@ -1435,6 +1435,7 @@ class CrankshaftMainWindow(QMainWindow):
                     self._v6_22_seed_eligibility_snapshot()
                 ),
                 "v7_1_trunk_commitment_count": self.trunk_store.count(),
+                "v7_2_trunk_text_stats": self.trunk_store.text_length_stats(),
                 "loop_complete": getattr(
                     self.step_carryforward_state,
                     "loop_complete",
@@ -4579,10 +4580,11 @@ class CrankshaftMainWindow(QMainWindow):
         child_synthesis = (
             self.step_carryforward_state.completed_child_synthesis or ""
         )
+        full_synthesis_text = str(child_synthesis or "").strip()
 
-        synthesis_summary = str(child_synthesis or "").strip()
+        synthesis_summary = full_synthesis_text
 
-        if not synthesis_summary:
+        if not full_synthesis_text:
             return
 
         if len(synthesis_summary) > 400:
@@ -4685,7 +4687,7 @@ class CrankshaftMainWindow(QMainWindow):
 
         commitment = Commitment(
             commitment_id=str(uuid.uuid4()),
-            text=synthesis_summary,
+            text=full_synthesis_text,
             node_key=completed_child_node_id,
             depth=node_depth,
             cycle=self.runtime_cycle_count,

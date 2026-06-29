@@ -138,6 +138,36 @@ class TrunkStore:
         row = cursor.fetchone()
         return int(row["commitment_count"])
 
+    def text_length_stats(self) -> dict[str, float | int]:
+        cursor = self._connection.execute(
+            """
+            SELECT
+                COUNT(*) AS commitment_count,
+                MIN(LENGTH(text)) AS min_chars,
+                MAX(LENGTH(text)) AS max_chars,
+                AVG(LENGTH(text)) AS avg_chars
+            FROM commitments
+            """
+        )
+        row = cursor.fetchone()
+
+        commitment_count = int(row["commitment_count"] or 0)
+
+        if commitment_count <= 0:
+            return {
+                "commitment_count": 0,
+                "min_chars": 0,
+                "max_chars": 0,
+                "avg_chars": 0.0,
+            }
+
+        return {
+            "commitment_count": commitment_count,
+            "min_chars": int(row["min_chars"] or 0),
+            "max_chars": int(row["max_chars"] or 0),
+            "avg_chars": float(row["avg_chars"] or 0.0),
+        }
+
     def close(self) -> None:
         self._connection.close()
 
