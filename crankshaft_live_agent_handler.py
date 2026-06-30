@@ -528,6 +528,11 @@ def _infer_leaf_node_from_step(step: Any) -> _LivePromptNode:
         or _ref_metadata_text(target_ref, "parent_node_id")
         or _ref_text(source_ref, "ref_id")
     )
+    parent_node_label = (
+        _step_metadata_text(step, "parent_node_label")
+        or _ref_metadata_text(target_ref, "parent_node_label")
+        or _ref_metadata_text(source_ref, "parent_node_label")
+    )
 
     return _LivePromptNode(
         objective_node_id=node_id,
@@ -538,6 +543,11 @@ def _infer_leaf_node_from_step(step: Any) -> _LivePromptNode:
         metadata={
             "created_by": CRANKSHAFT_LIVE_AGENT_HANDLER_VERSION,
             "derived_from_runtime_step": True,
+            "parent_node_id": parent_node_id,
+            "parent_node_label": parent_node_label,
+            "v7_6_parent_label_available_for_retrieval": bool(
+                parent_node_label
+            ),
         },
     )
 

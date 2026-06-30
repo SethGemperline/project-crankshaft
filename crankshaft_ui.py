@@ -134,6 +134,31 @@ def _v7_5_node_query_parts(node: Any) -> tuple[str, str, str]:
 
     return node_id, node_label, node_description
 
+def _v7_6_node_parent_label(node: Any) -> str:
+    metadata = getattr(node, "metadata", {}) or {}
+
+    if isinstance(metadata, dict):
+        for key in [
+            "parent_node_label",
+            "parent_label",
+            "parent_objective_label",
+        ]:
+            parent_label = _v6_17_clean_text(metadata.get(key, ""))
+
+            if parent_label:
+                return parent_label
+
+    for attr_name in [
+        "parent_node_label",
+        "parent_label",
+        "parent_objective_label",
+    ]:
+        parent_label = _v6_17_clean_text(getattr(node, attr_name, ""))
+
+        if parent_label:
+            return parent_label
+
+    return ""
 
 def _v7_5_bounded_snippet(text: Any, max_chars: int) -> str:
     cleaned_text = _v6_17_clean_text(text)
@@ -187,17 +212,18 @@ def _build_v7_5_retrieval_packet_from_store(
     runtime_cycle_count: int = 0,
 ) -> dict[str, Any]:
     query_node_key, node_label, node_description = _v7_5_node_query_parts(node)
+    parent_label = _v7_6_node_parent_label(node)
 
     query_parts = [
         part
         for part in [
             node_label,
             node_description,
+            parent_label,
         ]
         if part
     ]
     query_text = " — ".join(query_parts).strip()
-
     if not query_text:
         return _v7_5_empty_retrieval_packet(
             query_node_key=query_node_key,

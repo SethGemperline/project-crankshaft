@@ -3146,10 +3146,41 @@ def _scan_execute_leaf_candidate(
     if bool(v6_22_execute_leaf_transition.get("missing_state", False)):
         local_warning_flags.append("v6_22_missing_branch_completion_state")
 
-    leaf_task_label = (
-        _text_attr(workflow, "source_node_label")
-        or "Pending leaf task"
+    source_objective_node_id = (
+        _v6_18_node_id(source_node)
+        or source_node_id
     )
+    source_node_label = (
+        _v6_18_node_label(source_node)
+        or _text_attr(workflow, "source_node_label")
+        or source_objective_node_id
+    )
+    source_node_description = ""
+
+    if source_node is not None:
+        if isinstance(source_node, dict):
+            source_node_description = _clean_text(
+                source_node.get("description", "")
+            )
+        else:
+            source_node_description = _text_attr(source_node, "description")
+
+    source_parent_node_id = (
+        _v6_18_node_parent_id(source_node)
+        or parent_source_node_id
+    )
+    source_parent_node_label = _text_attr(
+        workflow,
+        "parent_source_node_label",
+    )
+
+    if not source_parent_node_label and source_parent_node_id:
+        source_parent_node = _v6_18_nodes_by_id(objective_tree).get(
+            source_parent_node_id
+        )
+        source_parent_node_label = _v6_18_node_label(source_parent_node)
+
+    leaf_task_label = source_node_label or "Pending leaf task"
     parent_context = (
         _text_attr(workflow, "parent_question_text")
         or ""
@@ -3194,6 +3225,12 @@ def _scan_execute_leaf_candidate(
             may_mutate_node_metadata=True,
         ),
         metadata={
+            "leaf_node_id": source_objective_node_id,
+            "leaf_node_label": source_node_label,
+            "leaf_node_description": source_node_description,
+            "parent_node_id": source_parent_node_id,
+            "parent_node_label": source_parent_node_label,
+            "v7_6_leaf_objective_metadata_injected": True,
             "task_description": organic_task,
             "organic_task_description": organic_task,
             "static_leaf_label": leaf_task_label,
