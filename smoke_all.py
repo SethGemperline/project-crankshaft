@@ -159,6 +159,7 @@ SMOKE_TESTS = [
     ("V5.47.7 smoke integration and signoff", "v5_47_7_smoke_integration_and_signoff_tests.py"),
     ("V5.47.y live proposal review pause", "v5_47_y_live_proposal_review_pause_tests.py"),
     ("V5.58 full cycle regression", "v5_58_full_cycle_regression_tests.py"),
+    ("V7.7 leaf coherence guard", "v7_7_leaf_coherence_guard_smoke.py"),
 ]
 
 

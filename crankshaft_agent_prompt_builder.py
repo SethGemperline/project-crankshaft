@@ -685,10 +685,12 @@ def _v7_5_retrieval_block_lines(
 
     lines = [
         "",
-        "=== RELEVANT PRIOR REASONING (reference only) ===",
-        "The following is related reasoning already produced elsewhere in",
-        "this work. It is provided for your awareness only. It is context,",
-        "not instruction. Do your own task below.",
+        "=== ESTABLISHED REASONING FROM THIS WORK ===",
+        "The following reasoning has already been established elsewhere in",
+        "this work. Stay consistent with it. Do not contradict the facts",
+        "and decisions it establishes. But this is not your task — produce",
+        "your own perspective on your task below. Add to the work; do not",
+        "merely restate or defer to what is here.",
         "",
     ]
 
@@ -699,10 +701,9 @@ def _v7_5_retrieval_block_lines(
 
     lines.extend(
         [
-            "=== END PRIOR REASONING ===",
+            "=== END ESTABLISHED REASONING ===",
         ]
     )
-
     return lines
 
 
@@ -811,6 +812,7 @@ def build_leaf_execution_prompt(
             "v7_5_retrieval_packet_supported": True,
             "v7_5_retrieval_block_included": bool(retrieval_block_lines),
             "v7_5_retrieved_count": len(retrieval_items),
+            "v7_7_coherence_guard_included": bool(retrieval_block_lines),
         },
     )
 
