@@ -3,11 +3,45 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
+import math
 import sqlite3
 import struct
 
 
 DEFAULT_TRUNK_STORE_DB_PATH = Path("trunk_store") / "crankshaft_trunk.db"
+
+
+def cosine_similarity(vec_a: list[float], vec_b: list[float]) -> float:
+    if len(vec_a) != len(vec_b):
+        raise ValueError(
+            "Cosine similarity requires vectors with equal length; "
+            f"got {len(vec_a)} and {len(vec_b)}."
+        )
+
+    if len(vec_a) <= 0:
+        raise ValueError("Cosine similarity requires non-empty vectors.")
+
+    dot_product = 0.0
+    norm_a_squared = 0.0
+    norm_b_squared = 0.0
+
+    for value_a, value_b in zip(vec_a, vec_b):
+        float_a = float(value_a)
+        float_b = float(value_b)
+
+        dot_product += float_a * float_b
+        norm_a_squared += float_a * float_a
+        norm_b_squared += float_b * float_b
+
+    if norm_a_squared <= 0.0:
+        raise ValueError("Cosine similarity cannot rank a zero-magnitude first vector.")
+
+    if norm_b_squared <= 0.0:
+        raise ValueError("Cosine similarity cannot rank a zero-magnitude second vector.")
+
+    return dot_product / (
+        math.sqrt(norm_a_squared) * math.sqrt(norm_b_squared)
+    )
 
 
 @dataclass(frozen=True)
@@ -26,8 +60,9 @@ class TrunkStore:
     V7.1 disk-backed trunk store.
 
     This module is intentionally boring:
-    - no embeddings
-    - no vector search
+    - stores full-fidelity commitment text
+    - stores optional embeddings
+    - supports read-only vector search
     - no runtime/UI imports
     - no deletion
     - append-only commitment records
@@ -192,6 +227,87 @@ class TrunkStore:
             """
         )
         return [self._commitment_from_row(row) for row in cursor.fetchall()]
+
+    def search_by_vector(
+        self,
+        query_vector: list[float],
+        *,
+        top_k: int = 5,
+        include_superseded: bool = False,
+    ) -> list[tuple[Commitment, float]]:
+        if len(query_vector) != 768:
+            raise ValueError(
+                "Trunk vector search requires a 768-float query vector; "
+                f"got {len(query_vector)}."
+            )
+
+        if top_k <= 0:
+            return []
+
+        if include_superseded:
+            cursor = self._connection.execute(
+                """
+                SELECT
+                    commitment_id,
+                    text,
+                    node_key,
+                    depth,
+                    cycle,
+                    type_tag,
+                    superseded_by,
+                    embedding
+                FROM commitments
+                WHERE embedding IS NOT NULL
+                ORDER BY cycle ASC, commitment_id ASC
+                """
+            )
+        else:
+            cursor = self._connection.execute(
+                """
+                SELECT
+                    commitment_id,
+                    text,
+                    node_key,
+                    depth,
+                    cycle,
+                    type_tag,
+                    superseded_by,
+                    embedding
+                FROM commitments
+                WHERE embedding IS NOT NULL
+                  AND superseded_by IS NULL
+                ORDER BY cycle ASC, commitment_id ASC
+                """
+            )
+
+        scored_commitments: list[tuple[Commitment, float]] = []
+
+        for row in cursor.fetchall():
+            commitment = self._commitment_from_row(row)
+
+            if commitment.embedding is None:
+                continue
+
+            similarity_score = cosine_similarity(
+                query_vector,
+                commitment.embedding,
+            )
+            scored_commitments.append(
+                (
+                    commitment,
+                    similarity_score,
+                )
+            )
+
+        scored_commitments.sort(
+            key=lambda scored_commitment: (
+                -scored_commitment[1],
+                scored_commitment[0].cycle,
+                scored_commitment[0].commitment_id,
+            )
+        )
+
+        return scored_commitments[:top_k]
 
     def count(self) -> int:
         cursor = self._connection.execute(
