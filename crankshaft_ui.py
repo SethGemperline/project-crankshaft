@@ -115,10 +115,175 @@ CRANKSHAFT_UI_VERSION = "v5_41_2_pyqt6_application_shell"
 CRANKSHAFT_UI_WINDOW_TITLE = "Project Crankshaft — V5.41.6 Thin Visibility"
 CRANKSHAFT_UI_LIVE_PROVIDER_TIMEOUT_SECONDS = 300.0
 CRANKSHAFT_UI_CONTEXT_PRESSURE_CAP_CHARS = 2000
+V7_5_RETRIEVAL_VISIBLE_TOP_K = 3
+V7_5_RETRIEVAL_SEARCH_TOP_K = 4
+V7_5_RETRIEVAL_SNIPPET_CHARS = 400
 
 
 def _v6_17_clean_text(value: Any) -> str:
     return str(value or "").strip()
+
+
+def _v7_5_node_query_parts(node: Any) -> tuple[str, str, str]:
+    node_id = _v6_17_clean_text(
+        getattr(node, "objective_node_id", "")
+        or getattr(node, "node_id", "")
+    )
+    node_label = _v6_17_clean_text(getattr(node, "label", ""))
+    node_description = _v6_17_clean_text(getattr(node, "description", ""))
+
+    return node_id, node_label, node_description
+
+
+def _v7_5_bounded_snippet(text: Any, max_chars: int) -> str:
+    cleaned_text = _v6_17_clean_text(text)
+    safe_max_chars = max(1, int(max_chars or V7_5_RETRIEVAL_SNIPPET_CHARS))
+
+    if len(cleaned_text) <= safe_max_chars:
+        return cleaned_text
+
+    suffix = "..."
+    available_chars = max(1, safe_max_chars - len(suffix))
+
+    return cleaned_text[:available_chars].rstrip() + suffix
+
+
+def _v7_5_empty_retrieval_packet(
+    *,
+    query_node_key: str = "",
+    query_text: str = "",
+    skipped_reason: str = "",
+    failure: bool = False,
+    failure_message: str = "",
+    global_step_count: int = 0,
+    runtime_cycle_count: int = 0,
+) -> dict[str, Any]:
+    return {
+        "v7_5_retrieval_packet": True,
+        "query_node_key": query_node_key,
+        "query_text": query_text,
+        "requested_top_k": V7_5_RETRIEVAL_VISIBLE_TOP_K,
+        "search_top_k": V7_5_RETRIEVAL_SEARCH_TOP_K,
+        "retrieved_count": 0,
+        "retrieved_commitments": [],
+        "self_match_excluded": False,
+        "skipped_reason": skipped_reason,
+        "failure": bool(failure),
+        "failure_message": failure_message,
+        "global_step_count": int(global_step_count or 0),
+        "runtime_cycle_count": int(runtime_cycle_count or 0),
+    }
+
+
+def _build_v7_5_retrieval_packet_from_store(
+    *,
+    trunk_store: Any,
+    node: Any,
+    embed_callable: Any = embed_text,
+    top_k: int = V7_5_RETRIEVAL_VISIBLE_TOP_K,
+    search_top_k: int = V7_5_RETRIEVAL_SEARCH_TOP_K,
+    snippet_chars: int = V7_5_RETRIEVAL_SNIPPET_CHARS,
+    global_step_count: int = 0,
+    runtime_cycle_count: int = 0,
+) -> dict[str, Any]:
+    query_node_key, node_label, node_description = _v7_5_node_query_parts(node)
+
+    query_parts = [
+        part
+        for part in [
+            node_label,
+            node_description,
+        ]
+        if part
+    ]
+    query_text = " — ".join(query_parts).strip()
+
+    if not query_text:
+        return _v7_5_empty_retrieval_packet(
+            query_node_key=query_node_key,
+            query_text="",
+            skipped_reason="empty_node_label_and_description",
+            global_step_count=global_step_count,
+            runtime_cycle_count=runtime_cycle_count,
+        )
+
+    if trunk_store is None:
+        return _v7_5_empty_retrieval_packet(
+            query_node_key=query_node_key,
+            query_text=query_text,
+            skipped_reason="missing_trunk_store",
+            global_step_count=global_step_count,
+            runtime_cycle_count=runtime_cycle_count,
+        )
+
+    try:
+        query_vector = embed_callable(query_text)
+        search_results = trunk_store.search_by_vector(
+            query_vector,
+            top_k=max(int(search_top_k or 0), int(top_k or 0)),
+        )
+    except Exception as exc:
+        return _v7_5_empty_retrieval_packet(
+            query_node_key=query_node_key,
+            query_text=query_text,
+            failure=True,
+            failure_message=str(exc),
+            global_step_count=global_step_count,
+            runtime_cycle_count=runtime_cycle_count,
+        )
+
+    retrieved_commitments: list[dict[str, Any]] = []
+    self_match_excluded = False
+
+    for commitment, score in list(search_results or []):
+        commitment_node_key = _v6_17_clean_text(
+            getattr(commitment, "node_key", "")
+        )
+
+        if query_node_key and commitment_node_key == query_node_key:
+            self_match_excluded = True
+            continue
+
+        retrieved_commitments.append(
+            {
+                "node_key": commitment_node_key,
+                "commitment_id": _v6_17_clean_text(
+                    getattr(commitment, "commitment_id", "")
+                ),
+                "score": float(score),
+                "text_snippet": _v7_5_bounded_snippet(
+                    getattr(commitment, "text", ""),
+                    snippet_chars,
+                ),
+                "text_chars": len(
+                    _v6_17_clean_text(getattr(commitment, "text", ""))
+                ),
+                "depth": int(getattr(commitment, "depth", 0) or 0),
+                "cycle": int(getattr(commitment, "cycle", 0) or 0),
+                "type_tag": _v6_17_clean_text(
+                    getattr(commitment, "type_tag", "")
+                ),
+            }
+        )
+
+        if len(retrieved_commitments) >= int(top_k or V7_5_RETRIEVAL_VISIBLE_TOP_K):
+            break
+
+    return {
+        "v7_5_retrieval_packet": True,
+        "query_node_key": query_node_key,
+        "query_text": query_text,
+        "requested_top_k": int(top_k or V7_5_RETRIEVAL_VISIBLE_TOP_K),
+        "search_top_k": int(search_top_k or V7_5_RETRIEVAL_SEARCH_TOP_K),
+        "retrieved_count": len(retrieved_commitments),
+        "retrieved_commitments": retrieved_commitments,
+        "self_match_excluded": self_match_excluded,
+        "skipped_reason": "",
+        "failure": False,
+        "failure_message": "",
+        "global_step_count": int(global_step_count or 0),
+        "runtime_cycle_count": int(runtime_cycle_count or 0),
+    }
 
 
 def _parse_seed_decomposition(response_text: str) -> list[dict[str, str]]:
@@ -682,6 +847,8 @@ class CrankshaftMainWindow(QMainWindow):
         self.trace_registry = make_crankshaft_trace_registry()
         self.trunk_store = TrunkStore()
         self.v7_3_embedding_failures: list[dict[str, Any]] = []
+        self.v7_5_retrieval_failures: list[dict[str, Any]] = []
+        self.v7_5_retrieval_event_records: list[dict[str, Any]] = []
         self.handler_registry = None
         self.handler_registry_blocking_flags = []
         self.rebuild_handler_registry()
@@ -873,6 +1040,7 @@ class CrankshaftMainWindow(QMainWindow):
         self.handler_registry, self.handler_registry_blocking_flags = (
             build_crankshaft_handler_registry(
                 ollama_config=getattr(self, "ollama_config", None),
+                leaf_retrieval_packet_builder=self._build_v7_5_retrieval_packet,
             )
         )
 
@@ -1449,6 +1617,153 @@ class CrankshaftMainWindow(QMainWindow):
             f"message={failure_record['message']}"
         )
 
+    def _log_v7_5_retrieval_failure(
+        self,
+        packet: dict[str, Any],
+    ) -> None:
+        failure_record = {
+            "v7_5_retrieval_failure": True,
+            "query_node_key": str(packet.get("query_node_key", "") or ""),
+            "query_text": str(packet.get("query_text", "") or ""),
+            "global_step_count": self.global_step_count,
+            "runtime_cycle_count": self.runtime_cycle_count,
+            "message": str(packet.get("failure_message", "") or ""),
+        }
+        self.v7_5_retrieval_failures.append(failure_record)
+        print(
+            "[V7.5 retrieval failure] "
+            f"node={failure_record['query_node_key']} "
+            f"message={failure_record['message']}"
+        )
+
+    def _build_v7_5_retrieval_packet(self, node: Any) -> dict[str, Any]:
+        local_trunk_store: TrunkStore | None = None
+        packet: dict[str, Any] | None = None
+
+        try:
+            # V7.5.1: Worker-thread safe retrieval.
+            # Do not use self.trunk_store for search here. The UI-owned
+            # connection belongs to the main thread, while live leaf wakes run
+            # in worker threads. Open a short-lived read connection at the same
+            # file path for this retrieval call only.
+            local_trunk_store = TrunkStore(self.trunk_store.db_path)
+
+            packet = _build_v7_5_retrieval_packet_from_store(
+                trunk_store=local_trunk_store,
+                node=node,
+                embed_callable=embed_text,
+                top_k=V7_5_RETRIEVAL_VISIBLE_TOP_K,
+                search_top_k=V7_5_RETRIEVAL_SEARCH_TOP_K,
+                snippet_chars=V7_5_RETRIEVAL_SNIPPET_CHARS,
+                global_step_count=self.global_step_count,
+                runtime_cycle_count=self.runtime_cycle_count,
+            )
+        except Exception as exc:
+            query_node_key, node_label, node_description = (
+                _v7_5_node_query_parts(node)
+            )
+            query_parts = [
+                part
+                for part in [
+                    node_label,
+                    node_description,
+                ]
+                if part
+            ]
+            query_text = " — ".join(query_parts).strip()
+
+            packet = _v7_5_empty_retrieval_packet(
+                query_node_key=query_node_key,
+                query_text=query_text,
+                failure=True,
+                failure_message=str(exc),
+                global_step_count=self.global_step_count,
+                runtime_cycle_count=self.runtime_cycle_count,
+            )
+        finally:
+            if local_trunk_store is not None:
+                try:
+                    local_trunk_store.close()
+                except Exception as exc:
+                    if packet is None or not bool(packet.get("failure", False)):
+                        query_node_key, node_label, node_description = (
+                            _v7_5_node_query_parts(node)
+                        )
+                        query_parts = [
+                            part
+                            for part in [
+                                node_label,
+                                node_description,
+                            ]
+                            if part
+                        ]
+                        query_text = " — ".join(query_parts).strip()
+
+                        packet = _v7_5_empty_retrieval_packet(
+                            query_node_key=query_node_key,
+                            query_text=query_text,
+                            failure=True,
+                            failure_message=f"retrieval connection close failed: {exc}",
+                            global_step_count=self.global_step_count,
+                            runtime_cycle_count=self.runtime_cycle_count,
+                        )
+
+        if packet is None:
+            query_node_key, node_label, node_description = (
+                _v7_5_node_query_parts(node)
+            )
+            query_parts = [
+                part
+                for part in [
+                    node_label,
+                    node_description,
+                ]
+                if part
+            ]
+            query_text = " — ".join(query_parts).strip()
+
+            packet = _v7_5_empty_retrieval_packet(
+                query_node_key=query_node_key,
+                query_text=query_text,
+                failure=True,
+                failure_message="retrieval packet builder returned no packet",
+                global_step_count=self.global_step_count,
+                runtime_cycle_count=self.runtime_cycle_count,
+            )
+
+        if bool(packet.get("failure", False)):
+            self._log_v7_5_retrieval_failure(packet)
+
+        retrieved_commitments = list(
+            packet.get("retrieved_commitments", []) or []
+        )
+
+        if retrieved_commitments:
+            event_record = {
+                "v7_5_retrieval_event": True,
+                "querying_node_key": str(
+                    packet.get("query_node_key", "") or ""
+                ),
+                "query_text": str(packet.get("query_text", "") or ""),
+                "retrieved_count": len(retrieved_commitments),
+                "retrieved_node_scores": [
+                    {
+                        "node_key": str(item.get("node_key", "") or ""),
+                        "score": float(item.get("score", 0.0) or 0.0),
+                    }
+                    for item in retrieved_commitments
+                    if isinstance(item, dict)
+                ],
+                "self_match_excluded": bool(
+                    packet.get("self_match_excluded", False)
+                ),
+                "global_step_count": self.global_step_count,
+                "runtime_cycle_count": self.runtime_cycle_count,
+            }
+            self.v7_5_retrieval_event_records.append(event_record)
+
+        return packet
+
     def handle_save_run_capture_requested(self) -> None:
         packet = make_crankshaft_run_capture(
             runtime_history_state=self.runtime_history_state,
@@ -1480,6 +1795,20 @@ class CrankshaftMainWindow(QMainWindow):
                     self.v7_3_embedding_failures
                 ),
                 "v7_3_embedding_dim": EXPECTED_EMBEDDING_DIMENSION,
+                "v7_5_trunk_total_commitments": self.trunk_store.count(),
+                "v7_5_trunk_embedded_commitments": (
+                    self._v7_3_commitments_with_embedding_count()
+                ),
+                "v7_5_retrieval_events": len(
+                    self.v7_5_retrieval_event_records
+                ),
+                "v7_5_retrieval_event_records": list(
+                    self.v7_5_retrieval_event_records
+                ),
+                "v7_5_retrieval_failures": len(self.v7_5_retrieval_failures),
+                "v7_5_retrieval_failure_records": list(
+                    self.v7_5_retrieval_failures
+                ),
                 "loop_complete": getattr(
                     self.step_carryforward_state,
                     "loop_complete",

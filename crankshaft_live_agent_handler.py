@@ -131,6 +131,7 @@ CRANKSHAFT_CONSUME_COHERENCE_REVIEW_BLOCKED_REF = (
 )
 
 LiveFallbackHandler: TypeAlias = Callable[[Any], ObjectiveAgentRuntimeStepHandlerResult]
+RetrievalPacketBuilder: TypeAlias = Callable[[Any], dict[str, Any]]
 
 
 @dataclass(frozen=True)
@@ -1192,6 +1193,7 @@ def make_live_leaf_execution_handler(
     fallback_handler: Optional[LiveFallbackHandler] = None,
     transport: Optional[ProviderGenerateTransport] = None,
     model_check_transport: Optional[ProviderModelCheckTransport] = None,
+    retrieval_packet_builder: Optional[RetrievalPacketBuilder] = None,
 ) -> ObjectiveAgentRuntimeStepHandler:
     """
     Build an executor-compatible execute_leaf handler.
@@ -1267,6 +1269,23 @@ def make_live_leaf_execution_handler(
             or _step_metadata_text(step, "parent_question_text")
         )
         artifact_type = _step_metadata_text(step, "artifact_type")
+        retrieval_packet: Optional[dict[str, Any]] = None
+
+        if retrieval_packet_builder is not None:
+            try:
+                retrieval_packet = retrieval_packet_builder(leaf_node)
+            except Exception as exc:
+                retrieval_packet = {
+                    "v7_5_retrieval_packet": True,
+                    "query_node_key": getattr(leaf_node, "objective_node_id", ""),
+                    "query_text": getattr(leaf_node, "label", ""),
+                    "retrieved_count": 0,
+                    "retrieved_commitments": [],
+                    "self_match_excluded": False,
+                    "failure": True,
+                    "failure_message": str(exc),
+                    "skipped_reason": "retrieval_packet_builder_exception",
+                }
 
         prompt_result = build_leaf_execution_prompt(
             node=leaf_node,
@@ -1274,6 +1293,7 @@ def make_live_leaf_execution_handler(
             task_description=task_description,
             parent_context=parent_context,
             artifact_type=artifact_type,
+            retrieval_packet=retrieval_packet,
         )
         prompt_blockers = validate_crankshaft_prompt_build_result(prompt_result)
 
@@ -1378,6 +1398,23 @@ def make_live_leaf_execution_handler(
                     "parsed_leaf_output": parsed_output.parsed_text,
                     "v6_2_artifact_type_received": bool(artifact_type),
                     "v6_2_artifact_type_value": artifact_type or "",
+                    "v7_5_retrieval_packet": dict(retrieval_packet or {}),
+                    "v7_5_retrieval_packet_present": bool(retrieval_packet),
+                    "v7_5_retrieval_block_included": bool(
+                        getattr(
+                            prompt_result.prompt_record,
+                            "metadata",
+                            {},
+                        ).get("v7_5_retrieval_block_included", False)
+                    ),
+                    "v7_5_retrieved_count": int(
+                        getattr(
+                            prompt_result.prompt_record,
+                            "metadata",
+                            {},
+                        ).get("v7_5_retrieved_count", 0)
+                        or 0
+                    ),
                 },
             ),
         )
