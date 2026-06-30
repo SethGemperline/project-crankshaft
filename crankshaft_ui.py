@@ -33,6 +33,11 @@ from objective_agent_prerequisite_runtime import build_bidirectional_growth_work
 from objective_agent_registry import make_objective_agent_registry
 from crankshaft_ui_status_bar import CrankshaftStatusBar
 from crankshaft_trunk_store import Commitment, TrunkStore
+from crankshaft_embedding_provider import (
+    EXPECTED_EMBEDDING_DIMENSION,
+    EmbeddingError,
+    embed_text,
+)
 from crankshaft_agent_prompt_builder import (
     build_seed_conductor_prompt,
     build_seed_decomposition_prompt,
@@ -676,6 +681,7 @@ class CrankshaftMainWindow(QMainWindow):
         self.runtime_history_state = make_initial_runtime_history_state()
         self.trace_registry = make_crankshaft_trace_registry()
         self.trunk_store = TrunkStore()
+        self.v7_3_embedding_failures: list[dict[str, Any]] = []
         self.handler_registry = None
         self.handler_registry_blocking_flags = []
         self.rebuild_handler_registry()
@@ -1413,6 +1419,36 @@ class CrankshaftMainWindow(QMainWindow):
                 and not depth_clear_contributed_branches
             ),
         }
+
+    def _v7_3_commitments_with_embedding_count(self) -> int:
+        return sum(
+            1
+            for commitment in self.trunk_store.read_all()
+            if commitment.embedding is not None
+        )
+
+    def _log_v7_3_embedding_failure(
+        self,
+        exc: EmbeddingError,
+        node_id: str,
+        text_chars: int,
+    ) -> None:
+        failure_record = {
+            "v7_3_embedding_failure": True,
+            "node_id": str(node_id or ""),
+            "text_chars": int(text_chars or 0),
+            "global_step_count": self.global_step_count,
+            "runtime_cycle_count": self.runtime_cycle_count,
+            "message": str(exc),
+        }
+        self.v7_3_embedding_failures.append(failure_record)
+        print(
+            "[V7.3 embedding failure] "
+            f"node={failure_record['node_id']} "
+            f"text_chars={failure_record['text_chars']} "
+            f"message={failure_record['message']}"
+        )
+
     def handle_save_run_capture_requested(self) -> None:
         packet = make_crankshaft_run_capture(
             runtime_history_state=self.runtime_history_state,
@@ -1436,6 +1472,14 @@ class CrankshaftMainWindow(QMainWindow):
                 ),
                 "v7_1_trunk_commitment_count": self.trunk_store.count(),
                 "v7_2_trunk_text_stats": self.trunk_store.text_length_stats(),
+                "v7_3_commitments_with_embedding": (
+                    self._v7_3_commitments_with_embedding_count()
+                ),
+                "v7_3_embedding_failures": len(self.v7_3_embedding_failures),
+                "v7_3_embedding_failure_records": list(
+                    self.v7_3_embedding_failures
+                ),
+                "v7_3_embedding_dim": EXPECTED_EMBEDDING_DIMENSION,
                 "loop_complete": getattr(
                     self.step_carryforward_state,
                     "loop_complete",
@@ -4685,6 +4729,16 @@ class CrankshaftMainWindow(QMainWindow):
             else 0
         )
 
+        try:
+            commitment_embedding = embed_text(full_synthesis_text)
+        except EmbeddingError as exc:
+            commitment_embedding = None
+            self._log_v7_3_embedding_failure(
+                exc,
+                completed_child_node_id,
+                len(full_synthesis_text),
+            )
+
         commitment = Commitment(
             commitment_id=str(uuid.uuid4()),
             text=full_synthesis_text,
@@ -4693,6 +4747,7 @@ class CrankshaftMainWindow(QMainWindow):
             cycle=self.runtime_cycle_count,
             type_tag="reasoning",
             superseded_by=None,
+            embedding=commitment_embedding,
         )
         self.trunk_store.write_commitment(commitment)
 

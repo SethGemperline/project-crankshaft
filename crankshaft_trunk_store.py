@@ -2,8 +2,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 import sqlite3
+import struct
 
 
 DEFAULT_TRUNK_STORE_DB_PATH = Path("trunk_store") / "crankshaft_trunk.db"
@@ -18,8 +19,7 @@ class Commitment:
     cycle: int
     type_tag: str = "reasoning"
     superseded_by: Optional[str] = None
-    # embedding added in V7.2
-
+    embedding: Optional[list[float]] = None
 
 class TrunkStore:
     """
@@ -53,7 +53,8 @@ class TrunkStore:
                 depth INTEGER NOT NULL,
                 cycle INTEGER NOT NULL,
                 type_tag TEXT NOT NULL DEFAULT 'reasoning',
-                superseded_by TEXT
+                superseded_by TEXT,
+                embedding BLOB
             )
             """
         )
@@ -63,7 +64,67 @@ class TrunkStore:
             ON commitments(node_key)
             """
         )
+        self._ensure_embedding_column()
         self._connection.commit()
+
+    def _ensure_embedding_column(self) -> None:
+        cursor = self._connection.execute(
+            """
+            PRAGMA table_info(commitments)
+            """
+        )
+        existing_columns = {
+            str(row["name"])
+            for row in cursor.fetchall()
+        }
+
+        if "embedding" in existing_columns:
+            return
+
+        self._connection.execute(
+            """
+            ALTER TABLE commitments
+            ADD COLUMN embedding BLOB
+            """
+        )
+
+    def _encode_embedding(
+        self,
+        embedding: Optional[list[float]],
+    ) -> Optional[bytes]:
+        if embedding is None:
+            return None
+
+        if len(embedding) != 768:
+            raise ValueError(
+                f"Commitment embedding must contain 768 floats; got {len(embedding)}."
+            )
+
+        # V7.3 stores embeddings as little-endian float32 bytes.
+        return struct.pack(
+            "<768f",
+            *[float(value) for value in embedding],
+        )
+
+    def _decode_embedding(
+        self,
+        embedding_blob: Any,
+    ) -> Optional[list[float]]:
+        if embedding_blob is None:
+            return None
+
+        embedding_bytes = bytes(embedding_blob)
+        expected_byte_count = 768 * 4
+
+        if len(embedding_bytes) != expected_byte_count:
+            raise ValueError(
+                "Stored commitment embedding blob has wrong byte length: "
+                f"expected {expected_byte_count}, got {len(embedding_bytes)}."
+            )
+
+        # V7.3 reads embeddings as little-endian float32 bytes.
+        return list(struct.unpack("<768f", embedding_bytes))
+
 
     def write_commitment(self, commitment: Commitment) -> str:
         self._connection.execute(
@@ -75,9 +136,10 @@ class TrunkStore:
                 depth,
                 cycle,
                 type_tag,
-                superseded_by
+                superseded_by,
+                embedding
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 commitment.commitment_id,
@@ -87,6 +149,7 @@ class TrunkStore:
                 int(commitment.cycle),
                 commitment.type_tag,
                 commitment.superseded_by,
+                self._encode_embedding(commitment.embedding),
             ),
         )
         self._connection.commit()
@@ -102,7 +165,8 @@ class TrunkStore:
                 depth,
                 cycle,
                 type_tag,
-                superseded_by
+                superseded_by,
+                embedding
             FROM commitments
             WHERE node_key = ?
             ORDER BY cycle ASC, commitment_id ASC
@@ -121,7 +185,8 @@ class TrunkStore:
                 depth,
                 cycle,
                 type_tag,
-                superseded_by
+                superseded_by,
+                embedding
             FROM commitments
             ORDER BY cycle ASC, commitment_id ASC
             """
@@ -180,4 +245,5 @@ class TrunkStore:
             cycle=int(row["cycle"]),
             type_tag=str(row["type_tag"]),
             superseded_by=row["superseded_by"],
+            embedding=self._decode_embedding(row["embedding"]),
         )
