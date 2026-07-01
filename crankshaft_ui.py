@@ -3,6 +3,7 @@ from __future__ import annotations
 import sys
 import uuid
 from dataclasses import asdict, dataclass, field, replace
+from pathlib import Path
 from typing import Any, Optional
 
 from crankshaft_ui_map_panel import CrankshaftObjectiveAgentMapPanel
@@ -27,6 +28,12 @@ from crankshaft_runtime_history import (
 from crankshaft_run_capture import (
     make_crankshaft_run_capture,
     save_crankshaft_run_capture_json,
+)
+from crankshaft_compact_corpse import (
+    build_compact_diagnostic_corpse,
+    sanitize_corpse_save_name,
+    write_compact_diagnostic_corpse_json,
+    write_compact_diagnostic_corpse_zip,
 )
 from crankshaft_ui_run_controls import CrankshaftRunControlsBar
 from objective_agent_prerequisite_runtime import build_bidirectional_growth_workflow_unit
@@ -76,6 +83,7 @@ from PyQt6.QtWidgets import (
     QApplication,
     QFrame,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QMainWindow,
     QPushButton,
@@ -1194,6 +1202,7 @@ class CrankshaftMainWindow(QMainWindow):
         self.latest_seed_conductor_result: dict[str, Any] = {}
         self.pending_seed_conductor_context: dict[str, Any] = {}
         self.latest_run_capture_save_result = None
+        self.latest_compact_run_capture_save_result: dict[str, Any] = {}
         self.step_carryforward_state = make_initial_step_carryforward_state()
         self.runtime_history_state = make_initial_runtime_history_state()
         self.trace_registry = make_crankshaft_trace_registry()
@@ -1426,11 +1435,45 @@ class CrankshaftMainWindow(QMainWindow):
             self.handle_save_run_capture_requested
         )
 
+        self.save_run_capture_as_action = QAction("Save Corpse As...", self)
+        self.save_run_capture_as_action.setObjectName(
+            "crankshaft_save_run_capture_as_action"
+        )
+        self.save_run_capture_as_action.triggered.connect(
+            self.handle_save_run_capture_as_requested
+        )
+
+        self.save_compact_run_capture_action = QAction(
+            "Save Compact Diagnostic Corpse",
+            self,
+        )
+        self.save_compact_run_capture_action.setObjectName(
+            "crankshaft_save_compact_run_capture_action"
+        )
+        self.save_compact_run_capture_action.triggered.connect(
+            self.handle_save_compact_diagnostic_corpse_requested
+        )
+
+        self.save_compact_run_capture_as_action = QAction(
+            "Save Compact Diagnostic Corpse As...",
+            self,
+        )
+        self.save_compact_run_capture_as_action.setObjectName(
+            "crankshaft_save_compact_run_capture_as_action"
+        )
+        self.save_compact_run_capture_as_action.triggered.connect(
+            self.handle_save_compact_diagnostic_corpse_as_requested
+        )
+
         registry_menu.addAction(self.rebuild_registry_action)
         registry_menu.addSeparator()
         registry_menu.addAction(self.toggle_live_provider_action)
         registry_menu.addSeparator()
         registry_menu.addAction(self.save_run_capture_action)
+        registry_menu.addAction(self.save_run_capture_as_action)
+        registry_menu.addSeparator()
+        registry_menu.addAction(self.save_compact_run_capture_action)
+        registry_menu.addAction(self.save_compact_run_capture_as_action)
 
         self._sync_live_provider_toggle_text()
 
@@ -2326,8 +2369,8 @@ class CrankshaftMainWindow(QMainWindow):
 
         return packet
 
-    def handle_save_run_capture_requested(self) -> None:
-        packet = make_crankshaft_run_capture(
+    def _build_current_run_capture_packet(self) -> Any:
+        return make_crankshaft_run_capture(
             runtime_history_state=self.runtime_history_state,
             trace_registry=self.trace_registry,
             step_carryforward_state=self.step_carryforward_state,
@@ -2474,6 +2517,9 @@ class CrankshaftMainWindow(QMainWindow):
             global_step_count=self.global_step_count,
         )
 
+    def handle_save_run_capture_requested(self) -> None:
+        packet = self._build_current_run_capture_packet()
+
         result = save_crankshaft_run_capture_json(packet=packet)
         self.latest_run_capture_save_result = result
 
@@ -2487,6 +2533,199 @@ class CrankshaftMainWindow(QMainWindow):
             "Corpse save blocked — "
             + ", ".join(result.blocking_flags or ["unknown save failure"])
         )
+
+    def _v7_9_timestamp_filename_part(self, packet: Any) -> str:
+        timestamp = sanitize_corpse_save_name(
+            str(getattr(packet, "timestamp", "") or ""),
+            max_length=64,
+        )
+
+        return timestamp or "capture"
+
+    def _v7_9_step_count_for_filename(self, packet: Any) -> int:
+        try:
+            return int(getattr(packet, "step_count", 0) or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    def _v7_9_named_corpse_filename(
+        self,
+        *,
+        packet: Any,
+        operator_name: str,
+        compact: bool = False,
+        extension: str = ".json",
+    ) -> str:
+        safe_name = sanitize_corpse_save_name(operator_name)
+
+        if not safe_name:
+            return ""
+
+        step_count = self._v7_9_step_count_for_filename(packet)
+        timestamp = self._v7_9_timestamp_filename_part(packet)
+        suffix = "_compact" if compact else ""
+
+        return f"{safe_name}_step_{step_count}_{timestamp}{suffix}{extension}"
+
+    def _v7_9_default_compact_corpse_stem(self, packet: Any) -> str:
+        step_count = self._v7_9_step_count_for_filename(packet)
+        timestamp = self._v7_9_timestamp_filename_part(packet)
+
+        return f"TOD_{step_count}_{timestamp}_compact"
+
+    def _v7_9_prompt_for_corpse_name(self, *, title: str) -> tuple[bool, str]:
+        name, accepted = QInputDialog.getText(
+            self,
+            title,
+            "Optional corpse name:",
+        )
+
+        if not accepted:
+            return False, ""
+
+        return True, sanitize_corpse_save_name(name)
+
+    def handle_save_run_capture_as_requested(self) -> None:
+        accepted, corpse_name = self._v7_9_prompt_for_corpse_name(
+            title="Save Corpse As",
+        )
+
+        if not accepted:
+            self.status_bar.show_ready("Corpse save-as cancelled.")
+            return
+
+        packet = self._build_current_run_capture_packet()
+        filename = self._v7_9_named_corpse_filename(
+            packet=packet,
+            operator_name=corpse_name,
+            compact=False,
+            extension=".json",
+        )
+
+        result = save_crankshaft_run_capture_json(
+            packet=packet,
+            filename=filename,
+        )
+        self.latest_run_capture_save_result = result
+
+        if result.saved:
+            self.status_bar.show_ready(
+                f"Corpse saved — {result.output_path}"
+            )
+            return
+
+        self.status_bar.show_blocked(
+            "Corpse save-as blocked — "
+            + ", ".join(result.blocking_flags or ["unknown save failure"])
+        )
+
+    def _save_compact_diagnostic_corpse(
+        self,
+        *,
+        operator_name: str = "",
+    ) -> dict[str, Any]:
+        packet = self._build_current_run_capture_packet()
+        full_capture = packet.to_dict()
+        compact_packet = build_compact_diagnostic_corpse(full_capture)
+
+        output_dir = Path("corpse_folder")
+        filename = self._v7_9_named_corpse_filename(
+            packet=packet,
+            operator_name=operator_name,
+            compact=True,
+            extension=".json",
+        )
+
+        if filename:
+            compact_json_path = output_dir / filename
+        else:
+            compact_json_path = (
+                output_dir / f"{self._v7_9_default_compact_corpse_stem(packet)}.json"
+            )
+
+        compact_zip_path = compact_json_path.with_suffix(".zip")
+
+        try:
+            json_path = write_compact_diagnostic_corpse_json(
+                compact_packet=compact_packet,
+                output_path=compact_json_path,
+            )
+            zip_path = write_compact_diagnostic_corpse_zip(
+                compact_packet=compact_packet,
+                output_path=compact_zip_path,
+                json_arcname=json_path.name,
+            )
+        except OSError as exc:
+            return {
+                "v7_9_compact_save_result": True,
+                "saved": False,
+                "json_written": False,
+                "zip_written": False,
+                "output_path": "",
+                "json_output_path": "",
+                "zip_output_path": "",
+                "blocking_flags": [f"compact_corpse_write_failed:{exc}"],
+                "warning_flags": [],
+            }
+
+        return {
+            "v7_9_compact_save_result": True,
+            "saved": True,
+            "json_written": True,
+            "zip_written": True,
+            "output_path": str(zip_path),
+            "json_output_path": str(json_path),
+            "zip_output_path": str(zip_path),
+            "filename": zip_path.name,
+            "json_filename": json_path.name,
+            "zip_filename": zip_path.name,
+            "source_capture_id": getattr(packet, "capture_id", ""),
+            "compact_packet_kind": compact_packet.get("packet_kind", ""),
+            "compact_version": compact_packet.get("version", ""),
+            "blocking_flags": [],
+            "warning_flags": [],
+        }
+
+    def handle_save_compact_diagnostic_corpse_requested(self) -> None:
+        result = self._save_compact_diagnostic_corpse()
+        self.latest_compact_run_capture_save_result = result
+
+        if result.get("saved"):
+            self.status_bar.show_ready(
+                f"Compact diagnostic corpse saved — {result.get('zip_output_path')}"
+            )
+            return
+
+        self.status_bar.show_blocked(
+            "Compact diagnostic corpse save blocked — "
+            + ", ".join(result.get("blocking_flags") or ["unknown compact save failure"])
+        )
+
+    def handle_save_compact_diagnostic_corpse_as_requested(self) -> None:
+        accepted, corpse_name = self._v7_9_prompt_for_corpse_name(
+            title="Save Compact Diagnostic Corpse As",
+        )
+
+        if not accepted:
+            self.status_bar.show_ready("Compact diagnostic corpse save-as cancelled.")
+            return
+
+        result = self._save_compact_diagnostic_corpse(
+            operator_name=corpse_name,
+        )
+        self.latest_compact_run_capture_save_result = result
+
+        if result.get("saved"):
+            self.status_bar.show_ready(
+                f"Compact diagnostic corpse saved — {result.get('zip_output_path')}"
+            )
+            return
+
+        self.status_bar.show_blocked(
+            "Compact diagnostic corpse save-as blocked — "
+            + ", ".join(result.get("blocking_flags") or ["unknown compact save failure"])
+        )
+
 
     def bootstrap_runtime_sources(self) -> None:
         bootstrap_result = bootstrap_crankshaft_workflow(

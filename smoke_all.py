@@ -163,8 +163,8 @@ SMOKE_TESTS = [
     ("V7.8 chainmail scope resolver", "v7_8_chainmail_scope_smoke.py"),
     ("V7.8 synthesis packet", "v7_8_synthesis_packet_smoke.py"),
     ("V7.8 synthesis prompt", "v7_8_synthesis_prompt_smoke.py"),
-    ("V7.8 synthesis packet", "v7_8_synthesis_packet_smoke.py"),
     ("V7.8 synthesis packet UI fallback", "v7_8_synthesis_packet_ui_fallback_smoke.py"),
+    ("V7.9 compact diagnostic corpse", "v7_9_compact_corpse_smoke.py"),
 ]
 
 
