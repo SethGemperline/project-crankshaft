@@ -886,6 +886,68 @@ def _nodes_by_id_from_objective_tree(objective_tree: Any) -> dict[str, Any]:
 
     return {}
 
+def _seed_conductor_existing_child_nodes(
+    *,
+    node: Any,
+    objective_tree: Any,
+) -> list[Any]:
+    nodes_by_id = _nodes_by_id_from_objective_tree(objective_tree)
+    existing_child_nodes: list[Any] = []
+
+    for child_id in _node_child_ids(node):
+        child_node = nodes_by_id.get(child_id)
+
+        if child_node is not None:
+            existing_child_nodes.append(child_node)
+
+    if existing_child_nodes:
+        return existing_child_nodes
+
+    for attr_name in ("child_nodes", "children"):
+        raw_children = getattr(node, attr_name, None)
+
+        if isinstance(node, dict):
+            raw_children = node.get(attr_name)
+
+        if not raw_children:
+            continue
+
+        for child_node in list(raw_children or []):
+            if child_node is not None:
+                existing_child_nodes.append(child_node)
+
+        if existing_child_nodes:
+            return existing_child_nodes
+
+    return []
+
+
+def _seed_conductor_existing_child_purpose(
+    child_node: Any,
+    *,
+    max_length: int = 120,
+) -> str:
+    metadata = _node_metadata(child_node)
+    purpose = (
+        _node_description(child_node)
+        or _clean_text(getattr(child_node, "purpose", ""))
+        or _clean_text(getattr(child_node, "objective", ""))
+        or _clean_text(getattr(child_node, "task_description", ""))
+        or _clean_text(metadata.get("purpose", ""))
+        or _clean_text(metadata.get("child_purpose", ""))
+        or _clean_text(metadata.get("objective", ""))
+        or _clean_text(metadata.get("objective_description", ""))
+        or _clean_text(metadata.get("description", ""))
+    )
+
+    if not purpose:
+        return "[no purpose recorded]"
+
+    if len(purpose) > max_length:
+        return purpose[:max_length].rstrip() + "..."
+
+    return purpose
+
 
 def _seed_conductor_branch_completion_state(node: Any) -> str:
     metadata = _node_metadata(node)
@@ -976,7 +1038,11 @@ def _seed_conductor_tree_state_lines(
             _seed_conductor_branch_completion_state(child_node)
             or "missing"
         )
-        has_children = "yes" if _node_has_children(child_node) else "no"
+        existing_child_nodes = _seed_conductor_existing_child_nodes(
+            node=child_node,
+            objective_tree=objective_tree,
+        )
+        has_children = "yes" if existing_child_nodes or _node_has_children(child_node) else "no"
         has_pending_depth = (
             "yes"
             if _seed_conductor_branch_has_pending_depth(
@@ -995,6 +1061,19 @@ def _seed_conductor_tree_state_lines(
         lines.append(f"   has_children: {has_children}")
         lines.append(f"   has_pending_depth: {has_pending_depth}")
         lines.append(f"   contribution_summary: {contribution_summary}")
+
+        if existing_child_nodes:
+            lines.append("   existing_children:")
+
+            for existing_child_node in existing_child_nodes:
+                existing_child_label = _node_label(existing_child_node)
+                existing_child_purpose = _seed_conductor_existing_child_purpose(
+                    existing_child_node,
+                    max_length=120,
+                )
+                lines.append(
+                    f"      - {existing_child_label}: {existing_child_purpose}"
+                )
 
     return lines or ["[no Story Outline child branches available]"]
 
@@ -1087,7 +1166,18 @@ def build_seed_conductor_prompt(
         "   Existing fully contributed children do not block future Seed growth by themselves.",
         "   Do not choose a branch that has not yet contributed.",
         "",
-        "4. SHAPE: What kind of depth does the chosen branch need?",
+        "4. EXISTING DEPTH: For the branch you are considering, read its",
+        "   existing_children listed above. These already exist. Do NOT propose",
+        "   a child that duplicates one of them — not by a renamed variant",
+        "   such as MOTIVATION vs MOTIVATIONS, not by a near-synonym, and",
+        "   not by a broader or narrower restatement of the same concept.",
+        "   This duplicate check applies only to the existing children of",
+        "   the same branch you are growing, not to children under other branches.",
+        "   If the depth you want already exists, either grow a different",
+        "   eligible branch or propose children that develop the existing",
+        "   children further instead of parallel restatements of them.",
+        "",
+        "5. SHAPE: What kind of depth does the chosen branch need?",
         "   Propose 2-3 children that address the specific gap you identified,",
         "   not generic sub-domains. The children should directly strengthen",
         "   what was missing or thin in the branch's contribution summary.",
@@ -1098,6 +1188,11 @@ def build_seed_conductor_prompt(
         "Select the single eligible branch that most needs depth.",
         "Propose 2-3 children that address the specific weakness or gap",
         "you identified in that branch's reasoning.",
+        "Every child you propose must be genuinely distinct from the",
+        "existing_children of the branch you are growing.",
+        "If you cannot propose a distinct child, that branch does not need",
+        "more breadth — choose a different eligible branch or propose depth",
+        "on an existing child.",
         "The proposed children must be structural reasoning domains, not final content.",
         "Each child label should reflect what specific aspect of the objective",
         "it will address — not a generic sub-category.",
@@ -1145,6 +1240,9 @@ def build_seed_conductor_prompt(
             "v6_19_artifact_type": cleaned_artifact_type,
             "v6_22_seed_conductor_branch_state_display": True,
             "v6_22_seed_growth_requires_contributed_depth_clear_branch": True,
+            "v7_10_existing_children_shown": True,
+            "v7_10_no_duplicate_framing": True,
+            "v7_10_same_parent_duplicate_scope": True,
         },
     )
 
