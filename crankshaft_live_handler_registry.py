@@ -348,6 +348,7 @@ def make_crankshaft_live_handler_registry(
     transport: Optional[ProviderGenerateTransport] = None,
     model_check_transport: Optional[ProviderModelCheckTransport] = None,
     leaf_retrieval_packet_builder: Optional[Any] = None,
+    synthesis_retrieval_packet_builder: Optional[Any] = None,
 ) -> ObjectiveAgentRuntimeHandlerRegistry:
     active_config = config or make_default_ollama_config()
 
@@ -428,6 +429,7 @@ def make_crankshaft_live_handler_registry(
             fallback_handler=answer_fallback,
             transport=transport,
             model_check_transport=model_check_transport,
+            synthesis_retrieval_packet_builder=synthesis_retrieval_packet_builder,
         ),
         description=(
             "V5.45.9 live-over-stub answer_uphill handler. Calls provider only "
@@ -442,6 +444,9 @@ def make_crankshaft_live_handler_registry(
             "live_provider_enabled": bool(active_config.enabled),
             "fallback_to_stub_when_disabled": True,
             "provider_call_deferred_until_step_execution": True,
+            "v7_8_synthesis_retrieval_packet_builder_present": (
+                synthesis_retrieval_packet_builder is not None
+            ),
         },
     )
 

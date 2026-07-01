@@ -312,6 +312,332 @@ def _build_v7_5_retrieval_packet_from_store(
     }
 
 
+def _v7_8_node_key(node: Any) -> str:
+    if node is None:
+        return ""
+
+    if isinstance(node, dict):
+        return _v6_17_clean_text(
+            node.get("objective_node_id")
+            or node.get("node_id")
+            or node.get("id")
+            or ""
+        )
+
+    return _v6_17_clean_text(
+        getattr(node, "objective_node_id", "")
+        or getattr(node, "node_id", "")
+        or getattr(node, "id", "")
+    )
+
+
+def _v7_8_parent_node_key(node: Any) -> str:
+    if node is None:
+        return ""
+
+    if isinstance(node, dict):
+        return _v6_17_clean_text(
+            node.get("parent_objective_node_id")
+            or node.get("parent_node_id")
+            or ""
+        )
+
+    return _v6_17_clean_text(
+        getattr(node, "parent_objective_node_id", "")
+        or getattr(node, "parent_node_id", "")
+    )
+
+
+def _v7_8_child_node_keys(node: Any) -> list[str]:
+    if node is None:
+        return []
+
+    if isinstance(node, dict):
+        raw_children = (
+            node.get("child_objective_node_ids")
+            or node.get("child_node_ids")
+            or node.get("children")
+            or node.get("child_nodes")
+            or []
+        )
+    else:
+        raw_children = (
+            getattr(node, "child_objective_node_ids", None)
+            or getattr(node, "child_node_ids", None)
+            or getattr(node, "children", None)
+            or getattr(node, "child_nodes", None)
+            or []
+        )
+
+    child_node_keys: list[str] = []
+
+    for raw_child in list(raw_children or []):
+        if isinstance(raw_child, str):
+            child_node_key = _v6_17_clean_text(raw_child)
+        else:
+            child_node_key = _v7_8_node_key(raw_child)
+
+        if child_node_key:
+            child_node_keys.append(child_node_key)
+
+    return child_node_keys
+
+
+def _v7_8_nodes_by_id(tree: Any) -> dict[str, Any]:
+    if tree is None:
+        return {}
+
+    if isinstance(tree, dict):
+        nodes_by_id = (
+            tree.get("nodes_by_id")
+            or tree.get("node_by_id")
+            or {}
+        )
+    else:
+        nodes_by_id = (
+            getattr(tree, "nodes_by_id", None)
+            or getattr(tree, "node_by_id", None)
+            or {}
+        )
+
+    if isinstance(nodes_by_id, dict):
+        return nodes_by_id
+
+    return {}
+
+
+def _v7_8_chainmail_scope_node_keys_for_tree(
+    *,
+    node: Any,
+    tree: Any,
+) -> set[str]:
+    current_node_key = _v7_8_node_key(node)
+    nodes_by_id = _v7_8_nodes_by_id(tree)
+    scope_node_keys: set[str] = set()
+
+    for child_node_key in _v7_8_child_node_keys(node):
+        if child_node_key and child_node_key != current_node_key:
+            scope_node_keys.add(child_node_key)
+
+    parent_node_key = _v7_8_parent_node_key(node)
+    parent_node = nodes_by_id.get(parent_node_key)
+
+    if parent_node is not None:
+        for sibling_node_key in _v7_8_child_node_keys(parent_node):
+            if sibling_node_key and sibling_node_key != current_node_key:
+                scope_node_keys.add(sibling_node_key)
+
+    scope_node_keys.discard(current_node_key)
+
+    return scope_node_keys
+
+
+def _v7_8_resolve_node_and_tree_for_scope(
+    *,
+    node: Any,
+    tree: Any,
+    fallback_tree: Any = None,
+) -> tuple[Any, Any]:
+    runtime_tree = tree or fallback_tree
+    runtime_node = node
+    node_key = _v7_8_node_key(node)
+    nodes_by_id = _v7_8_nodes_by_id(runtime_tree)
+
+    if node_key and node_key in nodes_by_id:
+        runtime_node = nodes_by_id.get(node_key) or node
+
+    return runtime_node, runtime_tree
+
+
+def _v7_8_node_label(node: Any, fallback: str = "") -> str:
+    if node is None:
+        return _v6_17_clean_text(fallback)
+
+    if isinstance(node, dict):
+        return _v6_17_clean_text(
+            node.get("label")
+            or node.get("node_label")
+            or fallback
+        )
+
+    return _v6_17_clean_text(
+        getattr(node, "label", "")
+        or getattr(node, "node_label", "")
+        or fallback
+    )
+
+
+def _v7_8_empty_synthesis_packet(
+    *,
+    query_node_key: str = "",
+    scope_node_keys: set[str] | None = None,
+    skipped_reason: str = "",
+    failure: bool = False,
+    failure_message: str = "",
+    global_step_count: int = 0,
+    runtime_cycle_count: int = 0,
+) -> dict[str, Any]:
+    return {
+        "v7_8_synthesis_packet": True,
+        "query_node_key": query_node_key,
+        "scope_node_keys": sorted(scope_node_keys or set()),
+        "children_commitments": [],
+        "sibling_commitments": [],
+        "children_count": 0,
+        "siblings_count": 0,
+        "commitment_count": 0,
+        "skipped_reason": skipped_reason,
+        "failure": bool(failure),
+        "failure_message": failure_message,
+        "global_step_count": int(global_step_count or 0),
+        "runtime_cycle_count": int(runtime_cycle_count or 0),
+    }
+
+
+def _v7_8_latest_active_commitment(commitments: list[Any]) -> Any:
+    active_commitments = [
+        commitment
+        for commitment in list(commitments or [])
+        if not _v6_17_clean_text(getattr(commitment, "superseded_by", ""))
+    ]
+
+    if not active_commitments:
+        return None
+
+    active_commitments.sort(
+        key=lambda commitment: (
+            int(getattr(commitment, "cycle", 0) or 0),
+            _v6_17_clean_text(getattr(commitment, "commitment_id", "")),
+        )
+    )
+
+    return active_commitments[-1]
+
+
+def _v7_8_synthesis_commitment_record(
+    *,
+    commitment: Any,
+    relationship: str,
+    node_label: str,
+) -> dict[str, Any]:
+    text = _v6_17_clean_text(getattr(commitment, "text", ""))
+
+    return {
+        "relationship": relationship,
+        "node_key": _v6_17_clean_text(getattr(commitment, "node_key", "")),
+        "node_label": _v6_17_clean_text(node_label),
+        "commitment_id": _v6_17_clean_text(
+            getattr(commitment, "commitment_id", "")
+        ),
+        "text": text,
+        "text_chars": len(text),
+        "depth": int(getattr(commitment, "depth", 0) or 0),
+        "cycle": int(getattr(commitment, "cycle", 0) or 0),
+        "type_tag": _v6_17_clean_text(getattr(commitment, "type_tag", "")),
+    }
+
+
+def _build_v7_8_synthesis_packet_from_store(
+    *,
+    trunk_store: Any,
+    node: Any,
+    tree: Any,
+    global_step_count: int = 0,
+    runtime_cycle_count: int = 0,
+) -> dict[str, Any]:
+    query_node_key = _v7_8_node_key(node)
+    nodes_by_id = _v7_8_nodes_by_id(tree)
+    scope_node_keys = _v7_8_chainmail_scope_node_keys_for_tree(
+        node=node,
+        tree=tree,
+    )
+
+    if not scope_node_keys:
+        return _v7_8_empty_synthesis_packet(
+            query_node_key=query_node_key,
+            scope_node_keys=scope_node_keys,
+            skipped_reason="empty_chainmail_scope",
+            global_step_count=global_step_count,
+            runtime_cycle_count=runtime_cycle_count,
+        )
+
+    if trunk_store is None:
+        return _v7_8_empty_synthesis_packet(
+            query_node_key=query_node_key,
+            scope_node_keys=scope_node_keys,
+            skipped_reason="missing_trunk_store",
+            failure=True,
+            failure_message="missing_trunk_store",
+            global_step_count=global_step_count,
+            runtime_cycle_count=runtime_cycle_count,
+        )
+
+    child_node_keys = set(_v7_8_child_node_keys(node))
+    parent_node_key = _v7_8_parent_node_key(node)
+    parent_node = nodes_by_id.get(parent_node_key)
+    sibling_node_keys: set[str] = set()
+
+    if parent_node is not None:
+        sibling_node_keys = {
+            sibling_node_key
+            for sibling_node_key in _v7_8_child_node_keys(parent_node)
+            if sibling_node_key and sibling_node_key != query_node_key
+        }
+
+    children_commitments: list[dict[str, Any]] = []
+    sibling_commitments: list[dict[str, Any]] = []
+
+    for scoped_node_key in sorted(scope_node_keys):
+        if scoped_node_key == query_node_key:
+            continue
+
+        scoped_node = nodes_by_id.get(scoped_node_key)
+        scoped_node_label = _v7_8_node_label(scoped_node, scoped_node_key)
+        commitments = trunk_store.read_by_node_key(scoped_node_key)
+        latest_commitment = _v7_8_latest_active_commitment(commitments)
+
+        if latest_commitment is None:
+            continue
+
+        if scoped_node_key in child_node_keys:
+            children_commitments.append(
+                _v7_8_synthesis_commitment_record(
+                    commitment=latest_commitment,
+                    relationship="child",
+                    node_label=scoped_node_label,
+                )
+            )
+            continue
+
+        if scoped_node_key in sibling_node_keys:
+            sibling_commitments.append(
+                _v7_8_synthesis_commitment_record(
+                    commitment=latest_commitment,
+                    relationship="sibling",
+                    node_label=scoped_node_label,
+                )
+            )
+
+    return {
+        "v7_8_synthesis_packet": True,
+        "query_node_key": query_node_key,
+        "scope_node_keys": sorted(scope_node_keys),
+        "children_commitments": children_commitments,
+        "sibling_commitments": sibling_commitments,
+        "children_count": len(children_commitments),
+        "siblings_count": len(sibling_commitments),
+        "commitment_count": (
+            len(children_commitments)
+            + len(sibling_commitments)
+        ),
+        "skipped_reason": "",
+        "failure": False,
+        "failure_message": "",
+        "global_step_count": int(global_step_count or 0),
+        "runtime_cycle_count": int(runtime_cycle_count or 0),
+    }
+
+
 def _parse_seed_decomposition(response_text: str) -> list[dict[str, str]]:
     """Parse DOMAIN:/PURPOSE: pairs from a SEED_DECOMPOSITION response."""
     domains: list[dict[str, str]] = []
@@ -875,6 +1201,8 @@ class CrankshaftMainWindow(QMainWindow):
         self.v7_3_embedding_failures: list[dict[str, Any]] = []
         self.v7_5_retrieval_failures: list[dict[str, Any]] = []
         self.v7_5_retrieval_event_records: list[dict[str, Any]] = []
+        self.v7_8_synthesis_retrieval_failures: list[dict[str, Any]] = []
+        self.v7_8_synthesis_retrieval_event_records: list[dict[str, Any]] = []
         self.handler_registry = None
         self.handler_registry_blocking_flags = []
         self.rebuild_handler_registry()
@@ -1067,6 +1395,7 @@ class CrankshaftMainWindow(QMainWindow):
             build_crankshaft_handler_registry(
                 ollama_config=getattr(self, "ollama_config", None),
                 leaf_retrieval_packet_builder=self._build_v7_5_retrieval_packet,
+                synthesis_retrieval_packet_builder=self._build_v7_8_synthesis_packet,
             )
         )
 
@@ -1790,6 +2119,213 @@ class CrankshaftMainWindow(QMainWindow):
 
         return packet
 
+    def _v7_8_chainmail_scope_node_keys(
+        self,
+        node: Any,
+        tree: Any,
+    ) -> set[str]:
+        map_panel = getattr(self, "map_panel", None)
+        fallback_tree = getattr(map_panel, "tree", None)
+        runtime_node, runtime_tree = _v7_8_resolve_node_and_tree_for_scope(
+            node=node,
+            tree=tree,
+            fallback_tree=fallback_tree,
+        )
+
+        return _v7_8_chainmail_scope_node_keys_for_tree(
+            node=runtime_node,
+            tree=runtime_tree,
+        )
+
+    def _record_v7_8_synthesis_retrieval_failure(
+        self,
+        *,
+        packet: dict[str, Any],
+    ) -> None:
+        failure_record = {
+            "v7_8_synthesis_retrieval_failure": True,
+            "query_node_key": str(packet.get("query_node_key", "") or ""),
+            "scope_node_keys": list(packet.get("scope_node_keys", []) or []),
+            "global_step_count": self.global_step_count,
+            "runtime_cycle_count": self.runtime_cycle_count,
+            "message": str(packet.get("failure_message", "") or ""),
+        }
+        self.v7_8_synthesis_retrieval_failures.append(failure_record)
+        print(
+            "[V7.8 synthesis retrieval failure] "
+            f"node={failure_record['query_node_key']} "
+            f"message={failure_record['message']}"
+        )
+
+    def _build_v7_8_synthesis_packet(
+        self,
+        node: Any,
+        tree: Any,
+    ) -> dict[str, Any]:
+        local_trunk_store: TrunkStore | None = None
+        packet: dict[str, Any] | None = None
+        map_panel = getattr(self, "map_panel", None)
+        fallback_tree = getattr(map_panel, "tree", None)
+        runtime_node, runtime_tree = _v7_8_resolve_node_and_tree_for_scope(
+            node=node,
+            tree=tree,
+            fallback_tree=fallback_tree,
+        )
+
+        try:
+            local_trunk_store = TrunkStore(self.trunk_store.db_path)
+            packet = _build_v7_8_synthesis_packet_from_store(
+                trunk_store=local_trunk_store,
+                node=runtime_node,
+                tree=runtime_tree,
+                global_step_count=self.global_step_count,
+                runtime_cycle_count=self.runtime_cycle_count,
+            )
+        except Exception as exc:
+            scope_node_keys = self._v7_8_chainmail_scope_node_keys(
+                runtime_node,
+                runtime_tree,
+            )
+            packet = _v7_8_empty_synthesis_packet(
+                query_node_key=_v7_8_node_key(runtime_node),
+                scope_node_keys=scope_node_keys,
+                failure=True,
+                failure_message=str(exc),
+                global_step_count=self.global_step_count,
+                runtime_cycle_count=self.runtime_cycle_count,
+            )
+        finally:
+            if local_trunk_store is not None:
+                try:
+                    local_trunk_store.close()
+                except Exception as exc:
+                    if packet is None or not bool(packet.get("failure", False)):
+                        scope_node_keys = self._v7_8_chainmail_scope_node_keys(
+                            runtime_node,
+                            runtime_tree,
+                        )
+                        packet = _v7_8_empty_synthesis_packet(
+                            query_node_key=_v7_8_node_key(runtime_node),
+                            scope_node_keys=scope_node_keys,
+                            failure=True,
+                            failure_message=(
+                                "synthesis retrieval connection close failed: "
+                                f"{exc}"
+                            ),
+                            global_step_count=self.global_step_count,
+                            runtime_cycle_count=self.runtime_cycle_count,
+                        )
+
+        if packet is None:
+            scope_node_keys = self._v7_8_chainmail_scope_node_keys(
+                runtime_node,
+                runtime_tree,
+            )
+            packet = _v7_8_empty_synthesis_packet(
+                query_node_key=_v7_8_node_key(runtime_node),
+                scope_node_keys=scope_node_keys,
+                failure=True,
+                failure_message="synthesis packet builder returned no packet",
+                global_step_count=self.global_step_count,
+                runtime_cycle_count=self.runtime_cycle_count,
+            )
+
+        if bool(packet.get("failure", False)):
+            self._record_v7_8_synthesis_retrieval_failure(packet=packet)
+
+        if int(packet.get("commitment_count", 0) or 0) > 0:
+            event_record = {
+                "v7_8_synthesis_retrieval_event": True,
+                "query_node_key": str(packet.get("query_node_key", "") or ""),
+                "scope_node_keys": list(packet.get("scope_node_keys", []) or []),
+                "children_count": int(packet.get("children_count", 0) or 0),
+                "siblings_count": int(packet.get("siblings_count", 0) or 0),
+                "commitment_count": int(packet.get("commitment_count", 0) or 0),
+                "global_step_count": self.global_step_count,
+                "runtime_cycle_count": self.runtime_cycle_count,
+            }
+            self.v7_8_synthesis_retrieval_event_records.append(event_record)
+
+        return packet
+        local_trunk_store: TrunkStore | None = None
+        packet: dict[str, Any] | None = None
+
+        try:
+            local_trunk_store = TrunkStore(self.trunk_store.db_path)
+            packet = _build_v7_8_synthesis_packet_from_store(
+                trunk_store=local_trunk_store,
+                node=node,
+                tree=tree,
+                global_step_count=self.global_step_count,
+                runtime_cycle_count=self.runtime_cycle_count,
+            )
+        except Exception as exc:
+            scope_node_keys = self._v7_8_chainmail_scope_node_keys(
+                node,
+                tree,
+            )
+            packet = _v7_8_empty_synthesis_packet(
+                query_node_key=_v7_8_node_key(node),
+                scope_node_keys=scope_node_keys,
+                failure=True,
+                failure_message=str(exc),
+                global_step_count=self.global_step_count,
+                runtime_cycle_count=self.runtime_cycle_count,
+            )
+        finally:
+            if local_trunk_store is not None:
+                try:
+                    local_trunk_store.close()
+                except Exception as exc:
+                    if packet is None or not bool(packet.get("failure", False)):
+                        scope_node_keys = self._v7_8_chainmail_scope_node_keys(
+                            node,
+                            tree,
+                        )
+                        packet = _v7_8_empty_synthesis_packet(
+                            query_node_key=_v7_8_node_key(node),
+                            scope_node_keys=scope_node_keys,
+                            failure=True,
+                            failure_message=(
+                                "synthesis retrieval connection close failed: "
+                                f"{exc}"
+                            ),
+                            global_step_count=self.global_step_count,
+                            runtime_cycle_count=self.runtime_cycle_count,
+                        )
+
+        if packet is None:
+            scope_node_keys = self._v7_8_chainmail_scope_node_keys(
+                node,
+                tree,
+            )
+            packet = _v7_8_empty_synthesis_packet(
+                query_node_key=_v7_8_node_key(node),
+                scope_node_keys=scope_node_keys,
+                failure=True,
+                failure_message="synthesis packet builder returned no packet",
+                global_step_count=self.global_step_count,
+                runtime_cycle_count=self.runtime_cycle_count,
+            )
+
+        if bool(packet.get("failure", False)):
+            self._record_v7_8_synthesis_retrieval_failure(packet=packet)
+
+        if int(packet.get("commitment_count", 0) or 0) > 0:
+            event_record = {
+                "v7_8_synthesis_retrieval_event": True,
+                "query_node_key": str(packet.get("query_node_key", "") or ""),
+                "scope_node_keys": list(packet.get("scope_node_keys", []) or []),
+                "children_count": int(packet.get("children_count", 0) or 0),
+                "siblings_count": int(packet.get("siblings_count", 0) or 0),
+                "commitment_count": int(packet.get("commitment_count", 0) or 0),
+                "global_step_count": self.global_step_count,
+                "runtime_cycle_count": self.runtime_cycle_count,
+            }
+            self.v7_8_synthesis_retrieval_event_records.append(event_record)
+
+        return packet
+
     def handle_save_run_capture_requested(self) -> None:
         packet = make_crankshaft_run_capture(
             runtime_history_state=self.runtime_history_state,
@@ -1834,6 +2370,18 @@ class CrankshaftMainWindow(QMainWindow):
                 "v7_5_retrieval_failures": len(self.v7_5_retrieval_failures),
                 "v7_5_retrieval_failure_records": list(
                     self.v7_5_retrieval_failures
+                ),
+                "v7_8_synthesis_retrieval_events": len(
+                    self.v7_8_synthesis_retrieval_event_records
+                ),
+                "v7_8_synthesis_retrieval_event_records": list(
+                    self.v7_8_synthesis_retrieval_event_records
+                ),
+                "v7_8_synthesis_retrieval_failures": len(
+                    self.v7_8_synthesis_retrieval_failures
+                ),
+                "v7_8_synthesis_retrieval_failure_records": list(
+                    self.v7_8_synthesis_retrieval_failures
                 ),
                 "loop_complete": getattr(
                     self.step_carryforward_state,

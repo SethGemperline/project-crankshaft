@@ -1624,6 +1624,105 @@ def build_child_proposal_prompt(
         blocking_flags=blockers,
     )
 
+def _v7_8_synthesis_packet_commitments(
+    synthesis_packet: Any,
+    packet_key: str,
+) -> list[dict[str, str]]:
+    if not isinstance(synthesis_packet, dict):
+        return []
+
+    commitments: list[dict[str, str]] = []
+
+    for raw_commitment in list(synthesis_packet.get(packet_key, []) or []):
+        if not isinstance(raw_commitment, dict):
+            continue
+
+        text = _clean_text(
+            raw_commitment.get("text")
+            or raw_commitment.get("full_text")
+            or raw_commitment.get("text_snippet")
+            or ""
+        )
+
+        if not text:
+            continue
+
+        node_key = _clean_text(raw_commitment.get("node_key", ""))
+        node_label = _clean_text(
+            raw_commitment.get("node_label")
+            or raw_commitment.get("label")
+            or node_key
+        )
+
+        commitments.append(
+            {
+                "node_key": node_key,
+                "node_label": node_label,
+                "text": text,
+            }
+        )
+
+    return commitments
+
+
+def _v7_8_synthesis_packet_block_lines(
+    *,
+    child_commitments: list[dict[str, str]],
+    sibling_commitments: list[dict[str, str]],
+) -> list[str]:
+    lines: list[str] = []
+
+    if child_commitments:
+        lines.extend(
+            [
+                "",
+                "=== FULL REASONING FROM YOUR CHILDREN ===",
+                "The complete reasoning each of your children produced. Reconcile",
+                "these into a synthesis that moves together. Resolve tensions",
+                "between them. This is your task: unify your children's work.",
+                "",
+            ]
+        )
+
+        for commitment in child_commitments:
+            label = (
+                _clean_text(commitment.get("node_label", ""))
+                or _clean_text(commitment.get("node_key", ""))
+                or "child"
+            )
+            lines.append(f"[child: {label}]")
+            lines.append(_clean_text(commitment.get("text", "")))
+            lines.append("")
+
+        lines.append("=== END CHILDREN REASONING ===")
+
+    if sibling_commitments:
+        lines.extend(
+            [
+                "",
+                "=== ESTABLISHED REASONING FROM RELATED WORK ===",
+                "Reasoning established by parallel domains at your level. Stay",
+                "consistent with the facts and decisions here. Do not contradict",
+                "them. This is context for consistency, not material to reconcile.",
+                "",
+            ]
+        )
+
+        for commitment in sibling_commitments:
+            label = (
+                _clean_text(commitment.get("node_label", ""))
+                or _clean_text(commitment.get("node_key", ""))
+                or "related"
+            )
+            lines.append(f"[related: {label}]")
+            lines.append(_clean_text(commitment.get("text", "")))
+            lines.append("")
+
+        lines.append("=== END RELATED REASONING ===")
+
+    return lines
+
+
 def build_answer_synthesis_prompt(
     *,
     node: Any,
@@ -1637,6 +1736,7 @@ def build_answer_synthesis_prompt(
     parallel_coherence_review: str = "",
     child_nodes: Optional[list[Any]] = None,
     child_contribution_index: Optional[list[dict[str, Any]]] = None,
+    synthesis_packet: Any = None,
     organic_growth_active: bool = False,
 ) -> CrankshaftPromptBuildResult:
     """
@@ -1662,6 +1762,18 @@ def build_answer_synthesis_prompt(
     cleaned_parallel_coherence_review = _clean_text(parallel_coherence_review)
     child_nodes = list(child_nodes or [])
     child_contribution_index = list(child_contribution_index or [])
+    v7_8_child_commitments = _v7_8_synthesis_packet_commitments(
+        synthesis_packet,
+        "children_commitments",
+    )
+    v7_8_sibling_commitments = _v7_8_synthesis_packet_commitments(
+        synthesis_packet,
+        "sibling_commitments",
+    )
+    v7_8_synthesis_packet_lines = _v7_8_synthesis_packet_block_lines(
+        child_commitments=v7_8_child_commitments,
+        sibling_commitments=v7_8_sibling_commitments,
+    )
     root_coverage_lines: list[str] = []
 
     if not cleaned_interpretation:
@@ -1698,6 +1810,14 @@ def build_answer_synthesis_prompt(
                     "",
                 ]
             )
+
+    if v7_8_synthesis_packet_lines:
+        result_section_lines.extend(
+            [
+                *v7_8_synthesis_packet_lines,
+                "",
+            ]
+        )
 
     if cleaned_parallel_coherence_review:
         result_section_lines.extend(
@@ -1818,6 +1938,11 @@ def build_answer_synthesis_prompt(
             "v6_9_1_completion_suppressed": bool(
                 is_root and organic_growth_active
             ),
+            "v7_8_synthesis_packet_supported": True,
+            "v7_8_children_block_included": bool(v7_8_child_commitments),
+            "v7_8_siblings_block_included": bool(v7_8_sibling_commitments),
+            "v7_8_children_count": len(v7_8_child_commitments),
+            "v7_8_siblings_count": len(v7_8_sibling_commitments),
         },
     )
 

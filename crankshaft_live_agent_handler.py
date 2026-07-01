@@ -132,6 +132,7 @@ CRANKSHAFT_CONSUME_COHERENCE_REVIEW_BLOCKED_REF = (
 
 LiveFallbackHandler: TypeAlias = Callable[[Any], ObjectiveAgentRuntimeStepHandlerResult]
 RetrievalPacketBuilder: TypeAlias = Callable[[Any], dict[str, Any]]
+SynthesisPacketBuilder: TypeAlias = Callable[[Any, Any], dict[str, Any]]
 
 
 @dataclass(frozen=True)
@@ -2234,6 +2235,7 @@ def make_live_answer_synthesis_handler(
     fallback_handler: Optional[LiveFallbackHandler] = None,
     transport: Optional[ProviderGenerateTransport] = None,
     model_check_transport: Optional[ProviderModelCheckTransport] = None,
+    synthesis_retrieval_packet_builder: Optional[SynthesisPacketBuilder] = None,
 ) -> ObjectiveAgentRuntimeStepHandler:
     """
     Build an executor-compatible answer_uphill synthesis handler.
@@ -2468,6 +2470,42 @@ def make_live_answer_synthesis_handler(
         if not organic_growth_active_source:
             organic_growth_active_source = "not_detected"
 
+        synthesis_packet: Optional[dict[str, Any]] = None
+
+        if synthesis_retrieval_packet_builder is not None:
+            synthesis_packet_node = objective_node
+
+            if objective_tree is not None:
+                nodes_by_id = getattr(objective_tree, "nodes_by_id", {}) or {}
+
+                if isinstance(nodes_by_id, dict):
+                    synthesis_packet_node = (
+                        nodes_by_id.get(objective_node.objective_node_id)
+                        or objective_node
+                    )
+
+            try:
+                synthesis_packet = synthesis_retrieval_packet_builder(
+                    synthesis_packet_node,
+                    objective_tree,
+                )
+            except Exception as exc:
+                synthesis_packet = {
+                    "v7_8_synthesis_packet": True,
+                    "query_node_key": _clean_text(
+                        getattr(objective_node, "objective_node_id", "")
+                    ),
+                    "scope_node_keys": [],
+                    "children_commitments": [],
+                    "sibling_commitments": [],
+                    "children_count": 0,
+                    "siblings_count": 0,
+                    "commitment_count": 0,
+                    "skipped_reason": "synthesis_packet_builder_exception",
+                    "failure": True,
+                    "failure_message": str(exc),
+                }
+
         prompt_result = build_answer_synthesis_prompt(
             node=objective_node,
             parent_node=parent_node,
@@ -2480,6 +2518,7 @@ def make_live_answer_synthesis_handler(
             parallel_coherence_review=parallel_coherence_review,
             child_nodes=child_nodes,
             child_contribution_index=child_contribution_index,
+            synthesis_packet=synthesis_packet,
             organic_growth_active=organic_growth_active,
         )
         prompt_blockers = validate_crankshaft_prompt_build_result(prompt_result)
@@ -2514,6 +2553,7 @@ def make_live_answer_synthesis_handler(
                 "parent_node_id": getattr(parent_node, "objective_node_id", ""),
                 "parent_node_label": getattr(parent_node, "label", ""),
                 "child_result_count": len(child_results),
+                "v7_8_synthesis_packet_present": bool(synthesis_packet),
             },
             prompt_ref=(
                 f"{_clean_text(getattr(step, 'step_id', 'live_answer_synthesis'))}"
@@ -2701,6 +2741,38 @@ def make_live_answer_synthesis_handler(
                         is_root_node
                         and organic_growth_active
                         and completion_text
+                    ),
+                    "v7_8_synthesis_packet": dict(synthesis_packet or {}),
+                    "v7_8_synthesis_packet_present": bool(synthesis_packet),
+                    "v7_8_children_block_included": bool(
+                        getattr(
+                            prompt_result.prompt_record,
+                            "metadata",
+                            {},
+                        ).get("v7_8_children_block_included", False)
+                    ),
+                    "v7_8_siblings_block_included": bool(
+                        getattr(
+                            prompt_result.prompt_record,
+                            "metadata",
+                            {},
+                        ).get("v7_8_siblings_block_included", False)
+                    ),
+                    "v7_8_children_count": int(
+                        getattr(
+                            prompt_result.prompt_record,
+                            "metadata",
+                            {},
+                        ).get("v7_8_children_count", 0)
+                        or 0
+                    ),
+                    "v7_8_siblings_count": int(
+                        getattr(
+                            prompt_result.prompt_record,
+                            "metadata",
+                            {},
+                        ).get("v7_8_siblings_count", 0)
+                        or 0
                     ),
                     "loop_complete": bool(loop_complete),
                     "loop_complete_reason": completion_reason,

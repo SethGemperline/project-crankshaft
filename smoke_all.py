@@ -160,6 +160,11 @@ SMOKE_TESTS = [
     ("V5.47.y live proposal review pause", "v5_47_y_live_proposal_review_pause_tests.py"),
     ("V5.58 full cycle regression", "v5_58_full_cycle_regression_tests.py"),
     ("V7.7 leaf coherence guard", "v7_7_leaf_coherence_guard_smoke.py"),
+    ("V7.8 chainmail scope resolver", "v7_8_chainmail_scope_smoke.py"),
+    ("V7.8 synthesis packet", "v7_8_synthesis_packet_smoke.py"),
+    ("V7.8 synthesis prompt", "v7_8_synthesis_prompt_smoke.py"),
+    ("V7.8 synthesis packet", "v7_8_synthesis_packet_smoke.py"),
+    ("V7.8 synthesis packet UI fallback", "v7_8_synthesis_packet_ui_fallback_smoke.py"),
 ]
 
 
