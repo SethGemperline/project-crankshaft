@@ -166,6 +166,7 @@ SMOKE_TESTS = [
     ("V7.8 synthesis packet UI fallback", "v7_8_synthesis_packet_ui_fallback_smoke.py"),
     ("V7.9 compact diagnostic corpse", "v7_9_compact_corpse_smoke.py"),
     ("V7.10 seed child visibility", "v7_10_seed_child_visibility_smoke.py"),
+    ("V7.10.1 seed diagnostic capture", "v7_10_1_seed_diagnostic_capture_smoke.py"),
 ]
 
 

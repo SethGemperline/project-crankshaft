@@ -548,15 +548,30 @@ def _build_seed_growth_events(full_capture: dict[str, Any]) -> dict[str, Any]:
             continue
 
         children_added = entry.get("v6_19_children_added")
-        proposed_children = _extract_proposed_children_from_known_keys(entry)
+        v7_10_1_proposed_children = entry.get(
+            "v7_10_1_parsed_proposed_children"
+        )
+        legacy_proposed_children = _extract_proposed_children_from_known_keys(entry)
 
-        if not proposed_children:
-            proposed_children_value: Any = unavailable(
+        if isinstance(v7_10_1_proposed_children, list):
+            proposed_children_value: Any = _json_safe_copy(
+                v7_10_1_proposed_children
+            )
+            proposed_children_source = "v7_10_1_parsed_proposed_children"
+        elif legacy_proposed_children:
+            proposed_children_value = legacy_proposed_children
+            proposed_children_source = "legacy_known_keys"
+        else:
+            proposed_children_value = unavailable(
                 "exact proposed child labels/purposes not present in source event",
                 field="seed_growth_events.proposed_children",
             )
-        else:
-            proposed_children_value = proposed_children
+            proposed_children_source = "unavailable"
+
+        target_branch = (
+            _clean_text(entry.get("v7_10_1_parsed_target_branch", ""))
+            or _clean_text(entry.get("v6_19_target_branch", ""))
+        )
 
         event_record = {
             "global_step": entry.get(
@@ -570,7 +585,7 @@ def _build_seed_growth_events(full_capture: dict[str, Any]) -> dict[str, Any]:
             "node_id": entry.get("node_id", ""),
             "node_label": entry.get("node_label", ""),
             "result_ref": entry.get("result_ref", ""),
-            "target_branch": entry.get("v6_19_target_branch", ""),
+            "target_branch": target_branch,
             "children_added": (
                 children_added
                 if children_added is not None
@@ -580,6 +595,7 @@ def _build_seed_growth_events(full_capture: dict[str, Any]) -> dict[str, Any]:
                 )
             ),
             "proposed_children": proposed_children_value,
+            "proposed_children_source": proposed_children_source,
             "blocking_flags": _json_safe_copy(
                 _list_or_empty(entry.get("blocking_flags"))
             ),
@@ -588,7 +604,94 @@ def _build_seed_growth_events(full_capture: dict[str, Any]) -> dict[str, Any]:
             ),
         }
 
-        if int(children_added or 0) == 0 and entry.get("v6_19_seed_conductor"):
+        if entry.get("v7_10_1_seed_diagnostic_capture"):
+            event_record["v7_10_1_seed_diagnostic_capture"] = True
+            event_record["raw_seed_response"] = _json_safe_copy(
+                entry.get(
+                    "v7_10_1_raw_seed_response",
+                    unavailable(
+                        "raw Seed response missing from V7.10.1 source event",
+                        field="v7_10_1_raw_seed_response",
+                    ),
+                )
+            )
+            event_record["raw_seed_response_chars"] = entry.get(
+                "v7_10_1_raw_seed_response_chars",
+                unavailable(
+                    "raw Seed response character count missing",
+                    field="v7_10_1_raw_seed_response_chars",
+                ),
+            )
+            event_record["parsed_target_branch"] = _json_safe_copy(
+                entry.get(
+                    "v7_10_1_parsed_target_branch",
+                    unavailable(
+                        "parsed target branch missing from V7.10.1 source event",
+                        field="v7_10_1_parsed_target_branch",
+                    ),
+                )
+            )
+            event_record["existing_children_snapshot"] = _json_safe_copy(
+                entry.get(
+                    "v7_10_1_existing_children_snapshot",
+                    unavailable(
+                        "existing children snapshot missing from V7.10.1 source event",
+                        field="v7_10_1_existing_children_snapshot",
+                    ),
+                )
+            )
+            event_record["prompt_flags_present"] = _json_safe_copy(
+                entry.get(
+                    "v7_10_1_prompt_flags_present",
+                    unavailable(
+                        "prompt flags missing from V7.10.1 source event",
+                        field="v7_10_1_prompt_flags_present",
+                    ),
+                )
+            )
+            event_record["prompt_text_excerpt"] = _json_safe_copy(
+                entry.get(
+                    "v7_10_1_prompt_text_excerpt",
+                    unavailable(
+                        "prompt text excerpt missing from V7.10.1 source event",
+                        field="v7_10_1_prompt_text_excerpt",
+                    ),
+                )
+            )
+            event_record["prompt_text_chars"] = entry.get(
+                "v7_10_1_prompt_text_chars",
+                unavailable(
+                    "prompt text character count missing",
+                    field="v7_10_1_prompt_text_chars",
+                ),
+            )
+            event_record["apply_outcome"] = _json_safe_copy(
+                entry.get(
+                    "v7_10_1_apply_outcome",
+                    unavailable(
+                        "apply outcome missing from V7.10.1 source event",
+                        field="v7_10_1_apply_outcome",
+                    ),
+                )
+            )
+            event_record["diagnostic_bounds"] = _json_safe_copy(
+                entry.get(
+                    "v7_10_1_diagnostic_bounds",
+                    unavailable(
+                        "diagnostic bounds missing from V7.10.1 source event",
+                        field="v7_10_1_diagnostic_bounds",
+                    ),
+                )
+            )
+        else:
+            event_record["v7_10_1_seed_diagnostic_capture"] = False
+
+        try:
+            numeric_children_added = int(children_added or 0)
+        except (TypeError, ValueError):
+            numeric_children_added = 0
+
+        if numeric_children_added == 0 and entry.get("v6_19_seed_conductor"):
             event_record["apply_zero_reason"] = _seed_apply_zero_reason(entry)
 
         seed_events.append(event_record)
@@ -598,7 +701,6 @@ def _build_seed_growth_events(full_capture: dict[str, Any]) -> dict[str, Any]:
         "count": len(seed_events),
         "items": seed_events,
     }
-
 
 def _build_duplicate_candidates(full_capture: dict[str, Any]) -> dict[str, Any]:
     state = _branch_state(full_capture)

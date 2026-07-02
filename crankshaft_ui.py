@@ -132,6 +132,372 @@ def _v6_17_clean_text(value: Any) -> str:
     return str(value or "").strip()
 
 
+V7_10_1_RAW_SEED_RESPONSE_MAX_CHARS = 3000
+V7_10_1_PROMPT_EXCERPT_MAX_CHARS = 3000
+V7_10_1_CHILD_PURPOSE_MAX_CHARS = 1000
+V7_10_1_EXISTING_CHILD_PURPOSE_MAX_CHARS = 120
+
+
+def _v7_10_1_bounded_text(value: Any, max_chars: int) -> str:
+    text = _v6_17_clean_text(value)
+    safe_max_chars = max(1, int(max_chars or 1))
+
+    if len(text) <= safe_max_chars:
+        return text
+
+    suffix = "..."
+    available_chars = max(1, safe_max_chars - len(suffix))
+
+    return text[:available_chars].rstrip() + suffix
+
+
+def _v7_10_1_node_label(node: Any, fallback: str = "") -> str:
+    if node is None:
+        return _v6_17_clean_text(fallback)
+
+    if isinstance(node, dict):
+        return _v6_17_clean_text(
+            node.get("label")
+            or node.get("node_label")
+            or node.get("objective_label")
+            or fallback
+        )
+
+    return _v6_17_clean_text(
+        getattr(node, "label", "")
+        or getattr(node, "node_label", "")
+        or getattr(node, "objective_label", "")
+        or fallback
+    )
+
+
+def _v7_10_1_node_description(node: Any) -> str:
+    if node is None:
+        return ""
+
+    if isinstance(node, dict):
+        return _v6_17_clean_text(
+            node.get("description")
+            or node.get("purpose")
+            or node.get("objective")
+            or node.get("task_description")
+            or ""
+        )
+
+    return _v6_17_clean_text(
+        getattr(node, "description", "")
+        or getattr(node, "purpose", "")
+        or getattr(node, "objective", "")
+        or getattr(node, "task_description", "")
+        or ""
+    )
+
+
+def _v7_10_1_node_child_ids(node: Any) -> list[str]:
+    if node is None:
+        return []
+
+    if isinstance(node, dict):
+        raw_child_ids = (
+            node.get("child_objective_node_ids")
+            or node.get("child_node_ids")
+            or []
+        )
+    else:
+        raw_child_ids = (
+            getattr(node, "child_objective_node_ids", None)
+            or getattr(node, "child_node_ids", None)
+            or []
+        )
+
+    return [
+        _v6_17_clean_text(child_id)
+        for child_id in list(raw_child_ids or [])
+        if _v6_17_clean_text(child_id)
+    ]
+
+
+def _v7_10_1_nodes_by_id(tree: Any) -> dict[str, Any]:
+    if tree is None:
+        return {}
+
+    if isinstance(tree, dict):
+        nodes_by_id = tree.get("nodes_by_id") or tree.get("node_by_id") or {}
+    else:
+        nodes_by_id = (
+            getattr(tree, "nodes_by_id", None)
+            or getattr(tree, "node_by_id", None)
+            or {}
+        )
+
+    if isinstance(nodes_by_id, dict):
+        return nodes_by_id
+
+    return {}
+
+
+def _v7_10_1_prompt_record_metadata(prompt_record: Any) -> dict[str, Any]:
+    if prompt_record is None:
+        return {}
+
+    if isinstance(prompt_record, dict):
+        metadata = prompt_record.get("metadata", {}) or {}
+
+        if isinstance(metadata, dict):
+            return metadata
+
+        return {}
+
+    metadata = getattr(prompt_record, "metadata", None)
+
+    if isinstance(metadata, dict):
+        return metadata
+
+    if hasattr(prompt_record, "to_dict") and callable(prompt_record.to_dict):
+        return _v7_10_1_prompt_record_metadata(prompt_record.to_dict())
+
+    return {}
+
+
+def _v7_10_1_prompt_flags_present(prompt_record: Any) -> dict[str, bool]:
+    metadata = _v7_10_1_prompt_record_metadata(prompt_record)
+
+    return {
+        "v7_10_existing_children_shown": bool(
+            metadata.get("v7_10_existing_children_shown", False)
+        ),
+        "v7_10_no_duplicate_framing": bool(
+            metadata.get("v7_10_no_duplicate_framing", False)
+        ),
+        "v7_10_same_parent_duplicate_scope": bool(
+            metadata.get("v7_10_same_parent_duplicate_scope", False)
+        ),
+    }
+
+
+def _v7_10_1_seed_prompt_existing_children_snapshot(
+    *,
+    child_nodes: list[Any],
+    tree: Any,
+) -> dict[str, Any]:
+    nodes_by_id = _v7_10_1_nodes_by_id(tree)
+    branch_records: list[dict[str, Any]] = []
+    by_normalized_label: dict[str, dict[str, Any]] = {}
+
+    for branch_node in list(child_nodes or []):
+        branch_label = _v7_10_1_node_label(branch_node)
+        normalized_branch_label = _v6_19_normalize_seed_label(branch_label)
+        existing_children: list[dict[str, str]] = []
+
+        for child_id in _v7_10_1_node_child_ids(branch_node):
+            child_node = nodes_by_id.get(child_id)
+            child_label = _v7_10_1_node_label(child_node, child_id)
+
+            if not child_label:
+                continue
+
+            child_purpose = _v7_10_1_bounded_text(
+                _v7_10_1_node_description(child_node),
+                V7_10_1_EXISTING_CHILD_PURPOSE_MAX_CHARS,
+            )
+
+            existing_children.append(
+                {
+                    "label": child_label,
+                    "purpose": child_purpose or "[no purpose recorded]",
+                }
+            )
+
+        branch_record = {
+            "branch_label": branch_label,
+            "normalized_branch_label": normalized_branch_label,
+            "existing_child_count": len(existing_children),
+            "existing_child_labels": [
+                child["label"]
+                for child in existing_children
+            ],
+            "existing_children": existing_children,
+        }
+        branch_records.append(branch_record)
+
+        if normalized_branch_label:
+            by_normalized_label[normalized_branch_label] = branch_record
+
+    return {
+        "snapshot_scope": "seed_prompt_story_outline_branches",
+        "snapshot_source": "prompt_build_time",
+        "branch_count": len(branch_records),
+        "branches": branch_records,
+        "by_normalized_branch_label": by_normalized_label,
+    }
+
+
+def _v7_10_1_proposed_children_from_payload(
+    payload: dict[str, Any],
+) -> list[dict[str, str]]:
+    raw_children = payload.get("proposed_children")
+
+    if not isinstance(raw_children, list):
+        parse_result = payload.get("parse_result", {}) or {}
+
+        if isinstance(parse_result, dict):
+            raw_children = parse_result.get("proposed_children")
+
+    proposed_children: list[dict[str, str]] = []
+
+    for child in list(raw_children or []):
+        if not isinstance(child, dict):
+            continue
+
+        label = _v6_17_clean_text(
+            child.get("label")
+            or child.get("child_label")
+            or child.get("node_label")
+            or ""
+        )
+
+        if not label:
+            continue
+
+        proposed_children.append(
+            {
+                "label": label,
+                "purpose": _v7_10_1_bounded_text(
+                    child.get("purpose")
+                    or child.get("description")
+                    or child.get("child_purpose")
+                    or "",
+                    V7_10_1_CHILD_PURPOSE_MAX_CHARS,
+                ),
+            }
+        )
+
+    return proposed_children
+
+
+def _v7_10_1_target_existing_children_snapshot(
+    *,
+    target_branch: str,
+    payload: dict[str, Any],
+    prompt_context: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    prompt_context = prompt_context or {}
+    snapshots = (
+        payload.get("v7_10_1_branch_existing_children_snapshots")
+        or prompt_context.get("v7_10_1_branch_existing_children_snapshots")
+        or {}
+    )
+
+    if not isinstance(snapshots, dict):
+        snapshots = {}
+
+    normalized_target = _v6_19_normalize_seed_label(target_branch)
+    by_normalized = snapshots.get("by_normalized_branch_label", {})
+
+    if isinstance(by_normalized, dict) and normalized_target in by_normalized:
+        record = by_normalized.get(normalized_target)
+
+        if isinstance(record, dict):
+            return {
+                "available": True,
+                "snapshot_source": "prompt_build_time",
+                "target_branch": target_branch,
+                "normalized_target_branch": normalized_target,
+                "branch_label": record.get("branch_label", ""),
+                "existing_child_count": record.get("existing_child_count", 0),
+                "existing_child_labels": list(
+                    record.get("existing_child_labels", []) or []
+                ),
+                "existing_children": list(record.get("existing_children", []) or []),
+            }
+
+    return {
+        "available": False,
+        "snapshot_source": "prompt_build_time",
+        "target_branch": target_branch,
+        "normalized_target_branch": normalized_target,
+        "reason": (
+            "missing_target_branch"
+            if not normalized_target
+            else "target_branch_snapshot_not_found"
+        ),
+        "available_branch_labels": [
+            branch.get("branch_label", "")
+            for branch in list(snapshots.get("branches", []) or [])
+            if isinstance(branch, dict)
+        ],
+    }
+
+
+def _v7_10_1_seed_diagnostic_record(
+    *,
+    payload: dict[str, Any],
+    prompt_context: dict[str, Any] | None = None,
+    apply_outcome: str,
+    apply_reason: str = "",
+    children_added: int = 0,
+) -> dict[str, Any]:
+    prompt_context = prompt_context or {}
+    raw_text = _v6_17_clean_text(payload.get("raw_text", ""))
+    prompt_text = _v6_17_clean_text(payload.get("prompt_text", ""))
+    prompt_record = payload.get("prompt_record", {}) or {}
+    parse_result = payload.get("parse_result", {}) or {}
+
+    if not isinstance(parse_result, dict):
+        parse_result = {}
+
+    target_branch = _v6_17_clean_text(
+        payload.get("target_branch", "")
+        or parse_result.get("target_branch", "")
+    )
+    proposed_children = _v7_10_1_proposed_children_from_payload(payload)
+
+    prompt_flags = payload.get("v7_10_1_prompt_flags_present")
+
+    if not isinstance(prompt_flags, dict):
+        prompt_flags = _v7_10_1_prompt_flags_present(prompt_record)
+
+    return {
+        "v7_10_1_seed_diagnostic_capture": True,
+        "v7_10_1_raw_seed_response": _v7_10_1_bounded_text(
+            raw_text,
+            V7_10_1_RAW_SEED_RESPONSE_MAX_CHARS,
+        ),
+        "v7_10_1_raw_seed_response_chars": len(raw_text),
+        "v7_10_1_parsed_target_branch": target_branch,
+        "v7_10_1_parsed_proposed_children": proposed_children,
+        "v7_10_1_parsed_proposed_child_count": len(proposed_children),
+        "v7_10_1_existing_children_snapshot": (
+            _v7_10_1_target_existing_children_snapshot(
+                target_branch=target_branch,
+                payload=payload,
+                prompt_context=prompt_context,
+            )
+        ),
+        "v7_10_1_prompt_flags_present": dict(prompt_flags),
+        "v7_10_1_prompt_text_excerpt": _v7_10_1_bounded_text(
+            prompt_text,
+            V7_10_1_PROMPT_EXCERPT_MAX_CHARS,
+        ),
+        "v7_10_1_prompt_text_chars": len(prompt_text),
+        "v7_10_1_apply_outcome": {
+            "outcome": _v6_17_clean_text(apply_outcome),
+            "reason": _v6_17_clean_text(apply_reason),
+            "children_added": int(children_added or 0),
+            "blocking_flags": list(payload.get("blocking_flags", []) or []),
+            "warning_flags": list(payload.get("warning_flags", []) or []),
+        },
+        "v7_10_1_diagnostic_bounds": {
+            "raw_seed_response_max_chars": V7_10_1_RAW_SEED_RESPONSE_MAX_CHARS,
+            "prompt_excerpt_max_chars": V7_10_1_PROMPT_EXCERPT_MAX_CHARS,
+            "parsed_child_purpose_max_chars": V7_10_1_CHILD_PURPOSE_MAX_CHARS,
+            "existing_child_purpose_max_chars": (
+                V7_10_1_EXISTING_CHILD_PURPOSE_MAX_CHARS
+            ),
+        },
+    }
+
+
 def _v7_5_node_query_parts(node: Any) -> tuple[str, str, str]:
     node_id = _v6_17_clean_text(
         getattr(node, "objective_node_id", "")
@@ -3683,6 +4049,10 @@ class CrankshaftMainWindow(QMainWindow):
 
         child_nodes = self._v6_19_story_outline_child_nodes(story_outline_node)
         child_labels = self._v6_19_story_outline_child_labels(story_outline_node)
+        existing_children_snapshot = _v7_10_1_seed_prompt_existing_children_snapshot(
+            child_nodes=child_nodes,
+            tree=tree,
+        )
 
         prompt_result = build_seed_conductor_prompt(
             seed_node=seed_node,
@@ -3703,6 +4073,10 @@ class CrankshaftMainWindow(QMainWindow):
                 "raw_text": "",
                 "prompt_text": prompt_result.prompt_text,
                 "prompt_record": prompt_result.prompt_record.to_dict(),
+                "v7_10_1_branch_existing_children_snapshots": existing_children_snapshot,
+                "v7_10_1_prompt_flags_present": (
+                    _v7_10_1_prompt_flags_present(prompt_result.prompt_record)
+                ),
                 "root_child_node_id": root_child_node_id,
                 "root_child_node_label": root_child_node_label,
                 "ready_answer_id": ready_answer_id,
@@ -3771,6 +4145,10 @@ class CrankshaftMainWindow(QMainWindow):
             "raw_text": raw_text,
             "prompt_text": prompt_result.prompt_text,
             "prompt_record": prompt_result.prompt_record.to_dict(),
+            "v7_10_1_branch_existing_children_snapshots": existing_children_snapshot,
+            "v7_10_1_prompt_flags_present": (
+                _v7_10_1_prompt_flags_present(prompt_result.prompt_record)
+            ),
             "provider_bridge_result": (
                 bridge_result.to_dict()
                 if hasattr(bridge_result, "to_dict")
@@ -4013,6 +4391,7 @@ class CrankshaftMainWindow(QMainWindow):
         blockers = list(payload.get("blocking_flags", []) or [])
         warnings = list(payload.get("warning_flags", []) or [])
         raw_text = _v6_17_clean_text(payload.get("raw_text", ""))
+        pending_seed_context = dict(self.pending_seed_conductor_context or {})
 
         seed_metadata["v6_19_seed_conductor"] = True
         seed_metadata["v6_19_last_seed_conductor_global_step"] = self.global_step_count
@@ -4039,6 +4418,13 @@ class CrankshaftMainWindow(QMainWindow):
                     "seed_conducted": False,
                     "blocking_flags": list(blockers),
                     "warning_flags": list(warnings),
+                    **_v7_10_1_seed_diagnostic_record(
+                        payload=payload,
+                        prompt_context=pending_seed_context,
+                        apply_outcome="blocked",
+                        apply_reason=reason,
+                        children_added=0,
+                    ),
                 },
             )
             self._v6_19_restore_runtime_after_seed_check(
@@ -4088,6 +4474,15 @@ class CrankshaftMainWindow(QMainWindow):
                     "blocking_flags": [
                         "v6_19_apply_seed_conductor_payload_added_zero_children"
                     ],
+                    **_v7_10_1_seed_diagnostic_record(
+                        payload=payload,
+                        prompt_context=pending_seed_context,
+                        apply_outcome="apply_zero",
+                        apply_reason=(
+                            "v6_19_apply_seed_conductor_payload_added_zero_children"
+                        ),
+                        children_added=0,
+                    ),
                 },
             )
             self._v6_19_restore_runtime_after_seed_check(
@@ -4117,12 +4512,19 @@ class CrankshaftMainWindow(QMainWindow):
         self._v6_19_update_latest_seed_check_history(
             seed_node=seed_node,
             result_ref="seed_conductor_result",
-            extra={
-                "v6_19_seed_conductor": True,
-                "seed_conducted": True,
-                "v6_19_children_added": added_count,
-                "v6_19_target_branch": seed_metadata["v6_19_target_branch"],
-            },
+                extra={
+                    "v6_19_seed_conductor": True,
+                    "seed_conducted": True,
+                    "v6_19_children_added": added_count,
+                    "v6_19_target_branch": seed_metadata["v6_19_target_branch"],
+                    **_v7_10_1_seed_diagnostic_record(
+                        payload=payload,
+                        prompt_context=pending_seed_context,
+                        apply_outcome="success",
+                        apply_reason="seed_conductor_success",
+                        children_added=added_count,
+                    ),
+                },
         )
         self._v6_19_restore_runtime_after_seed_check(
             root_child_node_id=root_child_node_id,
@@ -4166,6 +4568,20 @@ class CrankshaftMainWindow(QMainWindow):
                     "v6_19_seed_conductor": True,
                     "seed_conducted": False,
                     "blocking_flags": [message],
+                    **_v7_10_1_seed_diagnostic_record(
+                        payload={
+                            "succeeded": False,
+                            "blocking_flags": [message],
+                            "warning_flags": [],
+                            "raw_text": "",
+                        },
+                        prompt_context=dict(
+                            self.pending_seed_conductor_context or {}
+                        ),
+                        apply_outcome="failed",
+                        apply_reason=message,
+                        children_added=0,
+                    ),
                 },
             )
 
