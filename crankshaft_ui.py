@@ -467,6 +467,29 @@ def _v7_10_1_seed_diagnostic_record(
         "v7_10_1_parsed_target_branch": target_branch,
         "v7_10_1_parsed_proposed_children": proposed_children,
         "v7_10_1_parsed_proposed_child_count": len(proposed_children),
+        "v7_11_weigh_outcome": _v6_17_clean_text(
+            payload.get("v7_11_weigh_outcome", "")
+            or parse_result.get("v7_11_weigh_outcome", "")
+        ),
+        "v7_11_seed_mature_no_growth": bool(
+            payload.get("v7_11_seed_mature_no_growth", False)
+            or parse_result.get("v7_11_seed_mature_no_growth", False)
+        ),
+        "v7_11_mature_reason": _v6_17_clean_text(
+            payload.get("v7_11_mature_reason", "")
+            or parse_result.get("v7_11_mature_reason", "")
+        ),
+        "v7_11_deepen_target_child": (
+            payload.get("v7_11_deepen_target_child", None)
+        ),
+        "v7_11_deepen_target_child_label": _v6_17_clean_text(
+            payload.get("v7_11_deepen_target_child_label", "")
+            or parse_result.get("v7_11_deepen_target_child_label", "")
+            or parse_result.get("target_child", "")
+        ),
+        "v7_11_apply_blocking_flags": list(
+            payload.get("v7_11_apply_blocking_flags", []) or []
+        ),
         "v7_10_1_existing_children_snapshot": (
             _v7_10_1_target_existing_children_snapshot(
                 target_branch=target_branch,
@@ -1101,6 +1124,12 @@ def _parse_seed_conductor_output(
     """
     V6.19: Parse BRANCH:/CHILD:/PURPOSE: records from a SEED_GROWTH response.
 
+    V7.11: Support the Seed nucleus rewrite:
+    - SEED_GROWTH: NONE is a valid MATURE / no-growth success.
+    - OUTCOME: DEEPEN requires TARGET_CHILD and later applies under that child.
+    - OUTCOME: WIDEN preserves the old direct-branch growth path.
+    - Missing/malformed outcomes fail loudly instead of falling back to WIDEN.
+
     This parser validates candidate material only. It does not mutate the
     ObjectiveTree and does not promote raw provider output into trusted state.
     """
@@ -1113,11 +1142,15 @@ def _parse_seed_conductor_output(
     known_child_label_set = set(known_child_labels)
 
     target_branch = ""
+    target_child = ""
+    weigh_outcome = ""
+    mature_reason = ""
     proposed_children: list[dict[str, str]] = []
     current_child: Optional[dict[str, str]] = None
     blocking_flags: list[str] = []
     warning_flags: list[str] = []
     in_section = False
+    seed_growth_none = False
 
     for raw_line in raw_text.splitlines():
         line = raw_line.strip()
@@ -1129,7 +1162,14 @@ def _parse_seed_conductor_output(
             in_section = True
             remainder = line.split(":", 1)[1].strip()
 
-            if remainder.upper().startswith("BRANCH:"):
+            if _v6_19_normalize_seed_label(remainder) == "NONE":
+                seed_growth_none = True
+                weigh_outcome = "MATURE"
+                continue
+
+            if remainder.upper().startswith("OUTCOME:"):
+                line = remainder
+            elif remainder.upper().startswith("BRANCH:"):
                 line = remainder
             else:
                 continue
@@ -1137,10 +1177,26 @@ def _parse_seed_conductor_output(
         if not in_section:
             continue
 
+        if line.upper().startswith("OUTCOME:"):
+            weigh_outcome = _v6_19_normalize_seed_label(
+                line.split(":", 1)[1].strip()
+            )
+            continue
+
         if line.upper().startswith("BRANCH:"):
             target_branch = _v6_19_normalize_seed_label(
                 line.split(":", 1)[1].strip()
             )
+            continue
+
+        if line.upper().startswith("TARGET_CHILD:"):
+            target_child = _v6_19_normalize_seed_label(
+                line.split(":", 1)[1].strip()
+            )
+            continue
+
+        if line.upper().startswith("REASON:"):
+            mature_reason = _v6_17_clean_text(line.split(":", 1)[1].strip())
             continue
 
         if line.upper().startswith("CHILD:"):
@@ -1163,10 +1219,44 @@ def _parse_seed_conductor_output(
     if current_child is not None:
         proposed_children.append(current_child)
 
+    if seed_growth_none:
+        if proposed_children:
+            blocking_flags.append("v7_11_mature_no_growth_with_children")
+
+        return {
+            "succeeded": not blocking_flags,
+            "target_branch": "",
+            "target_child": "",
+            "proposed_children": [],
+            "child_count": 0,
+            "blocking_flags": blocking_flags,
+            "warning_flags": warning_flags,
+            "raw_text": raw_text,
+            "v6_19_seed_conductor_parse": True,
+            "v7_11_seed_conductor_parse": True,
+            "v7_11_weigh_outcome": "MATURE",
+            "v7_11_seed_mature_no_growth": True,
+            "v7_11_mature_reason": mature_reason,
+            "v7_11_deepen_target_child_label": "",
+        }
+
+    if not weigh_outcome:
+        blocking_flags.append("v7_11_missing_weigh_outcome")
+    elif weigh_outcome not in {"SUBDIVIDE_EXISTING_CHILD", "WIDEN"}:
+        blocking_flags.append("v7_12_invalid_weigh_outcome")
+
     if not target_branch:
         blocking_flags.append("v6_19_missing_target_branch")
     elif known_child_label_set and target_branch not in known_child_label_set:
         blocking_flags.append("v6_19_unknown_target_branch")
+
+    if weigh_outcome == "SUBDIVIDE_EXISTING_CHILD":
+        if _v6_19_is_degenerate_seed_label(target_child):
+            blocking_flags.append("v7_12_subdivide_existing_child_missing_target_child")
+    elif weigh_outcome == "WIDEN":
+        if target_child and not _v6_19_is_degenerate_seed_label(target_child):
+            warning_flags.append("v7_11_widen_target_child_ignored")
+            target_child = ""
 
     cleaned_children: list[dict[str, str]] = []
     seen_child_labels: set[str] = set()
@@ -1203,12 +1293,22 @@ def _parse_seed_conductor_output(
     return {
         "succeeded": not blocking_flags,
         "target_branch": target_branch if not blocking_flags else "",
+        "target_child": target_child if not blocking_flags else "",
         "proposed_children": cleaned_children,
         "child_count": len(cleaned_children),
         "blocking_flags": blocking_flags,
         "warning_flags": warning_flags,
         "raw_text": raw_text,
         "v6_19_seed_conductor_parse": True,
+        "v7_11_seed_conductor_parse": True,
+        "v7_11_weigh_outcome": weigh_outcome if not blocking_flags else "",
+        "v7_11_seed_mature_no_growth": False,
+        "v7_11_mature_reason": "",
+        "v7_12_subdivide_existing_child_target_label": (
+            target_child
+            if weigh_outcome == "SUBDIVIDE_EXISTING_CHILD" and not blocking_flags
+            else ""
+        ),
     }
 
 def _provider_result_text_for_seed(provider_result: Any) -> str:
@@ -4156,8 +4256,18 @@ class CrankshaftMainWindow(QMainWindow):
             ),
             "parse_result": parse_result,
             "target_branch": parse_result.get("target_branch", ""),
+            "target_child": parse_result.get("target_child", ""),
             "proposed_children": list(parse_result.get("proposed_children", []) or []),
             "child_count": int(parse_result.get("child_count", 0) or 0),
+            "v7_11_weigh_outcome": parse_result.get("v7_11_weigh_outcome", ""),
+            "v7_11_seed_mature_no_growth": bool(
+                parse_result.get("v7_11_seed_mature_no_growth", False)
+            ),
+            "v7_11_mature_reason": parse_result.get("v7_11_mature_reason", ""),
+            "v7_12_subdivide_existing_child_target_label": parse_result.get(
+                "v7_12_subdivide_existing_child_target_label",
+                "",
+            ),
             "root_child_node_id": root_child_node_id,
             "root_child_node_label": root_child_node_label,
             "ready_answer_id": ready_answer_id,
@@ -4167,20 +4277,55 @@ class CrankshaftMainWindow(QMainWindow):
 
     def _apply_seed_conductor_payload(self, payload: dict[str, Any]) -> int:
         tree = self.map_panel.tree
+        payload["v7_11_apply_blocking_flags"] = []
+        payload["v7_11_deepen_target_child"] = None
 
         if tree is None:
+            payload["v7_11_apply_blocking_flags"] = ["v7_11_missing_tree"]
             return 0
 
         story_outline_node = self._v6_18_reasoning_root_node()
 
         if story_outline_node is None:
+            payload["v7_11_apply_blocking_flags"] = [
+                "v7_11_missing_reasoning_root"
+            ]
             return 0
+
+        parse_result = payload.get("parse_result", {}) or {}
+
+        if not isinstance(parse_result, dict):
+            parse_result = {}
+
+        weigh_outcome = _v6_19_normalize_seed_label(
+            payload.get("v7_11_weigh_outcome", "")
+            or parse_result.get("v7_11_weigh_outcome", "")
+        )
+
+        if bool(
+            payload.get("v7_11_seed_mature_no_growth", False)
+            or parse_result.get("v7_11_seed_mature_no_growth", False)
+        ):
+            payload["v7_11_weigh_outcome"] = "MATURE"
+            payload["v7_11_seed_mature_no_growth"] = True
+            return 0
+
+        if weigh_outcome not in {"SUBDIVIDE_EXISTING_CHILD", "WIDEN"}:
+            payload["v7_11_apply_blocking_flags"] = [
+                "v7_12_apply_missing_or_invalid_weigh_outcome"
+            ]
+            return 0
+
+        payload["v7_11_weigh_outcome"] = weigh_outcome
 
         target_branch = _v6_19_normalize_seed_label(
             payload.get("target_branch", "")
         )
 
         if not target_branch:
+            payload["v7_11_apply_blocking_flags"] = [
+                "v7_11_apply_missing_target_branch"
+            ]
             return 0
 
         target_node = None
@@ -4195,6 +4340,9 @@ class CrankshaftMainWindow(QMainWindow):
                 break
 
         if target_node is None:
+            payload["v7_11_apply_blocking_flags"] = [
+                "v7_11_apply_unknown_target_branch"
+            ]
             return 0
 
         target_metadata = self._v6_22_node_metadata_ref(target_node)
@@ -4204,12 +4352,15 @@ class CrankshaftMainWindow(QMainWindow):
 
         if target_state != BRANCH_COMPLETION_STATE_CONTRIBUTED:
             target_metadata["v6_22_seed_apply_blocked_state"] = target_state
+            payload["v7_11_apply_blocking_flags"] = [
+                "v7_11_apply_target_branch_not_contributed"
+            ]
             return 0
 
         target_child_ids = list(
             getattr(target_node, "child_objective_node_ids", []) or []
         )
-        existing_child_labels: set[str] = set()
+        target_child_by_normalized_label: dict[str, Any] = {}
 
         for target_child_id in target_child_ids:
             target_child_node = tree.nodes_by_id.get(target_child_id)
@@ -4222,7 +4373,9 @@ class CrankshaftMainWindow(QMainWindow):
             )
 
             if target_child_label:
-                existing_child_labels.add(target_child_label)
+                target_child_by_normalized_label[target_child_label] = (
+                    target_child_node
+                )
 
             target_child_metadata = self._v6_22_node_metadata_ref(target_child_node)
             target_child_state = _v6_17_clean_text(
@@ -4234,11 +4387,122 @@ class CrankshaftMainWindow(QMainWindow):
                 target_metadata["v6_22_seed_apply_blocked_child_node_id"] = (
                     target_child_id
                 )
+                payload["v7_11_apply_blocking_flags"] = [
+                    "v7_11_apply_target_branch_has_pending_depth"
+                ]
                 return 0
 
         target_metadata["v6_22_seed_apply_checked"] = True
         target_metadata["v6_22_seed_apply_existing_child_count"] = len(
             target_child_ids
+        )
+        target_metadata["v7_11_seed_apply_weigh_outcome"] = weigh_outcome
+
+        apply_parent_node = target_node
+        apply_parent_label = target_label or target_branch
+        apply_parent_id = getattr(target_node, "objective_node_id", "")
+
+        if weigh_outcome == "SUBDIVIDE_EXISTING_CHILD":
+            target_child_label = _v6_19_normalize_seed_label(
+                payload.get("target_child", "")
+                or payload.get("v7_12_subdivide_existing_child_target_label", "")
+                or parse_result.get("target_child", "")
+                or parse_result.get("v7_12_subdivide_existing_child_target_label", "")
+            )
+
+            if _v6_19_is_degenerate_seed_label(target_child_label):
+                payload["v7_11_apply_blocking_flags"] = [
+                    "v7_11_deepen_missing_target_child"
+                ]
+                return 0
+
+            apply_parent_node = target_child_by_normalized_label.get(
+                target_child_label
+            )
+
+            if apply_parent_node is None:
+                payload["v7_11_apply_blocking_flags"] = [
+                    "v7_12_subdivide_existing_child_unresolvable_target_child"
+                ]
+                payload["v7_12_subdivide_existing_child_target_label"] = (
+                    target_child_label
+                )
+                target_metadata[
+                    "v7_12_subdivide_existing_child_unresolvable_target_child"
+                ] = target_child_label
+                return 0
+
+            apply_parent_label = getattr(
+                apply_parent_node,
+                "label",
+                target_child_label,
+            )
+            apply_parent_id = getattr(
+                apply_parent_node,
+                "objective_node_id",
+                "",
+            )
+            subdivide_target_record = {
+                "node_id": apply_parent_id,
+                "label": apply_parent_label,
+            }
+
+            payload["v7_12_subdivide_existing_child_target"] = dict(
+                subdivide_target_record
+            )
+            payload["v7_12_subdivide_existing_child_target_label"] = (
+                target_child_label
+            )
+
+            # Legacy diagnostic aliases retained for old corpse readers/tests.
+            payload["v7_11_deepen_target_child"] = dict(subdivide_target_record)
+            payload["v7_11_deepen_target_child_label"] = target_child_label
+
+            target_metadata["v7_12_last_subdivide_existing_child_target_node_id"] = (
+                apply_parent_id
+            )
+            target_metadata["v7_12_last_subdivide_existing_child_target_label"] = (
+                apply_parent_label
+            )
+
+        apply_parent_metadata = self._v6_22_node_metadata_ref(apply_parent_node)
+        apply_parent_child_ids = list(
+            getattr(apply_parent_node, "child_objective_node_ids", []) or []
+        )
+        existing_child_labels: set[str] = set()
+
+        for apply_child_id in apply_parent_child_ids:
+            apply_child_node = tree.nodes_by_id.get(apply_child_id)
+
+            if apply_child_node is None:
+                continue
+
+            apply_child_label = _v6_19_normalize_seed_label(
+                getattr(apply_child_node, "label", apply_child_id)
+            )
+
+            if apply_child_label:
+                existing_child_labels.add(apply_child_label)
+
+            apply_child_metadata = self._v6_22_node_metadata_ref(apply_child_node)
+            apply_child_state = _v6_17_clean_text(
+                apply_child_metadata.get(BRANCH_COMPLETION_STATE_KEY, "")
+            )
+
+            if apply_child_state == BRANCH_COMPLETION_STATE_SEEDED:
+                apply_parent_metadata["v7_11_seed_apply_blocked_pending_depth"] = True
+                apply_parent_metadata["v7_11_seed_apply_blocked_child_node_id"] = (
+                    apply_child_id
+                )
+                payload["v7_11_apply_blocking_flags"] = [
+                    "v7_11_apply_parent_has_pending_depth"
+                ]
+                return 0
+
+        apply_parent_metadata["v7_11_seed_apply_checked"] = True
+        apply_parent_metadata["v7_11_seed_apply_weigh_outcome"] = weigh_outcome
+        apply_parent_metadata["v7_11_seed_apply_existing_child_count"] = len(
+            apply_parent_child_ids
         )
 
         proposed_children = list(payload.get("proposed_children", []) or [])
@@ -4264,17 +4528,13 @@ class CrankshaftMainWindow(QMainWindow):
             seen_labels.add(label)
 
             tree.add_child_node(
-                parent_objective_node_id=getattr(
-                    target_node,
-                    "objective_node_id",
-                    "",
-                ),
+                parent_objective_node_id=apply_parent_id,
                 label=label,
                 description=purpose or label,
                 status=OBJECTIVE_NODE_STATUS_PROPOSED,
                 created_by=CRANKSHAFT_UI_VERSION,
                 notes=(
-                    "V6.19 Seed conductor child. Structure only; "
+                    "V7.11 Seed conductor child. Structure only; "
                     "centralized Seed growth path."
                 ),
                 metadata={
@@ -4282,21 +4542,41 @@ class CrankshaftMainWindow(QMainWindow):
                     "v6_17_seed_exempt": True,
                     "v6_19_seed_conductor_child": True,
                     "v6_19_seed_conductor_result": True,
-                    "v6_19_seed_parent_label": target_label or target_branch,
-                    "v6_19_seed_parent_node_id": getattr(
+                    "v6_19_seed_parent_label": apply_parent_label,
+                    "v6_19_seed_parent_node_id": apply_parent_id,
+                    "v6_19_seed_child_index": index,
+                    "v6_19_structure_only": True,
+                    "v7_11_seed_nucleus_rewrite_child": True,
+                    "v7_11_weigh_outcome": weigh_outcome,
+                    "v7_11_seed_growth_parent_branch_label": (
+                        target_label or target_branch
+                    ),
+                    "v7_11_seed_growth_parent_branch_node_id": getattr(
                         target_node,
                         "objective_node_id",
                         "",
                     ),
-                    "v6_19_seed_child_index": index,
-                    "v6_19_structure_only": True,
+                    "v7_12_subdivide_existing_child_target_node_id": (
+                        apply_parent_id
+                        if weigh_outcome == "SUBDIVIDE_EXISTING_CHILD"
+                        else ""
+                    ),
+                    "v7_12_subdivide_existing_child_target_label": (
+                        apply_parent_label
+                        if weigh_outcome == "SUBDIVIDE_EXISTING_CHILD"
+                        else ""
+                    ),
                     BRANCH_COMPLETION_STATE_KEY: BRANCH_COMPLETION_STATE_SEEDED,
                 },
             )
             added_count += 1
 
-        return added_count
+        if added_count <= 0:
+            payload["v7_11_apply_blocking_flags"] = [
+                "v7_11_apply_added_zero_children"
+            ]
 
+        return added_count
     def _start_seed_conductor_worker(
         self,
         *,
@@ -4447,6 +4727,65 @@ class CrankshaftMainWindow(QMainWindow):
             )
             return
 
+        if bool(payload.get("v7_11_seed_mature_no_growth", False)):
+            seed_metadata["seed_conductor_active"] = True
+            seed_metadata["v6_18_seed_conducted"] = True
+            seed_metadata["v6_19_seed_conducted"] = True
+            seed_metadata["v6_19_target_branch"] = ""
+            seed_metadata["v6_19_proposed_child_count"] = 0
+            seed_metadata["v6_19_children_added"] = 0
+            seed_metadata["v6_19_last_seed_check_reason"] = (
+                "v7_11_seed_mature_no_growth"
+            )
+            seed_metadata["v7_11_weigh_outcome"] = "MATURE"
+            seed_metadata["v7_11_seed_mature_no_growth"] = True
+            seed_metadata["v7_11_mature_reason"] = _v6_17_clean_text(
+                payload.get("v7_11_mature_reason", "")
+            )
+
+            self._v6_19_update_latest_seed_check_history(
+                seed_node=seed_node,
+                result_ref="seed_conductor_mature_no_growth",
+                extra={
+                    "v6_19_seed_conductor": True,
+                    "seed_conducted": True,
+                    "v6_19_children_added": 0,
+                    "v7_11_weigh_outcome": "MATURE",
+                    "v7_11_seed_mature_no_growth": True,
+                    "v7_11_mature_reason": seed_metadata["v7_11_mature_reason"],
+                    "blocking_flags": [],
+                    "warning_flags": list(warnings),
+                    **_v7_10_1_seed_diagnostic_record(
+                        payload=payload,
+                        prompt_context=pending_seed_context,
+                        apply_outcome="mature_no_growth",
+                        apply_reason=(
+                            seed_metadata["v7_11_mature_reason"]
+                            or "v7_11_seed_mature_no_growth"
+                        ),
+                        children_added=0,
+                    ),
+                },
+            )
+            self._v6_19_restore_runtime_after_seed_check(
+                root_child_node_id=root_child_node_id,
+                result_ref="seed_conductor_mature_no_growth",
+            )
+            self.handle_refresh_requested(check_provider_status=False)
+
+            if self._pause_for_runtime_step_limit_if_needed():
+                return
+
+            if self.top_bar.is_playing():
+                self.top_bar.set_run_state("playing")
+            else:
+                self.top_bar.set_run_state("ready")
+
+            self.status_bar.show_ready(
+                "V7.11 Seed conductor complete — no growth needed this cycle."
+            )
+            return
+
         added_count = self._apply_seed_conductor_payload(payload)
 
         seed_metadata["v6_19_target_branch"] = _v6_17_clean_text(
@@ -4456,13 +4795,33 @@ class CrankshaftMainWindow(QMainWindow):
             payload.get("child_count", 0) or 0
         )
         seed_metadata["v6_19_children_added"] = added_count
+        seed_metadata["v7_11_weigh_outcome"] = _v6_17_clean_text(
+            payload.get("v7_11_weigh_outcome", "")
+        )
+        seed_metadata["v7_11_seed_mature_no_growth"] = bool(
+            payload.get("v7_11_seed_mature_no_growth", False)
+        )
+        seed_metadata["v7_11_deepen_target_child"] = (
+            payload.get("v7_11_deepen_target_child", None)
+        )
+        seed_metadata["v7_11_deepen_target_child_label"] = _v6_17_clean_text(
+            payload.get("v7_11_deepen_target_child_label", "")
+        )
+        seed_metadata["v7_11_apply_blocking_flags"] = list(
+            payload.get("v7_11_apply_blocking_flags", []) or []
+        )
 
         if added_count <= 0:
+            apply_blocking_flags = list(
+                payload.get("v7_11_apply_blocking_flags", []) or []
+            )
+            apply_reason = ", ".join(
+                apply_blocking_flags
+                or ["v6_19_apply_seed_conductor_payload_added_zero_children"]
+            )
             seed_metadata["v6_18_seed_conducted"] = False
             seed_metadata["v6_19_seed_conducted"] = False
-            seed_metadata["v6_19_last_seed_check_reason"] = (
-                "v6_19_apply_seed_conductor_payload_added_zero_children"
-            )
+            seed_metadata["v6_19_last_seed_check_reason"] = apply_reason
 
             self._v6_19_update_latest_seed_check_history(
                 seed_node=seed_node,
@@ -4471,16 +4830,23 @@ class CrankshaftMainWindow(QMainWindow):
                     "v6_19_seed_conductor": True,
                     "seed_conducted": False,
                     "v6_19_children_added": 0,
-                    "blocking_flags": [
+                    "v7_11_weigh_outcome": seed_metadata["v7_11_weigh_outcome"],
+                    "v7_11_deepen_target_child": seed_metadata[
+                        "v7_11_deepen_target_child"
+                    ],
+                    "v7_11_deepen_target_child_label": seed_metadata[
+                        "v7_11_deepen_target_child_label"
+                    ],
+                    "v7_11_apply_blocking_flags": apply_blocking_flags,
+                    "blocking_flags": apply_blocking_flags
+                    or [
                         "v6_19_apply_seed_conductor_payload_added_zero_children"
                     ],
                     **_v7_10_1_seed_diagnostic_record(
                         payload=payload,
                         prompt_context=pending_seed_context,
                         apply_outcome="apply_zero",
-                        apply_reason=(
-                            "v6_19_apply_seed_conductor_payload_added_zero_children"
-                        ),
+                        apply_reason=apply_reason,
                         children_added=0,
                     ),
                 },
@@ -4517,6 +4883,14 @@ class CrankshaftMainWindow(QMainWindow):
                     "seed_conducted": True,
                     "v6_19_children_added": added_count,
                     "v6_19_target_branch": seed_metadata["v6_19_target_branch"],
+                    "v7_11_weigh_outcome": seed_metadata["v7_11_weigh_outcome"],
+                    "v7_11_deepen_target_child": seed_metadata[
+                        "v7_11_deepen_target_child"
+                    ],
+                    "v7_11_deepen_target_child_label": seed_metadata[
+                        "v7_11_deepen_target_child_label"
+                    ],
+                    "v7_11_apply_blocking_flags": [],
                     **_v7_10_1_seed_diagnostic_record(
                         payload=payload,
                         prompt_context=pending_seed_context,

@@ -91,6 +91,10 @@ ORGANIC_GROWTH_PRESSURE_FLOOR_CHARS: int = 100
 # Matches the accumulated output cap in the prompt builder.
 ORGANIC_GROWTH_CONTEXT_CAP_CHARS: int = 2000
 
+# V7.12: Recency tiebreak for routing among same-rank children.
+# Stored on node metadata; no new persistence layer.
+V7_12_LAST_ROUTED_GLOBAL_STEP_METADATA_KEY = "v7_12_last_routed_global_step"
+
 
 @dataclass(frozen=True)
 class ObjectiveAgentRuntimeEligibilityScanReport:
@@ -721,6 +725,119 @@ def _v6_22_node_metadata_ref(node: Any) -> dict[str, Any]:
 
     return metadata
 
+def _v7_12_safe_int(value: Any, fallback: int = -1) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return int(fallback)
+
+
+def _v7_12_last_routed_global_step(node: Any) -> int:
+    metadata = _v6_18_node_metadata(node)
+
+    return _v7_12_safe_int(
+        metadata.get(V7_12_LAST_ROUTED_GLOBAL_STEP_METADATA_KEY, -1),
+        fallback=-1,
+    )
+
+
+def _v7_12_int_field_from_object(value: Any, field_names: list[str]) -> int:
+    if value is None:
+        return -1
+
+    for field_name in list(field_names or []):
+        if isinstance(value, dict):
+            candidate = value.get(field_name, None)
+        else:
+            candidate = getattr(value, field_name, None)
+
+        parsed = _v7_12_safe_int(candidate, fallback=-1)
+
+        if parsed >= 0:
+            return parsed
+
+    if isinstance(value, dict):
+        metadata = value.get("metadata", {}) or {}
+    else:
+        metadata = getattr(value, "metadata", {}) or {}
+
+    if isinstance(metadata, dict):
+        for field_name in list(field_names or []):
+            parsed = _v7_12_safe_int(metadata.get(field_name, None), fallback=-1)
+
+            if parsed >= 0:
+                return parsed
+
+    return -1
+
+
+def _v7_12_resolve_current_route_global_step(
+    *,
+    current_global_step_count: Any = -1,
+    workflow: Any = None,
+    objective_tree: Any = None,
+    child_nodes: Optional[list[Any]] = None,
+) -> int:
+    explicit_step = _v7_12_safe_int(current_global_step_count, fallback=-1)
+
+    if explicit_step >= 0:
+        return explicit_step
+
+    candidate_field_names = [
+        "current_global_step_count",
+        "global_step_count",
+        "runtime_global_step_count",
+        "global_step",
+        "step_count",
+    ]
+
+    for value in [workflow, objective_tree]:
+        object_step = _v7_12_int_field_from_object(
+            value,
+            candidate_field_names,
+        )
+
+        if object_step >= 0:
+            return object_step
+
+    latest_seen = -1
+
+    for child_node in list(child_nodes or []):
+        latest_seen = max(latest_seen, _v7_12_last_routed_global_step(child_node))
+
+    return latest_seen + 1
+
+
+def _v7_12_mark_route_target_selected(
+    *,
+    node: Any,
+    current_global_step_count: Any,
+) -> dict[str, Any]:
+    node_id = _v6_18_node_id(node)
+    node_label = _v6_18_node_label(node)
+    previous_step = _v7_12_last_routed_global_step(node)
+    resolved_step = _v7_12_safe_int(
+        current_global_step_count,
+        fallback=previous_step + 1,
+    )
+
+    if resolved_step < 0:
+        resolved_step = 0
+
+    metadata = _v6_22_node_metadata_ref(node)
+
+    if metadata:
+        metadata[V7_12_LAST_ROUTED_GLOBAL_STEP_METADATA_KEY] = resolved_step
+        metadata["v7_12_last_routed_update_reason"] = "route_target_selected"
+
+    return {
+        "node_id": node_id,
+        "node_label": node_label,
+        "previous_last_routed_global_step": previous_step,
+        "current_last_routed_global_step": resolved_step,
+        "updated": bool(metadata),
+    }
+
 def _v6_22_mark_seeded_node_active(node: Any) -> dict[str, Any]:
     metadata = _v6_22_node_metadata_ref(node)
     node_id = _v6_18_node_id(node)
@@ -873,6 +990,7 @@ def _v6_22_branch_routing_priority_record(
         "has_pending_depth": has_pending_depth,
         "routing_priority_rank": priority_rank,
         "routing_priority_label": priority_label,
+        "last_routed_global_step": _v7_12_last_routed_global_step(node),
         "original_index": original_index,
     }
 
@@ -993,6 +1111,7 @@ def _v6_22_order_child_nodes_for_routing(
         zip(child_nodes, priority_records),
         key=lambda pair: (
             int(pair[1].get("routing_priority_rank", 99) or 99),
+            int(pair[1].get("last_routed_global_step", -1)),
             int(pair[1].get("original_index", 0) or 0),
         ),
     )
@@ -1031,10 +1150,14 @@ def _v6_22_branch_priority_context_lines(
         state = _clean_text(record.get("branch_completion_state", "")) or "missing"
         priority_label = _clean_text(record.get("routing_priority_label", ""))
         pending_depth = "yes" if bool(record.get("has_pending_depth", False)) else "no"
+        last_routed_global_step = int(
+            record.get("last_routed_global_step", -1)
+        )
 
         lines.append(
             f"- {label}: priority={priority_label}, "
-            f"completion_state={state}, pending_depth={pending_depth}"
+            f"completion_state={state}, pending_depth={pending_depth}, "
+            f"last_routed_global_step={last_routed_global_step}"
         )
 
     return lines
@@ -1558,6 +1681,7 @@ def _scan_route_child_question_candidate(
     spread_target_children: Optional[list[str]] = None,
     spread_completed_children: Optional[list[str]] = None,
     spread_cycle_complete: bool = False,
+    current_global_step_count: Any = -1,
 ) -> Optional[ObjectiveAgentRuntimeStep]:
     if not _artifact_present(child_question_plan):
         return None
@@ -1846,6 +1970,9 @@ def _scan_route_child_question_candidate(
                     child_metadata["v6_22_branch_routing_priority_rank"] = (
                         child_priority.get("routing_priority_rank", 99)
                     )
+                    child_metadata["v7_12_last_routed_global_step"] = (
+                        child_priority.get("last_routed_global_step", -1)
+                    )
 
                     child_node_dicts.append(
                         {
@@ -1888,6 +2015,30 @@ def _scan_route_child_question_candidate(
                         )
                         step_metadata["v6_22_priority_target_node_label"] = (
                             first_priority.get("node_label", "")
+                        )
+
+                        v7_12_route_global_step = _v7_12_resolve_current_route_global_step(
+                            current_global_step_count=current_global_step_count,
+                            workflow=workflow,
+                            objective_tree=objective_tree,
+                            child_nodes=ordered_child_nodes,
+                        )
+                        v7_12_selected_route_target_record = (
+                            _v7_12_mark_route_target_selected(
+                                node=(
+                                    ordered_child_nodes[0]
+                                    if ordered_child_nodes
+                                    else None
+                                ),
+                                current_global_step_count=v7_12_route_global_step,
+                            )
+                        )
+                        step_metadata["v7_12_route_recency_tiebreak_applied"] = True
+                        step_metadata["v7_12_route_global_step_used"] = (
+                            v7_12_route_global_step
+                        )
+                        step_metadata["v7_12_selected_route_target_record"] = (
+                            v7_12_selected_route_target_record
                         )
 
                         original_route_question_text = _clean_text(
@@ -2026,6 +2177,7 @@ def _scan_organic_growth_route_candidate(
     compound_artifact_consumption_result: Any = None,
     child_contribution_index: Optional[list[Any]] = None,
     warning_flags: Optional[list[str]] = None,
+    current_global_step_count: Any = -1,
 ) -> Optional[ObjectiveAgentRuntimeStep]:
     """
     V6.5.1: Organic-growth nodes with no predefined children must wake as
@@ -2591,6 +2743,9 @@ def _scan_organic_growth_route_candidate(
             child_metadata["v6_22_branch_routing_priority_rank"] = (
                 child_priority.get("routing_priority_rank", 99)
             )
+            child_metadata["v7_12_last_routed_global_step"] = (
+                child_priority.get("last_routed_global_step", -1)
+            )
 
             child_node_dicts.append(
                 {
@@ -2634,6 +2789,30 @@ def _scan_organic_growth_route_candidate(
             )
             step_metadata["v6_22_priority_target_node_label"] = (
                 first_priority.get("node_label", "")
+            )
+
+            v7_12_route_global_step = _v7_12_resolve_current_route_global_step(
+                current_global_step_count=current_global_step_count,
+                workflow=workflow,
+                objective_tree=objective_tree,
+                child_nodes=ordered_child_nodes,
+            )
+            v7_12_selected_route_target_record = (
+                _v7_12_mark_route_target_selected(
+                    node=(
+                        ordered_child_nodes[0]
+                        if ordered_child_nodes
+                        else None
+                    ),
+                    current_global_step_count=v7_12_route_global_step,
+                )
+            )
+            step_metadata["v7_12_route_recency_tiebreak_applied"] = True
+            step_metadata["v7_12_route_global_step_used"] = (
+                v7_12_route_global_step
+            )
+            step_metadata["v7_12_selected_route_target_record"] = (
+                v7_12_selected_route_target_record
             )
 
             original_route_question_text = _clean_text(
@@ -4086,6 +4265,7 @@ def _scan_missing_owner_candidate(
 def scan_runtime_eligible_steps(
     *,
     scan_id: str = "runtime_eligibility_scan",
+    current_global_step_count: Any = -1,
     workflow: Any = None,
     child_question_plan: Any = None,
     child_route_execution_result: Any = None,
@@ -4234,6 +4414,7 @@ def scan_runtime_eligible_steps(
             compound_artifact_consumption_result=compound_artifact_consumption_result,
             child_contribution_index=list(child_contribution_index or []),
             warning_flags=warning_flags,
+            current_global_step_count=current_global_step_count,
         ),
         _scan_route_child_question_candidate(
             scan_id=cleaned_scan_id,
@@ -4246,6 +4427,7 @@ def scan_runtime_eligible_steps(
             spread_target_children=list(spread_target_children or []),
             spread_completed_children=list(spread_completed_children or []),
             spread_cycle_complete=bool(spread_cycle_complete),
+            current_global_step_count=current_global_step_count,
         ),
         _scan_realize_leaf_need_candidate(
             scan_id=cleaned_scan_id,

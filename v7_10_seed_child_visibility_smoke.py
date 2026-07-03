@@ -100,7 +100,9 @@ def _build_synthetic_tree() -> tuple[
     conflict_types = SyntheticNode(
         objective_node_id="conflict_types",
         label="CONFLICT_TYPES",
-        description="Separate internal, external, relational, and systemic conflict modes.",
+        description=(
+            "Separate internal, external, relational, and systemic conflict modes."
+        ),
         depth=3,
         parent_objective_node_id="conflict",
         metadata=_contributed_metadata(),
@@ -179,6 +181,25 @@ def _line_block_for_branch(lines: list[str], branch_label: str) -> list[str]:
     return lines[start_index:end_index]
 
 
+def _build_prompt_text_and_metadata() -> tuple[str, dict[str, Any]]:
+    seed, story_outline, child_nodes, objective_tree = _build_synthetic_tree()
+
+    result = build_seed_conductor_prompt(
+        seed_node=seed,
+        story_outline_node=story_outline,
+        child_nodes=child_nodes,
+        child_contribution_index=[],
+        seed_check_count=3,
+        artifact_type="novel outline",
+        objective_tree=objective_tree,
+    )
+
+    assert result.built is True
+    assert validate_crankshaft_prompt_build_result(result) == []
+
+    return result.prompt_text, result.prompt_record.metadata
+
+
 def test_tree_state_lists_existing_children_by_label() -> None:
     _, _, child_nodes, objective_tree = _build_synthetic_tree()
 
@@ -247,21 +268,8 @@ def test_wide_branch_lists_all_existing_children_by_label() -> None:
 
 
 def test_seed_conductor_prompt_contains_existing_child_visibility() -> None:
-    seed, story_outline, child_nodes, objective_tree = _build_synthetic_tree()
+    prompt_text, _metadata = _build_prompt_text_and_metadata()
 
-    result = build_seed_conductor_prompt(
-        seed_node=seed,
-        story_outline_node=story_outline,
-        child_nodes=child_nodes,
-        child_contribution_index=[],
-        seed_check_count=3,
-        artifact_type="novel outline",
-        objective_tree=objective_tree,
-    )
-    prompt_text = result.prompt_text
-
-    assert result.built is True
-    assert validate_crankshaft_prompt_build_result(result) == []
     assert "existing_children:" in prompt_text
     assert "- CONFLICT_TYPES:" in prompt_text
     assert "- ANTAGONIST_MOTIVATION:" in prompt_text
@@ -269,66 +277,92 @@ def test_seed_conductor_prompt_contains_existing_child_visibility() -> None:
 
 
 def test_seed_conductor_prompt_contains_same_parent_no_duplicate_framing() -> None:
-    seed, story_outline, child_nodes, objective_tree = _build_synthetic_tree()
+    prompt_text, _metadata = _build_prompt_text_and_metadata()
 
-    result = build_seed_conductor_prompt(
-        seed_node=seed,
-        story_outline_node=story_outline,
-        child_nodes=child_nodes,
-        child_contribution_index=[],
-        seed_check_count=3,
-        artifact_type="novel outline",
-        objective_tree=objective_tree,
-    )
-    prompt_text = result.prompt_text
-
-    assert "EXISTING DEPTH" in prompt_text
+    assert "existing_children:" in prompt_text
+    assert "EXISTING-CHILD DUPLICATE RULE" in prompt_text
     assert "existing_children listed above" in prompt_text
     assert "Do NOT propose" in prompt_text
     assert "renamed variant" in prompt_text
     assert "near-synonym" in prompt_text
-    assert "same branch you are growing" in prompt_text
+    assert "same branch" in prompt_text
+    assert "children under other branches" in prompt_text
     assert "not to children under other branches" in prompt_text
 
 
-def test_v6_21_and_v6_22_seed_rules_remain_present() -> None:
-    seed, story_outline, child_nodes, objective_tree = _build_synthetic_tree()
-
-    result = build_seed_conductor_prompt(
-        seed_node=seed,
-        story_outline_node=story_outline,
-        child_nodes=child_nodes,
-        child_contribution_index=[],
-        seed_check_count=3,
-        artifact_type="novel outline",
-        objective_tree=objective_tree,
-    )
-    prompt_text = result.prompt_text
+def test_v6_21_and_v6_22_seed_rules_remain_present_under_v7_12() -> None:
+    prompt_text, _metadata = _build_prompt_text_and_metadata()
 
     assert "1. COVERAGE:" in prompt_text
     assert "2. GAPS:" in prompt_text
-    assert "3. PRIORITY:" in prompt_text
-    assert "5. SHAPE:" in prompt_text
+    assert "3. WEIGH:" in prompt_text
+    assert "4. SHAPE:" in prompt_text
+
+    assert "completion_state: contributed AND has_pending_depth: no" in prompt_text
     assert "Do not choose a branch marked has_pending_depth: yes." in prompt_text
+    assert "Do not choose a branch that has not yet contributed." in prompt_text
+
+
+def test_v7_12_seed_nucleus_vocabulary_present() -> None:
+    prompt_text, metadata = _build_prompt_text_and_metadata()
+
+    mature_index = prompt_text.index("(a) MATURE")
+    subdivide_index = prompt_text.index("(b) SUBDIVIDE_EXISTING_CHILD")
+    widen_index = prompt_text.index("(c) WIDEN")
+
+    assert mature_index < subdivide_index < widen_index
+
+    assert "DEEPEN" not in prompt_text
+    assert "SUBDIVIDE_EXISTING_CHILD" in prompt_text
+    assert "Do not skip to WIDEN by default." in prompt_text
+
     assert (
-        "Only propose growth for branches with completion_state: contributed "
-        "AND has_pending_depth: no."
-    ) in prompt_text
+        "SUBDIVIDE_EXISTING_CHILD requires an existing child to"
+        in prompt_text
+    )
+    assert (
+        "SUBDIVIDE_EXISTING_CHILD is not available"
+        in prompt_text
+    )
+    assert "use WIDEN instead" in prompt_text
+    assert "WIDEN still adds a real layer to the tree in this case." in prompt_text
+    assert (
+        "WIDEN may still increase the tree's overall depth by one level"
+        in prompt_text
+    )
+    assert (
+        "do not read WIDEN as meaning shallow"
+        in prompt_text
+    )
+
+    assert (
+        "State which of MATURE, SUBDIVIDE_EXISTING_CHILD, or WIDEN applies"
+        in prompt_text
+    )
+    assert (
+        "Only WIDEN if MATURE and SUBDIVIDE_EXISTING_CHILD were genuinely considered and rejected."
+        in prompt_text
+    )
+    assert (
+        "Every SUBDIVIDE_EXISTING_CHILD child must be placed under TARGET_CHILD, not beside it."
+        in prompt_text
+    )
+
+    assert "SEED_GROWTH: NONE" in prompt_text
+    assert "OUTCOME: [SUBDIVIDE_EXISTING_CHILD or WIDEN]" in prompt_text
+    assert (
+        "TARGET_CHILD: [existing child label if OUTCOME is SUBDIVIDE_EXISTING_CHILD, else NONE]"
+        in prompt_text
+    )
+
+    assert metadata["v7_11_seed_nucleus_rewrite"] is True
+    assert metadata["v7_11_weigh_outcome_required"] is True
+    assert metadata["v7_11_supports_mature_no_growth"] is True
+    assert metadata["v7_12_supports_subdivide_existing_child_target"] is True
 
 
 def test_v7_10_metadata_flags_present() -> None:
-    seed, story_outline, child_nodes, objective_tree = _build_synthetic_tree()
-
-    result = build_seed_conductor_prompt(
-        seed_node=seed,
-        story_outline_node=story_outline,
-        child_nodes=child_nodes,
-        child_contribution_index=[],
-        seed_check_count=3,
-        artifact_type="novel outline",
-        objective_tree=objective_tree,
-    )
-    metadata = result.prompt_record.metadata
+    _prompt_text, metadata = _build_prompt_text_and_metadata()
 
     assert metadata["v7_10_existing_children_shown"] is True
     assert metadata["v7_10_no_duplicate_framing"] is True
@@ -342,7 +376,8 @@ def run_all() -> None:
     test_wide_branch_lists_all_existing_children_by_label()
     test_seed_conductor_prompt_contains_existing_child_visibility()
     test_seed_conductor_prompt_contains_same_parent_no_duplicate_framing()
-    test_v6_21_and_v6_22_seed_rules_remain_present()
+    test_v6_21_and_v6_22_seed_rules_remain_present_under_v7_12()
+    test_v7_12_seed_nucleus_vocabulary_present()
     test_v7_10_metadata_flags_present()
 
     print("PASS: v7_10_seed_child_visibility_smoke")

@@ -1125,16 +1125,64 @@ def build_seed_conductor_prompt(
         objective_tree=objective_tree,
     )
 
+def build_seed_conductor_prompt(
+    *,
+    seed_node: Any,
+    story_outline_node: Any,
+    child_nodes: list[Any],
+    child_contribution_index: list[dict[str, Any]],
+    seed_check_count: int = 0,
+    artifact_type: str = "",
+    objective_tree: Any = None,
+) -> CrankshaftPromptBuildResult:
+    """
+    V6.19: Build the Seed conductor growth prompt.
+
+    This is a prompt-build-only function. It does not call the provider,
+    parse output, or mutate ObjectiveTree structure.
+    """
+    blockers: list[str] = []
+    warnings: list[str] = []
+
+    if seed_node is None:
+        blockers.append("missing_seed_node")
+    elif not _node_id(seed_node):
+        blockers.append("missing_seed_objective_node_id")
+
+    if story_outline_node is None:
+        blockers.append("missing_story_outline_node")
+
+    child_nodes = list(child_nodes or [])
+
+    if not child_nodes:
+        blockers.append("missing_story_outline_child_nodes")
+
+    cleaned_artifact_type = _clean_text(artifact_type) or "a structured artifact"
+    safe_seed_check_count = _safe_int(seed_check_count, fallback=0)
+
+    seed_label = _node_label(seed_node) if seed_node is not None else "Seed"
+    story_outline_label = (
+        _node_label(story_outline_node)
+        if story_outline_node is not None
+        else "Story Outline"
+    )
+
+    tree_state_lines = _seed_conductor_tree_state_lines(
+        child_nodes=child_nodes,
+        child_contribution_index=child_contribution_index,
+        objective_tree=objective_tree,
+    )
+
     prompt_lines = [
         "You are the Seed conductor for an objective hierarchy. /no_think",
-        "Respond with exactly one section: SEED_GROWTH: [your proposals]",
+        "Respond with exactly one section: SEED_GROWTH.",
         "",
         "=== IDENTITY ===",
         f"Seed node: {seed_label}",
         f"Reasoning root below Seed: {story_outline_label}",
         "You are a growth conductor, not a domain worker.",
         "You do not write content.",
-        "You evaluate where the tree's reasoning is weakest and grow toward the gap.",
+        "You evaluate whether the tree should stop, deepen, or widen.",
         "You do not grow toward empty slots — you grow toward need.",
         "",
         "=== CURRENT TREE STATE ===",
@@ -1148,51 +1196,71 @@ def build_seed_conductor_prompt(
         *tree_state_lines,
         "",
         "=== DIAGNOSTIC REASONING ===",
-        "Before choosing where to grow, answer these questions internally:",
+        "Before choosing where to grow, reason through these steps internally:",
         "",
         "1. COVERAGE: Which branches have contributed? Read each summary.",
         "   For each contributed branch, does the summary suggest the domain",
         "   has been addressed thoroughly, or only at a surface level?",
         "",
         "2. GAPS: Are there aspects of the full objective that no branch has",
-        "   addressed yet? Name them if so.",
+        "   addressed yet? Name them if so. This is the only path that can",
+        "   justify a genuinely new top-level concept.",
         "",
-        "3. PRIORITY: Which single branch most needs depth right now?",
-        "   Choose the branch whose reasoning is thinnest relative to",
-        "   what the objective requires from that domain.",
-        "   Do not choose a branch marked has_pending_depth: yes.",
-        "   That branch already has unvisited children that need to be worked before it grows further.",
-        "   A branch with has_children: yes can still be eligible if has_pending_depth is no.",
-        "   Existing fully contributed children do not block future Seed growth by themselves.",
-        "   Do not choose a branch that has not yet contributed.",
+        "3. WEIGH: For the branch you are evaluating, consider these three",
+        "   outcomes IN THIS ORDER. Do not skip to WIDEN by default.",
         "",
-        "4. EXISTING DEPTH: For the branch you are considering, read its",
-        "   existing_children listed above. These already exist. Do NOT propose",
-        "   a child that duplicates one of them — not by a renamed variant",
-        "   such as MOTIVATION vs MOTIVATIONS, not by a near-synonym, and",
-        "   not by a broader or narrower restatement of the same concept.",
-        "   This duplicate check applies only to the existing children of",
-        "   the same branch you are growing, not to children under other branches.",
-        "   If the depth you want already exists, either grow a different",
-        "   eligible branch or propose children that develop the existing",
-        "   children further instead of parallel restatements of them.",
+        "  (a) MATURE — Look at this branch's existing_children (listed",
+        "  above). Do they already adequately cover what this branch of",
+        "  the objective needs? A branch with a handful of well-formed",
+        "  children covering its concept is often COMPLETE. If so, this",
+        "  branch should not grow this cycle. Consider a DIFFERENT branch",
+        "  or conclude no growth is needed this cycle.",
         "",
-        "5. SHAPE: What kind of depth does the chosen branch need?",
-        "   Propose 2-3 children that address the specific gap you identified,",
-        "   not generic sub-domains. The children should directly strengthen",
-        "   what was missing or thin in the branch's contribution summary.",
+        "  (b) SUBDIVIDE_EXISTING_CHILD — Look at each existing child.",
+        "  Does any ONE of them represent a concept substantial enough",
+        "  to need ITS OWN children — i.e. it is itself a domain, not",
+        "  a finished leaf? If so, propose children UNDER that existing",
+        "  child, not new siblings of the branch.",
+        "",
+        "  Note: SUBDIVIDE_EXISTING_CHILD requires an existing child to",
+        "  target. If the branch you are evaluating has NO existing children",
+        "  yet, SUBDIVIDE_EXISTING_CHILD is not available — use WIDEN instead.",
+        "  WIDEN still adds a real layer to the tree in this case.",
+        "",
+        "  (c) WIDEN — Only if MATURE does not apply and no existing",
+        "  child calls for SUBDIVIDE_EXISTING_CHILD, is there a genuinely",
+        "  distinct concept this branch is missing entirely? If so, propose",
+        "  it as a new sibling, distinct from every existing_children entry",
+        "  shown above (per the no-duplicate rule).",
+        "  WIDEN may still increase the tree's overall depth by one level if the branch currently has no children — do not read WIDEN as meaning shallow.",
+        "",
+        "State which of MATURE, SUBDIVIDE_EXISTING_CHILD, or WIDEN applies",
+        "before proposing anything.",
+        "",
+        "4. SHAPE: Branch on the WEIGH outcome.",
+        "   MATURE produces no growth this cycle.",
+        "   SUBDIVIDE_EXISTING_CHILD produces 2-3 children UNDER an",
+        "   existing child; identify TARGET_CHILD and why that child needs",
+        "   its own children.",
+        "   WIDEN produces 2-3 new siblings under the chosen branch.",
+        "",
+        "=== EXISTING-CHILD DUPLICATE RULE ===",
+        "For the branch you are considering, read its existing_children listed above.",
+        "These already exist. Do NOT propose a child that duplicates one of them —",
+        "not by a renamed variant such as MOTIVATION vs MOTIVATIONS, not by a",
+        "near-synonym, and not by a broader or narrower restatement of the same concept.",
+        "This duplicate check applies only to the existing children of the same branch",
+        "you are growing, not to children under other branches.",
         "",
         "=== TASK ===",
         "Apply your diagnostic reasoning above.",
-        "Only propose growth for branches with completion_state: contributed AND has_pending_depth: no.",
-        "Select the single eligible branch that most needs depth.",
-        "Propose 2-3 children that address the specific weakness or gap",
-        "you identified in that branch's reasoning.",
-        "Every child you propose must be genuinely distinct from the",
-        "existing_children of the branch you are growing.",
-        "If you cannot propose a distinct child, that branch does not need",
-        "more breadth — choose a different eligible branch or propose depth",
-        "on an existing child.",
+        "Only consider branches with completion_state: contributed AND has_pending_depth: no.",
+        "Do not choose a branch marked has_pending_depth: yes.",
+        "Do not choose a branch that has not yet contributed.",
+        "Choose MATURE, SUBDIVIDE_EXISTING_CHILD, or WIDEN before proposing anything.",
+        "Only WIDEN if MATURE and SUBDIVIDE_EXISTING_CHILD were genuinely considered and rejected.",
+        "Every WIDEN child must be genuinely distinct from the existing_children of the branch.",
+        "Every SUBDIVIDE_EXISTING_CHILD child must be placed under TARGET_CHILD, not beside it.",
         "The proposed children must be structural reasoning domains, not final content.",
         "Each child label should reflect what specific aspect of the objective",
         "it will address — not a generic sub-category.",
@@ -1200,10 +1268,16 @@ def build_seed_conductor_prompt(
         "=== OUTPUT RULES ===",
         "Respond with exactly one section.",
         "Do not include analysis, explanation, markdown, or extra sections.",
-        "Use this exact format:",
         "",
+        "If your WEIGH outcome is MATURE for every eligible branch, respond:",
+        "SEED_GROWTH: NONE",
+        "REASON: [one sentence — which branches were considered mature]",
+        "",
+        "Otherwise, respond:",
         "SEED_GROWTH:",
+        "OUTCOME: [SUBDIVIDE_EXISTING_CHILD or WIDEN]",
         "BRANCH: [target branch label]",
+        "TARGET_CHILD: [existing child label if OUTCOME is SUBDIVIDE_EXISTING_CHILD, else NONE]",
         "CHILD: [short label]",
         "PURPOSE: [one sentence]",
         "CHILD: [short label]",
@@ -1243,6 +1317,10 @@ def build_seed_conductor_prompt(
             "v7_10_existing_children_shown": True,
             "v7_10_no_duplicate_framing": True,
             "v7_10_same_parent_duplicate_scope": True,
+            "v7_11_seed_nucleus_rewrite": True,
+            "v7_11_weigh_outcome_required": True,
+            "v7_11_supports_mature_no_growth": True,
+            "v7_12_supports_subdivide_existing_child_target": True,
         },
     )
 
@@ -1252,7 +1330,6 @@ def build_seed_conductor_prompt(
         warning_flags=warnings,
         blocking_flags=blockers,
     )
-
 def build_seed_decomposition_prompt(
     *,
     node: Any,

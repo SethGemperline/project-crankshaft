@@ -167,6 +167,8 @@ SMOKE_TESTS = [
     ("V7.9 compact diagnostic corpse", "v7_9_compact_corpse_smoke.py"),
     ("V7.10 seed child visibility", "v7_10_seed_child_visibility_smoke.py"),
     ("V7.10.1 seed diagnostic capture", "v7_10_1_seed_diagnostic_capture_smoke.py"),
+    ("V7.11 seed nucleus rewrite", "v7_11_seed_nucleus_rewrite_smoke.py"),
+    ("V7.12 routing recency and seed vocabulary", "v7_12_routing_recency_and_seed_vocab_smoke.py"),
 ]
 
 
