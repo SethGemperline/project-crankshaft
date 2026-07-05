@@ -527,6 +527,53 @@ def _entry_is_seed_activation(entry: dict[str, Any]) -> bool:
     return False
 
 
+def _v7_15_seed_maturity_fields_from_entry(
+    entry: dict[str, Any],
+) -> dict[str, Any]:
+    maturity_context = _dict_or_empty(
+        entry.get("v7_15_seed_maturity_context")
+    )
+
+    def field_value(key: str) -> Any:
+        if key in entry:
+            return _json_safe_copy(entry.get(key))
+
+        if key in maturity_context:
+            return _json_safe_copy(maturity_context.get(key))
+
+        return unavailable(
+            "V7.15 maturity field missing from source event",
+            field=key,
+        )
+
+    return {
+        "v7_15_local_branch_mature": field_value(
+            "v7_15_local_branch_mature"
+        ),
+        "v7_15_recursive_tree_mature": field_value(
+            "v7_15_recursive_tree_mature"
+        ),
+        "v7_15_recursive_pending_depth": field_value(
+            "v7_15_recursive_pending_depth"
+        ),
+        "v7_15_recursive_pending_descendant_count": field_value(
+            "v7_15_recursive_pending_descendant_count"
+        ),
+        "v7_15_recursive_pending_descendants": field_value(
+            "v7_15_recursive_pending_descendants"
+        ),
+        "v7_15_recursive_pending_depth_cycle_detected": field_value(
+            "v7_15_recursive_pending_depth_cycle_detected"
+        ),
+        "v7_15_recursive_pending_depth_blocking_flags": field_value(
+            "v7_15_recursive_pending_depth_blocking_flags"
+        ),
+        "v7_15_seed_branch_maturity_records": field_value(
+            "v7_15_seed_branch_maturity_records"
+        ),
+    }
+
+
 def _build_seed_growth_events(full_capture: dict[str, Any]) -> dict[str, Any]:
     history = _history_entries(full_capture)
 
@@ -574,6 +621,7 @@ def _build_seed_growth_events(full_capture: dict[str, Any]) -> dict[str, Any]:
         )
 
         event_record = {
+            **_v7_15_seed_maturity_fields_from_entry(entry),
             "global_step": entry.get(
                 "global_step",
                 entry.get(
@@ -794,6 +842,27 @@ def _build_duplicate_candidates(full_capture: dict[str, Any]) -> dict[str, Any]:
 
 def _build_trunk_stats(full_capture: dict[str, Any]) -> dict[str, Any]:
     metadata = _metadata(full_capture)
+    v7_15_trunk_summary = metadata.get("v7_15_trunk_commitment_summary")
+
+    if not isinstance(v7_15_trunk_summary, dict):
+        v7_15_trunk_summary = unavailable(
+            "missing V7.15 trunk commitment summary",
+            field="v7_15_trunk_commitment_summary",
+        )
+
+    if isinstance(v7_15_trunk_summary, dict):
+        per_node_commitments = v7_15_trunk_summary.get(
+            "by_node",
+            unavailable(
+                "missing per-node trunk commitment breakdown",
+                field="v7_15_trunk_commitment_summary.by_node",
+            ),
+        )
+    else:
+        per_node_commitments = unavailable(
+            "missing V7.15 trunk commitment summary",
+            field="v7_15_trunk_commitment_summary",
+        )
 
     return {
         "commitment_count": metadata.get(
@@ -842,6 +911,10 @@ def _build_trunk_stats(full_capture: dict[str, Any]) -> dict[str, Any]:
                 ),
             )
         ),
+        "v7_15_trunk_commitment_summary": _json_safe_copy(
+            v7_15_trunk_summary
+        ),
+        "per_node_commitments": _json_safe_copy(per_node_commitments),
     }
 
 

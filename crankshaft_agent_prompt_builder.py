@@ -4,6 +4,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Optional
 
 from objective_tree import (
+    BRANCH_COMPLETION_STATE_ACTIVE,
     BRANCH_COMPLETION_STATE_CONTRIBUTED,
     BRANCH_COMPLETION_STATE_KEY,
     BRANCH_COMPLETION_STATE_SEEDED,
@@ -986,6 +987,196 @@ def _seed_conductor_branch_has_pending_depth(
     return False
 
 
+def _seed_conductor_recursive_pending_depth_report(
+    *,
+    node: Any,
+    objective_tree: Any,
+    visited_node_ids: Optional[set[str]] = None,
+    path_labels: Optional[list[str]] = None,
+) -> dict[str, Any]:
+    """
+    V7.15: Prompt-visible recursive pending-depth report.
+
+    This mirrors the scanner's recursive maturity signal for visibility only.
+    It does not change Seed's output grammar or mutate tree state.
+    """
+    node_id = _node_id(node)
+    node_label = _node_label(node) or node_id
+    visited = set(visited_node_ids or set())
+    path = list(path_labels or [])
+
+    if node_id:
+        if node_id in visited:
+            cycle_path = [*path, node_label or node_id]
+            return {
+                "has_recursive_pending_depth": True,
+                "pending_descendant_count": 0,
+                "pending_descendants": [],
+                "cycle_detected": True,
+                "blocking_flags": [
+                    "v7_15_recursive_pending_depth_cycle_detected"
+                ],
+                "cycle_path": " / ".join(
+                    label for label in cycle_path if label
+                ),
+            }
+
+        visited.add(node_id)
+
+    nodes_by_id = _nodes_by_id_from_objective_tree(objective_tree)
+    pending_descendants: list[dict[str, Any]] = []
+    blocking_flags: list[str] = []
+    cycle_detected = False
+    current_path = [*path, node_label or node_id]
+
+    for child_id in _node_child_ids(node):
+        child_node = nodes_by_id.get(child_id)
+
+        if child_node is None:
+            continue
+
+        child_label = _node_label(child_node) or child_id
+        child_state = _seed_conductor_branch_completion_state(child_node)
+        child_path = [*current_path, child_label]
+
+        if child_state in {
+            BRANCH_COMPLETION_STATE_SEEDED,
+            BRANCH_COMPLETION_STATE_ACTIVE,
+        }:
+            pending_descendants.append(
+                {
+                    "node_id": _node_id(child_node) or child_id,
+                    "node_label": child_label,
+                    "branch_completion_state": child_state,
+                    "path": " / ".join(label for label in child_path if label),
+                }
+            )
+
+        child_report = _seed_conductor_recursive_pending_depth_report(
+            node=child_node,
+            objective_tree=objective_tree,
+            visited_node_ids=set(visited),
+            path_labels=current_path,
+        )
+
+        pending_descendants.extend(
+            list(child_report.get("pending_descendants", []) or [])
+        )
+        blocking_flags.extend(
+            list(child_report.get("blocking_flags", []) or [])
+        )
+        cycle_detected = cycle_detected or bool(
+            child_report.get("cycle_detected", False)
+        )
+
+    return {
+        "has_recursive_pending_depth": bool(
+            pending_descendants or blocking_flags
+        ),
+        "pending_descendant_count": len(pending_descendants),
+        "pending_descendants": pending_descendants[:40],
+        "cycle_detected": cycle_detected,
+        "blocking_flags": blocking_flags,
+        "cycle_path": "",
+    }
+
+
+def _seed_conductor_local_branch_mature(
+    *,
+    node: Any,
+    objective_tree: Any,
+) -> bool:
+    return bool(
+        _seed_conductor_branch_completion_state(node)
+        == BRANCH_COMPLETION_STATE_CONTRIBUTED
+        and not _seed_conductor_branch_has_pending_depth(
+            node=node,
+            objective_tree=objective_tree,
+        )
+    )
+
+
+def _seed_conductor_recursive_tree_mature(
+    *,
+    node: Any,
+    objective_tree: Any,
+) -> bool:
+    recursive_report = _seed_conductor_recursive_pending_depth_report(
+        node=node,
+        objective_tree=objective_tree,
+    )
+
+    return bool(
+        _seed_conductor_local_branch_mature(
+            node=node,
+            objective_tree=objective_tree,
+        )
+        and not recursive_report.get("has_recursive_pending_depth", False)
+    )
+
+
+def _seed_conductor_root_maturity_visibility_lines(
+    *,
+    story_outline_node: Any,
+    child_nodes: list[Any],
+    objective_tree: Any,
+) -> list[str]:
+    child_nodes = list(child_nodes or [])
+    root_recursive_report = _seed_conductor_recursive_pending_depth_report(
+        node=story_outline_node,
+        objective_tree=objective_tree,
+    )
+    local_branch_mature = bool(
+        child_nodes
+        and all(
+            _seed_conductor_local_branch_mature(
+                node=child_node,
+                objective_tree=objective_tree,
+            )
+            for child_node in child_nodes
+        )
+    )
+    recursive_tree_mature = bool(
+        local_branch_mature
+        and not root_recursive_report.get("has_recursive_pending_depth", False)
+    )
+    pending_descendants = list(
+        root_recursive_report.get("pending_descendants", []) or []
+    )
+
+    lines = [
+        "=== V7.15 MATURITY VISIBILITY ===",
+        "These are diagnostic truth signals only. They do not add a new Seed outcome.",
+        f"local_branch_mature: {'yes' if local_branch_mature else 'no'}",
+        f"recursive_tree_mature: {'yes' if recursive_tree_mature else 'no'}",
+        (
+            "recursive_pending_depth: "
+            f"{'yes' if root_recursive_report.get('has_recursive_pending_depth', False) else 'no'}"
+        ),
+        (
+            "pending_descendant_count: "
+            f"{int(root_recursive_report.get('pending_descendant_count', 0) or 0)}"
+        ),
+    ]
+
+    if pending_descendants:
+        lines.append("pending_depth_paths:")
+
+        for pending in pending_descendants[:8]:
+            lines.append(
+                "   - "
+                f"{_clean_text(pending.get('path', ''))} "
+                f"[{_clean_text(pending.get('branch_completion_state', ''))}]"
+            )
+    else:
+        lines.append("pending_depth_paths: [none]")
+
+    if root_recursive_report.get("cycle_detected", False):
+        lines.append("recursive_pending_depth_cycle_detected: yes")
+
+    return lines
+
+
 def _seed_conductor_contribution_summary_by_label(
     child_contribution_index: Optional[list[dict[str, Any]]],
 ) -> dict[str, str]:
@@ -1064,6 +1255,23 @@ def _seed_conductor_tree_state_lines(
             )
             else "no"
         )
+        recursive_pending_depth_report = (
+            _seed_conductor_recursive_pending_depth_report(
+                node=child_node,
+                objective_tree=objective_tree,
+            )
+        )
+        local_branch_mature = _seed_conductor_local_branch_mature(
+            node=child_node,
+            objective_tree=objective_tree,
+        )
+        recursive_tree_mature = bool(
+            local_branch_mature
+            and not recursive_pending_depth_report.get(
+                "has_recursive_pending_depth",
+                False,
+            )
+        )
         contribution_summary = contribution_by_label.get(
             label,
             "not yet contributed",
@@ -1076,6 +1284,20 @@ def _seed_conductor_tree_state_lines(
         lines.append(f"   direct_child_count: {direct_child_count}")
         lines.append(f"   width_status: {width_status}")
         lines.append(f"   WIDEN_AVAILABLE: {widen_available}")
+        lines.append(
+            f"   local_branch_mature: {'yes' if local_branch_mature else 'no'}"
+        )
+        lines.append(
+            f"   recursive_tree_mature: {'yes' if recursive_tree_mature else 'no'}"
+        )
+        lines.append(
+            "   recursive_pending_depth: "
+            f"{'yes' if recursive_pending_depth_report.get('has_recursive_pending_depth', False) else 'no'}"
+        )
+        lines.append(
+            "   pending_descendant_count: "
+            f"{int(recursive_pending_depth_report.get('pending_descendant_count', 0) or 0)}"
+        )
         lines.append(f"   contribution_summary: {contribution_summary}")
 
         if existing_child_nodes:
@@ -1188,6 +1410,11 @@ def build_seed_conductor_prompt(
         child_contribution_index=child_contribution_index,
         objective_tree=objective_tree,
     )
+    maturity_visibility_lines = _seed_conductor_root_maturity_visibility_lines(
+        story_outline_node=story_outline_node,
+        child_nodes=child_nodes,
+        objective_tree=objective_tree,
+    )
 
     prompt_lines = [
         "You are the Seed conductor for an objective hierarchy. /no_think",
@@ -1208,7 +1435,12 @@ def build_seed_conductor_prompt(
         "Read each branch's contribution summary and judge how well it covers its domain.",
         f"Seed check count before this run: {safe_seed_check_count}",
         "",
-        "Direct children of Story Outline:",
+                "Direct children of Story Outline:",
+        *tree_state_lines,
+        "",
+        *maturity_visibility_lines,
+        "",
+        "=== DIAGNOSTIC REASONING ===","Direct children of Story Outline:",
         *tree_state_lines,
         "",
         "=== DIAGNOSTIC REASONING ===",
@@ -1345,6 +1577,9 @@ def build_seed_conductor_prompt(
             "v7_13_branch_width_cap": SEED_BRANCH_WIDTH_CAP,
             "v7_13_seed_prompt_exposes_width_status": True,
             "v7_13_seed_prompt_blocks_widen_when_saturated": True,
+            "v7_15_seed_prompt_exposes_local_branch_mature": True,
+            "v7_15_seed_prompt_exposes_recursive_tree_mature": True,
+            "v7_15_seed_prompt_recursive_maturity_informational_only": True,
         },
     )
 

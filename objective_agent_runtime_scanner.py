@@ -951,6 +951,114 @@ def _v7_13_branch_width_saturated(node: Any) -> bool:
     return _v7_13_branch_direct_child_count(node) >= BRANCH_WIDTH_CAP
 
 
+def _v7_15_branch_recursive_pending_depth_report(
+    *,
+    node: Any,
+    objective_tree: Any,
+    visited_node_ids: Optional[set[str]] = None,
+    path_labels: Optional[list[str]] = None,
+) -> dict[str, Any]:
+    """
+    V7.15: Recursively inspect the full subtree beneath a branch.
+
+    This is intentionally separate from the V6.22 direct-child pending-depth
+    helper, which still governs local routing/drain behavior.
+    """
+    node_id = _v6_18_node_id(node)
+    node_label = _v6_18_node_label(node) or node_id
+    visited = set(visited_node_ids or set())
+    path = list(path_labels or [])
+
+    if node_id:
+        if node_id in visited:
+            cycle_path = [*path, node_label or node_id]
+            return {
+                "v7_15_recursive_pending_depth_report": True,
+                "has_recursive_pending_depth": True,
+                "pending_descendant_count": 0,
+                "pending_descendants": [],
+                "cycle_detected": True,
+                "blocking_flags": [
+                    "v7_15_recursive_pending_depth_cycle_detected"
+                ],
+                "cycle_path": " / ".join(
+                    label for label in cycle_path if label
+                ),
+            }
+
+        visited.add(node_id)
+
+    nodes_by_id = _v6_18_nodes_by_id(objective_tree)
+    pending_descendants: list[dict[str, Any]] = []
+    blocking_flags: list[str] = []
+    cycle_detected = False
+    current_path = [*path, node_label or node_id]
+
+    for child_id in _v6_22_node_child_ids(node):
+        child_node = nodes_by_id.get(child_id)
+
+        if child_node is None:
+            continue
+
+        child_label = _v6_18_node_label(child_node) or child_id
+        child_state = _v6_22_node_completion_state(child_node)
+        child_path = [*current_path, child_label]
+
+        if child_state in {
+            BRANCH_COMPLETION_STATE_SEEDED,
+            BRANCH_COMPLETION_STATE_ACTIVE,
+        }:
+            pending_descendants.append(
+                {
+                    "node_id": _v6_18_node_id(child_node) or child_id,
+                    "node_label": child_label,
+                    "branch_completion_state": child_state,
+                    "path": " / ".join(label for label in child_path if label),
+                }
+            )
+
+        child_report = _v7_15_branch_recursive_pending_depth_report(
+            node=child_node,
+            objective_tree=objective_tree,
+            visited_node_ids=set(visited),
+            path_labels=current_path,
+        )
+
+        pending_descendants.extend(
+            list(child_report.get("pending_descendants", []) or [])
+        )
+        blocking_flags.extend(
+            list(child_report.get("blocking_flags", []) or [])
+        )
+        cycle_detected = cycle_detected or bool(
+            child_report.get("cycle_detected", False)
+        )
+
+    return {
+        "v7_15_recursive_pending_depth_report": True,
+        "has_recursive_pending_depth": bool(
+            pending_descendants or blocking_flags
+        ),
+        "pending_descendant_count": len(pending_descendants),
+        "pending_descendants": pending_descendants[:40],
+        "cycle_detected": cycle_detected,
+        "blocking_flags": blocking_flags,
+        "cycle_path": "",
+    }
+
+
+def _v7_15_branch_has_recursive_pending_depth(
+    node: Any,
+    objective_tree: Any,
+) -> bool:
+    return bool(
+        _v7_15_branch_recursive_pending_depth_report(
+            node=node,
+            objective_tree=objective_tree,
+        ).get("has_recursive_pending_depth", False)
+    )
+
+
 def _v6_22_node_has_pending_depth(node: Any, objective_tree: Any) -> bool:
     if _v6_22_node_completion_state(node) != BRANCH_COMPLETION_STATE_CONTRIBUTED:
         return False
@@ -1552,6 +1660,23 @@ def _scan_seed_check_candidate(
             child_node,
             objective_tree,
         )
+        child_recursive_pending_depth_report = (
+            _v7_15_branch_recursive_pending_depth_report(
+                node=child_node,
+                objective_tree=objective_tree,
+            )
+        )
+        child_local_branch_mature = bool(
+            child_state == BRANCH_COMPLETION_STATE_CONTRIBUTED
+            and not child_has_pending_depth
+        )
+        child_recursive_tree_mature = bool(
+            child_local_branch_mature
+            and not child_recursive_pending_depth_report.get(
+                "has_recursive_pending_depth",
+                False,
+            )
+        )
         child_record = {
             "node_id": _v6_18_node_id(child_node),
             "node_label": _v6_18_node_label(child_node),
@@ -1567,6 +1692,41 @@ def _scan_seed_check_candidate(
             ),
             "widen_available": (
                 not _v7_13_branch_width_saturated(child_node)
+            ),
+            "v7_15_local_branch_mature": child_local_branch_mature,
+            "v7_15_recursive_pending_depth": bool(
+                child_recursive_pending_depth_report.get(
+                    "has_recursive_pending_depth",
+                    False,
+                )
+            ),
+            "v7_15_recursive_pending_descendant_count": int(
+                child_recursive_pending_depth_report.get(
+                    "pending_descendant_count",
+                    0,
+                )
+                or 0
+            ),
+            "v7_15_recursive_pending_descendants": list(
+                child_recursive_pending_depth_report.get(
+                    "pending_descendants",
+                    [],
+                )
+                or []
+            ),
+            "v7_15_recursive_tree_mature": child_recursive_tree_mature,
+            "v7_15_recursive_pending_depth_cycle_detected": bool(
+                child_recursive_pending_depth_report.get(
+                    "cycle_detected",
+                    False,
+                )
+            ),
+            "v7_15_recursive_pending_depth_blocking_flags": list(
+                child_recursive_pending_depth_report.get(
+                    "blocking_flags",
+                    [],
+                )
+                or []
             ),
             "seed_growth_eligible": bool(
                 child_state == BRANCH_COMPLETION_STATE_CONTRIBUTED
@@ -1618,6 +1778,27 @@ def _scan_seed_check_candidate(
         == ready_answer_id
     ):
         return None
+
+    root_recursive_pending_depth_report = (
+        _v7_15_branch_recursive_pending_depth_report(
+            node=owner_node,
+            objective_tree=objective_tree,
+        )
+    )
+    v7_15_local_branch_mature = bool(
+        v6_22_seed_branch_records
+        and all(
+            bool(record.get("v7_15_local_branch_mature", False))
+            for record in v6_22_seed_branch_records
+        )
+    )
+    v7_15_recursive_tree_mature = bool(
+        v7_15_local_branch_mature
+        and not root_recursive_pending_depth_report.get(
+            "has_recursive_pending_depth",
+            False,
+        )
+    )
 
     return make_objective_agent_runtime_step(
         step_id=f"{scan_id}_seed_check",
@@ -1688,6 +1869,41 @@ def _scan_seed_check_candidate(
             ),
             "v6_22_seed_pending_depth_branches": (
                 v6_22_seed_pending_depth_branch_records
+            ),
+            "v7_15_local_branch_mature": v7_15_local_branch_mature,
+            "v7_15_recursive_tree_mature": v7_15_recursive_tree_mature,
+            "v7_15_recursive_pending_depth": bool(
+                root_recursive_pending_depth_report.get(
+                    "has_recursive_pending_depth",
+                    False,
+                )
+            ),
+            "v7_15_recursive_pending_descendant_count": int(
+                root_recursive_pending_depth_report.get(
+                    "pending_descendant_count",
+                    0,
+                )
+                or 0
+            ),
+            "v7_15_recursive_pending_descendants": list(
+                root_recursive_pending_depth_report.get(
+                    "pending_descendants",
+                    [],
+                )
+                or []
+            ),
+            "v7_15_recursive_pending_depth_cycle_detected": bool(
+                root_recursive_pending_depth_report.get(
+                    "cycle_detected",
+                    False,
+                )
+            ),
+            "v7_15_recursive_pending_depth_blocking_flags": list(
+                root_recursive_pending_depth_report.get(
+                    "blocking_flags",
+                    [],
+                )
+                or []
             ),
             "seed_conductor_active": seed_conductor_active,
             "seed_conducted": False,

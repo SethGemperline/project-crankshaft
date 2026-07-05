@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import shutil
 import sys
 import uuid
+import zipfile
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Optional
@@ -86,6 +88,7 @@ from PyQt6.QtWidgets import (
     QInputDialog,
     QLabel,
     QMainWindow,
+    QMessageBox,
     QPushButton,
     QSizePolicy,
     QSplitter,
@@ -1678,6 +1681,8 @@ class CrankshaftMainWindow(QMainWindow):
         self.pending_seed_conductor_context: dict[str, Any] = {}
         self.latest_run_capture_save_result = None
         self.latest_compact_run_capture_save_result: dict[str, Any] = {}
+        self.latest_corpse_json_path: str = ""
+        self.latest_corpse_zip_path: str = ""
         self.step_carryforward_state = make_initial_step_carryforward_state()
         self.runtime_history_state = make_initial_runtime_history_state()
         self.trace_registry = make_crankshaft_trace_registry()
@@ -1918,6 +1923,14 @@ class CrankshaftMainWindow(QMainWindow):
             self.handle_save_run_capture_as_requested
         )
 
+        self.export_corpse_zip_action = QAction("Export Corpse as ZIP", self)
+        self.export_corpse_zip_action.setObjectName(
+            "crankshaft_export_corpse_zip_action"
+        )
+        self.export_corpse_zip_action.triggered.connect(
+            self.handle_export_corpse_zip_requested
+        )
+
         self.save_compact_run_capture_action = QAction(
             "Save Compact Diagnostic Corpse",
             self,
@@ -1940,15 +1953,39 @@ class CrankshaftMainWindow(QMainWindow):
             self.handle_save_compact_diagnostic_corpse_as_requested
         )
 
+        self.clear_trunk_store_action = QAction("Clear Trunk Store...", self)
+        self.clear_trunk_store_action.setObjectName(
+            "crankshaft_clear_trunk_store_action"
+        )
+        self.clear_trunk_store_action.triggered.connect(
+            self.handle_clear_trunk_store_requested
+        )
+
+        self.show_trunk_commitment_summary_action = QAction(
+            "Show Trunk Commitment Summary",
+            self,
+        )
+        self.show_trunk_commitment_summary_action.setObjectName(
+            "crankshaft_show_trunk_commitment_summary_action"
+        )
+        self.show_trunk_commitment_summary_action.triggered.connect(
+            self.handle_show_trunk_commitment_summary_requested
+        )
+
         registry_menu.addAction(self.rebuild_registry_action)
         registry_menu.addSeparator()
         registry_menu.addAction(self.toggle_live_provider_action)
         registry_menu.addSeparator()
         registry_menu.addAction(self.save_run_capture_action)
         registry_menu.addAction(self.save_run_capture_as_action)
+        registry_menu.addAction(self.export_corpse_zip_action)
         registry_menu.addSeparator()
         registry_menu.addAction(self.save_compact_run_capture_action)
         registry_menu.addAction(self.save_compact_run_capture_as_action)
+        registry_menu.addSeparator()
+        registry_menu.addAction(self.show_trunk_commitment_summary_action)
+        registry_menu.addSeparator()
+        registry_menu.addAction(self.clear_trunk_store_action)
 
         self._sync_live_provider_toggle_text()
 
@@ -1972,6 +2009,503 @@ class CrankshaftMainWindow(QMainWindow):
             self.toggle_live_provider_action.setText("Disable Live Provider")
         else:
             self.toggle_live_provider_action.setText("Enable Live Provider")
+
+    def _v7_14_save_result_field(
+        self,
+        result: Any,
+        field_name: str,
+        default: Any = "",
+    ) -> Any:
+        if result is None:
+            return default
+
+        if isinstance(result, dict):
+            return result.get(field_name, default)
+
+        return getattr(result, field_name, default)
+
+    def _v7_14_remember_corpse_save_result(self, result: Any) -> None:
+        json_path = self._v7_14_save_result_field(
+            result,
+            "json_output_path",
+            "",
+        )
+        output_path = self._v7_14_save_result_field(
+            result,
+            "output_path",
+            "",
+        )
+        zip_path = self._v7_14_save_result_field(
+            result,
+            "zip_output_path",
+            "",
+        )
+
+        if not json_path and str(output_path or "").lower().endswith(".json"):
+            json_path = output_path
+
+        if not zip_path and str(output_path or "").lower().endswith(".zip"):
+            zip_path = output_path
+
+        if json_path:
+            self.latest_corpse_json_path = str(json_path)
+
+        if zip_path:
+            self.latest_corpse_zip_path = str(zip_path)
+
+    def _v7_14_zip_json_file(self, json_path: Any) -> dict[str, Any]:
+        source_path = Path(str(json_path or "")).expanduser()
+
+        if not source_path.exists():
+            return {
+                "v7_14_zip_result": True,
+                "zipped": False,
+                "source_path": str(source_path),
+                "zip_output_path": "",
+                "blocking_flags": ["v7_14_zip_source_missing"],
+                "warning_flags": [],
+            }
+
+        if not source_path.is_file():
+            return {
+                "v7_14_zip_result": True,
+                "zipped": False,
+                "source_path": str(source_path),
+                "zip_output_path": "",
+                "blocking_flags": ["v7_14_zip_source_not_file"],
+                "warning_flags": [],
+            }
+
+        if source_path.suffix.lower() != ".json":
+            return {
+                "v7_14_zip_result": True,
+                "zipped": False,
+                "source_path": str(source_path),
+                "zip_output_path": "",
+                "blocking_flags": ["v7_14_zip_source_not_json"],
+                "warning_flags": [],
+            }
+
+        zip_path = source_path.with_suffix(".zip")
+
+        try:
+            with zipfile.ZipFile(
+                zip_path,
+                mode="w",
+                compression=zipfile.ZIP_DEFLATED,
+            ) as zip_archive:
+                zip_archive.write(source_path, arcname=source_path.name)
+
+            source_bytes = source_path.stat().st_size
+            zip_bytes = zip_path.stat().st_size
+        except OSError as exc:
+            return {
+                "v7_14_zip_result": True,
+                "zipped": False,
+                "source_path": str(source_path),
+                "zip_output_path": str(zip_path),
+                "blocking_flags": [f"v7_14_zip_write_failed:{exc}"],
+                "warning_flags": [],
+            }
+
+        self.latest_corpse_json_path = str(source_path)
+        self.latest_corpse_zip_path = str(zip_path)
+
+        return {
+            "v7_14_zip_result": True,
+            "zipped": True,
+            "source_path": str(source_path),
+            "zip_output_path": str(zip_path),
+            "zip_filename": zip_path.name,
+            "source_bytes": source_bytes,
+            "zip_bytes": zip_bytes,
+            "blocking_flags": [],
+            "warning_flags": [],
+        }
+
+    def handle_export_corpse_zip_requested(self) -> None:
+        json_path = getattr(self, "latest_corpse_json_path", "")
+
+        if not json_path or not Path(json_path).exists():
+            packet = self._build_current_run_capture_packet()
+            result = save_crankshaft_run_capture_json(packet=packet)
+            self.latest_run_capture_save_result = result
+            self._v7_14_remember_corpse_save_result(result)
+
+            if not result.saved:
+                self.status_bar.show_blocked(
+                    "Corpse zip export blocked — save failed first: "
+                    + ", ".join(
+                        result.blocking_flags or ["unknown save failure"]
+                    )
+                )
+                return
+
+            json_path = getattr(self, "latest_corpse_json_path", "")
+
+        zip_result = self._v7_14_zip_json_file(json_path)
+
+        if zip_result.get("zipped"):
+            self.status_bar.show_ready(
+                "Corpse ZIP exported — "
+                f"{zip_result.get('zip_output_path')} "
+                f"({zip_result.get('zip_bytes')} bytes)"
+            )
+            return
+
+        self.status_bar.show_blocked(
+            "Corpse zip export blocked — "
+            + ", ".join(
+                zip_result.get("blocking_flags")
+                or ["unknown zip failure"]
+            )
+        )
+
+    def _v7_14_trunk_delete_target_path(self, db_path_value: Any) -> Path:
+        db_path_text = str(db_path_value or "").strip()
+
+        if not db_path_text:
+            return Path("trunk_store")
+
+        db_path = Path(db_path_text)
+
+        if db_path.parent.name == "trunk_store":
+            return db_path.parent
+
+        return db_path
+
+    def _v7_14_reopen_trunk_store(self, db_path_value: Any) -> None:
+        if db_path_value:
+            self.trunk_store = TrunkStore(db_path_value)
+            return
+
+        self.trunk_store = TrunkStore()
+
+    def _v7_14_clear_trunk_store_now(self) -> dict[str, Any]:
+        db_path_value = getattr(self.trunk_store, "db_path", None)
+        delete_target = self._v7_14_trunk_delete_target_path(db_path_value)
+
+        if str(delete_target).strip() in {"", "."}:
+            return {
+                "v7_14_clear_trunk_store_result": True,
+                "cleared": False,
+                "delete_target": str(delete_target),
+                "trunk_count": -1,
+                "blocking_flags": ["v7_14_refusing_to_delete_unsafe_path"],
+                "warning_flags": [],
+            }
+
+        try:
+            close_callable = getattr(self.trunk_store, "close", None)
+
+            if callable(close_callable):
+                close_callable()
+        except Exception as exc:
+            return {
+                "v7_14_clear_trunk_store_result": True,
+                "cleared": False,
+                "delete_target": str(delete_target),
+                "trunk_count": -1,
+                "blocking_flags": [f"v7_14_trunk_close_failed:{exc}"],
+                "warning_flags": [],
+            }
+
+        try:
+            if delete_target.exists():
+                if delete_target.is_dir():
+                    shutil.rmtree(delete_target)
+                else:
+                    delete_target.unlink()
+        except Exception as exc:
+            reopen_flags: list[str] = []
+
+            try:
+                self._v7_14_reopen_trunk_store(db_path_value)
+            except Exception as reopen_exc:
+                reopen_flags.append(
+                    f"v7_14_trunk_reopen_after_delete_failure_failed:{reopen_exc}"
+                )
+
+            return {
+                "v7_14_clear_trunk_store_result": True,
+                "cleared": False,
+                "delete_target": str(delete_target),
+                "trunk_count": -1,
+                "blocking_flags": [
+                    f"v7_14_trunk_delete_failed:{exc}",
+                    *reopen_flags,
+                ],
+                "warning_flags": [],
+            }
+
+        try:
+            self._v7_14_reopen_trunk_store(db_path_value)
+            trunk_count = int(self.trunk_store.count())
+        except Exception as exc:
+            return {
+                "v7_14_clear_trunk_store_result": True,
+                "cleared": False,
+                "delete_target": str(delete_target),
+                "trunk_count": -1,
+                "blocking_flags": [f"v7_14_trunk_reopen_failed:{exc}"],
+                "warning_flags": [],
+            }
+
+        if trunk_count != 0:
+            return {
+                "v7_14_clear_trunk_store_result": True,
+                "cleared": False,
+                "delete_target": str(delete_target),
+                "trunk_count": trunk_count,
+                "blocking_flags": ["v7_14_trunk_clear_count_not_zero"],
+                "warning_flags": [],
+            }
+
+        return {
+            "v7_14_clear_trunk_store_result": True,
+            "cleared": True,
+            "delete_target": str(delete_target),
+            "trunk_count": trunk_count,
+            "blocking_flags": [],
+            "warning_flags": [],
+        }
+
+    def handle_clear_trunk_store_requested(self) -> None:
+        message_box = QMessageBox(self)
+        message_box.setWindowTitle("Clear Trunk Store")
+        message_box.setIcon(QMessageBox.Icon.Warning)
+        message_box.setText(
+            "This will permanently delete all trunk commitments "
+            "accumulated so far."
+        )
+        message_box.setInformativeText(
+            "This cannot be undone. Continue?"
+        )
+        message_box.setStandardButtons(
+            QMessageBox.StandardButton.Yes
+            | QMessageBox.StandardButton.No
+        )
+        message_box.setDefaultButton(QMessageBox.StandardButton.No)
+        message_box.setEscapeButton(QMessageBox.StandardButton.No)
+
+        response = message_box.exec()
+
+        if response != QMessageBox.StandardButton.Yes:
+            self.status_bar.show_ready("Trunk clear cancelled.")
+            return
+
+        result = self._v7_14_clear_trunk_store_now()
+
+        if result.get("cleared"):
+            self.status_bar.show_ready(
+                f"Trunk store cleared — {result.get('trunk_count', 0)} commitments."
+            )
+            return
+
+        self.status_bar.show_blocked(
+            "Trunk clear blocked — "
+            + ", ".join(
+                result.get("blocking_flags")
+                or ["unknown trunk clear failure"]
+            )
+        )
+
+    def _v7_15_node_label_by_id(self) -> dict[str, str]:
+        tree = getattr(self.map_panel, "tree", None)
+        nodes_by_id = getattr(tree, "nodes_by_id", {}) or {}
+
+        if not isinstance(nodes_by_id, dict):
+            return {}
+
+        labels: dict[str, str] = {}
+
+        for node_id, node in nodes_by_id.items():
+            labels[str(node_id)] = _v6_17_clean_text(
+                getattr(node, "label", "")
+            ) or str(node_id)
+
+        return labels
+
+    def _v7_15_trunk_commitment_summary(self) -> dict[str, Any]:
+        """
+        V7.15: Read-only trunk visibility grouped by node_key.
+
+        This does not write, mutate, supersede, embed, or alter trunk state.
+        """
+        labels_by_id = self._v7_15_node_label_by_id()
+
+        try:
+            commitments = list(self.trunk_store.read_all())
+        except Exception as exc:
+            return {
+                "v7_15_trunk_commitment_summary": True,
+                "read_only": True,
+                "available": False,
+                "total_commitments": -1,
+                "grouped_node_count": 0,
+                "by_node": [],
+                "blocking_flags": [f"v7_15_trunk_summary_read_failed:{exc}"],
+                "warning_flags": [],
+            }
+
+        grouped: dict[str, dict[str, Any]] = {}
+
+        for commitment in commitments:
+            node_key = _v6_17_clean_text(
+                getattr(commitment, "node_key", "")
+            ) or "[missing_node_key]"
+
+            record = grouped.setdefault(
+                node_key,
+                {
+                    "node_key": node_key,
+                    "node_label": labels_by_id.get(node_key, node_key),
+                    "commitment_count": 0,
+                    "commitment_ids": [],
+                    "cycles": [],
+                    "steps": [],
+                    "latest_cycle": -1,
+                    "latest_step": -1,
+                    "latest_commitment_id": "",
+                    "latest_type_tag": "",
+                    "latest_text_chars": 0,
+                },
+            )
+
+            commitment_id = _v6_17_clean_text(
+                getattr(commitment, "commitment_id", "")
+            )
+            cycle = self._v7_15_safe_int(
+                getattr(commitment, "cycle", -1),
+                fallback=-1,
+            )
+            step = self._v7_15_commitment_step(commitment)
+            text = _v6_17_clean_text(getattr(commitment, "text", ""))
+
+            record["commitment_count"] += 1
+
+            if commitment_id:
+                record["commitment_ids"].append(commitment_id)
+
+            if cycle >= 0:
+                record["cycles"].append(cycle)
+
+            if step >= 0:
+                record["steps"].append(step)
+
+            latest_key = (
+                int(record.get("latest_cycle", -1) or -1),
+                int(record.get("latest_step", -1) or -1),
+                _v6_17_clean_text(record.get("latest_commitment_id", "")),
+            )
+            candidate_key = (cycle, step, commitment_id)
+
+            if candidate_key >= latest_key:
+                record["latest_cycle"] = cycle
+                record["latest_step"] = step
+                record["latest_commitment_id"] = commitment_id
+                record["latest_type_tag"] = _v6_17_clean_text(
+                    getattr(commitment, "type_tag", "")
+                )
+                record["latest_text_chars"] = len(text)
+
+        by_node = list(grouped.values())
+
+        for record in by_node:
+            record["commitment_ids"] = list(record["commitment_ids"])
+            record["cycles"] = sorted(set(record["cycles"]))
+            record["steps"] = sorted(set(record["steps"]))
+
+        by_node.sort(
+            key=lambda record: (
+                -int(record.get("commitment_count", 0) or 0),
+                _v6_17_clean_text(record.get("node_label", "")),
+                _v6_17_clean_text(record.get("node_key", "")),
+            )
+        )
+
+        return {
+            "v7_15_trunk_commitment_summary": True,
+            "read_only": True,
+            "available": True,
+            "total_commitments": len(commitments),
+            "grouped_node_count": len(by_node),
+            "by_node": by_node,
+            "blocking_flags": [],
+            "warning_flags": [],
+        }
+
+    def _v7_15_safe_int(self, value: Any, fallback: int = -1) -> int:
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return int(fallback)
+
+    def _v7_15_commitment_step(self, commitment: Any) -> int:
+        for field_name in [
+            "global_step_count",
+            "global_step",
+            "step_count",
+            "runtime_step",
+            "step",
+        ]:
+            parsed = self._v7_15_safe_int(
+                getattr(commitment, field_name, None),
+                fallback=-1,
+            )
+
+            if parsed >= 0:
+                return parsed
+
+        return -1
+
+    def handle_show_trunk_commitment_summary_requested(self) -> None:
+        summary = self._v7_15_trunk_commitment_summary()
+
+        if not summary.get("available"):
+            self.status_bar.show_blocked(
+                "Trunk commitment summary blocked — "
+                + ", ".join(
+                    summary.get("blocking_flags")
+                    or ["unknown trunk summary failure"]
+                )
+            )
+            return
+
+        by_node = list(summary.get("by_node", []) or [])
+        lines = [
+            "V7.15 Trunk Commitment Summary",
+            "",
+            f"Total commitments: {summary.get('total_commitments', 0)}",
+            f"Nodes with commitments: {summary.get('grouped_node_count', 0)}",
+            "",
+        ]
+
+        for record in by_node[:30]:
+            latest_cycle = record.get("latest_cycle", -1)
+            latest_step = record.get("latest_step", -1)
+            latest_step_text = (
+                f", latest step {latest_step}"
+                if int(latest_step or -1) >= 0
+                else ""
+            )
+            lines.append(
+                f"- {record.get('node_label', record.get('node_key', ''))}: "
+                f"{record.get('commitment_count', 0)} commitments "
+                f"(latest cycle {latest_cycle}{latest_step_text})"
+            )
+
+        if len(by_node) > 30:
+            lines.append(f"... {len(by_node) - 30} more nodes omitted.")
+
+        QMessageBox.information(
+            self,
+            "Trunk Commitment Summary",
+            "\n".join(lines),
+        )
+        self.status_bar.show_ready(
+            "Trunk commitment summary shown — read-only query, no trunk changes."
+        )
 
     def refresh_provider_status_indicator(self, *, show_action: bool = False) -> None:
         check_config = self._provider_status_check_config()
@@ -2350,6 +2884,270 @@ class CrankshaftMainWindow(QMainWindow):
 
         return _v6_17_clean_text(metadata.get(BRANCH_COMPLETION_STATE_KEY, ""))
 
+    def _v7_15_branch_recursive_pending_depth_report(
+        self,
+        *,
+        node: Any,
+        tree: Any,
+        visited_node_ids: Optional[set[str]] = None,
+        path_labels: Optional[list[str]] = None,
+    ) -> dict[str, Any]:
+        node_id = _v6_17_clean_text(
+            getattr(node, "objective_node_id", "")
+            or getattr(node, "node_id", "")
+        )
+        node_label = _v6_17_clean_text(
+            getattr(node, "label", "")
+        ) or node_id
+        visited = set(visited_node_ids or set())
+        path = list(path_labels or [])
+
+        if node_id:
+            if node_id in visited:
+                cycle_path = [*path, node_label or node_id]
+                return {
+                    "v7_15_recursive_pending_depth_report": True,
+                    "has_recursive_pending_depth": True,
+                    "pending_descendant_count": 0,
+                    "pending_descendants": [],
+                    "cycle_detected": True,
+                    "blocking_flags": [
+                        "v7_15_recursive_pending_depth_cycle_detected"
+                    ],
+                    "cycle_path": " / ".join(
+                        label for label in cycle_path if label
+                    ),
+                }
+
+            visited.add(node_id)
+
+        nodes_by_id = getattr(tree, "nodes_by_id", {}) or {}
+
+        if not isinstance(nodes_by_id, dict):
+            return {
+                "v7_15_recursive_pending_depth_report": True,
+                "has_recursive_pending_depth": False,
+                "pending_descendant_count": 0,
+                "pending_descendants": [],
+                "cycle_detected": False,
+                "blocking_flags": [],
+                "cycle_path": "",
+            }
+
+        pending_descendants: list[dict[str, Any]] = []
+        blocking_flags: list[str] = []
+        cycle_detected = False
+        current_path = [*path, node_label or node_id]
+
+        for child_id in self._v6_22_node_child_ids(node):
+            child_node = nodes_by_id.get(child_id)
+
+            if child_node is None:
+                continue
+
+            child_label = _v6_17_clean_text(
+                getattr(child_node, "label", "")
+            ) or child_id
+            child_state = self._v6_22_node_completion_state(child_node)
+            child_path = [*current_path, child_label]
+
+            if child_state in {
+                BRANCH_COMPLETION_STATE_SEEDED,
+                BRANCH_COMPLETION_STATE_ACTIVE,
+            }:
+                pending_descendants.append(
+                    {
+                        "node_id": _v6_17_clean_text(
+                            getattr(child_node, "objective_node_id", "")
+                            or child_id
+                        ),
+                        "node_label": child_label,
+                        "branch_completion_state": child_state,
+                        "path": " / ".join(
+                            label for label in child_path if label
+                        ),
+                    }
+                )
+
+            child_report = self._v7_15_branch_recursive_pending_depth_report(
+                node=child_node,
+                tree=tree,
+                visited_node_ids=set(visited),
+                path_labels=current_path,
+            )
+
+            pending_descendants.extend(
+                list(child_report.get("pending_descendants", []) or [])
+            )
+            blocking_flags.extend(
+                list(child_report.get("blocking_flags", []) or [])
+            )
+            cycle_detected = cycle_detected or bool(
+                child_report.get("cycle_detected", False)
+            )
+
+        return {
+            "v7_15_recursive_pending_depth_report": True,
+            "has_recursive_pending_depth": bool(
+                pending_descendants or blocking_flags
+            ),
+            "pending_descendant_count": len(pending_descendants),
+            "pending_descendants": pending_descendants[:40],
+            "cycle_detected": cycle_detected,
+            "blocking_flags": blocking_flags,
+            "cycle_path": "",
+        }
+
+    def _v7_15_seed_maturity_context(self) -> dict[str, Any]:
+        tree = getattr(self.map_panel, "tree", None)
+        story_outline_node = self._v6_18_reasoning_root_node()
+
+        if tree is None or story_outline_node is None:
+            return {
+                "v7_15_maturity_context_available": False,
+                "v7_15_local_branch_mature": False,
+                "v7_15_recursive_tree_mature": False,
+                "v7_15_recursive_pending_depth": False,
+                "v7_15_recursive_pending_descendant_count": 0,
+                "v7_15_recursive_pending_descendants": [],
+                "v7_15_recursive_pending_depth_cycle_detected": False,
+                "v7_15_recursive_pending_depth_blocking_flags": [],
+            }
+
+        nodes_by_id = getattr(tree, "nodes_by_id", {}) or {}
+
+        if not isinstance(nodes_by_id, dict):
+            return {
+                "v7_15_maturity_context_available": False,
+                "v7_15_local_branch_mature": False,
+                "v7_15_recursive_tree_mature": False,
+                "v7_15_recursive_pending_depth": False,
+                "v7_15_recursive_pending_descendant_count": 0,
+                "v7_15_recursive_pending_descendants": [],
+                "v7_15_recursive_pending_depth_cycle_detected": False,
+                "v7_15_recursive_pending_depth_blocking_flags": [
+                    "v7_15_missing_nodes_by_id"
+                ],
+            }
+
+        branch_records: list[dict[str, Any]] = []
+
+        for child_id in self._v6_22_node_child_ids(story_outline_node):
+            child_node = nodes_by_id.get(child_id)
+
+            if child_node is None:
+                continue
+
+            child_state = self._v6_22_node_completion_state(child_node)
+            child_has_pending_depth = self._v6_22_node_has_pending_depth(
+                child_node,
+                tree,
+            )
+            child_recursive_report = (
+                self._v7_15_branch_recursive_pending_depth_report(
+                    node=child_node,
+                    tree=tree,
+                )
+            )
+            child_local_branch_mature = bool(
+                child_state == BRANCH_COMPLETION_STATE_CONTRIBUTED
+                and not child_has_pending_depth
+            )
+            child_recursive_tree_mature = bool(
+                child_local_branch_mature
+                and not child_recursive_report.get(
+                    "has_recursive_pending_depth",
+                    False,
+                )
+            )
+
+            branch_records.append(
+                {
+                    "node_id": _v6_17_clean_text(
+                        getattr(child_node, "objective_node_id", "")
+                        or child_id
+                    ),
+                    "node_label": _v6_17_clean_text(
+                        getattr(child_node, "label", "")
+                    )
+                    or child_id,
+                    "branch_completion_state": child_state,
+                    "has_pending_depth": child_has_pending_depth,
+                    "v7_15_local_branch_mature": child_local_branch_mature,
+                    "v7_15_recursive_tree_mature": child_recursive_tree_mature,
+                    "v7_15_recursive_pending_depth": bool(
+                        child_recursive_report.get(
+                            "has_recursive_pending_depth",
+                            False,
+                        )
+                    ),
+                    "v7_15_recursive_pending_descendant_count": int(
+                        child_recursive_report.get(
+                            "pending_descendant_count",
+                            0,
+                        )
+                        or 0
+                    ),
+                    "v7_15_recursive_pending_descendants": list(
+                        child_recursive_report.get(
+                            "pending_descendants",
+                            [],
+                        )
+                        or []
+                    ),
+                    "v7_15_recursive_pending_depth_cycle_detected": bool(
+                        child_recursive_report.get("cycle_detected", False)
+                    ),
+                    "v7_15_recursive_pending_depth_blocking_flags": list(
+                        child_recursive_report.get("blocking_flags", []) or []
+                    ),
+                }
+            )
+
+        root_recursive_report = self._v7_15_branch_recursive_pending_depth_report(
+            node=story_outline_node,
+            tree=tree,
+        )
+        local_branch_mature = bool(
+            branch_records
+            and all(
+                bool(record.get("v7_15_local_branch_mature", False))
+                for record in branch_records
+            )
+        )
+        recursive_tree_mature = bool(
+            local_branch_mature
+            and not root_recursive_report.get(
+                "has_recursive_pending_depth",
+                False,
+            )
+        )
+
+        return {
+            "v7_15_maturity_context_available": True,
+            "v7_15_local_branch_mature": local_branch_mature,
+            "v7_15_recursive_tree_mature": recursive_tree_mature,
+            "v7_15_recursive_pending_depth": bool(
+                root_recursive_report.get(
+                    "has_recursive_pending_depth",
+                    False,
+                )
+            ),
+            "v7_15_recursive_pending_descendant_count": int(
+                root_recursive_report.get("pending_descendant_count", 0) or 0
+            ),
+            "v7_15_recursive_pending_descendants": list(
+                root_recursive_report.get("pending_descendants", []) or []
+            ),
+            "v7_15_recursive_pending_depth_cycle_detected": bool(
+                root_recursive_report.get("cycle_detected", False)
+            ),
+            "v7_15_recursive_pending_depth_blocking_flags": list(
+                root_recursive_report.get("blocking_flags", []) or []
+            ),
+            "v7_15_seed_branch_maturity_records": branch_records,
+        }
+
     def _v6_22_node_has_pending_depth(
         self,
         node: Any,
@@ -2418,12 +3216,50 @@ class CrankshaftMainWindow(QMainWindow):
                 child_node,
                 tree,
             )
+            child_recursive_report = (
+                self._v7_15_branch_recursive_pending_depth_report(
+                    node=child_node,
+                    tree=tree,
+                )
+            )
+            child_local_branch_mature = bool(
+                child_state == BRANCH_COMPLETION_STATE_CONTRIBUTED
+                and not child_has_pending_depth
+            )
+            child_recursive_tree_mature = bool(
+                child_local_branch_mature
+                and not child_recursive_report.get(
+                    "has_recursive_pending_depth",
+                    False,
+                )
+            )
             child_record = {
                 "node_id": getattr(child_node, "objective_node_id", child_id),
                 "node_label": getattr(child_node, "label", child_id),
                 "branch_completion_state": child_state,
                 "has_pending_depth": child_has_pending_depth,
                 "child_count": len(self._v6_22_node_child_ids(child_node)),
+                "v7_15_local_branch_mature": child_local_branch_mature,
+                "v7_15_recursive_tree_mature": child_recursive_tree_mature,
+                "v7_15_recursive_pending_depth": bool(
+                    child_recursive_report.get(
+                        "has_recursive_pending_depth",
+                        False,
+                    )
+                ),
+                "v7_15_recursive_pending_descendant_count": int(
+                    child_recursive_report.get("pending_descendant_count", 0)
+                    or 0
+                ),
+                "v7_15_recursive_pending_descendants": list(
+                    child_recursive_report.get("pending_descendants", []) or []
+                ),
+                "v7_15_recursive_pending_depth_cycle_detected": bool(
+                    child_recursive_report.get("cycle_detected", False)
+                ),
+                "v7_15_recursive_pending_depth_blocking_flags": list(
+                    child_recursive_report.get("blocking_flags", []) or []
+                ),
                 "seed_growth_eligible": bool(
                     child_state == BRANCH_COMPLETION_STATE_CONTRIBUTED
                     and not child_has_pending_depth
@@ -2441,9 +3277,38 @@ class CrankshaftMainWindow(QMainWindow):
 
             depth_clear_contributed_branches.append(child_record)
 
+        v7_15_maturity_context = self._v7_15_seed_maturity_context()
+
         return {
             "v6_22_seed_eligibility_checked": True,
             "v6_22_seed_branch_records": branch_records,
+            "v7_15_seed_maturity_context": v7_15_maturity_context,
+            "v7_15_local_branch_mature": bool(
+                v7_15_maturity_context.get("v7_15_local_branch_mature", False)
+            ),
+            "v7_15_recursive_tree_mature": bool(
+                v7_15_maturity_context.get("v7_15_recursive_tree_mature", False)
+            ),
+            "v7_15_recursive_pending_depth": bool(
+                v7_15_maturity_context.get(
+                    "v7_15_recursive_pending_depth",
+                    False,
+                )
+            ),
+            "v7_15_recursive_pending_descendant_count": int(
+                v7_15_maturity_context.get(
+                    "v7_15_recursive_pending_descendant_count",
+                    0,
+                )
+                or 0
+            ),
+            "v7_15_recursive_pending_descendants": list(
+                v7_15_maturity_context.get(
+                    "v7_15_recursive_pending_descendants",
+                    [],
+                )
+                or []
+            ),
             "v6_22_seed_depth_clear_contributed_branch_count": len(
                 depth_clear_contributed_branches
             ),
@@ -2879,6 +3744,12 @@ class CrankshaftMainWindow(QMainWindow):
                 "v7_5_trunk_embedded_commitments": (
                     self._v7_3_commitments_with_embedding_count()
                 ),
+                "v7_15_trunk_commitment_summary": (
+                    self._v7_15_trunk_commitment_summary()
+                ),
+                "v7_15_seed_maturity_context": (
+                    self._v7_15_seed_maturity_context()
+                ),
                 "v7_5_retrieval_events": len(
                     self.v7_5_retrieval_event_records
                 ),
@@ -2997,6 +3868,7 @@ class CrankshaftMainWindow(QMainWindow):
 
         result = save_crankshaft_run_capture_json(packet=packet)
         self.latest_run_capture_save_result = result
+        self._v7_14_remember_corpse_save_result(result)
 
         if result.saved:
             self.status_bar.show_ready(
@@ -3037,10 +3909,9 @@ class CrankshaftMainWindow(QMainWindow):
             return ""
 
         step_count = self._v7_9_step_count_for_filename(packet)
-        timestamp = self._v7_9_timestamp_filename_part(packet)
         suffix = "_compact" if compact else ""
 
-        return f"{safe_name}_step_{step_count}_{timestamp}{suffix}{extension}"
+        return f"{safe_name}_step_{step_count}{suffix}{extension}"
 
     def _v7_9_default_compact_corpse_stem(self, packet: Any) -> str:
         step_count = self._v7_9_step_count_for_filename(packet)
@@ -3082,6 +3953,7 @@ class CrankshaftMainWindow(QMainWindow):
             filename=filename,
         )
         self.latest_run_capture_save_result = result
+        self._v7_14_remember_corpse_save_result(result)
 
         if result.saved:
             self.status_bar.show_ready(
@@ -3164,6 +4036,7 @@ class CrankshaftMainWindow(QMainWindow):
     def handle_save_compact_diagnostic_corpse_requested(self) -> None:
         result = self._save_compact_diagnostic_corpse()
         self.latest_compact_run_capture_save_result = result
+        self._v7_14_remember_corpse_save_result(result)
 
         if result.get("saved"):
             self.status_bar.show_ready(
@@ -3189,6 +4062,7 @@ class CrankshaftMainWindow(QMainWindow):
             operator_name=corpse_name,
         )
         self.latest_compact_run_capture_save_result = result
+        self._v7_14_remember_corpse_save_result(result)
 
         if result.get("saved"):
             self.status_bar.show_ready(
@@ -4049,6 +4923,8 @@ class CrankshaftMainWindow(QMainWindow):
 
         if extra:
             latest_history.update(dict(extra))
+
+        latest_history.update(self._v7_15_seed_maturity_context())
 
     def _v6_19_restore_runtime_after_seed_check(
         self,
