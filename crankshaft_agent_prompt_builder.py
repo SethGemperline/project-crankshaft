@@ -57,6 +57,9 @@ CRANKSHAFT_PROMPT_SECTION_SEED_GROWTH = "SEED_GROWTH"
 
 NO_PARENT_OBJECTIVE_LABEL = "root"
 
+# V7.13: Chainmail load cap for Seed-driven branch width.
+SEED_BRANCH_WIDTH_CAP: int = 6
+
 
 @dataclass(frozen=True)
 class CrankshaftPromptBuildResult:
@@ -1042,6 +1045,16 @@ def _seed_conductor_tree_state_lines(
             node=child_node,
             objective_tree=objective_tree,
         )
+        direct_child_count = max(
+            len(existing_child_nodes),
+            len(_node_child_ids(child_node)),
+        )
+        width_status = (
+            "saturated"
+            if direct_child_count >= SEED_BRANCH_WIDTH_CAP
+            else "open"
+        )
+        widen_available = "no" if width_status == "saturated" else "yes"
         has_children = "yes" if existing_child_nodes or _node_has_children(child_node) else "no"
         has_pending_depth = (
             "yes"
@@ -1060,6 +1073,9 @@ def _seed_conductor_tree_state_lines(
         lines.append(f"   completion_state: {completion_state}")
         lines.append(f"   has_children: {has_children}")
         lines.append(f"   has_pending_depth: {has_pending_depth}")
+        lines.append(f"   direct_child_count: {direct_child_count}")
+        lines.append(f"   width_status: {width_status}")
+        lines.append(f"   WIDEN_AVAILABLE: {widen_available}")
         lines.append(f"   contribution_summary: {contribution_summary}")
 
         if existing_child_nodes:
@@ -1227,6 +1243,11 @@ def build_seed_conductor_prompt(
         "  yet, SUBDIVIDE_EXISTING_CHILD is not available — use WIDEN instead.",
         "  WIDEN still adds a real layer to the tree in this case.",
         "",
+        "  Width cap rule: If width_status is 'saturated' for the branch",
+        "  you are considering, WIDEN is not available for it. Choose",
+        "  MATURE, choose SUBDIVIDE_EXISTING_CHILD on one of its",
+        "  existing children, or consider a different branch entirely.",
+        "",
         "  (c) WIDEN — Only if MATURE does not apply and no existing",
         "  child calls for SUBDIVIDE_EXISTING_CHILD, is there a genuinely",
         "  distinct concept this branch is missing entirely? If so, propose",
@@ -1321,6 +1342,9 @@ def build_seed_conductor_prompt(
             "v7_11_weigh_outcome_required": True,
             "v7_11_supports_mature_no_growth": True,
             "v7_12_supports_subdivide_existing_child_target": True,
+            "v7_13_branch_width_cap": SEED_BRANCH_WIDTH_CAP,
+            "v7_13_seed_prompt_exposes_width_status": True,
+            "v7_13_seed_prompt_blocks_widen_when_saturated": True,
         },
     )
 
@@ -1357,7 +1381,7 @@ def build_seed_decomposition_prompt(
         f"You will produce: {artifact_hint}",
         "",
         "=== YOUR TASK ===",
-        "Identify the 4 to 6 primary domains needed to address this objective.",
+        "Identify the 3 to 4 primary domains needed to address this objective.",
         "Each domain should be a distinct area of work — not a step, not a subtask,",
         "but a genuine conceptual area that requires its own dedicated reasoning.",
         "Do not produce content. Produce structure only.",
@@ -1387,6 +1411,7 @@ def build_seed_decomposition_prompt(
             "v6_17_objective": node_description,
             "v6_17_artifact_hint": artifact_hint,
             "v6_17_structure_only": True,
+            "v7_13_seed_decomposition_target_domain_range": "3-4",
         },
     )
 

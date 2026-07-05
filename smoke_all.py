@@ -169,6 +169,7 @@ SMOKE_TESTS = [
     ("V7.10.1 seed diagnostic capture", "v7_10_1_seed_diagnostic_capture_smoke.py"),
     ("V7.11 seed nucleus rewrite", "v7_11_seed_nucleus_rewrite_smoke.py"),
     ("V7.12 routing recency and seed vocabulary", "v7_12_routing_recency_and_seed_vocab_smoke.py"),
+    ("V7.13 chainmail load cap", "v7_13_chainmail_load_cap_smoke.py"),
 ]
 
 

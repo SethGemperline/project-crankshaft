@@ -95,6 +95,9 @@ ORGANIC_GROWTH_CONTEXT_CAP_CHARS: int = 2000
 # Stored on node metadata; no new persistence layer.
 V7_12_LAST_ROUTED_GLOBAL_STEP_METADATA_KEY = "v7_12_last_routed_global_step"
 
+# V7.13: Chainmail load cap for per-branch direct children.
+BRANCH_WIDTH_CAP: int = 6
+
 
 @dataclass(frozen=True)
 class ObjectiveAgentRuntimeEligibilityScanReport:
@@ -940,6 +943,14 @@ def _v6_22_node_child_ids(node: Any) -> list[str]:
     ]
 
 
+def _v7_13_branch_direct_child_count(node: Any) -> int:
+    return len(_v6_22_node_child_ids(node))
+
+
+def _v7_13_branch_width_saturated(node: Any) -> bool:
+    return _v7_13_branch_direct_child_count(node) >= BRANCH_WIDTH_CAP
+
+
 def _v6_22_node_has_pending_depth(node: Any, objective_tree: Any) -> bool:
     if _v6_22_node_completion_state(node) != BRANCH_COMPLETION_STATE_CONTRIBUTED:
         return False
@@ -966,6 +977,8 @@ def _v6_22_branch_routing_priority_record(
 ) -> dict[str, Any]:
     state = _v6_22_node_completion_state(node)
     has_pending_depth = _v6_22_node_has_pending_depth(node, objective_tree)
+    direct_child_count = _v7_13_branch_direct_child_count(node)
+    width_saturated = _v7_13_branch_width_saturated(node)
 
     if state == BRANCH_COMPLETION_STATE_ACTIVE:
         priority_rank = 1
@@ -991,6 +1004,10 @@ def _v6_22_branch_routing_priority_record(
         "routing_priority_rank": priority_rank,
         "routing_priority_label": priority_label,
         "last_routed_global_step": _v7_12_last_routed_global_step(node),
+        "direct_child_count": direct_child_count,
+        "branch_width_cap": BRANCH_WIDTH_CAP,
+        "width_status": "saturated" if width_saturated else "open",
+        "widen_available": not width_saturated,
         "original_index": original_index,
     }
 
@@ -1153,10 +1170,16 @@ def _v6_22_branch_priority_context_lines(
         last_routed_global_step = int(
             record.get("last_routed_global_step", -1)
         )
+        direct_child_count = int(record.get("direct_child_count", 0) or 0)
+        width_status = _clean_text(record.get("width_status", "open")) or "open"
+        widen_available = "yes" if bool(record.get("widen_available", True)) else "no"
 
         lines.append(
             f"- {label}: priority={priority_label}, "
             f"completion_state={state}, pending_depth={pending_depth}, "
+            f"direct_child_count={direct_child_count}, "
+            f"width_status={width_status}, "
+            f"WIDEN_AVAILABLE={widen_available}, "
             f"last_routed_global_step={last_routed_global_step}"
         )
 
@@ -1535,6 +1558,16 @@ def _scan_seed_check_candidate(
             "branch_completion_state": child_state,
             "has_pending_depth": child_has_pending_depth,
             "child_count": len(_v6_22_node_child_ids(child_node)),
+            "direct_child_count": _v7_13_branch_direct_child_count(child_node),
+            "branch_width_cap": BRANCH_WIDTH_CAP,
+            "width_status": (
+                "saturated"
+                if _v7_13_branch_width_saturated(child_node)
+                else "open"
+            ),
+            "widen_available": (
+                not _v7_13_branch_width_saturated(child_node)
+            ),
             "seed_growth_eligible": bool(
                 child_state == BRANCH_COMPLETION_STATE_CONTRIBUTED
                 and not child_has_pending_depth
@@ -1972,6 +2005,18 @@ def _scan_route_child_question_candidate(
                     )
                     child_metadata["v7_12_last_routed_global_step"] = (
                         child_priority.get("last_routed_global_step", -1)
+                    )
+                    child_metadata["v7_13_direct_child_count"] = (
+                        child_priority.get("direct_child_count", 0)
+                    )
+                    child_metadata["v7_13_branch_width_cap"] = (
+                        child_priority.get("branch_width_cap", BRANCH_WIDTH_CAP)
+                    )
+                    child_metadata["v7_13_width_status"] = (
+                        child_priority.get("width_status", "open")
+                    )
+                    child_metadata["v7_13_widen_available"] = bool(
+                        child_priority.get("widen_available", True)
                     )
 
                     child_node_dicts.append(
@@ -2745,6 +2790,18 @@ def _scan_organic_growth_route_candidate(
             )
             child_metadata["v7_12_last_routed_global_step"] = (
                 child_priority.get("last_routed_global_step", -1)
+            )
+            child_metadata["v7_13_direct_child_count"] = (
+                child_priority.get("direct_child_count", 0)
+            )
+            child_metadata["v7_13_branch_width_cap"] = (
+                child_priority.get("branch_width_cap", BRANCH_WIDTH_CAP)
+            )
+            child_metadata["v7_13_width_status"] = (
+                child_priority.get("width_status", "open")
+            )
+            child_metadata["v7_13_widen_available"] = bool(
+                child_priority.get("widen_available", True)
             )
 
             child_node_dicts.append(

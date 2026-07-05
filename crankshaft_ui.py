@@ -136,6 +136,7 @@ V7_10_1_RAW_SEED_RESPONSE_MAX_CHARS = 3000
 V7_10_1_PROMPT_EXCERPT_MAX_CHARS = 3000
 V7_10_1_CHILD_PURPOSE_MAX_CHARS = 1000
 V7_10_1_EXISTING_CHILD_PURPOSE_MAX_CHARS = 120
+V7_13_BRANCH_WIDTH_CAP = 6
 
 
 def _v7_10_1_bounded_text(value: Any, max_chars: int) -> str:
@@ -215,6 +216,14 @@ def _v7_10_1_node_child_ids(node: Any) -> list[str]:
         for child_id in list(raw_child_ids or [])
         if _v6_17_clean_text(child_id)
     ]
+
+
+def _v7_13_direct_child_count(node: Any) -> int:
+    return len(_v7_10_1_node_child_ids(node))
+
+
+def _v7_13_branch_width_saturated(node: Any) -> bool:
+    return _v7_13_direct_child_count(node) >= V7_13_BRANCH_WIDTH_CAP
 
 
 def _v7_10_1_nodes_by_id(tree: Any) -> dict[str, Any]:
@@ -4398,6 +4407,31 @@ class CrankshaftMainWindow(QMainWindow):
         )
         target_metadata["v7_11_seed_apply_weigh_outcome"] = weigh_outcome
 
+        target_direct_child_count = _v7_13_direct_child_count(target_node)
+        target_width_saturated = _v7_13_branch_width_saturated(target_node)
+        target_metadata["v7_13_branch_width_cap"] = V7_13_BRANCH_WIDTH_CAP
+        target_metadata["v7_13_direct_child_count"] = target_direct_child_count
+        target_metadata["v7_13_width_status"] = (
+            "saturated" if target_width_saturated else "open"
+        )
+        payload["v7_13_branch_width_cap"] = V7_13_BRANCH_WIDTH_CAP
+        payload["v7_13_target_branch_direct_child_count"] = (
+            target_direct_child_count
+        )
+        payload["v7_13_target_branch_width_status"] = (
+            "saturated" if target_width_saturated else "open"
+        )
+
+        if weigh_outcome == "WIDEN" and target_width_saturated:
+            payload["v7_11_apply_blocking_flags"] = [
+                "v7_13_widen_blocked_branch_width_saturated"
+            ]
+            target_metadata["v7_13_widen_blocked_branch_width_saturated"] = True
+            target_metadata["v7_13_widen_blocked_direct_child_count"] = (
+                target_direct_child_count
+            )
+            return 0
+
         apply_parent_node = target_node
         apply_parent_label = target_label or target_branch
         apply_parent_id = getattr(target_node, "objective_node_id", "")
@@ -4506,6 +4540,56 @@ class CrankshaftMainWindow(QMainWindow):
         )
 
         proposed_children = list(payload.get("proposed_children", []) or [])
+
+        if weigh_outcome == "WIDEN":
+            distinct_new_widen_labels: list[str] = []
+            seen_widen_labels: set[str] = set()
+
+            for child in proposed_children:
+                if not isinstance(child, dict):
+                    continue
+
+                label = _v6_19_normalize_seed_label(child.get("label", ""))
+
+                if not label:
+                    continue
+
+                if label in seen_widen_labels or label in existing_child_labels:
+                    continue
+
+                seen_widen_labels.add(label)
+                distinct_new_widen_labels.append(label)
+
+            projected_direct_child_count = (
+                len(apply_parent_child_ids)
+                + len(distinct_new_widen_labels)
+            )
+
+            payload["v7_13_widen_distinct_new_child_count"] = len(
+                distinct_new_widen_labels
+            )
+            payload["v7_13_widen_projected_direct_child_count"] = (
+                projected_direct_child_count
+            )
+            apply_parent_metadata["v7_13_widen_projected_direct_child_count"] = (
+                projected_direct_child_count
+            )
+
+            if projected_direct_child_count > V7_13_BRANCH_WIDTH_CAP:
+                payload["v7_11_apply_blocking_flags"] = [
+                    "v7_13_widen_blocked_branch_width_saturated"
+                ]
+                apply_parent_metadata[
+                    "v7_13_widen_blocked_branch_width_saturated"
+                ] = True
+                apply_parent_metadata["v7_13_branch_width_cap"] = (
+                    V7_13_BRANCH_WIDTH_CAP
+                )
+                apply_parent_metadata["v7_13_existing_direct_child_count"] = (
+                    len(apply_parent_child_ids)
+                )
+                return 0
+
         added_count = 0
         seen_labels: set[str] = set()
 
