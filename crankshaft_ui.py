@@ -3750,6 +3750,12 @@ class CrankshaftMainWindow(QMainWindow):
                 "v7_15_seed_maturity_context": (
                     self._v7_15_seed_maturity_context()
                 ),
+                "v7_16_context_pressure_report": (
+                    self._v7_16_context_pressure_report()
+                ),
+                "context_pressure_by_node_id": dict(
+                    self.context_pressure_by_node_id
+                ),
                 "v7_5_retrieval_events": len(
                     self.v7_5_retrieval_event_records
                 ),
@@ -7796,6 +7802,113 @@ class CrankshaftMainWindow(QMainWindow):
         self._inject_compound_artifact_for_synthesis()
         return False
     
+    def _v7_16_context_pressure_report(self) -> dict[str, Any]:
+        """
+        V7.16: Diagnostic explanation of the legacy context-pressure figure.
+
+        This reports what the number means without changing the cap,
+        injection behavior, routing, growth, trunk, retrieval, or prompts.
+        """
+        raw_pressure = self.context_pressure_by_node_id or {}
+
+        if not isinstance(raw_pressure, dict):
+            raw_pressure = {}
+
+        def safe_int(value: Any, fallback: int = 0) -> int:
+            try:
+                return int(value)
+            except (TypeError, ValueError):
+                return int(fallback)
+
+        records: list[dict[str, Any]] = []
+
+        for node_id, raw_record in raw_pressure.items():
+            if not isinstance(raw_record, dict):
+                continue
+
+            chars = safe_int(raw_record.get("chars", 0), fallback=0)
+            cap_chars = max(
+                1,
+                safe_int(
+                    raw_record.get(
+                        "cap_chars",
+                        CRANKSHAFT_UI_CONTEXT_PRESSURE_CAP_CHARS,
+                    ),
+                    fallback=CRANKSHAFT_UI_CONTEXT_PRESSURE_CAP_CHARS,
+                ),
+            )
+            percent = max(
+                0,
+                min(
+                    100,
+                    safe_int(
+                        raw_record.get(
+                            "percent",
+                            round((chars / cap_chars) * 100),
+                        ),
+                        fallback=0,
+                    ),
+                ),
+            )
+            text = _v6_17_clean_text(raw_record.get("text", ""))
+
+            records.append(
+                {
+                    "node_id": _v6_17_clean_text(node_id),
+                    "chars": chars,
+                    "cap_chars": cap_chars,
+                    "percent": percent,
+                    "ratio": round(chars / cap_chars, 3),
+                    "source": _v6_17_clean_text(
+                        raw_record.get("source", "")
+                    ),
+                    "text_chars": len(text),
+                    "text_present": bool(text),
+                }
+            )
+
+        records.sort(
+            key=lambda record: (
+                -int(record.get("percent", 0) or 0),
+                _v6_17_clean_text(record.get("node_id", "")),
+            )
+        )
+
+        return {
+            "v7_16_context_pressure_report": True,
+            "mechanism_changed_by_v7_16": False,
+            "cap_setting": CRANKSHAFT_UI_CONTEXT_PRESSURE_CAP_CHARS,
+            "formula": (
+                "percent = clamp(round(chars / cap_chars * 100), 0, 100)"
+            ),
+            "meaning": (
+                "Legacy bounded inline-context shelf pressure. "
+                "This is a character-count ratio against the local cap, "
+                "not qwen3 actual model context-window utilization."
+            ),
+            "functional_status": (
+                "Still functionally present as legacy context-pressure and "
+                "organic-growth pressure-floor evidence; not merely UI paint."
+            ),
+            "overlaps_with_v7_retrieval": True,
+            "overlap_explanation": (
+                "V6 context pressure manages bounded inline accumulated "
+                "context. V7.5/V7.8 retrieval manages trunk-backed memory. "
+                "They can duplicate remembered material, but V7.16 does not "
+                "alter either system."
+            ),
+            "records": records,
+            "record_count": len(records),
+            "max_percent": max(
+                [int(record.get("percent", 0) or 0) for record in records],
+                default=0,
+            ),
+            "max_chars": max(
+                [int(record.get("chars", 0) or 0) for record in records],
+                default=0,
+            ),
+        }
+
     def _remember_context_pressure_for_node(
         self,
         *,

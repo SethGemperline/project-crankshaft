@@ -16,6 +16,7 @@ DEFAULT_LATE_SYNTHESIS_OUTPUT_LIMIT = 6
 DEFAULT_LATE_HISTORY_TAIL_LIMIT = 25
 DEFAULT_WIDEST_NODE_LIMIT = 10
 DEFAULT_DUPLICATE_CANDIDATE_LIMIT = 200
+V7_16_EXPANDED_DIAGNOSTIC_SUMMARY_MAX_CHARS = 1200
 
 UNAVAILABLE_STATUS = "unavailable"
 
@@ -1066,6 +1067,54 @@ def _entry_text_from_paths(
     return ""
 
 
+def _v7_16_bounded_diagnostic_text(
+    value: Any,
+    max_chars: int = V7_16_EXPANDED_DIAGNOSTIC_SUMMARY_MAX_CHARS,
+) -> str:
+    text = _clean_text(value)
+    safe_max_chars = max(1, int(max_chars or 1))
+
+    if len(text) <= safe_max_chars:
+        return text
+
+    suffix = "..."
+    available_chars = max(1, safe_max_chars - len(suffix))
+
+    return text[:available_chars].rstrip() + suffix
+
+
+def _entry_text_report_from_paths(
+    entry: dict[str, Any],
+    paths: list[tuple[str, tuple[Any, ...]]],
+) -> dict[str, Any]:
+    for source_name, path in paths:
+        value = _value_at_path(entry, path)
+        text = _clean_text(value)
+
+        if text:
+            bounded_text = _v7_16_bounded_diagnostic_text(text)
+
+            return {
+                "available": True,
+                "source": source_name,
+                "text": bounded_text,
+                "text_chars": len(text),
+                "bounded_text_chars": len(bounded_text),
+                "bounded": len(bounded_text) < len(text),
+                "max_chars": V7_16_EXPANDED_DIAGNOSTIC_SUMMARY_MAX_CHARS,
+            }
+
+    return {
+        "available": False,
+        "source": "",
+        "text": "",
+        "text_chars": 0,
+        "bounded_text_chars": 0,
+        "bounded": False,
+        "max_chars": V7_16_EXPANDED_DIAGNOSTIC_SUMMARY_MAX_CHARS,
+    }
+
+
 def _entry_step(entry: dict[str, Any]) -> Any:
     return entry.get("global_step", entry.get("step_number", ""))
 
@@ -1152,25 +1201,54 @@ def _build_late_synthesis_outputs(
         if not is_synthesis:
             continue
 
-        text = _entry_text_from_paths(
+        diagnostic_report = _entry_text_report_from_paths(
             entry,
             [
+                (
+                    "metadata.parsed_output.parsed_text",
+                    ("metadata", "parsed_output", "parsed_text"),
+                ),
+                ("metadata.answer_synthesis", ("metadata", "answer_synthesis")),
+                (
+                    "metadata.objective_interpretation",
+                    ("metadata", "objective_interpretation"),
+                ),
+                (
+                    "metadata.provider_result.response.text",
+                    ("metadata", "provider_result", "response", "text"),
+                ),
+                (
+                    "metadata.provider_result.response_text",
+                    ("metadata", "provider_result", "response_text"),
+                ),
+                (
+                    "metadata.provider_result.raw_output",
+                    ("metadata", "provider_result", "raw_output"),
+                ),
+                ("result_summary", ("result_summary",)),
+            ],
+        )
+        short_summary = _entry_text_from_paths(
+            entry,
+            [
+                ("result_summary",),
                 ("metadata", "answer_synthesis"),
-                ("metadata", "parsed_output", "parsed_text"),
-                ("metadata", "objective_interpretation"),
-                ("metadata", "provider_result", "response", "text"),
-                ("metadata", "provider_result", "response_text"),
-                ("metadata", "provider_result", "raw_output"),
+                ("metadata", "result_summary"),
             ],
         )
 
-        if not text:
+        if not diagnostic_report.get("available"):
             text_value: Any = unavailable(
                 "actual synthesis output text not present in source event",
                 field="late_synthesis_outputs.text",
             )
+            expanded_summary: Any = unavailable(
+                "expanded diagnostic summary not present in source event",
+                field="v7_16_expanded_diagnostic_summary",
+            )
         else:
-            text_value = text
+            text_value = diagnostic_report.get("text", "")
+            expanded_summary = diagnostic_report.get("text", "")
 
         outputs.append(
             {
@@ -1180,7 +1258,30 @@ def _build_late_synthesis_outputs(
                 "node_label": entry.get("node_label", ""),
                 "result_ref": entry.get("result_ref", ""),
                 "text": text_value,
-                "text_chars": len(text) if text else 0,
+                "text_chars": diagnostic_report.get("text_chars", 0),
+                "v7_16_trace_summary_fidelity": True,
+                "v7_16_shared_result_summary_unchanged": True,
+                "v7_16_expanded_diagnostic_summary": expanded_summary,
+                "v7_16_expanded_diagnostic_summary_source": (
+                    diagnostic_report.get("source", "")
+                ),
+                "v7_16_expanded_diagnostic_summary_chars": (
+                    diagnostic_report.get("text_chars", 0)
+                ),
+                "v7_16_expanded_diagnostic_summary_bounded": bool(
+                    diagnostic_report.get("bounded", False)
+                ),
+                "v7_16_expanded_diagnostic_summary_max_chars": (
+                    V7_16_EXPANDED_DIAGNOSTIC_SUMMARY_MAX_CHARS
+                ),
+                "v7_16_short_summary_preserved": (
+                    short_summary
+                    if short_summary
+                    else unavailable(
+                        "short result summary not present",
+                        field="v7_16_short_summary_preserved",
+                    )
+                ),
             }
         )
 
@@ -1198,7 +1299,6 @@ def _build_late_synthesis_outputs(
             )
         ),
     }
-
 
 def _build_late_history_tail(
     full_capture: dict[str, Any],
@@ -1224,6 +1324,34 @@ def _build_late_history_tail(
         "count": len(history[-limit:]),
         "items": _json_safe_copy(history[-limit:]),
     }
+
+
+def _build_context_pressure_report(full_capture: dict[str, Any]) -> Any:
+    metadata = _metadata(full_capture)
+    v7_16_report = metadata.get("v7_16_context_pressure_report")
+
+    if isinstance(v7_16_report, dict):
+        return _json_safe_copy(v7_16_report)
+
+    legacy_pressure = metadata.get("context_pressure_by_node_id")
+
+    if isinstance(legacy_pressure, dict):
+        return {
+            "v7_16_context_pressure_report": True,
+            "mechanism_changed_by_v7_16": False,
+            "available": True,
+            "source": "metadata.context_pressure_by_node_id",
+            "meaning": (
+                "Legacy context pressure records were present, but the "
+                "V7.16 explanatory report was not present in this capture."
+            ),
+            "records": _json_safe_copy(legacy_pressure),
+        }
+
+    return unavailable(
+        "V7.16 context pressure report missing from source capture",
+        field="v7_16_context_pressure_report",
+    )
 
 
 def build_compact_diagnostic_corpse(
@@ -1269,6 +1397,7 @@ def build_compact_diagnostic_corpse(
         "duplicate_candidates": _build_duplicate_candidates(full_capture),
         "trunk_stats": _build_trunk_stats(full_capture),
         "retrieval_stats": _build_retrieval_stats(full_capture),
+        "context_pressure_report": _build_context_pressure_report(full_capture),
         "late_leaf_outputs": _build_late_leaf_outputs(
             full_capture,
             max(0, int(late_leaf_output_limit or 0)),
