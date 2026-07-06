@@ -129,6 +129,49 @@ def test_compact_synthesis_uses_expanded_diagnostic_summary() -> None:
     assert "Act III — Integration / The Garden" in item["text"]
     assert item["text"] != item["v7_16_short_summary_preserved"]
 
+def test_late_synthesis_outputs_return_highest_steps_first() -> None:
+    full_capture = _full_capture_with_short_title_and_rich_parsed_text()
+    entries = full_capture["payload"]["runtime_history_state"]["entries"]
+
+    entries.insert(
+        0,
+        {
+            "global_step": 98,
+            "step_number": 98,
+            "step_type": "answer_synthesis",
+            "node_id": "story_root",
+            "node_label": "Story Outline",
+            "result_ref": "live_answer_synthesis_result",
+            "result_summary": "**Title:** *The Lament of the Fallen Star*",
+            "metadata": {
+                "answer_synthesis": "**Title:** *The Lament of the Fallen Star*",
+                "parsed_output": {
+                    "parsed_text": (
+                        "**Title:** *The Lament of the Fallen Star*\n\n"
+                        "## Act I\nA later synthesis should appear before older "
+                        "synthesis entries in the compact corpse.\n\n"
+                        "## Act II\nThe ordering test proves late means latest."
+                    ),
+                },
+            },
+        },
+    )
+
+    compact = build_compact_diagnostic_corpse(
+        full_capture,
+        late_synthesis_output_limit=1,
+    )
+
+    latest_packet = compact["v7_16_latest_synthesis_outputs"]
+    outputs = latest_packet["items"]
+
+    assert latest_packet["v7_16_latest_synthesis_outputs"] is True
+    assert latest_packet["legacy_field_unchanged"] is True
+    assert latest_packet["ordering"] == "highest_global_step_first"
+
+    assert len(outputs) == 1
+    assert outputs[0]["global_step"] == 98
+    assert "The Lament of the Fallen Star" in outputs[0]["text"]
 
 def test_context_pressure_report_explains_legacy_char_cap() -> None:
     window = SyntheticWindow(
@@ -172,11 +215,11 @@ def test_compact_corpse_preserves_context_pressure_report() -> None:
 
 def run_all() -> None:
     test_compact_synthesis_uses_expanded_diagnostic_summary()
+    test_late_synthesis_outputs_return_highest_steps_first()
     test_context_pressure_report_explains_legacy_char_cap()
     test_compact_corpse_preserves_context_pressure_report()
 
     print("PASS: v7_16_trace_summary_and_context_pressure_smoke")
-
 
 if __name__ == "__main__":
     run_all()

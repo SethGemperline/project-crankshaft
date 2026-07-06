@@ -1119,6 +1119,28 @@ def _entry_step(entry: dict[str, Any]) -> Any:
     return entry.get("global_step", entry.get("step_number", ""))
 
 
+def _latest_items_by_step(
+    items: list[dict[str, Any]],
+    limit: int,
+) -> list[dict[str, Any]]:
+    if limit <= 0:
+        return []
+
+    def step_sort_key(item: dict[str, Any]) -> int:
+        try:
+            return int(_entry_step(item) or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    ordered = sorted(
+        list(items or []),
+        key=step_sort_key,
+        reverse=True,
+    )
+
+    return ordered[:limit]
+
+
 def _build_late_leaf_outputs(
     full_capture: dict[str, Any],
     limit: int,
@@ -1300,6 +1322,43 @@ def _build_late_synthesis_outputs(
         ),
     }
 
+def _build_v7_16_latest_synthesis_outputs(
+    full_capture: dict[str, Any],
+    limit: int,
+) -> dict[str, Any]:
+    """
+    V7.16.1: Diagnostic-only latest synthesis view.
+
+    This intentionally does not change the legacy V7.9 late_synthesis_outputs
+    field. It gives V7.16 a separate newest-by-step view so older compact-corpse
+    smoke expectations remain stable.
+    """
+    all_synthesis_outputs = _build_late_synthesis_outputs(
+        full_capture,
+        1000000,
+    )
+    outputs = list(all_synthesis_outputs.get("items", []) or [])
+    latest_outputs = _latest_items_by_step(outputs, limit)
+
+    return {
+        "v7_16_latest_synthesis_outputs": True,
+        "available": bool(outputs),
+        "legacy_field_unchanged": True,
+        "source_field": "late_synthesis_outputs",
+        "ordering": "highest_global_step_first",
+        "limit": limit,
+        "count": len(latest_outputs),
+        "items": latest_outputs,
+        "unavailable": (
+            None
+            if outputs
+            else unavailable(
+                "no synthesis output events found",
+                field="v7_16_latest_synthesis_outputs",
+            )
+        ),
+    }
+
 def _build_late_history_tail(
     full_capture: dict[str, Any],
     limit: int,
@@ -1405,6 +1464,12 @@ def build_compact_diagnostic_corpse(
         "late_synthesis_outputs": _build_late_synthesis_outputs(
             full_capture,
             max(0, int(late_synthesis_output_limit or 0)),
+        ),
+        "v7_16_latest_synthesis_outputs": (
+            _build_v7_16_latest_synthesis_outputs(
+                full_capture,
+                max(0, int(late_synthesis_output_limit or 0)),
+            )
         ),
         "late_history_tail": _build_late_history_tail(
             full_capture,
