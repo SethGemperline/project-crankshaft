@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import shutil
 import sys
 import uuid
@@ -41,6 +43,11 @@ from crankshaft_ui_run_controls import CrankshaftRunControlsBar
 from objective_agent_prerequisite_runtime import build_bidirectional_growth_workflow_unit
 from objective_agent_registry import make_objective_agent_registry
 from crankshaft_ui_status_bar import CrankshaftStatusBar
+from crankshaft_canopy_tree import CanopyTree
+from crankshaft_sprout_prompt_builder import (
+    build_sprout_structure_prompt,
+    parse_sprout_structure_response,
+)
 from crankshaft_trunk_store import Commitment, TrunkStore
 from crankshaft_embedding_provider import (
     EXPECTED_EMBEDDING_DIMENSION,
@@ -140,6 +147,7 @@ V7_10_1_PROMPT_EXCERPT_MAX_CHARS = 3000
 V7_10_1_CHILD_PURPOSE_MAX_CHARS = 1000
 V7_10_1_EXISTING_CHILD_PURPOSE_MAX_CHARS = 120
 V7_13_BRANCH_WIDTH_CAP = 6
+V8_1_PRODUCTION_MATURITY_STABLE_THRESHOLD = 3
 
 
 def _v7_10_1_bounded_text(value: Any, max_chars: int) -> str:
@@ -1711,6 +1719,13 @@ class CrankshaftMainWindow(QMainWindow):
         self.latest_spread_child_result_text: str = ""
         self._last_activated_child_id: str = ""
 
+        self.production_mode_enabled: bool = False
+        self.v8_1_recursive_maturity_stable_readings: int = 0
+        self.latest_v8_1_switch_to_production_result: dict[str, Any] = {}
+        self.canopy_tree = CanopyTree(tree_id="v8_1_canopy_tree")
+        self.latest_v8_1_sprout_structure_result: dict[str, Any] = {}
+        self.pending_v8_1_sprout_context: dict[str, Any] = {}
+
         self.ollama_config = make_default_ollama_config()
         self.latest_ollama_check_result = None
 
@@ -1972,6 +1987,28 @@ class CrankshaftMainWindow(QMainWindow):
             self.handle_show_trunk_commitment_summary_requested
         )
 
+        self.switch_to_production_action = QAction(
+            "Switch to Production",
+            self,
+        )
+        self.switch_to_production_action.setObjectName(
+            "crankshaft_switch_to_production_action"
+        )
+        self.switch_to_production_action.triggered.connect(
+            self.handle_switch_to_production_requested
+        )
+
+        self.run_sprout_structure_action = QAction(
+            "Run Sprout Structure Proposal",
+            self,
+        )
+        self.run_sprout_structure_action.setObjectName(
+            "crankshaft_run_sprout_structure_action"
+        )
+        self.run_sprout_structure_action.triggered.connect(
+            self.handle_run_sprout_structure_requested
+        )
+
         registry_menu.addAction(self.rebuild_registry_action)
         registry_menu.addSeparator()
         registry_menu.addAction(self.toggle_live_provider_action)
@@ -1984,6 +2021,9 @@ class CrankshaftMainWindow(QMainWindow):
         registry_menu.addAction(self.save_compact_run_capture_as_action)
         registry_menu.addSeparator()
         registry_menu.addAction(self.show_trunk_commitment_summary_action)
+        registry_menu.addSeparator()
+        registry_menu.addAction(self.switch_to_production_action)
+        registry_menu.addAction(self.run_sprout_structure_action)
         registry_menu.addSeparator()
         registry_menu.addAction(self.clear_trunk_store_action)
 
@@ -3708,6 +3748,550 @@ class CrankshaftMainWindow(QMainWindow):
             self.v7_8_synthesis_retrieval_event_records.append(event_record)
 
         return packet
+    
+    def _v8_1_reasoning_root_child_labels(self) -> list[str]:
+        tree = getattr(self.map_panel, "tree", None)
+        reasoning_root = self._v6_18_reasoning_root_node()
+
+        if tree is None or reasoning_root is None:
+            return []
+
+        nodes_by_id = getattr(tree, "nodes_by_id", {}) or {}
+
+        if not isinstance(nodes_by_id, dict):
+            return []
+
+        labels: list[str] = []
+
+        for child_id in list(
+            getattr(reasoning_root, "child_objective_node_ids", []) or []
+        ):
+            child_node = nodes_by_id.get(child_id)
+
+            if child_node is None:
+                continue
+
+            label = _v6_17_clean_text(
+                getattr(child_node, "label", "")
+            ) or _v6_17_clean_text(child_id)
+
+            if label:
+                labels.append(label)
+
+        return labels
+
+    def _v8_1_json_digest(self, payload: Any) -> str:
+        encoded = json.dumps(
+            payload,
+            sort_keys=True,
+            default=str,
+            separators=(",", ":"),
+        ).encode("utf-8")
+
+        return hashlib.sha256(encoded).hexdigest()
+
+    def _v8_1_objective_tree_state_hash(self) -> str:
+        tree = getattr(self.map_panel, "tree", None)
+
+        if tree is None:
+            return self._v8_1_json_digest({"tree": None})
+
+        nodes_by_id = getattr(tree, "nodes_by_id", {}) or {}
+
+        if not isinstance(nodes_by_id, dict):
+            nodes_by_id = {}
+
+        node_records: list[dict[str, Any]] = []
+
+        for node_id, node in sorted(nodes_by_id.items()):
+            raw_metadata = getattr(node, "metadata", {}) or {}
+
+            if not isinstance(raw_metadata, dict):
+                raw_metadata = {}
+
+            node_records.append(
+                {
+                    "node_id": str(node_id),
+                    "objective_node_id": _v6_17_clean_text(
+                        getattr(node, "objective_node_id", "")
+                    ),
+                    "label": _v6_17_clean_text(getattr(node, "label", "")),
+                    "description": _v6_17_clean_text(
+                        getattr(node, "description", "")
+                    ),
+                    "status": _v6_17_clean_text(getattr(node, "status", "")),
+                    "parent_objective_node_id": _v6_17_clean_text(
+                        getattr(node, "parent_objective_node_id", "")
+                    ),
+                    "child_objective_node_ids": [
+                        str(child_id)
+                        for child_id in list(
+                            getattr(node, "child_objective_node_ids", []) or []
+                        )
+                    ],
+                    "metadata": dict(raw_metadata),
+                }
+            )
+
+        return self._v8_1_json_digest(
+            {
+                "tree_id": _v6_17_clean_text(getattr(tree, "tree_id", "")),
+                "root_objective_node_id": _v6_17_clean_text(
+                    getattr(tree, "root_objective_node_id", "")
+                ),
+                "nodes": node_records,
+            }
+        )
+
+    def _v8_1_commitment_signature(self, commitment: Any) -> dict[str, Any]:
+        embedding = getattr(commitment, "embedding", None)
+        embedding_digest = ""
+
+        if embedding is not None:
+            embedding_digest = self._v8_1_json_digest(list(embedding))
+
+        return {
+            "commitment_id": _v6_17_clean_text(
+                getattr(commitment, "commitment_id", "")
+            ),
+            "text": _v6_17_clean_text(getattr(commitment, "text", "")),
+            "node_key": _v6_17_clean_text(getattr(commitment, "node_key", "")),
+            "depth": int(getattr(commitment, "depth", 0) or 0),
+            "cycle": int(getattr(commitment, "cycle", 0) or 0),
+            "type_tag": _v6_17_clean_text(getattr(commitment, "type_tag", "")),
+            "superseded_by": _v6_17_clean_text(
+                getattr(commitment, "superseded_by", "")
+            ),
+            "embedding_present": embedding is not None,
+            "embedding_digest": embedding_digest,
+        }
+
+    def _v8_1_trunk_state_hash(self) -> str:
+        commitments = list(self.trunk_store.read_all())
+        records = [
+            self._v8_1_commitment_signature(commitment)
+            for commitment in commitments
+        ]
+        records.sort(
+            key=lambda record: (
+                int(record.get("cycle", 0) or 0),
+                _v6_17_clean_text(record.get("node_key", "")),
+                _v6_17_clean_text(record.get("commitment_id", "")),
+            )
+        )
+
+        return self._v8_1_json_digest(records)
+
+    def _v8_1_state_snapshot(self) -> dict[str, Any]:
+        return {
+            "objective_tree_hash": self._v8_1_objective_tree_state_hash(),
+            "trunk_hash": self._v8_1_trunk_state_hash(),
+            "trunk_commitment_count": int(self.trunk_store.count()),
+        }
+
+    def _v8_1_record_maturity_stability_reading(
+        self,
+        *,
+        source: str,
+    ) -> dict[str, Any]:
+        maturity_context = self._v7_15_seed_maturity_context()
+        recursive_tree_mature = bool(
+            maturity_context.get("v7_15_recursive_tree_mature", False)
+        )
+
+        if recursive_tree_mature:
+            self.v8_1_recursive_maturity_stable_readings += 1
+        else:
+            self.v8_1_recursive_maturity_stable_readings = 0
+
+        return {
+            "v8_1_maturity_stability_reading": True,
+            "source": _v6_17_clean_text(source),
+            "recursive_tree_mature": recursive_tree_mature,
+            "stable_readings": int(
+                self.v8_1_recursive_maturity_stable_readings
+            ),
+            "recommended_threshold": V8_1_PRODUCTION_MATURITY_STABLE_THRESHOLD,
+        }
+
+    def _v8_1_switch_to_production_gate_report(self) -> dict[str, Any]:
+        maturity_context = self._v7_15_seed_maturity_context()
+        recursive_tree_mature = bool(
+            maturity_context.get("v7_15_recursive_tree_mature", False)
+        )
+        stable_readings = int(
+            self.v8_1_recursive_maturity_stable_readings or 0
+        )
+
+        if not recursive_tree_mature:
+            return {
+                "v8_1_switch_gate": True,
+                "allowed": False,
+                "reason": "root_not_recursive_tree_mature",
+                "stable_readings": stable_readings,
+                "recommended_threshold": V8_1_PRODUCTION_MATURITY_STABLE_THRESHOLD,
+                "maturity_context": maturity_context,
+            }
+
+        if stable_readings < V8_1_PRODUCTION_MATURITY_STABLE_THRESHOLD:
+            return {
+                "v8_1_switch_gate": True,
+                "allowed": False,
+                "reason": "stable_recursive_maturity_readings_below_threshold",
+                "stable_readings": stable_readings,
+                "recommended_threshold": V8_1_PRODUCTION_MATURITY_STABLE_THRESHOLD,
+                "maturity_context": maturity_context,
+            }
+
+        return {
+            "v8_1_switch_gate": True,
+            "allowed": True,
+            "reason": "stable_recursive_maturity_threshold_met",
+            "stable_readings": stable_readings,
+            "recommended_threshold": V8_1_PRODUCTION_MATURITY_STABLE_THRESHOLD,
+            "maturity_context": maturity_context,
+        }
+
+    def _v8_1_switch_to_production(self) -> dict[str, Any]:
+        before_snapshot = self._v8_1_state_snapshot()
+        gate_report = self._v8_1_switch_to_production_gate_report()
+
+        if not bool(gate_report.get("allowed", False)):
+            result = {
+                "v8_1_switch_to_production": True,
+                "switched": False,
+                "blocking_flags": [
+                    f"v8_1_switch_blocked:{gate_report.get('reason', 'unknown')}"
+                ],
+                "warning_flags": [],
+                "gate_report": gate_report,
+                "before_snapshot": before_snapshot,
+                "after_snapshot": before_snapshot,
+                "objective_tree_unchanged": True,
+                "trunk_unchanged": True,
+                "production_mode_enabled": bool(self.production_mode_enabled),
+            }
+            self.latest_v8_1_switch_to_production_result = result
+            return result
+
+        stop_play = getattr(self.top_bar, "stop_play_for_runtime_stop", None)
+
+        if callable(stop_play):
+            stop_play("paused")
+
+        self.production_mode_enabled = True
+        self.canopy_tree = CanopyTree(tree_id="v8_1_canopy_tree")
+        after_snapshot = self._v8_1_state_snapshot()
+        objective_tree_unchanged = (
+            before_snapshot.get("objective_tree_hash")
+            == after_snapshot.get("objective_tree_hash")
+        )
+        trunk_unchanged = (
+            before_snapshot.get("trunk_hash")
+            == after_snapshot.get("trunk_hash")
+        )
+
+        result = {
+            "v8_1_switch_to_production": True,
+            "switched": True,
+            "blocking_flags": [],
+            "warning_flags": [],
+            "gate_report": gate_report,
+            "before_snapshot": before_snapshot,
+            "after_snapshot": after_snapshot,
+            "objective_tree_unchanged": objective_tree_unchanged,
+            "trunk_unchanged": trunk_unchanged,
+            "production_mode_enabled": True,
+            "seed_check_suppressed_after_switch": True,
+        }
+        self.latest_v8_1_switch_to_production_result = result
+
+        self.global_session_history.append(
+            {
+                "global_step": self.global_step_count,
+                "node_id": self._v6_18_reasoning_root_node_id(),
+                "node_label": getattr(
+                    self._v6_18_reasoning_root_node(),
+                    "label",
+                    "root",
+                ),
+                "step_type": "switch_to_production",
+                "result_ref": "v8_1_switch_to_production_result",
+                "stop_reason": "production_mode_enabled",
+                "v8_1_switch_to_production": True,
+                "objective_tree_unchanged": objective_tree_unchanged,
+                "trunk_unchanged": trunk_unchanged,
+            }
+        )
+
+        return result
+
+    def handle_switch_to_production_requested(self) -> None:
+        result = self._v8_1_switch_to_production()
+
+        if result.get("switched"):
+            self.status_bar.show_ready(
+                "V8.1 production mode enabled — root/Seed reasoning is paused; "
+                "run Sprout Structure Proposal next."
+            )
+            return
+
+        gate_report = result.get("gate_report", {}) or {}
+        stable_readings = int(gate_report.get("stable_readings", 0) or 0)
+        threshold = int(
+            gate_report.get(
+                "recommended_threshold",
+                V8_1_PRODUCTION_MATURITY_STABLE_THRESHOLD,
+            )
+            or V8_1_PRODUCTION_MATURITY_STABLE_THRESHOLD
+        )
+
+        self.status_bar.show_blocked(
+            "Switch to Production blocked — root has not reached stable "
+            f"recursive maturity yet ({stable_readings}/{threshold} readings)."
+        )
+
+    def _run_v8_1_sprout_structure_provider_call(
+        self,
+        *,
+        trunk_db_path: Any,
+        root_top_level_labels: list[str],
+        config: Any,
+    ) -> dict[str, Any]:
+        local_trunk_store: TrunkStore | None = None
+
+        try:
+            local_trunk_store = TrunkStore(trunk_db_path)
+            commitments = list(local_trunk_store.read_all())
+        finally:
+            if local_trunk_store is not None:
+                local_trunk_store.close()
+
+        prompt_result = build_sprout_structure_prompt(
+            trunk_commitments=commitments,
+            root_top_level_labels=list(root_top_level_labels or []),
+            artifact_type="structured artifact",
+        )
+
+        if prompt_result.blocking_flags:
+            return {
+                "v8_1_sprout_structure": True,
+                "succeeded": False,
+                "blocking_flags": list(prompt_result.blocking_flags),
+                "warning_flags": list(prompt_result.warning_flags),
+                "prompt_record": dict(prompt_result.prompt_record),
+                "raw_text": "",
+                "parse_result": {},
+                "canopy_tree": None,
+            }
+
+        bridge_result = call_provider_bridge(
+            prompt=prompt_result.prompt_text,
+            config=config,
+            context={
+                "v8_1_sprout_structure": True,
+                "v5_45_decision_point": "sprout_structure",
+                "read_mode": "keyed_full_trunk_read",
+                "structure_only_no_prose": True,
+            },
+            prompt_ref="v8_1_sprout_structure_prompt",
+            output_ref="v8_1_sprout_structure_output",
+        )
+        bridge_blockers = validate_provider_bridge_result(bridge_result)
+
+        provider_result = getattr(bridge_result, "provider_result", None)
+        raw_text = (
+            _provider_result_text_for_seed(provider_result)
+            or _provider_result_text_for_seed(bridge_result)
+        )
+        parse_result = parse_sprout_structure_response(raw_text)
+
+        blocking_flags: list[str] = []
+        warning_flags: list[str] = list(
+            getattr(bridge_result, "warning_flags", []) or []
+        )
+        warning_flags.extend(list(prompt_result.warning_flags))
+
+        if bridge_blockers:
+            blocking_flags.extend(
+                f"bridge_validation:{flag}"
+                for flag in bridge_blockers
+            )
+
+        if getattr(bridge_result, "status", "") != CRANKSHAFT_PROVIDER_BRIDGE_STATUS_SUCCESS:
+            blocking_flags.append(
+                f"provider_bridge_status:{getattr(bridge_result, 'status', 'unknown')}"
+            )
+            blocking_flags.extend(
+                list(getattr(bridge_result, "blocking_flags", []) or [])
+            )
+
+        if not bool(parse_result.succeeded):
+            blocking_flags.extend(
+                f"parse:{flag}"
+                for flag in list(parse_result.blocking_flags or [])
+            )
+
+        succeeded = not blocking_flags
+
+        return {
+            "v8_1_sprout_structure": True,
+            "succeeded": succeeded,
+            "blocking_flags": blocking_flags,
+            "warning_flags": warning_flags,
+            "prompt_record": dict(prompt_result.prompt_record),
+            "prompt_text_chars": len(prompt_result.prompt_text),
+            "provider_bridge_result": (
+                bridge_result.to_dict()
+                if hasattr(bridge_result, "to_dict")
+                else {}
+            ),
+            "raw_text": raw_text,
+            "parse_result": parse_result.to_dict(),
+            "canopy_tree": (
+                parse_result.canopy_tree.to_dict()
+                if parse_result.canopy_tree is not None
+                else None
+            ),
+            "root_top_level_labels": list(root_top_level_labels or []),
+            "commitment_count": len(commitments),
+            "writes_trunk_store": False,
+            "writes_objective_tree": False,
+        }
+
+    def _start_v8_1_sprout_structure_worker(self) -> bool:
+        if self.live_call_running:
+            return True
+
+        if not self._live_provider_enabled_for_runtime():
+            return False
+
+        run_kwargs = {
+            "trunk_db_path": self.trunk_store.db_path,
+            "root_top_level_labels": self._v8_1_reasoning_root_child_labels(),
+            "config": self._live_provider_runtime_config(),
+        }
+        self.pending_v8_1_sprout_context = dict(run_kwargs)
+
+        self.live_step_thread = QThread(self)
+        self.live_step_worker = CrankshaftLiveStepWorker(
+            run_callable=self._run_v8_1_sprout_structure_provider_call,
+            run_kwargs=run_kwargs,
+        )
+        self.live_step_worker.moveToThread(self.live_step_thread)
+
+        self.live_step_thread.started.connect(self.live_step_worker.run)
+        self.live_step_worker.finished.connect(self._handle_v8_1_sprout_structure_finished)
+        self.live_step_worker.failed.connect(self._handle_v8_1_sprout_structure_failed)
+        self.live_step_worker.finished.connect(self.live_step_thread.quit)
+        self.live_step_worker.failed.connect(self.live_step_thread.quit)
+        self.live_step_thread.finished.connect(self.live_step_worker.deleteLater)
+        self.live_step_thread.finished.connect(self.live_step_thread.deleteLater)
+        self.live_step_thread.finished.connect(self._clear_live_step_worker_refs)
+
+        self._set_live_call_running(True)
+        self.status_bar.show_running("V8.1 Sprout structure proposal — waiting for qwen3.")
+        self.live_step_thread.start()
+
+        return True
+
+    def handle_run_sprout_structure_requested(self) -> None:
+        if not self.production_mode_enabled:
+            self.status_bar.show_blocked(
+                "Sprout structure proposal blocked — switch to production first."
+            )
+            return
+
+        if self.live_call_running:
+            self.status_bar.show_running(
+                "Sprout structure proposal already running."
+            )
+            return
+
+        if not self._live_provider_enabled_for_runtime():
+            self.status_bar.show_blocked(
+                "Sprout structure proposal blocked — Live Provider is OFF."
+            )
+            return
+
+        worker_started = self._start_v8_1_sprout_structure_worker()
+
+        if not worker_started:
+            self.status_bar.show_blocked(
+                "Sprout structure proposal blocked — worker did not start."
+            )
+
+    def _handle_v8_1_sprout_structure_finished(self, payload: Any) -> None:
+        self._set_live_call_running(False)
+
+        if not isinstance(payload, dict):
+            payload = {
+                "v8_1_sprout_structure": True,
+                "succeeded": False,
+                "blocking_flags": ["v8_1_invalid_sprout_payload"],
+                "warning_flags": [],
+                "raw_text": "",
+                "parse_result": {},
+                "canopy_tree": None,
+            }
+
+        self.latest_v8_1_sprout_structure_result = dict(payload)
+
+        if not bool(payload.get("succeeded", False)):
+            blockers = list(payload.get("blocking_flags", []) or [])
+            self.status_bar.show_blocked(
+                "V8.1 Sprout structure blocked — "
+                + ", ".join(blockers or ["unknown_sprout_failure"])
+            )
+            return
+
+        parse_result = parse_sprout_structure_response(
+            _v6_17_clean_text(payload.get("raw_text", ""))
+        )
+
+        if not parse_result.succeeded or parse_result.canopy_tree is None:
+            blockers = list(parse_result.blocking_flags or [])
+            self.status_bar.show_blocked(
+                "V8.1 Sprout structure parse blocked — "
+                + ", ".join(blockers or ["unknown_sprout_parse_failure"])
+            )
+            return
+
+        self.canopy_tree = parse_result.canopy_tree
+        self.latest_v8_1_sprout_structure_result["canopy_tree"] = (
+            self.canopy_tree.to_dict()
+        )
+        self.latest_v8_1_sprout_structure_result["parse_result"] = (
+            parse_result.to_dict()
+        )
+
+        self.global_session_history.append(
+            {
+                "global_step": self.global_step_count,
+                "node_id": "v8_1_sprout",
+                "node_label": "Sprout",
+                "step_type": "sprout_structure",
+                "result_ref": "v8_1_sprout_structure_result",
+                "stop_reason": "sprout_structure_complete",
+                "v8_1_sprout_structure": True,
+                "canopy_node_count": self.canopy_tree.node_count(),
+                "writes_trunk_store": False,
+                "writes_objective_tree": False,
+            }
+        )
+
+        root_units = self.canopy_tree.children_of(None)
+        self.status_bar.show_ready(
+            "V8.1 Sprout structure complete — "
+            f"{len(root_units)} top-level units, "
+            f"{self.canopy_tree.node_count()} canopy nodes."
+        )
+
+    def _handle_v8_1_sprout_structure_failed(self, message: str) -> None:
+        self._set_live_call_running(False)
+        self.status_bar.show_error(
+            f"V8.1 Sprout structure failed before provider result: {message}"
+        )
 
     def _build_current_run_capture_packet(self) -> Any:
         return make_crankshaft_run_capture(
@@ -3755,6 +4339,19 @@ class CrankshaftMainWindow(QMainWindow):
                 ),
                 "context_pressure_by_node_id": dict(
                     self.context_pressure_by_node_id
+                ),
+                "v8_1_production_mode_enabled": bool(
+                    self.production_mode_enabled
+                ),
+                "v8_1_recursive_maturity_stable_readings": int(
+                    self.v8_1_recursive_maturity_stable_readings or 0
+                ),
+                "v8_1_switch_to_production_result": dict(
+                    self.latest_v8_1_switch_to_production_result
+                ),
+                "v8_1_canopy_tree": self.canopy_tree.to_dict(),
+                "v8_1_latest_sprout_structure_result": dict(
+                    self.latest_v8_1_sprout_structure_result
                 ),
                 "v7_5_retrieval_events": len(
                     self.v7_5_retrieval_event_records
@@ -6064,12 +6661,21 @@ class CrankshaftMainWindow(QMainWindow):
             for key, value in v6_22_seed_eligibility_context.items():
                 seed_metadata[key] = value
 
+        v8_1_maturity_stability_reading = (
+            self._v8_1_record_maturity_stability_reading(
+                source="seed_check",
+            )
+        )
+
         self._v6_19_update_latest_seed_check_history(
             seed_node=seed_node,
             result_ref="seed_conductor_pending",
             extra={
                 "v6_19_seed_conductor": True,
                 "seed_conducted": False,
+                "v8_1_maturity_stability_reading": (
+                    v8_1_maturity_stability_reading
+                ),
                 **dict(v6_22_seed_eligibility_context or {}),
             },
         )
@@ -8403,6 +9009,12 @@ class CrankshaftMainWindow(QMainWindow):
         if self.live_call_running:
             return
 
+        if self.production_mode_enabled:
+            self.status_bar.show_paused(
+                "Production mode is active — reasoning steps and seed_check cycles are paused."
+            )
+            return
+
         # V6.17: One-time root seed decomposition runs inside the live-worker
         # seam so older live-mode tests still prove handle_step_requested()
         # dispatches through _start_live_step_worker().
@@ -8447,6 +9059,13 @@ class CrankshaftMainWindow(QMainWindow):
             return
 
         self._sync_runtime_step_limit_from_controls()
+
+        if self.production_mode_enabled:
+            self.top_bar.stop_play_for_runtime_stop("paused")
+            self.status_bar.show_paused(
+                "Production mode is active — use Run Sprout Structure Proposal instead of Step."
+            )
+            return
 
         # V5.53.1: Do not re-bootstrap merely because child_question_plan is None.
         # Parent-synthesis handoff intentionally clears runtime_child_question_plan
@@ -8920,6 +9539,14 @@ class CrankshaftMainWindow(QMainWindow):
             self.top_bar.stop_play_for_runtime_stop("blocked")
 
     def handle_play_requested(self) -> None:
+        if self.production_mode_enabled:
+            self.top_bar.stop_play_for_runtime_stop("paused")
+            self.status_bar.show_paused(
+                "Production mode is active — root/Seed reasoning is paused. "
+                "Run Sprout Structure Proposal from the Registry menu."
+            )
+            return
+
         self.top_bar.set_run_state("playing")
         self.status_bar.show_running(
             "Play started — timer will emit repeated Step requests until Pause, "

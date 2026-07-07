@@ -172,6 +172,7 @@ SMOKE_TESTS = [
     ("V7.13 chainmail load cap", "v7_13_chainmail_load_cap_smoke.py"),
     ("V7.15 recursive maturity and trunk visibility", "v7_15_recursive_maturity_and_trunk_visibility_smoke.py"),
     ("V7.16 trace summary and context pressure", "v7_16_trace_summary_and_context_pressure_smoke.py"),
+    ("V8.1 sprout skeleton", "v8_1_sprout_skeleton_smoke.py"),
 ]
 
 
