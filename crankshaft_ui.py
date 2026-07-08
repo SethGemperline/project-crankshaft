@@ -1054,6 +1054,42 @@ def _build_v7_8_synthesis_packet_from_store(
         "runtime_cycle_count": int(runtime_cycle_count or 0),
     }
 
+def _v6_19_clean_seed_label(value: Any) -> str:
+    label = _v6_17_clean_text(value)
+
+    if not label:
+        return ""
+
+    for prefix in ("- ", "* ", "• "):
+        if label.startswith(prefix):
+            label = label[len(prefix):].strip()
+
+    label = label.strip().strip("`*_").strip()
+
+    wrapper_pairs = [
+        ("[", "]"),
+        ("(", ")"),
+        ("{", "}"),
+        ("<", ">"),
+    ]
+
+    changed = True
+
+    while changed and label:
+        changed = False
+        label = label.strip().strip("`*_").strip()
+
+        for left_wrapper, right_wrapper in wrapper_pairs:
+            if (
+                label.startswith(left_wrapper)
+                and label.endswith(right_wrapper)
+                and len(label) > 1
+            ):
+                label = label[1:-1].strip()
+                changed = True
+                break
+
+    return " ".join(label.strip().strip(":").split())
 
 def _parse_seed_decomposition(response_text: str) -> list[dict[str, str]]:
     """Parse DOMAIN:/PURPOSE: pairs from a SEED_DECOMPOSITION response."""
@@ -1084,7 +1120,7 @@ def _parse_seed_decomposition(response_text: str) -> list[dict[str, str]]:
                 domains.append(current_domain)
 
             current_domain = {
-                "label": line.split(":", 1)[1].strip(),
+                "label": _v6_19_clean_seed_label(line.split(":", 1)[1]),
                 "purpose": "",
             }
             continue
@@ -1098,7 +1134,7 @@ def _parse_seed_decomposition(response_text: str) -> list[dict[str, str]]:
     cleaned_domains: list[dict[str, str]] = []
 
     for domain in domains:
-        label = _v6_17_clean_text(domain.get("label", ""))
+        label = _v6_19_clean_seed_label(domain.get("label", ""))
         purpose = _v6_17_clean_text(domain.get("purpose", ""))
 
         if not label:
@@ -1115,12 +1151,39 @@ def _parse_seed_decomposition(response_text: str) -> list[dict[str, str]]:
 
 
 def _v6_19_normalize_seed_label(value: Any) -> str:
-    return "_".join(
-        _v6_17_clean_text(value)
-        .upper()
+    cleaned = _v6_19_clean_seed_label(value).upper()
+
+    for punctuation in [
+        "[",
+        "]",
+        "(",
+        ")",
+        "{",
+        "}",
+        "<",
+        ">",
+        '"',
+        "'",
+        "“",
+        "”",
+        "‘",
+        "’",
+        ".",
+        ",",
+        ";",
+        ":",
+    ]:
+        cleaned = cleaned.replace(punctuation, " ")
+
+    cleaned = (
+        cleaned
+        .replace("&", " AND ")
+        .replace("/", " ")
+        .replace("\\", " ")
         .replace("-", " ")
-        .split()
     )
+
+    return "_".join(cleaned.split())
 
 
 def _v6_19_is_degenerate_seed_label(value: Any) -> bool:
@@ -3913,6 +3976,21 @@ class CrankshaftMainWindow(QMainWindow):
             f"Stable maturity readings: {stable_readings} / {threshold}"
         )
 
+    def _v8_1_reset_maturity_stability(
+        self,
+        *,
+        reason: str,
+    ) -> dict[str, Any]:
+        self.v8_1_recursive_maturity_stable_readings = 0
+        self._update_v8_1_maturity_counter_display()
+
+        return {
+            "v8_1_maturity_stability_reset": True,
+            "reason": _v6_17_clean_text(reason),
+            "stable_readings": 0,
+            "recommended_threshold": V8_1_PRODUCTION_MATURITY_STABLE_THRESHOLD,
+        }
+
     def _v8_1_record_maturity_stability_reading(
         self,
         *,
@@ -5086,13 +5164,13 @@ class CrankshaftMainWindow(QMainWindow):
             if not isinstance(domain, dict):
                 continue
 
-            label = _v6_17_clean_text(domain.get("label", ""))
+            label = _v6_19_clean_seed_label(domain.get("label", ""))
             purpose = _v6_17_clean_text(domain.get("purpose", ""))
 
             if not label:
                 continue
 
-            label_key = label.lower()
+            label_key = _v6_19_normalize_seed_label(label)
 
             if label_key in seen_labels:
                 continue
@@ -6296,10 +6374,13 @@ class CrankshaftMainWindow(QMainWindow):
 
         if not bool(payload.get("succeeded", False)):
             reason = ", ".join(blockers or ["unknown_seed_conductor_failure"])
+            maturity_reset = self._v8_1_reset_maturity_stability(reason=reason)
             seed_metadata["v6_18_seed_conducted"] = False
             seed_metadata["v6_19_seed_conducted"] = False
             seed_metadata["v6_19_last_seed_check_reason"] = reason
             seed_metadata["v6_19_children_added"] = 0
+            seed_metadata["v8_1_maturity_stability_reset"] = True
+            seed_metadata["v8_1_maturity_stability_reset_reason"] = reason
 
             self._v6_19_update_latest_seed_check_history(
                 seed_node=seed_node,
@@ -6309,6 +6390,7 @@ class CrankshaftMainWindow(QMainWindow):
                     "seed_conducted": False,
                     "blocking_flags": list(blockers),
                     "warning_flags": list(warnings),
+                    "v8_1_maturity_stability_reset": maturity_reset,
                     **_v7_10_1_seed_diagnostic_record(
                         payload=payload,
                         prompt_context=pending_seed_context,
@@ -6430,9 +6512,14 @@ class CrankshaftMainWindow(QMainWindow):
                 apply_blocking_flags
                 or ["v6_19_apply_seed_conductor_payload_added_zero_children"]
             )
+            maturity_reset = self._v8_1_reset_maturity_stability(
+                reason=apply_reason
+            )
             seed_metadata["v6_18_seed_conducted"] = False
             seed_metadata["v6_19_seed_conducted"] = False
             seed_metadata["v6_19_last_seed_check_reason"] = apply_reason
+            seed_metadata["v8_1_maturity_stability_reset"] = True
+            seed_metadata["v8_1_maturity_stability_reset_reason"] = apply_reason
 
             self._v6_19_update_latest_seed_check_history(
                 seed_node=seed_node,
@@ -6453,6 +6540,7 @@ class CrankshaftMainWindow(QMainWindow):
                     or [
                         "v6_19_apply_seed_conductor_payload_added_zero_children"
                     ],
+                    "v8_1_maturity_stability_reset": maturity_reset,
                     **_v7_10_1_seed_diagnostic_record(
                         payload=payload,
                         prompt_context=pending_seed_context,
@@ -6481,10 +6569,18 @@ class CrankshaftMainWindow(QMainWindow):
             )
             return
 
+        maturity_reset = self._v8_1_reset_maturity_stability(
+            reason="seed_conductor_added_children"
+        )
+
         seed_metadata["seed_conductor_active"] = True
         seed_metadata["v6_18_seed_conducted"] = True
         seed_metadata["v6_19_seed_conducted"] = True
         seed_metadata["v6_19_last_seed_check_reason"] = "seed_conductor_success"
+        seed_metadata["v8_1_maturity_stability_reset"] = True
+        seed_metadata["v8_1_maturity_stability_reset_reason"] = (
+            "seed_conductor_added_children"
+        )
 
         self._v6_19_update_latest_seed_check_history(
             seed_node=seed_node,
@@ -6502,6 +6598,7 @@ class CrankshaftMainWindow(QMainWindow):
                         "v7_11_deepen_target_child_label"
                     ],
                     "v7_11_apply_blocking_flags": [],
+                    "v8_1_maturity_stability_reset": maturity_reset,
                     **_v7_10_1_seed_diagnostic_record(
                         payload=payload,
                         prompt_context=pending_seed_context,

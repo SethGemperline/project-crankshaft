@@ -129,6 +129,7 @@ def test_answer_synthesis_prompt_contains_no_self_heading_instruction() -> None:
         description=HIDDEN_MAGICAL_SCHOOL_OBJECTIVE,
         depth=1,
     )
+    
 
     result = build_answer_synthesis_prompt(
         node=node,
