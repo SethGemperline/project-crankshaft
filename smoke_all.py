@@ -174,6 +174,7 @@ SMOKE_TESTS = [
     ("V7.16 trace summary and context pressure", "v7_16_trace_summary_and_context_pressure_smoke.py"),
     ("V8.1 sprout skeleton", "v8_1_sprout_skeleton_smoke.py"),
     ("V8.1.2 objective and heading repair", "v8_1_2_objective_and_heading_smoke.py"),
+    ("V8.1.3 blind Sprout and label leak repair", "v8_1_3_blind_sprout_and_label_leak_smoke.py"),
 ]
 
 

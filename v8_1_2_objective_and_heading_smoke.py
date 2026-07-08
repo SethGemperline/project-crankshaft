@@ -11,6 +11,11 @@ from crankshaft_agent_prompt_builder import (
 )
 from objective_tree_demo_templates import build_default_novel_objective_tree
 
+HIDDEN_MAGICAL_SCHOOL_OBJECTIVE = (
+    "Write a complete short story about a young student's first year "
+    "at a hidden magical school, where they begin to uncover a secret "
+    "tied to the school's past."
+)
 
 @dataclass
 class SyntheticNode:
@@ -41,24 +46,24 @@ def test_fresh_objective_is_complete_short_story_not_novel_outline() -> None:
     root = _fresh_story_root_node()
     description = str(getattr(root, "description", "") or "")
 
-    assert getattr(root, "label", "") == "Harry Potter Short Story"
+    assert getattr(root, "label", "") == "Hidden Magical School Short Story"
     assert getattr(root, "objective_field_ref", "") == (
-        "demo_harry_potter_short_story_root"
+        "demo_hidden_magical_school_short_story_root"
     )
 
+    assert description == HIDDEN_MAGICAL_SCHOOL_OBJECTIVE
     assert "complete short story" in description.lower()
-    assert "not an outline" in description.lower()
-    assert "harry potter universe" in description.lower()
-    assert "single sitting" in description.lower()
-    assert "scenes, actions, consequences" in description.lower()
-    assert "local dev-only proof objective" in description.lower()
-    assert "original premise" not in description.lower()
+    assert "hidden magical school" in description.lower()
+    assert "first year" in description.lower()
+    assert "school's past" in description.lower()
+    assert "harry potter" not in description.lower()
+    assert "mirror of erised" not in description.lower()
     assert "complete novel outline" not in description.lower()
 
     metadata = getattr(root, "metadata", {}) or {}
-    assert metadata.get("v8_1_2_short_story_objective") is True
-    assert metadata.get("v8_1_2_operator_chosen_setting") == "harry_potter"
-    assert metadata.get("v8_1_2_local_dev_only_objective") is True
+    assert metadata.get("v8_1_3_hidden_magical_school_objective") is True
+    assert metadata.get("v8_1_3_plain_single_sentence_objective") is True
+    assert metadata.get("v8_1_3_named_ip_free_objective") is True
 
 
 def test_seed_decomposition_prompt_uses_short_story_objective() -> None:
@@ -66,16 +71,14 @@ def test_seed_decomposition_prompt_uses_short_story_objective() -> None:
 
     result = build_seed_decomposition_prompt(
         node=root,
-        artifact_type="Harry Potter short story",
+        artifact_type="short story",
     )
 
     assert result.built
-    assert "Agent: Harry Potter Short Story" in result.prompt_text
-    assert "Write a complete short story" in result.prompt_text
-    assert "Harry Potter universe" in result.prompt_text
-    assert "local dev-only proof objective" in result.prompt_text
-    assert "not an outline" in result.prompt_text
-    assert "original premise" not in result.prompt_text
+    assert "Agent: Hidden Magical School Short Story" in result.prompt_text
+    assert HIDDEN_MAGICAL_SCHOOL_OBJECTIVE in result.prompt_text
+    assert "Harry Potter" not in result.prompt_text
+    assert "Mirror of Erised" not in result.prompt_text
     assert "complete novel outline" not in result.prompt_text
     assert result.prompt_record.metadata["v6_17_seed_decomposition_prompt"] is True
 
@@ -122,8 +125,8 @@ def test_answer_synthesis_prompt_contains_no_self_heading_instruction() -> None:
     )
     parent_node = SyntheticNode(
         objective_node_id="story_root",
-        label="Harry Potter Short Story",
-        description="Write a complete short story set in the Harry Potter universe.",
+        label="Hidden Magical School Short Story",
+        description=HIDDEN_MAGICAL_SCHOOL_OBJECTIVE,
         depth=1,
     )
 

@@ -173,6 +173,47 @@ def _parent_node_label(parent_node: Any = None) -> str:
 
     return _node_label(parent_node) or NO_PARENT_OBJECTIVE_LABEL
 
+def _human_readable_label(value: Any) -> str:
+    label = _clean_text(value)
+
+    if not label:
+        return ""
+
+    has_separator = "_" in label or "-" in label
+    has_letters = any(character.isalpha() for character in label)
+    is_upper_machine_label = (
+        has_letters
+        and label.upper() == label
+        and any(character.isupper() for character in label)
+    )
+
+    if not has_separator and not is_upper_machine_label:
+        return label
+
+    words = [
+        word
+        for word in label.replace("_", " ").replace("-", " ").split()
+        if word
+    ]
+
+    if not words:
+        return label
+
+    return " ".join(
+        word[:1].upper() + word[1:].lower()
+        for word in words
+    )
+
+
+def _node_prompt_label(node: Any) -> str:
+    return _human_readable_label(_node_label(node)) or _node_id(node) or "Unnamed Objective"
+
+
+def _parent_node_prompt_label(parent_node: Any = None) -> str:
+    if parent_node is None:
+        return NO_PARENT_OBJECTIVE_LABEL
+
+    return _human_readable_label(_parent_node_label(parent_node)) or NO_PARENT_OBJECTIVE_LABEL
 
 def _child_label_lines(child_nodes: list[Any]) -> list[str]:
     lines: list[str] = []
@@ -772,9 +813,9 @@ def build_leaf_execution_prompt(
     prompt_lines = [
         "You are a leaf agent working on a specific task. /no_think",
         "",
-        f"Your objective: {_node_label(node)}",
-        f"Your parent objective: {_parent_node_label(parent_node)}",
-        f"Your task: {cleaned_task or _node_label(node)}",
+        f"Your objective: {_node_prompt_label(node)}",
+        f"Your parent objective: {_parent_node_prompt_label(parent_node)}",
+        f"Your task: {cleaned_task or _node_prompt_label(node)}",
         f"Context from your parent: {cleaned_context or '[none provided]'}",
         *retrieval_block_lines,
     ]
@@ -2128,12 +2169,12 @@ def _v7_8_synthesis_packet_block_lines(
         )
 
         for commitment in child_commitments:
-            label = (
+            label = _human_readable_label(
                 _clean_text(commitment.get("node_label", ""))
                 or _clean_text(commitment.get("node_key", ""))
                 or "child"
             )
-            lines.append(f"[child: {label}]")
+            lines.append(f"Child reasoning — {label}:")
             lines.append(_clean_text(commitment.get("text", "")))
             lines.append("")
 
@@ -2152,12 +2193,12 @@ def _v7_8_synthesis_packet_block_lines(
         )
 
         for commitment in sibling_commitments:
-            label = (
+            label = _human_readable_label(
                 _clean_text(commitment.get("node_label", ""))
                 or _clean_text(commitment.get("node_key", ""))
                 or "related"
             )
-            lines.append(f"[related: {label}]")
+            lines.append(f"Related reasoning — {label}:")
             lines.append(_clean_text(commitment.get("text", "")))
             lines.append("")
 
@@ -2289,7 +2330,7 @@ def build_answer_synthesis_prompt(
     if is_middle_node:
         response_format_lines.extend(
             [
-                f"You are the {domain_label or _node_label(node)} domain manager.",
+                "Before synthesizing, state your local integration judgment.",
                 "Before synthesizing, state your domain judgment:",
                 "— What do these child results mean for your domain specifically?",
                 "— Is there anything your children produced that conflicts, needs clarification, or is outside scope?",
@@ -2535,9 +2576,9 @@ def build_coherence_review_prompt(
         results_section.append("")
 
     prompt_lines = [
-        f"You are the {label} domain manager reviewing parallel child results. /no_think",
-        f"Objective under review: {_node_label(node)}",
-        f"Parent objective: {_parent_node_label(parent_node)}",
+        "Review parallel child results for local coherence. /no_think",
+        f"Objective under review: {_node_prompt_label(node)}",
+        f"Parent objective: {_parent_node_prompt_label(parent_node)}",
         "",
         "The following children completed their tasks in parallel:",
         "",

@@ -1790,6 +1790,14 @@ class CrankshaftMainWindow(QMainWindow):
 
         self.status_bar = CrankshaftStatusBar()
         self.setStatusBar(self.status_bar)
+
+        self.v8_1_maturity_counter_label = QLabel()
+        self.v8_1_maturity_counter_label.setObjectName(
+            "crankshaft_v8_1_maturity_counter_label"
+        )
+        self.status_bar.addPermanentWidget(self.v8_1_maturity_counter_label)
+        self._update_v8_1_maturity_counter_display()
+
         self.refresh_provider_status_indicator(show_action=False)
 
         bootstrapped_node_count = getattr(
@@ -3888,6 +3896,22 @@ class CrankshaftMainWindow(QMainWindow):
             "trunk_hash": self._v8_1_trunk_state_hash(),
             "trunk_commitment_count": int(self.trunk_store.count()),
         }
+    
+    def _update_v8_1_maturity_counter_display(self) -> None:
+        label = getattr(self, "v8_1_maturity_counter_label", None)
+
+        if label is None:
+            return
+
+        stable_readings = int(
+            getattr(self, "v8_1_recursive_maturity_stable_readings", 0)
+            or 0
+        )
+        threshold = int(V8_1_PRODUCTION_MATURITY_STABLE_THRESHOLD)
+
+        label.setText(
+            f"Stable maturity readings: {stable_readings} / {threshold}"
+        )
 
     def _v8_1_record_maturity_stability_reading(
         self,
@@ -3903,6 +3927,8 @@ class CrankshaftMainWindow(QMainWindow):
             self.v8_1_recursive_maturity_stable_readings += 1
         else:
             self.v8_1_recursive_maturity_stable_readings = 0
+
+        self._update_v8_1_maturity_counter_display()
 
         return {
             "v8_1_maturity_stability_reading": True,
@@ -4051,38 +4077,54 @@ class CrankshaftMainWindow(QMainWindow):
             f"recursive maturity yet ({stable_readings}/{threshold} readings)."
         )
 
+    def _v8_1_artifact_objective_text(self) -> str:
+        reasoning_root = self._v6_18_reasoning_root_node()
+
+        if reasoning_root is None:
+            return ""
+
+        label = _v6_17_clean_text(getattr(reasoning_root, "label", ""))
+        description = _v6_17_clean_text(
+            getattr(reasoning_root, "description", "")
+        )
+
+        if label and description:
+            return f"{label}: {description}"
+
+        return description or label
+
     def _run_v8_1_sprout_structure_provider_call(
         self,
         *,
-        trunk_db_path: Any,
-        root_top_level_labels: list[str],
+        artifact_objective: str,
+        artifact_type: str,
         config: Any,
     ) -> dict[str, Any]:
-        local_trunk_store: TrunkStore | None = None
-
-        try:
-            local_trunk_store = TrunkStore(trunk_db_path)
-            commitments = list(local_trunk_store.read_all())
-        finally:
-            if local_trunk_store is not None:
-                local_trunk_store.close()
-
         prompt_result = build_sprout_structure_prompt(
-            trunk_commitments=commitments,
-            root_top_level_labels=list(root_top_level_labels or []),
-            artifact_type="structured artifact",
+            artifact_objective=artifact_objective,
+            artifact_type=artifact_type,
         )
 
         if prompt_result.blocking_flags:
             return {
                 "v8_1_sprout_structure": True,
+                "v8_1_3_blind_sprout_germination": True,
                 "succeeded": False,
                 "blocking_flags": list(prompt_result.blocking_flags),
                 "warning_flags": list(prompt_result.warning_flags),
                 "prompt_record": dict(prompt_result.prompt_record),
+                "prompt_text_chars": len(prompt_result.prompt_text),
                 "raw_text": "",
                 "parse_result": {},
                 "canopy_tree": None,
+                "artifact_objective": _v6_17_clean_text(artifact_objective),
+                "artifact_type": _v6_17_clean_text(artifact_type),
+                "root_top_level_labels": [],
+                "commitment_count": 0,
+                "reads_trunk_commitments": False,
+                "reads_root_top_level_labels": False,
+                "writes_trunk_store": False,
+                "writes_objective_tree": False,
             }
 
         bridge_result = call_provider_bridge(
@@ -4090,8 +4132,9 @@ class CrankshaftMainWindow(QMainWindow):
             config=config,
             context={
                 "v8_1_sprout_structure": True,
+                "v8_1_3_blind_sprout_germination": True,
                 "v5_45_decision_point": "sprout_structure",
-                "read_mode": "keyed_full_trunk_read",
+                "read_mode": "blind_objective_only",
                 "structure_only_no_prose": True,
             },
             prompt_ref="v8_1_sprout_structure_prompt",
@@ -4136,6 +4179,7 @@ class CrankshaftMainWindow(QMainWindow):
 
         return {
             "v8_1_sprout_structure": True,
+            "v8_1_3_blind_sprout_germination": True,
             "succeeded": succeeded,
             "blocking_flags": blocking_flags,
             "warning_flags": warning_flags,
@@ -4153,8 +4197,12 @@ class CrankshaftMainWindow(QMainWindow):
                 if parse_result.canopy_tree is not None
                 else None
             ),
-            "root_top_level_labels": list(root_top_level_labels or []),
-            "commitment_count": len(commitments),
+            "artifact_objective": _v6_17_clean_text(artifact_objective),
+            "artifact_type": _v6_17_clean_text(artifact_type),
+            "root_top_level_labels": [],
+            "commitment_count": 0,
+            "reads_trunk_commitments": False,
+            "reads_root_top_level_labels": False,
             "writes_trunk_store": False,
             "writes_objective_tree": False,
         }
@@ -4167,8 +4215,8 @@ class CrankshaftMainWindow(QMainWindow):
             return False
 
         run_kwargs = {
-            "trunk_db_path": self.trunk_store.db_path,
-            "root_top_level_labels": self._v8_1_reasoning_root_child_labels(),
+            "artifact_objective": self._v8_1_artifact_objective_text(),
+            "artifact_type": "short story",
             "config": self._live_provider_runtime_config(),
         }
         self.pending_v8_1_sprout_context = dict(run_kwargs)
@@ -4190,7 +4238,7 @@ class CrankshaftMainWindow(QMainWindow):
         self.live_step_thread.finished.connect(self._clear_live_step_worker_refs)
 
         self._set_live_call_running(True)
-        self.status_bar.show_running("V8.1 Sprout structure proposal — waiting for qwen3.")
+        self.status_bar.show_running("V8.1.3 blind Sprout germination — waiting for qwen3.")
         self.live_step_thread.start()
 
         return True

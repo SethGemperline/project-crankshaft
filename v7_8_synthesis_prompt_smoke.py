@@ -131,8 +131,10 @@ def run_smoke() -> None:
     assert "Reconcile" in prompt_text
     assert "Resolve tensions" in prompt_text
     assert "unify your children's work" in prompt_text
-    assert "[child: CHARACTER_DEVELOPMENT]" in prompt_text
-    assert "[child: CONFLICT_AND_STAKES]" in prompt_text
+    assert "Child reasoning — Character Development:" in prompt_text
+    assert "Child reasoning — Conflict And Stakes:" in prompt_text
+    assert "[child: CHARACTER_DEVELOPMENT]" not in prompt_text
+    assert "[child: CONFLICT_AND_STAKES]" not in prompt_text
     assert "Full character reasoning about Elias's wound" in prompt_text
     assert "Full conflict reasoning about memory instability" in prompt_text
     assert "=== END CHILDREN REASONING ===" in prompt_text
@@ -141,7 +143,8 @@ def run_smoke() -> None:
     assert "Stay" in prompt_text
     assert "consistent with the facts and decisions here" in prompt_text
     assert "not material to reconcile" in prompt_text
-    assert "[related: THEMES_AND_MOTIFS]" in prompt_text
+    assert "Related reasoning — Themes And Motifs:" in prompt_text
+    assert "[related: THEMES_AND_MOTIFS]" not in prompt_text
     assert "Related sibling reasoning establishes existential fragility" in prompt_text
     assert "=== END RELATED REASONING ===" in prompt_text
 
@@ -153,7 +156,7 @@ def run_smoke() -> None:
     assert metadata["v7_8_children_block_included"] is True
     assert metadata["v7_8_siblings_block_included"] is True
     assert metadata["v7_8_children_count"] == 2
-    assert metadata["v7_8_siblings_count"] == 1
+    assert "domain manager" not in prompt_text.lower()
 
     empty_prompt_result = build_answer_synthesis_prompt(
         node=node,

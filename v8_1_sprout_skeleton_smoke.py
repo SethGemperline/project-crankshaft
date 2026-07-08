@@ -149,64 +149,58 @@ def test_canopy_tree_sequence_indices_and_isolation() -> None:
         assert token not in source_text
 
 
-def test_sprout_prompt_contains_full_keyed_trunk_content() -> None:
-    commitments = [
-        SyntheticCommitment(
-            commitment_id="c1",
-            node_key="character_branch",
-            depth=2,
-            cycle=1,
-            text=(
-                "Elara's arc depends on accepting imperfect art after the flood. "
-                "FULL_SENTINEL_CHARACTER_ARC"
-            ),
-        ),
-        SyntheticCommitment(
-            commitment_id="c2",
-            node_key="plot_branch",
-            depth=2,
-            cycle=2,
-            text=(
-                "The story turns when the Garden of Fragmented Art becomes a "
-                "public act of repair. FULL_SENTINEL_PLOT_TURN"
-            ),
-        ),
-    ]
-
+def test_sprout_prompt_is_blind_objective_only() -> None:
     result = build_sprout_structure_prompt(
-        trunk_commitments=commitments,
-        root_top_level_labels=[
-            "CHARACTER_DEVELOPMENT",
-            "PLOT_STRUCTURE",
-            "SETTING_AND_THEME",
-        ],
-        artifact_type="novel outline",
+        artifact_objective=(
+            "Write a complete short story about a young student's first year "
+            "at a hidden magical school, where they begin to uncover a secret "
+            "tied to the school's past."
+        ),
+        artifact_type="short story",
     )
 
     assert not result.blocking_flags
-    assert result.prompt_record["read_mode"] == "keyed_full_trunk_read"
+    assert result.prompt_record["v8_1_sprout_structure_prompt"] is True
+    assert result.prompt_record["v8_1_3_blind_sprout_germination"] is True
+    assert result.prompt_record["read_mode"] == "blind_objective_only"
     assert result.prompt_record["uses_similarity_search"] is False
     assert result.prompt_record["structure_only_no_prose"] is True
-    assert "FULL_SENTINEL_CHARACTER_ARC" in result.prompt_text
-    assert "FULL_SENTINEL_PLOT_TURN" in result.prompt_text
-    assert "node_key: character_branch" in result.prompt_text
-    assert (
-        "The reasoning material came from these root-side domains, "
-        "listed once for context only:"
-    ) in result.prompt_text
-    assert (
-        "You are not sorting this material into categories. "
-        "You are sequencing it into a reading order."
-    ) in result.prompt_text
-    assert "A CATEGORY describes what kind of content something is" in result.prompt_text
-    assert (
-        "A SEQUENCE UNIT describes a position the reader encounters in order."
-    ) in result.prompt_text
-    assert "BEFORE YOU PROPOSE A TOP-LEVEL UNIT, CHECK:" in result.prompt_text
-    assert "category wearing a new label" in result.prompt_text
-    assert result.prompt_text.count("PLOT_STRUCTURE") == 1
-    assert result.prompt_text.count("CHARACTER_DEVELOPMENT") == 1
-    assert result.prompt_text.count("SETTING_AND_THEME") == 1
+    assert result.prompt_record["two_levels_only"] is True
+    assert result.prompt_record["commitment_count"] == 0
+    assert result.prompt_record["root_top_level_label_count"] == 0
+    assert result.prompt_record["root_top_level_labels"] == []
+    assert result.prompt_record["reads_trunk_commitments"] is False
+    assert result.prompt_record["reads_root_top_level_labels"] is False
+
+    assert "=== SPROUT GERMINATION ===" in result.prompt_text
+    assert "from its objective alone" in result.prompt_text
+    assert "Artifact objective:" in result.prompt_text
+    assert "Artifact type: short story" in result.prompt_text
+    assert "Propose 3 to 5 top-level sequence units" in result.prompt_text
+    assert "POSITION IN READING ORDER" in result.prompt_text
+    assert "do not organize by topic" in result.prompt_text
+    assert "SPROUT_STRUCTURE:" in result.prompt_text
+    assert "UNIT: [label] [unit_type]" in result.prompt_text
+    assert "SUBUNIT: [label] [unit_type]" in result.prompt_text
+
+    forbidden_prompt_content = [
+        "FULL KEYED TRUNK CONTENT",
+        "KEYED_TRUNK_COMMITMENT",
+        "FULL_SENTINEL_CHARACTER_ARC",
+        "FULL_SENTINEL_PLOT_TURN",
+        "node_key: character_branch",
+        "node_key: plot_branch",
+        "CHARACTER_DEVELOPMENT",
+        "PLOT_STRUCTURE",
+        "SETTING_AND_THEME",
+        "The reasoning material came from these root-side domains",
+        "A CATEGORY describes what kind of content something is",
+        "BEFORE YOU PROPOSE A TOP-LEVEL UNIT, CHECK:",
+        "category wearing a new label",
+    ]
+
+    for forbidden in forbidden_prompt_content:
+        assert forbidden not in result.prompt_text
 
 
 def test_sprout_structure_parse_builds_two_level_canopy() -> None:
@@ -317,7 +311,7 @@ def test_new_sprout_files_do_not_write_root_or_trunk_state() -> None:
 
 def run_all() -> None:
     test_canopy_tree_sequence_indices_and_isolation()
-    test_sprout_prompt_contains_full_keyed_trunk_content()
+    test_sprout_prompt_is_blind_objective_only()
     test_sprout_structure_parse_builds_two_level_canopy()
     test_malformed_sprout_structure_fails_loudly()
     test_switch_to_production_gate_blocks_before_stable_maturity()

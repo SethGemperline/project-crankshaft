@@ -91,88 +91,54 @@ def _format_commitment(commitment: Any, index: int) -> str:
 
 def build_sprout_structure_prompt(
     *,
-    trunk_commitments: list[Any],
-    root_top_level_labels: Optional[list[str]] = None,
-    artifact_type: str = "structured artifact",
+    artifact_objective: str,
+    artifact_type: str = "a structured artifact",
 ) -> SproutPromptBuildResult:
-    commitments = sorted(list(trunk_commitments or []), key=_commitment_sort_key)
-    labels = [
-        _clean_text(label)
-        for label in list(root_top_level_labels or [])
-        if _clean_text(label)
-    ]
-    clean_artifact_type = _clean_text(artifact_type) or "structured artifact"
+    clean_artifact_objective = _clean_text(artifact_objective)
+    clean_artifact_type = _clean_text(artifact_type) or "a structured artifact"
     blocking_flags: list[str] = []
     warning_flags: list[str] = []
 
-    if not commitments:
-        blocking_flags.append("v8_1_empty_trunk_commitments")
+    if not clean_artifact_objective:
+        blocking_flags.append("v8_1_3_missing_artifact_objective")
 
-    trunk_text = "\n\n---\n\n".join(
-        _format_commitment(commitment, index)
-        for index, commitment in enumerate(commitments, start=1)
-    )
-    root_domain_context_text = (
-        ", ".join(labels)
-        if labels
-        else "no supplied root domain labels"
-    )
-
-    prompt_text = f"""=== SPROUT STRUCTURE PROPOSAL ===
+    prompt_text = f"""=== SPROUT GERMINATION ===
 You are the Sprout: the production-side counterpart to Seed.
-You are organizing a finished body of reasoning into the structure of a production artifact.
+You are proposing the initial structure of a production artifact
+from its objective alone — the same way Seed proposes initial
+reasoning domains from a bare objective, before any material exists.
 
+Artifact objective: {clean_artifact_objective or '[missing objective]'}
 Artifact type: {clean_artifact_type}
 
-BOUNDARY:
-- Structure only.
-- Do not write prose.
-- Do not draft scenes, chapters, paragraphs, or content.
-- Return labels and unit_type values only.
-- Build the artifact's order.
-
-The reasoning material came from these root-side domains, listed once for context only:
-{root_domain_context_text}
-
-Do not use those domains as the artifact's top-level structure.
-
-You are not sorting this material into categories. You are sequencing it into a reading order.
-
-A CATEGORY describes what kind of content something is — it exists throughout the whole artifact and does not belong to one section. Character, setting, plot, and theme are categories.
-
-A SEQUENCE UNIT describes a position the reader encounters in order. A well-formed sequence unit draws from MULTIPLE categories at once — it needs some setting, some character movement, and some plot progression together, because that is what a reader actually experiences at that point.
-
-BEFORE YOU PROPOSE A TOP-LEVEL UNIT, CHECK: does this map cleanly onto a single one of the categories above? If yes, it is not a sequence unit yet — it is a category wearing a new label. Rework it so it represents a reading position that draws on several categories together.
-
-FULL KEYED TRUNK CONTENT:
-{trunk_text}
-
 TASK:
-Propose the artifact's top-level sequence and, for each top-level unit, its immediate subdivisions.
-Base this on what the ARTIFACT needs to present coherently in order, informed by the trunk.
-Each top-level UNIT should represent a reading-order position, not a category bucket.
-Use exactly two levels: UNIT and SUBUNIT.
-The unit_type field remains free text. Choose whatever unit_type fits the artifact.
+Propose 3 to 5 top-level sequence units this artifact should be
+organized into, and for each, its immediate subdivisions.
+Each top-level unit is a POSITION IN READING ORDER, not a category
+of content — do not organize by topic (e.g. 'characters', 'setting',
+'themes'). Organize by where in the sequence the reader encounters it.
+Structure only. Do not write prose or content.
 
 Return only this format:
 SPROUT_STRUCTURE:
-UNIT: [top-level label] [unit_type]
-  SUBUNIT: [label] [unit_type]
-  SUBUNIT: [label] [unit_type]
-UNIT: [top-level label] [unit_type]
+UNIT: [label] [unit_type]
   SUBUNIT: [label] [unit_type]
 """.strip()
 
     prompt_record = {
         "v8_1_sprout_structure_prompt": True,
-        "read_mode": "keyed_full_trunk_read",
+        "v8_1_3_blind_sprout_germination": True,
+        "read_mode": "blind_objective_only",
         "uses_similarity_search": False,
         "structure_only_no_prose": True,
         "two_levels_only": True,
         "artifact_type": clean_artifact_type,
-        "commitment_count": len(commitments),
-        "root_top_level_label_count": len(labels),
-        "root_top_level_labels": labels,
+        "artifact_objective_chars": len(clean_artifact_objective),
+        "commitment_count": 0,
+        "root_top_level_label_count": 0,
+        "root_top_level_labels": [],
+        "reads_trunk_commitments": False,
+        "reads_root_top_level_labels": False,
         "prompt_text_chars": len(prompt_text),
     }
 
