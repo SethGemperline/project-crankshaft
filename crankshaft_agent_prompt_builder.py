@@ -61,6 +61,12 @@ NO_PARENT_OBJECTIVE_LABEL = "root"
 # V7.13: Chainmail load cap for Seed-driven branch width.
 SEED_BRANCH_WIDTH_CAP: int = 6
 
+V8_1_2_NO_SELF_HEADING_INSTRUCTION_LINES: list[str] = [
+    "Write your reasoning directly. Do not restate your own domain",
+    "or node name as a heading or label inside your response — just",
+    "write the content itself.",
+]
+
 
 @dataclass(frozen=True)
 class CrankshaftPromptBuildResult:
@@ -790,6 +796,7 @@ def build_leaf_execution_prompt(
             "",
             "Complete your task. Produce meaningful task content.",
             "Do not merely say the pending task is being executed.",
+            *V8_1_2_NO_SELF_HEADING_INSTRUCTION_LINES,
             "",
             "Respond with LEAF: followed by your output.",
             "LEAF: [your complete response to the task above]",
@@ -817,6 +824,7 @@ def build_leaf_execution_prompt(
             "v7_5_retrieval_block_included": bool(retrieval_block_lines),
             "v7_5_retrieved_count": len(retrieval_items),
             "v7_7_coherence_guard_included": bool(retrieval_block_lines),
+            "v8_1_2_no_self_heading_instruction": True,
         },
     )
 
@@ -2272,7 +2280,11 @@ def build_answer_synthesis_prompt(
         "\n".join(child_result_lines) if child_result_lines else "[no child results provided]"
     )
 
-    response_format_lines = [""]
+    response_format_lines = [
+        "",
+        *V8_1_2_NO_SELF_HEADING_INSTRUCTION_LINES,
+        "",
+    ]
 
     if is_middle_node:
         response_format_lines.extend(
@@ -2373,6 +2385,7 @@ def build_answer_synthesis_prompt(
             "v6_9_1_completion_suppressed": bool(
                 is_root and organic_growth_active
             ),
+            "v8_1_2_no_self_heading_instruction": True,
             "v7_8_synthesis_packet_supported": True,
             "v7_8_children_block_included": bool(v7_8_child_commitments),
             "v7_8_siblings_block_included": bool(v7_8_sibling_commitments),

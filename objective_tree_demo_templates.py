@@ -162,7 +162,7 @@ def build_default_novel_objective_tree() -> ObjectiveTree:
     """
 
     tree = make_objective_tree(
-        label="Demo Template: Write a Novel",
+        label="Demo Template: Write a Harry Potter Short Story",
     )
 
     seed = tree.add_root_node(
@@ -186,9 +186,15 @@ def build_default_novel_objective_tree() -> ObjectiveTree:
 
     root = tree.add_child_node(
         parent_objective_node_id=seed.objective_node_id,
-        label="Story Outline",
-        objective_field_ref="demo_novel_root_write_a_novel",
-        description="Write a complete novel outline.",
+        label="Harry Potter Short Story",
+        objective_field_ref="demo_harry_potter_short_story_root",
+        description=(
+            "Write a complete short story, not an outline, set in the Harry "
+            "Potter universe and sized for a single sitting. Focus the reasoning "
+            "on what happens: scenes, actions, consequences, decisions, and "
+            "concrete story progression. This is a local dev-only proof "
+            "objective, not an outside-facing publication objective."
+        ),
         status=OBJECTIVE_NODE_STATUS_ACTIVE,
         created_by=DEFAULT_NOVEL_OBJECTIVE_TREE_TEMPLATE_VERSION,
         metadata=_template_metadata(
@@ -200,6 +206,9 @@ def build_default_novel_objective_tree() -> ObjectiveTree:
     root.metadata["organic_growth_enabled"] = True
     root.metadata["v6_7_root_organic_growth"] = True
     root.metadata["v6_17_seed_decomposition_pending"] = True
+    root.metadata["v8_1_2_short_story_objective"] = True
+    root.metadata["v8_1_2_operator_chosen_setting"] = "harry_potter"
+    root.metadata["v8_1_2_local_dev_only_objective"] = True
 
     validation = validate_objective_tree(tree)
 

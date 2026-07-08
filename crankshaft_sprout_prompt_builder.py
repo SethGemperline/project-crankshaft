@@ -112,10 +112,10 @@ def build_sprout_structure_prompt(
         _format_commitment(commitment, index)
         for index, commitment in enumerate(commitments, start=1)
     )
-    root_structure_text = (
-        "\n".join(f"- {label}" for label in labels)
+    root_domain_context_text = (
+        ", ".join(labels)
         if labels
-        else "[no root top-level labels supplied]"
+        else "no supplied root domain labels"
     )
 
     prompt_text = f"""=== SPROUT STRUCTURE PROPOSAL ===
@@ -129,10 +129,20 @@ BOUNDARY:
 - Do not write prose.
 - Do not draft scenes, chapters, paragraphs, or content.
 - Return labels and unit_type values only.
-- Build the artifact's order; do not mechanically mirror the reasoning tree.
+- Build the artifact's order.
 
-ROOT TOP-LEVEL REASONING DOMAINS FOR CONTEXT ONLY — DO NOT COPY 1:1:
-{root_structure_text}
+The reasoning material came from these root-side domains, listed once for context only:
+{root_domain_context_text}
+
+Do not use those domains as the artifact's top-level structure.
+
+You are not sorting this material into categories. You are sequencing it into a reading order.
+
+A CATEGORY describes what kind of content something is — it exists throughout the whole artifact and does not belong to one section. Character, setting, plot, and theme are categories.
+
+A SEQUENCE UNIT describes a position the reader encounters in order. A well-formed sequence unit draws from MULTIPLE categories at once — it needs some setting, some character movement, and some plot progression together, because that is what a reader actually experiences at that point.
+
+BEFORE YOU PROPOSE A TOP-LEVEL UNIT, CHECK: does this map cleanly onto a single one of the categories above? If yes, it is not a sequence unit yet — it is a category wearing a new label. Rework it so it represents a reading position that draws on several categories together.
 
 FULL KEYED TRUNK CONTENT:
 {trunk_text}
@@ -140,8 +150,9 @@ FULL KEYED TRUNK CONTENT:
 TASK:
 Propose the artifact's top-level sequence and, for each top-level unit, its immediate subdivisions.
 Base this on what the ARTIFACT needs to present coherently in order, informed by the trunk.
-Do not simply relabel root domains as acts or chapters.
+Each top-level UNIT should represent a reading-order position, not a category bucket.
 Use exactly two levels: UNIT and SUBUNIT.
+The unit_type field remains free text. Choose whatever unit_type fits the artifact.
 
 Return only this format:
 SPROUT_STRUCTURE:

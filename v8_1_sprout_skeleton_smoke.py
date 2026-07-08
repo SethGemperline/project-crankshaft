@@ -190,8 +190,23 @@ def test_sprout_prompt_contains_full_keyed_trunk_content() -> None:
     assert "FULL_SENTINEL_CHARACTER_ARC" in result.prompt_text
     assert "FULL_SENTINEL_PLOT_TURN" in result.prompt_text
     assert "node_key: character_branch" in result.prompt_text
-    assert "ROOT TOP-LEVEL REASONING DOMAINS FOR CONTEXT ONLY" in result.prompt_text
-    assert "DO NOT COPY 1:1" in result.prompt_text
+    assert (
+        "The reasoning material came from these root-side domains, "
+        "listed once for context only:"
+    ) in result.prompt_text
+    assert (
+        "You are not sorting this material into categories. "
+        "You are sequencing it into a reading order."
+    ) in result.prompt_text
+    assert "A CATEGORY describes what kind of content something is" in result.prompt_text
+    assert (
+        "A SEQUENCE UNIT describes a position the reader encounters in order."
+    ) in result.prompt_text
+    assert "BEFORE YOU PROPOSE A TOP-LEVEL UNIT, CHECK:" in result.prompt_text
+    assert "category wearing a new label" in result.prompt_text
+    assert result.prompt_text.count("PLOT_STRUCTURE") == 1
+    assert result.prompt_text.count("CHARACTER_DEVELOPMENT") == 1
+    assert result.prompt_text.count("SETTING_AND_THEME") == 1
 
 
 def test_sprout_structure_parse_builds_two_level_canopy() -> None:
