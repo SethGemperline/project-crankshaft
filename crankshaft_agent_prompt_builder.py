@@ -98,6 +98,7 @@ class CrankshaftPromptRecord:
     parent_node_label: str
 
     objective_label: str
+    prompt_visible_label: str
     task_description: str
     parent_context: str
     objective_interpretation: str
@@ -610,10 +611,15 @@ def _record(
     prompt_text: str,
     warning_flags: Optional[list[str]] = None,
     blocking_flags: Optional[list[str]] = None,
+    prompt_visible_label: str = "",
     metadata: Optional[dict[str, Any]] = None,
 ) -> CrankshaftPromptRecord:
     child_nodes = list(child_nodes or [])
     child_results = list(child_results or [])
+    clean_prompt_visible_label = (
+        _clean_text(prompt_visible_label)
+        or _node_label(node)
+    )
 
     return CrankshaftPromptRecord(
         version=CRANKSHAFT_AGENT_PROMPT_BUILDER_VERSION,
@@ -625,6 +631,7 @@ def _record(
         parent_node_id=_parent_node_id(node, parent_node),
         parent_node_label=_parent_node_label(parent_node),
         objective_label=_node_label(node),
+        prompt_visible_label=clean_prompt_visible_label,
         task_description=_clean_text(task_description),
         parent_context=_clean_text(parent_context),
         objective_interpretation=_clean_text(objective_interpretation),
@@ -640,6 +647,8 @@ def _record(
         metadata={
             "created_by": CRANKSHAFT_AGENT_PROMPT_BUILDER_VERSION,
             "uses_exact_objective_tree_label": True,
+            "uses_prompt_visible_label_validation": True,
+            "prompt_visible_label": clean_prompt_visible_label,
             "provider_call_deferred": True,
             "parser_deferred_to_v5_45_2": True,
             "live_handler_deferred_to_v5_45_3": True,
@@ -809,13 +818,15 @@ def build_leaf_execution_prompt(
     cleaned_artifact_type = _clean_text(artifact_type)
     retrieval_block_lines = _v7_5_retrieval_block_lines(retrieval_packet)
     retrieval_items = _v7_5_retrieval_items_from_packet(retrieval_packet)
+    prompt_visible_label = _node_prompt_label(node)
+    parent_prompt_visible_label = _parent_node_prompt_label(parent_node)
 
     prompt_lines = [
         "You are a leaf agent working on a specific task. /no_think",
         "",
-        f"Your objective: {_node_prompt_label(node)}",
-        f"Your parent objective: {_parent_node_prompt_label(parent_node)}",
-        f"Your task: {cleaned_task or _node_prompt_label(node)}",
+        f"Your objective: {prompt_visible_label}",
+        f"Your parent objective: {parent_prompt_visible_label}",
+        f"Your task: {cleaned_task or prompt_visible_label}",
         f"Context from your parent: {cleaned_context or '[none provided]'}",
         *retrieval_block_lines,
     ]
@@ -858,6 +869,7 @@ def build_leaf_execution_prompt(
         prompt_text=prompt_text,
         warning_flags=warnings,
         blocking_flags=blockers,
+        prompt_visible_label=prompt_visible_label,
         metadata={
             "v6_2_artifact_type_present": bool(cleaned_artifact_type),
             "v6_2_artifact_type": cleaned_artifact_type or "",
@@ -2246,6 +2258,8 @@ def build_answer_synthesis_prompt(
     cleaned_parallel_coherence_review = _clean_text(parallel_coherence_review)
     child_nodes = list(child_nodes or [])
     child_contribution_index = list(child_contribution_index or [])
+    prompt_visible_label = _node_prompt_label(node)
+    parent_prompt_visible_label = _parent_node_prompt_label(parent_node)
     v7_8_child_commitments = _v7_8_synthesis_packet_commitments(
         synthesis_packet,
         "children_commitments",
@@ -2384,8 +2398,8 @@ def build_answer_synthesis_prompt(
         [
             "You are a reasoning agent within an objective hierarchy. /no_think",
             "",
-            f"Your objective: {_node_label(node)}",
-            f"Your parent objective: {_parent_node_label(parent_node)}",
+            f"Your objective: {prompt_visible_label}",
+            f"Your parent objective: {parent_prompt_visible_label}",
             f"Your interpretation of your objective: {cleaned_interpretation}",
             "",
             *result_section_lines,
@@ -2406,6 +2420,7 @@ def build_answer_synthesis_prompt(
         prompt_text=prompt_text,
         warning_flags=warnings,
         blocking_flags=blockers,
+        prompt_visible_label=prompt_visible_label,
         metadata={
             "v5_67_continuity_aware_synthesis": True,
             "v5_67_accumulated_output_included": bool(cleaned_accumulated_output),
@@ -2567,6 +2582,8 @@ def build_coherence_review_prompt(
         blockers.append("missing_parallel_results_for_coherence_review")
 
     label = _clean_text(domain_label) or _node_label(node)
+    prompt_visible_label = _node_prompt_label(node)
+    parent_prompt_visible_label = _parent_node_prompt_label(parent_node)
 
     results_section: list[str] = []
 
@@ -2577,8 +2594,8 @@ def build_coherence_review_prompt(
 
     prompt_lines = [
         "Review parallel child results for local coherence. /no_think",
-        f"Objective under review: {_node_prompt_label(node)}",
-        f"Parent objective: {_parent_node_prompt_label(parent_node)}",
+        f"Objective under review: {prompt_visible_label}",
+        f"Parent objective: {parent_prompt_visible_label}",
         "",
         "The following children completed their tasks in parallel:",
         "",
@@ -2616,6 +2633,7 @@ def build_coherence_review_prompt(
         prompt_text=prompt_text,
         warning_flags=warnings,
         blocking_flags=blockers,
+        prompt_visible_label=prompt_visible_label,
         metadata={
             "v5_71_coherence_review_prompt": True,
             "parallel_child_count": len(cleaned_results),
@@ -2658,10 +2676,13 @@ def validate_crankshaft_prompt_record(
     if not _clean_text(record.objective_label):
         blockers.append("missing_prompt_record_objective_label")
 
+    if not _clean_text(record.prompt_visible_label):
+        blockers.append("missing_prompt_record_prompt_visible_label")
+
     if not _clean_text(record.prompt_text):
         blockers.append("missing_prompt_record_prompt_text")
 
-    if record.objective_label not in record.prompt_text:
+    if record.prompt_visible_label not in record.prompt_text:
         blockers.append("prompt_text_missing_exact_objective_label")
 
     if not _clean_text(record.expected_output_section):

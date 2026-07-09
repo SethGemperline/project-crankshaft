@@ -2235,30 +2235,28 @@ class CrankshaftMainWindow(QMainWindow):
         }
 
     def handle_export_corpse_zip_requested(self) -> None:
+        packet = self._build_current_run_capture_packet()
+        result = save_crankshaft_run_capture_json(packet=packet)
+        self.latest_run_capture_save_result = result
+        self._v7_14_remember_corpse_save_result(result)
+
+        if not result.saved:
+            self.status_bar.show_blocked(
+                "Corpse zip export blocked — fresh save failed first: "
+                + ", ".join(
+                    result.blocking_flags or ["unknown save failure"]
+                )
+            )
+            return
+
         json_path = getattr(self, "latest_corpse_json_path", "")
 
-        if not json_path or not Path(json_path).exists():
-            packet = self._build_current_run_capture_packet()
-            result = save_crankshaft_run_capture_json(packet=packet)
-            self.latest_run_capture_save_result = result
-            self._v7_14_remember_corpse_save_result(result)
-
-            if not result.saved:
-                self.status_bar.show_blocked(
-                    "Corpse zip export blocked — save failed first: "
-                    + ", ".join(
-                        result.blocking_flags or ["unknown save failure"]
-                    )
-                )
-                return
-
-            json_path = getattr(self, "latest_corpse_json_path", "")
-
         zip_result = self._v7_14_zip_json_file(json_path)
+        zip_result["v7_14_fresh_json_written_before_zip"] = True
 
         if zip_result.get("zipped"):
             self.status_bar.show_ready(
-                "Corpse ZIP exported — "
+                "Corpse ZIP exported from fresh capture — "
                 f"{zip_result.get('zip_output_path')} "
                 f"({zip_result.get('zip_bytes')} bytes)"
             )
@@ -6145,6 +6143,58 @@ class CrankshaftMainWindow(QMainWindow):
         )
 
         proposed_children = list(payload.get("proposed_children", []) or [])
+
+        if weigh_outcome == "SUBDIVIDE_EXISTING_CHILD":
+            distinct_new_subdivide_labels: list[str] = []
+            seen_subdivide_labels: set[str] = set()
+
+            for child in proposed_children:
+                if not isinstance(child, dict):
+                    continue
+
+                label = _v6_19_normalize_seed_label(child.get("label", ""))
+
+                if not label:
+                    continue
+
+                if label in seen_subdivide_labels or label in existing_child_labels:
+                    continue
+
+                seen_subdivide_labels.add(label)
+                distinct_new_subdivide_labels.append(label)
+
+            projected_direct_child_count = (
+                len(apply_parent_child_ids)
+                + len(distinct_new_subdivide_labels)
+            )
+
+            payload["v7_13_subdivide_distinct_new_child_count"] = len(
+                distinct_new_subdivide_labels
+            )
+            payload["v7_13_subdivide_projected_direct_child_count"] = (
+                projected_direct_child_count
+            )
+            apply_parent_metadata[
+                "v7_13_subdivide_projected_direct_child_count"
+            ] = projected_direct_child_count
+
+            if projected_direct_child_count > V7_13_BRANCH_WIDTH_CAP:
+                payload["v7_11_apply_blocking_flags"] = [
+                    "v7_13_subdivide_blocked_target_child_width_saturated"
+                ]
+                apply_parent_metadata[
+                    "v7_13_subdivide_blocked_target_child_width_saturated"
+                ] = True
+                apply_parent_metadata["v7_13_branch_width_cap"] = (
+                    V7_13_BRANCH_WIDTH_CAP
+                )
+                apply_parent_metadata["v7_13_existing_direct_child_count"] = (
+                    len(apply_parent_child_ids)
+                )
+                apply_parent_metadata[
+                    "v7_13_subdivide_distinct_new_child_count"
+                ] = len(distinct_new_subdivide_labels)
+                return 0
 
         if weigh_outcome == "WIDEN":
             distinct_new_widen_labels: list[str] = []

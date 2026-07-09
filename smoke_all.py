@@ -176,6 +176,8 @@ SMOKE_TESTS = [
     ("V8.1.2 objective and heading repair", "v8_1_2_objective_and_heading_smoke.py"),
     ("V8.1.3 blind Sprout and label leak repair", "v8_1_3_blind_sprout_and_label_leak_smoke.py"),
     ("V8.1.3.1 Seed label normalization", "v8_1_3_1_seed_label_normalization_smoke.py"),
+    ("V8.1.3.2 prompt-visible label contract", "v8_1_3_2_prompt_visible_label_smoke.py"),
+    ("V8.1.3.3 width cap and fresh ZIP export", "v8_1_3_3_width_cap_and_fresh_zip_smoke.py"),
 ]
 
 
