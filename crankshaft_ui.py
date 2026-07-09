@@ -5017,8 +5017,11 @@ class CrankshaftMainWindow(QMainWindow):
                 list(getattr(bridge_result, "blocking_flags", []) or [])
             )
 
-        if len(domains) < 4:
-            blocking_flags.append("v6_17_seed_domain_count_below_4")
+        if len(domains) < 3:
+            blocking_flags.append("v6_17_seed_domain_count_below_3")
+
+        if len(domains) > 4:
+            blocking_flags.append("v6_17_seed_domain_count_above_4")
 
         return {
             "succeeded": not blocking_flags,
