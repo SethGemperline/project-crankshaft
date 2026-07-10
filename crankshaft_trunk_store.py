@@ -125,6 +125,12 @@ class TrunkStore:
         if "embedding" in existing_columns:
             return
 
+        self._connection.execute(
+            """
+            ALTER TABLE commitments
+            ADD COLUMN embedding BLOB
+            """
+        )
     def _ensure_global_sequence_index_column(self) -> None:
         cursor = self._connection.execute(
             """

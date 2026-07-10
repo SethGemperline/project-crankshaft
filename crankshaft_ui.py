@@ -44,6 +44,12 @@ from objective_agent_prerequisite_runtime import build_bidirectional_growth_work
 from objective_agent_registry import make_objective_agent_registry
 from crankshaft_ui_status_bar import CrankshaftStatusBar
 from crankshaft_canopy_tree import CanopyTree
+from crankshaft_canopy_writing_leaf import (
+    build_canopy_writing_prompt,
+    find_next_writable_canopy_position,
+    parse_canopy_writing_response,
+    write_canopy_prose_commitment,
+)
 from crankshaft_sprout_prompt_builder import (
     build_sprout_structure_prompt,
     parse_sprout_structure_response,
@@ -1790,6 +1796,9 @@ class CrankshaftMainWindow(QMainWindow):
         self.canopy_tree = CanopyTree(tree_id="v8_1_canopy_tree")
         self.latest_v8_1_sprout_structure_result: dict[str, Any] = {}
         self.pending_v8_1_sprout_context: dict[str, Any] = {}
+        self.latest_v8_3_canopy_writing_result: dict[str, Any] = {}
+        self.v8_3_canopy_writing_results: list[dict[str, Any]] = []
+        self.pending_v8_3_canopy_writing_context: dict[str, Any] = {}
 
         self.ollama_config = make_default_ollama_config()
         self.latest_ollama_check_result = None
@@ -2082,6 +2091,17 @@ class CrankshaftMainWindow(QMainWindow):
             self.handle_run_sprout_structure_requested
         )
 
+        self.write_next_canopy_section_action = QAction(
+            "Write Next Canopy Section",
+            self,
+        )
+        self.write_next_canopy_section_action.setObjectName(
+            "crankshaft_write_next_canopy_section_action"
+        )
+        self.write_next_canopy_section_action.triggered.connect(
+            self.handle_write_next_canopy_section_requested
+        )
+
         registry_menu.addAction(self.rebuild_registry_action)
         registry_menu.addSeparator()
         registry_menu.addAction(self.toggle_live_provider_action)
@@ -2097,6 +2117,7 @@ class CrankshaftMainWindow(QMainWindow):
         registry_menu.addSeparator()
         registry_menu.addAction(self.switch_to_production_action)
         registry_menu.addAction(self.run_sprout_structure_action)
+        registry_menu.addAction(self.write_next_canopy_section_action)
         registry_menu.addSeparator()
         registry_menu.addAction(self.clear_trunk_store_action)
 
@@ -4540,6 +4561,358 @@ class CrankshaftMainWindow(QMainWindow):
             f"V8.1 Sprout structure failed before provider result: {message}"
         )
 
+    def _run_v8_3_canopy_writing_provider_call(
+        self,
+        *,
+        config: Any,
+    ) -> dict[str, Any]:
+        local_trunk_store: TrunkStore | None = None
+        objective_tree_before_hash = self._v8_1_objective_tree_state_hash()
+        trunk_before_hash = self._v8_1_trunk_state_hash()
+
+        try:
+            local_trunk_store = TrunkStore(self.trunk_store.db_path)
+            next_position = find_next_writable_canopy_position(
+                canopy_tree=self.canopy_tree,
+                trunk_store=local_trunk_store,
+            )
+
+            if next_position.complete:
+                return {
+                    "v8_3_canopy_writing_leaf": True,
+                    "succeeded": False,
+                    "complete": True,
+                    "blocking_flags": ["v8_3_canopy_sequence_complete"],
+                    "warning_flags": [],
+                    "next_writable_position": next_position.to_dict(),
+                    "writes_trunk_store": False,
+                    "writes_objective_tree": False,
+                    "objective_tree_unchanged": True,
+                    "trunk_changed": False,
+                }
+
+            if not next_position.found or next_position.canopy_node is None:
+                return {
+                    "v8_3_canopy_writing_leaf": True,
+                    "succeeded": False,
+                    "complete": False,
+                    "blocking_flags": list(
+                        next_position.blocking_flags
+                        or ["v8_3_no_next_writable_canopy_position"]
+                    ),
+                    "warning_flags": list(next_position.warning_flags),
+                    "next_writable_position": next_position.to_dict(),
+                    "writes_trunk_store": False,
+                    "writes_objective_tree": False,
+                    "objective_tree_unchanged": True,
+                    "trunk_changed": False,
+                }
+
+            prompt_result = build_canopy_writing_prompt(
+                canopy_node=next_position.canopy_node,
+                global_sequence_index=next_position.global_sequence_index,
+                total_units=next_position.total_units,
+                trunk_store=local_trunk_store,
+                embed_callable=embed_text,
+            )
+
+            if prompt_result.blocking_flags:
+                return {
+                    "v8_3_canopy_writing_leaf": True,
+                    "succeeded": False,
+                    "complete": False,
+                    "blocking_flags": list(prompt_result.blocking_flags),
+                    "warning_flags": list(prompt_result.warning_flags),
+                    "next_writable_position": next_position.to_dict(),
+                    "prompt_record": dict(prompt_result.prompt_record),
+                    "prompt_text_chars": len(prompt_result.prompt_text),
+                    "writes_trunk_store": False,
+                    "writes_objective_tree": False,
+                    "objective_tree_unchanged": True,
+                    "trunk_changed": False,
+                }
+
+            bridge_result = call_provider_bridge(
+                prompt=prompt_result.prompt_text,
+                config=config,
+                context={
+                    "v8_3_canopy_writing_leaf": True,
+                    "v5_45_decision_point": "canopy_writing_leaf",
+                    "canopy_node_id": next_position.canopy_node.node_id,
+                    "canopy_node_label": next_position.canopy_node.label,
+                    "global_sequence_index": next_position.global_sequence_index,
+                    "total_units": next_position.total_units,
+                    "return_only_prose": True,
+                },
+                prompt_ref="v8_3_canopy_writing_prompt",
+                output_ref="v8_3_canopy_writing_output",
+            )
+            bridge_blockers = validate_provider_bridge_result(bridge_result)
+            provider_result = getattr(bridge_result, "provider_result", None)
+            raw_text = (
+                _provider_result_text_for_seed(provider_result)
+                or _provider_result_text_for_seed(bridge_result)
+            )
+            parse_result = parse_canopy_writing_response(raw_text)
+
+            blocking_flags: list[str] = []
+            warning_flags: list[str] = list(
+                getattr(bridge_result, "warning_flags", []) or []
+            )
+            warning_flags.extend(list(prompt_result.warning_flags))
+            warning_flags.extend(list(parse_result.warning_flags))
+
+            if bridge_blockers:
+                blocking_flags.extend(
+                    f"bridge_validation:{flag}"
+                    for flag in bridge_blockers
+                )
+
+            if (
+                getattr(bridge_result, "status", "")
+                != CRANKSHAFT_PROVIDER_BRIDGE_STATUS_SUCCESS
+            ):
+                blocking_flags.append(
+                    f"provider_bridge_status:"
+                    f"{getattr(bridge_result, 'status', 'unknown')}"
+                )
+                blocking_flags.extend(
+                    list(getattr(bridge_result, "blocking_flags", []) or [])
+                )
+
+            if not parse_result.succeeded:
+                blocking_flags.extend(
+                    f"parse:{flag}"
+                    for flag in list(parse_result.blocking_flags or [])
+                )
+
+            commit_result = None
+
+            if not blocking_flags:
+                commit_result = write_canopy_prose_commitment(
+                    trunk_store=local_trunk_store,
+                    canopy_tree=self.canopy_tree,
+                    canopy_node=next_position.canopy_node,
+                    global_sequence_index=next_position.global_sequence_index,
+                    prose_text=parse_result.prose_text,
+                    cycle=self.global_step_count,
+                    embed_callable=embed_text,
+                )
+
+                if not commit_result.succeeded:
+                    blocking_flags.extend(
+                        f"commit:{flag}"
+                        for flag in list(commit_result.blocking_flags or [])
+                    )
+
+                warning_flags.extend(list(commit_result.warning_flags or []))
+
+            objective_tree_after_hash = self._v8_1_objective_tree_state_hash()
+            trunk_after_hash = self._v8_1_trunk_state_hash()
+            objective_tree_unchanged = (
+                objective_tree_before_hash == objective_tree_after_hash
+            )
+            trunk_changed = trunk_before_hash != trunk_after_hash
+
+            if not objective_tree_unchanged:
+                blocking_flags.append("v8_3_objective_tree_changed")
+
+            succeeded = not blocking_flags
+
+            return {
+                "v8_3_canopy_writing_leaf": True,
+                "succeeded": succeeded,
+                "complete": False,
+                "blocking_flags": blocking_flags,
+                "warning_flags": warning_flags,
+                "next_writable_position": next_position.to_dict(),
+                "prompt_record": dict(prompt_result.prompt_record),
+                "prompt_text_chars": len(prompt_result.prompt_text),
+                "provider_bridge_result": (
+                    bridge_result.to_dict()
+                    if hasattr(bridge_result, "to_dict")
+                    else {}
+                ),
+                "raw_text": raw_text,
+                "parse_result": parse_result.to_dict(),
+                "commit_result": (
+                    commit_result.to_dict()
+                    if commit_result is not None
+                    else {}
+                ),
+                "canopy_node_id": next_position.canopy_node.node_id,
+                "canopy_node_label": next_position.canopy_node.label,
+                "global_sequence_index": next_position.global_sequence_index,
+                "total_units": next_position.total_units,
+                "text_chars": len(parse_result.prose_text),
+                "immediate_prior_present": bool(
+                    prompt_result.prompt_record.get(
+                        "immediate_prior_present",
+                        False,
+                    )
+                ),
+                "immediate_prior_commitment_id": (
+                    prompt_result.prompt_record.get(
+                        "immediate_prior_commitment_id",
+                        "",
+                    )
+                ),
+                "writes_trunk_store": bool(
+                    commit_result is not None and commit_result.succeeded
+                ),
+                "writes_objective_tree": False,
+                "objective_tree_unchanged": objective_tree_unchanged,
+                "trunk_changed": trunk_changed,
+            }
+        except Exception as exc:
+            return {
+                "v8_3_canopy_writing_leaf": True,
+                "succeeded": False,
+                "complete": False,
+                "blocking_flags": [f"v8_3_canopy_writing_exception:{exc}"],
+                "warning_flags": [],
+                "writes_trunk_store": False,
+                "writes_objective_tree": False,
+                "objective_tree_unchanged": False,
+                "trunk_changed": False,
+            }
+        finally:
+            if local_trunk_store is not None:
+                try:
+                    local_trunk_store.close()
+                except Exception:
+                    pass
+
+    def _start_v8_3_canopy_writing_worker(self) -> bool:
+        if self.live_call_running:
+            return True
+
+        if not self._live_provider_enabled_for_runtime():
+            return False
+
+        run_kwargs = {
+            "config": self._live_provider_runtime_config(),
+        }
+        self.pending_v8_3_canopy_writing_context = dict(run_kwargs)
+
+        self.live_step_thread = QThread(self)
+        self.live_step_worker = CrankshaftLiveStepWorker(
+            run_callable=self._run_v8_3_canopy_writing_provider_call,
+            run_kwargs=run_kwargs,
+        )
+        self.live_step_worker.moveToThread(self.live_step_thread)
+
+        self.live_step_thread.started.connect(self.live_step_worker.run)
+        self.live_step_worker.finished.connect(
+            self._handle_v8_3_canopy_writing_finished
+        )
+        self.live_step_worker.failed.connect(
+            self._handle_v8_3_canopy_writing_failed
+        )
+        self.live_step_worker.finished.connect(self.live_step_thread.quit)
+        self.live_step_worker.failed.connect(self.live_step_thread.quit)
+        self.live_step_thread.finished.connect(self.live_step_worker.deleteLater)
+        self.live_step_thread.finished.connect(self.live_step_thread.deleteLater)
+        self.live_step_thread.finished.connect(self._clear_live_step_worker_refs)
+
+        self._set_live_call_running(True)
+        self.status_bar.show_running(
+            "V8.3 canopy writing leaf — waiting for qwen3."
+        )
+        self.live_step_thread.start()
+
+        return True
+
+    def handle_write_next_canopy_section_requested(self) -> None:
+        if not self.production_mode_enabled:
+            self.status_bar.show_blocked(
+                "Canopy writing blocked — switch to production first."
+            )
+            return
+
+        if self.canopy_tree.node_count() <= 0:
+            self.status_bar.show_blocked(
+                "Canopy writing blocked — run Sprout Structure Proposal first."
+            )
+            return
+
+        if self.live_call_running:
+            self.status_bar.show_running(
+                "Canopy writing leaf already running."
+            )
+            return
+
+        if not self._live_provider_enabled_for_runtime():
+            self.status_bar.show_blocked(
+                "Canopy writing blocked — Live Provider is OFF."
+            )
+            return
+
+        worker_started = self._start_v8_3_canopy_writing_worker()
+
+        if not worker_started:
+            self.status_bar.show_blocked(
+                "Canopy writing blocked — worker did not start."
+            )
+
+    def _handle_v8_3_canopy_writing_finished(self, payload: Any) -> None:
+        self._set_live_call_running(False)
+
+        if not isinstance(payload, dict):
+            payload = {
+                "v8_3_canopy_writing_leaf": True,
+                "succeeded": False,
+                "blocking_flags": ["v8_3_invalid_canopy_writing_payload"],
+                "warning_flags": [],
+            }
+
+        self.latest_v8_3_canopy_writing_result = dict(payload)
+        self.v8_3_canopy_writing_results.append(dict(payload))
+
+        if not bool(payload.get("succeeded", False)):
+            blockers = list(payload.get("blocking_flags", []) or [])
+            self.status_bar.show_blocked(
+                "V8.3 canopy writing blocked — "
+                + ", ".join(blockers or ["unknown_canopy_writing_failure"])
+            )
+            return
+
+        self.global_session_history.append(
+            {
+                "global_step": self.global_step_count,
+                "node_id": payload.get("canopy_node_id", "v8_3_canopy"),
+                "node_label": payload.get("canopy_node_label", "Canopy"),
+                "step_type": "canopy_writing_leaf",
+                "result_ref": "v8_3_canopy_writing_leaf_result",
+                "stop_reason": "canopy_writing_leaf_complete",
+                "v8_3_canopy_writing_leaf": True,
+                "global_sequence_index": payload.get("global_sequence_index", -1),
+                "text_chars": payload.get("text_chars", 0),
+                "immediate_prior_present": bool(
+                    payload.get("immediate_prior_present", False)
+                ),
+                "writes_trunk_store": bool(
+                    payload.get("writes_trunk_store", False)
+                ),
+                "writes_objective_tree": False,
+                "objective_tree_unchanged": bool(
+                    payload.get("objective_tree_unchanged", False)
+                ),
+            }
+        )
+
+        self.status_bar.show_ready(
+            "V8.3 canopy section written — "
+            f"position {payload.get('global_sequence_index', '?')} "
+            f"({payload.get('text_chars', 0)} chars)."
+        )
+
+    def _handle_v8_3_canopy_writing_failed(self, message: str) -> None:
+        self._set_live_call_running(False)
+        self.status_bar.show_error(
+            f"V8.3 canopy writing failed before provider result: {message}"
+        )
+
     def _build_current_run_capture_packet(self) -> Any:
         return make_crankshaft_run_capture(
             runtime_history_state=self.runtime_history_state,
@@ -4617,6 +4990,15 @@ class CrankshaftMainWindow(QMainWindow):
                 "v8_1_canopy_tree": self.canopy_tree.to_dict(),
                 "v8_1_latest_sprout_structure_result": dict(
                     self.latest_v8_1_sprout_structure_result
+                ),
+                "v8_3_latest_canopy_writing_result": dict(
+                    self.latest_v8_3_canopy_writing_result
+                ),
+                "v8_3_canopy_writing_results": list(
+                    self.v8_3_canopy_writing_results
+                ),
+                "v8_3_canopy_writing_result_count": len(
+                    self.v8_3_canopy_writing_results
                 ),
                 "v7_5_retrieval_events": len(
                     self.v7_5_retrieval_event_records
