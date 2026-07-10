@@ -181,6 +181,8 @@ SMOKE_TESTS = [
     ("V8.1.3.4 Seed domain count contract", "v8_1_3_4_seed_domain_count_contract_smoke.py"),
     ("V8.1.3.5 universal growth boundary", "v8_1_3_5_universal_growth_boundary_smoke.py"),
     ("V8.1.3.6 recursive pending depth guard", "v8_1_3_6_recursive_pending_depth_guard_smoke.py"),
+    ("V8.1.3.7 stable maturity threshold lock", "v8_1_3_7_stable_maturity_lock_smoke.py"),
+    ("V8.2 deterministic immediate-prior lookup", "v8_2_deterministic_immediate_prior_lookup_smoke.py"),
 ]
 
 

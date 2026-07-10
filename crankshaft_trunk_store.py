@@ -52,6 +52,7 @@ class Commitment:
     depth: int
     cycle: int
     type_tag: str = "reasoning"
+    global_sequence_index: Optional[int] = None
     superseded_by: Optional[str] = None
     embedding: Optional[list[float]] = None
 
@@ -88,6 +89,7 @@ class TrunkStore:
                 depth INTEGER NOT NULL,
                 cycle INTEGER NOT NULL,
                 type_tag TEXT NOT NULL DEFAULT 'reasoning',
+                global_sequence_index INTEGER,
                 superseded_by TEXT,
                 embedding BLOB
             )
@@ -99,7 +101,14 @@ class TrunkStore:
             ON commitments(node_key)
             """
         )
+        self._ensure_global_sequence_index_column()
         self._ensure_embedding_column()
+        self._connection.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_global_sequence_index
+            ON commitments(global_sequence_index)
+            """
+        )
         self._connection.commit()
 
     def _ensure_embedding_column(self) -> None:
@@ -116,10 +125,24 @@ class TrunkStore:
         if "embedding" in existing_columns:
             return
 
+    def _ensure_global_sequence_index_column(self) -> None:
+        cursor = self._connection.execute(
+            """
+            PRAGMA table_info(commitments)
+            """
+        )
+        existing_columns = {
+            str(row["name"])
+            for row in cursor.fetchall()
+        }
+
+        if "global_sequence_index" in existing_columns:
+            return
+
         self._connection.execute(
             """
             ALTER TABLE commitments
-            ADD COLUMN embedding BLOB
+            ADD COLUMN global_sequence_index INTEGER
             """
         )
 
@@ -171,10 +194,11 @@ class TrunkStore:
                 depth,
                 cycle,
                 type_tag,
+                global_sequence_index,
                 superseded_by,
                 embedding
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 commitment.commitment_id,
@@ -183,6 +207,11 @@ class TrunkStore:
                 int(commitment.depth),
                 int(commitment.cycle),
                 commitment.type_tag,
+                (
+                    int(commitment.global_sequence_index)
+                    if commitment.global_sequence_index is not None
+                    else None
+                ),
                 commitment.superseded_by,
                 self._encode_embedding(commitment.embedding),
             ),
@@ -200,6 +229,7 @@ class TrunkStore:
                 depth,
                 cycle,
                 type_tag,
+                global_sequence_index,
                 superseded_by,
                 embedding
             FROM commitments
@@ -220,6 +250,7 @@ class TrunkStore:
                 depth,
                 cycle,
                 type_tag,
+                global_sequence_index,
                 superseded_by,
                 embedding
             FROM commitments
@@ -254,6 +285,7 @@ class TrunkStore:
                     depth,
                     cycle,
                     type_tag,
+                    global_sequence_index,
                     superseded_by,
                     embedding
                 FROM commitments
@@ -271,6 +303,7 @@ class TrunkStore:
                     depth,
                     cycle,
                     type_tag,
+                    global_sequence_index,
                     superseded_by,
                     embedding
                 FROM commitments
@@ -308,6 +341,62 @@ class TrunkStore:
         )
 
         return scored_commitments[:top_k]
+
+    def get_immediate_prior_commitment(
+        self,
+        global_sequence_index: int,
+    ) -> Optional[Commitment]:
+        """
+        V8.2 deterministic immediate-prior lookup.
+
+        Returns the active canopy_prose commitment whose sequence position is
+        exactly one less than the requested position. This is an exact keyed
+        lookup: no ranking and no similarity fallback.
+        """
+        target_sequence_index = int(global_sequence_index) - 1
+
+        if target_sequence_index < 0:
+            return None
+
+        cursor = self._connection.execute(
+            """
+            SELECT
+                commitment_id,
+                text,
+                node_key,
+                depth,
+                cycle,
+                type_tag,
+                global_sequence_index,
+                superseded_by
+            FROM commitments
+            WHERE global_sequence_index = ?
+              AND type_tag = 'canopy_prose'
+              AND superseded_by IS NULL
+            ORDER BY cycle DESC, commitment_id DESC
+            LIMIT 1
+            """,
+            (target_sequence_index,),
+        )
+        row = cursor.fetchone()
+
+        if row is None:
+            return None
+
+        return Commitment(
+            commitment_id=str(row["commitment_id"]),
+            text=str(row["text"]),
+            node_key=str(row["node_key"]),
+            depth=int(row["depth"]),
+            cycle=int(row["cycle"]),
+            type_tag=str(row["type_tag"]),
+            global_sequence_index=(
+                int(row["global_sequence_index"])
+                if row["global_sequence_index"] is not None
+                else None
+            ),
+            superseded_by=row["superseded_by"],
+        )
 
     def count(self) -> int:
         cursor = self._connection.execute(
@@ -352,7 +441,24 @@ class TrunkStore:
     def close(self) -> None:
         self._connection.close()
 
+    def _row_value(
+        self,
+        row: sqlite3.Row,
+        column_name: str,
+        default: Any = None,
+    ) -> Any:
+        try:
+            return row[column_name]
+        except (IndexError, KeyError):
+            return default
+
     def _commitment_from_row(self, row: sqlite3.Row) -> Commitment:
+        global_sequence_index = self._row_value(
+            row,
+            "global_sequence_index",
+            None,
+        )
+
         return Commitment(
             commitment_id=str(row["commitment_id"]),
             text=str(row["text"]),
@@ -360,6 +466,11 @@ class TrunkStore:
             depth=int(row["depth"]),
             cycle=int(row["cycle"]),
             type_tag=str(row["type_tag"]),
+            global_sequence_index=(
+                int(global_sequence_index)
+                if global_sequence_index is not None
+                else None
+            ),
             superseded_by=row["superseded_by"],
             embedding=self._decode_embedding(row["embedding"]),
         )

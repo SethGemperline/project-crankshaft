@@ -171,3 +171,39 @@ class CanopyTree:
             for node_id in list(payload.get("root_node_ids", []) or [])
         ]
         return tree
+    
+
+def flatten_canopy_sequence(tree: CanopyTree) -> list[CanopyNode]:
+    """
+    V8.2:
+    Flatten a CanopyTree into true document-order writable units.
+
+    Container nodes are traversed in structural order. Only leaf nodes are
+    returned, so the final child of one container is immediately followed by
+    the first child of the next container when the artifact crosses a boundary.
+    """
+    if tree is None:
+        return []
+
+    flattened: list[CanopyNode] = []
+    visited_node_ids: set[str] = set()
+
+    def visit(parent_id: Optional[str]) -> None:
+        for child in tree.children_of(parent_id):
+            if child.node_id in visited_node_ids:
+                raise ValueError(
+                    "Cycle detected while flattening CanopyTree at node_id: "
+                    f"{child.node_id}"
+                )
+
+            visited_node_ids.add(child.node_id)
+
+            if child.child_ids:
+                visit(child.node_id)
+                continue
+
+            flattened.append(child)
+
+    visit(None)
+
+    return flattened

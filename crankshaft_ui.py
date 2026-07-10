@@ -1785,6 +1785,7 @@ class CrankshaftMainWindow(QMainWindow):
 
         self.production_mode_enabled: bool = False
         self.v8_1_recursive_maturity_stable_readings: int = 0
+        self.latest_v8_1_stable_maturity_lock_result: dict[str, Any] = {}
         self.latest_v8_1_switch_to_production_result: dict[str, Any] = {}
         self.canopy_tree = CanopyTree(tree_id="v8_1_canopy_tree")
         self.latest_v8_1_sprout_structure_result: dict[str, Any] = {}
@@ -4067,14 +4068,75 @@ class CrankshaftMainWindow(QMainWindow):
 
         self._update_v8_1_maturity_counter_display()
 
+        stable_readings = int(
+            self.v8_1_recursive_maturity_stable_readings
+        )
+        threshold = int(V8_1_PRODUCTION_MATURITY_STABLE_THRESHOLD)
+
         return {
             "v8_1_maturity_stability_reading": True,
             "source": _v6_17_clean_text(source),
             "recursive_tree_mature": recursive_tree_mature,
-            "stable_readings": int(
-                self.v8_1_recursive_maturity_stable_readings
+            "stable_readings": stable_readings,
+            "recommended_threshold": threshold,
+            "stable_maturity_threshold_met": bool(
+                recursive_tree_mature
+                and stable_readings >= threshold
             ),
-            "recommended_threshold": V8_1_PRODUCTION_MATURITY_STABLE_THRESHOLD,
+            "maturity_context": maturity_context,
+        }
+
+    def _v8_1_3_7_stable_maturity_lock_report(
+        self,
+        *,
+        maturity_stability_reading: dict[str, Any],
+    ) -> dict[str, Any]:
+        """
+        V8.1.3.7:
+        Lock Root growth once recursive maturity has been observed stably.
+
+        This is intentionally not an automatic production switch. It suppresses
+        Seed growth and exposes readiness so the operator can inspect/save the
+        corpse before manually switching to production.
+        """
+        reading = (
+            dict(maturity_stability_reading)
+            if isinstance(maturity_stability_reading, dict)
+            else {}
+        )
+        stable_readings = int(reading.get("stable_readings", 0) or 0)
+        threshold = int(
+            reading.get(
+                "recommended_threshold",
+                V8_1_PRODUCTION_MATURITY_STABLE_THRESHOLD,
+            )
+            or V8_1_PRODUCTION_MATURITY_STABLE_THRESHOLD
+        )
+        recursive_tree_mature = bool(
+            reading.get("recursive_tree_mature", False)
+        )
+        locked = bool(
+            recursive_tree_mature
+            and stable_readings >= threshold
+        )
+
+        return {
+            "v8_1_3_7_stable_maturity_lock": True,
+            "locked": locked,
+            "reason": (
+                "stable_recursive_maturity_threshold_met"
+                if locked
+                else "stable_recursive_maturity_threshold_not_met"
+            ),
+            "recursive_tree_mature": recursive_tree_mature,
+            "stable_readings": stable_readings,
+            "recommended_threshold": threshold,
+            "suppresses_seed_provider_call": locked,
+            "suppresses_seed_growth_application": locked,
+            "ready_for_manual_production_switch": locked,
+            "manual_production_switch_required": locked,
+            "auto_switch_to_production": False,
+            "maturity_stability_reading": reading,
         }
 
     def _v8_1_switch_to_production_gate_report(self) -> dict[str, Any]:
@@ -4530,6 +4592,24 @@ class CrankshaftMainWindow(QMainWindow):
                 ),
                 "v8_1_recursive_maturity_stable_readings": int(
                     self.v8_1_recursive_maturity_stable_readings or 0
+                ),
+                "v8_1_3_7_stable_maturity_lock_result": dict(
+                    getattr(
+                        self,
+                        "latest_v8_1_stable_maturity_lock_result",
+                        {},
+                    )
+                    or {}
+                ),
+                "v8_1_3_7_stable_maturity_locked": bool(
+                    (
+                        getattr(
+                            self,
+                            "latest_v8_1_stable_maturity_lock_result",
+                            {},
+                        )
+                        or {}
+                    ).get("locked", False)
                 ),
                 "v8_1_switch_to_production_result": dict(
                     self.latest_v8_1_switch_to_production_result
@@ -7035,6 +7115,74 @@ class CrankshaftMainWindow(QMainWindow):
                 **dict(v6_22_seed_eligibility_context or {}),
             },
         )
+
+        stable_maturity_lock_report = (
+            self._v8_1_3_7_stable_maturity_lock_report(
+                maturity_stability_reading=v8_1_maturity_stability_reading,
+            )
+        )
+        self.latest_v8_1_stable_maturity_lock_result = dict(
+            stable_maturity_lock_report
+        )
+        seed_metadata["v8_1_3_7_stable_maturity_lock_result"] = dict(
+            stable_maturity_lock_report
+        )
+        seed_metadata["v8_1_3_7_stable_maturity_locked"] = bool(
+            stable_maturity_lock_report.get("locked", False)
+        )
+
+        if bool(stable_maturity_lock_report.get("locked", False)):
+            seed_metadata["v6_18_calls_live_provider"] = False
+            seed_metadata["v6_18_seed_conducted"] = False
+            seed_metadata["v6_19_seed_conducted"] = False
+            seed_metadata["v6_19_children_added"] = 0
+            seed_metadata["v6_19_last_seed_check_reason"] = (
+                "v8_1_3_7_stable_maturity_threshold_lock"
+            )
+            seed_metadata["v8_1_ready_for_manual_production_switch"] = True
+            seed_metadata["v8_1_manual_production_switch_required"] = True
+            seed_metadata[
+                "v8_1_seed_growth_suppressed_by_stable_maturity_lock"
+            ] = True
+
+            stop_play = getattr(
+                getattr(self, "top_bar", None),
+                "stop_play_for_runtime_stop",
+                None,
+            )
+
+            if callable(stop_play):
+                stop_play("paused")
+
+            self._v6_19_update_latest_seed_check_history(
+                seed_node=seed_node,
+                result_ref="v8_1_3_7_stable_maturity_threshold_lock",
+                stop_reason="stable_recursive_maturity_threshold_met",
+                extra={
+                    "v6_19_seed_conductor": False,
+                    "seed_conducted": False,
+                    "v6_19_children_added": 0,
+                    "v8_1_maturity_stability_reading": (
+                        v8_1_maturity_stability_reading
+                    ),
+                    "v8_1_3_7_stable_maturity_lock": (
+                        stable_maturity_lock_report
+                    ),
+                    "v8_1_ready_for_manual_production_switch": True,
+                    "v8_1_manual_production_switch_required": True,
+                    "v8_1_auto_switch_to_production": False,
+                    "v8_1_seed_growth_suppressed_by_stable_maturity_lock": (
+                        True
+                    ),
+                    **dict(v6_22_seed_eligibility_context or {}),
+                },
+            )
+            self.handle_refresh_requested(check_provider_status=False)
+            self.status_bar.show_ready(
+                "Stable recursive maturity reached — Root growth locked. "
+                "Save/inspect corpse, then manually Switch to Production."
+            )
+            return True
 
         seed_node_id = getattr(seed_node, "objective_node_id", "") or ""
         story_outline_node_id = (
