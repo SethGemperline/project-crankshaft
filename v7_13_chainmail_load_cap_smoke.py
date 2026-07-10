@@ -89,6 +89,22 @@ class SyntheticWindow:
             CrankshaftMainWindow._v6_22_node_metadata_ref,
             self,
         )
+        self._v6_22_node_child_ids = MethodType(
+            CrankshaftMainWindow._v6_22_node_child_ids,
+            self,
+        )
+        self._v6_22_node_completion_state = MethodType(
+            CrankshaftMainWindow._v6_22_node_completion_state,
+            self,
+        )
+        self._v7_15_branch_recursive_pending_depth_report = MethodType(
+            CrankshaftMainWindow._v7_15_branch_recursive_pending_depth_report,
+            self,
+        )
+        self._v8_1_3_6_descendant_normalized_labels = MethodType(
+            CrankshaftMainWindow._v8_1_3_6_descendant_normalized_labels,
+            self,
+        )
 
     def _v6_18_reasoning_root_node(self) -> SyntheticNode:
         return self.story_root
@@ -227,7 +243,7 @@ def _payload_from_parse(parse_result: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def test_seed_decomposition_prompt_uses_three_to_four_target() -> None:
+def test_seed_decomposition_prompt_uses_three_to_five_target() -> None:
     tree, story_root, _open_branch, _nearly_full_branch, _saturated_branch = _make_tree()
 
     result = build_seed_decomposition_prompt(
@@ -237,21 +253,22 @@ def test_seed_decomposition_prompt_uses_three_to_four_target() -> None:
 
     _assert(result.built is True, "seed decomposition prompt should build")
     _assert(
-        "Identify the 3 to 4 primary domains needed to address this objective."
+        "Identify the 3 to 5 primary domains needed to address this objective."
         in result.prompt_text,
-        "V7.13 germination target wording missing",
+        "V8.1.3.6 restored germination target wording missing",
     )
     _assert(
-        "Identify the 4 to 6 primary domains needed to address this objective."
+        "Identify the 2 to 3 primary domains needed to address this objective."
         not in result.prompt_text,
-        "old 4 to 6 germination target should be gone",
+        "temporary 2 to 3 germination trim should be gone",
     )
     _assert(
-        result.prompt_record.metadata[
+        result.prompt_record.metadata.get(
             "v7_13_seed_decomposition_target_domain_range"
-        ] == "3-4",
-        "V7.13 germination metadata missing",
+        ) == "3-5",
+        "V8.1.3.6 restored germination metadata missing",
     )
+    
 
 
 def test_seed_prompt_exposes_width_status() -> None:
@@ -433,7 +450,7 @@ PURPOSE: Add another depth child under the selected existing child.
 
 
 def run_all() -> None:
-    test_seed_decomposition_prompt_uses_three_to_four_target()
+    test_seed_decomposition_prompt_uses_three_to_five_target()
     test_seed_prompt_exposes_width_status()
     test_widen_under_cap_applies_normally()
     test_widen_at_cap_blocks_loudly()

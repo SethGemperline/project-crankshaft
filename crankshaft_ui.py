@@ -70,6 +70,7 @@ from objective_tree import (
     BRANCH_COMPLETION_STATE_KEY,
     BRANCH_COMPLETION_STATE_SEEDED,
     OBJECTIVE_NODE_STATUS_PROPOSED,
+    ObjectiveTreeWidthCapExceeded,
 )
 from crankshaft_ollama_config import (
     CRANKSHAFT_OLLAMA_STATUS_CONNECTED,
@@ -3106,6 +3107,67 @@ class CrankshaftMainWindow(QMainWindow):
             "blocking_flags": blocking_flags,
             "cycle_path": "",
         }
+    
+    def _v8_1_3_6_descendant_normalized_labels(
+        self,
+        *,
+        node: Any,
+        tree: Any,
+        visited_node_ids: Optional[set[str]] = None,
+    ) -> set[str]:
+        """
+        V8.1.3.6:
+        Return normalized labels for every descendant under node.
+
+        Used by Seed WIDEN apply to prevent sibling duplicates of labels that
+        already exist deeper inside the same branch subtree.
+        """
+        if node is None or tree is None:
+            return set()
+
+        node_id = _v6_17_clean_text(
+            getattr(node, "objective_node_id", "")
+            or getattr(node, "node_id", "")
+        )
+        visited = set(visited_node_ids or set())
+
+        if node_id:
+            if node_id in visited:
+                return set()
+
+            visited.add(node_id)
+
+        nodes_by_id = getattr(tree, "nodes_by_id", {}) or {}
+
+        if not isinstance(nodes_by_id, dict):
+            return set()
+
+        descendant_labels: set[str] = set()
+
+        for child_id in self._v6_22_node_child_ids(node):
+            child_node = nodes_by_id.get(child_id)
+
+            if child_node is None:
+                continue
+
+            child_label = _v6_19_normalize_seed_label(
+                getattr(child_node, "label", "")
+                or getattr(child_node, "node_label", "")
+                or child_id
+            )
+
+            if child_label:
+                descendant_labels.add(child_label)
+
+            descendant_labels.update(
+                self._v8_1_3_6_descendant_normalized_labels(
+                    node=child_node,
+                    tree=tree,
+                    visited_node_ids=set(visited),
+                )
+            )
+
+        return descendant_labels
 
     def _v7_15_seed_maturity_context(self) -> dict[str, Any]:
         tree = getattr(self.map_panel, "tree", None)
@@ -3331,16 +3393,19 @@ class CrankshaftMainWindow(QMainWindow):
                     tree=tree,
                 )
             )
+            child_recursive_pending_depth = bool(
+                child_recursive_report.get(
+                    "has_recursive_pending_depth",
+                    False,
+                )
+            )
             child_local_branch_mature = bool(
                 child_state == BRANCH_COMPLETION_STATE_CONTRIBUTED
                 and not child_has_pending_depth
             )
             child_recursive_tree_mature = bool(
                 child_local_branch_mature
-                and not child_recursive_report.get(
-                    "has_recursive_pending_depth",
-                    False,
-                )
+                and not child_recursive_pending_depth
             )
             child_record = {
                 "node_id": getattr(child_node, "objective_node_id", child_id),
@@ -3350,12 +3415,7 @@ class CrankshaftMainWindow(QMainWindow):
                 "child_count": len(self._v6_22_node_child_ids(child_node)),
                 "v7_15_local_branch_mature": child_local_branch_mature,
                 "v7_15_recursive_tree_mature": child_recursive_tree_mature,
-                "v7_15_recursive_pending_depth": bool(
-                    child_recursive_report.get(
-                        "has_recursive_pending_depth",
-                        False,
-                    )
-                ),
+                "v7_15_recursive_pending_depth": child_recursive_pending_depth,
                 "v7_15_recursive_pending_descendant_count": int(
                     child_recursive_report.get("pending_descendant_count", 0)
                     or 0
@@ -3372,6 +3432,7 @@ class CrankshaftMainWindow(QMainWindow):
                 "seed_growth_eligible": bool(
                     child_state == BRANCH_COMPLETION_STATE_CONTRIBUTED
                     and not child_has_pending_depth
+                    and not child_recursive_pending_depth
                 ),
             }
 
@@ -3380,7 +3441,7 @@ class CrankshaftMainWindow(QMainWindow):
             if child_state != BRANCH_COMPLETION_STATE_CONTRIBUTED:
                 continue
 
-            if child_has_pending_depth:
+            if child_has_pending_depth or child_recursive_pending_depth:
                 pending_depth_branches.append(child_record)
                 continue
 
@@ -5020,8 +5081,8 @@ class CrankshaftMainWindow(QMainWindow):
         if len(domains) < 3:
             blocking_flags.append("v6_17_seed_domain_count_below_3")
 
-        if len(domains) > 4:
-            blocking_flags.append("v6_17_seed_domain_count_above_4")
+        if len(domains) > 5:
+            blocking_flags.append("v6_17_seed_domain_count_above_5")
 
         return {
             "succeeded": not blocking_flags,
@@ -5038,6 +5099,9 @@ class CrankshaftMainWindow(QMainWindow):
                 else {}
             ),
             "v6_17_seed_decomposition": True,
+            "v8_1_3_5_germination_trim_active": False,
+            "v8_1_3_6_germination_restored": True,
+            "v8_1_3_6_seed_decomposition_target_domain_range": "3-5",
         }
 
     def _start_seed_decomposition_worker_if_needed(self) -> bool:
@@ -6038,6 +6102,59 @@ class CrankshaftMainWindow(QMainWindow):
             )
             return 0
 
+        target_recursive_pending_report = (
+            self._v7_15_branch_recursive_pending_depth_report(
+                node=target_node,
+                tree=tree,
+            )
+        )
+        target_recursive_pending_depth = bool(
+            target_recursive_pending_report.get(
+                "has_recursive_pending_depth",
+                False,
+            )
+        )
+        target_metadata["v8_1_3_6_recursive_pending_depth_checked"] = True
+        target_metadata["v8_1_3_6_recursive_pending_depth"] = (
+            target_recursive_pending_depth
+        )
+        target_metadata["v8_1_3_6_pending_descendant_count"] = int(
+            target_recursive_pending_report.get("pending_descendant_count", 0)
+            or 0
+        )
+        payload["v8_1_3_6_recursive_pending_depth_checked"] = True
+        payload["v8_1_3_6_target_recursive_pending_depth"] = (
+            target_recursive_pending_depth
+        )
+        payload["v8_1_3_6_target_pending_descendant_count"] = int(
+            target_recursive_pending_report.get("pending_descendant_count", 0)
+            or 0
+        )
+        payload["v8_1_3_6_target_pending_descendants"] = list(
+            target_recursive_pending_report.get("pending_descendants", []) or []
+        )
+
+        if weigh_outcome == "WIDEN" and target_recursive_pending_depth:
+            payload["v7_11_apply_blocking_flags"] = [
+                "v7_15_widen_blocked_branch_recursive_pending_depth"
+            ]
+            target_metadata[
+                "v7_15_widen_blocked_branch_recursive_pending_depth"
+            ] = True
+            target_metadata[
+                "v7_15_widen_blocked_pending_descendant_count"
+            ] = int(
+                target_recursive_pending_report.get("pending_descendant_count", 0)
+                or 0
+            )
+            target_metadata[
+                "v7_15_widen_blocked_pending_descendants"
+            ] = list(
+                target_recursive_pending_report.get("pending_descendants", [])
+                or []
+            )
+            return 0
+
         apply_parent_node = target_node
         apply_parent_label = target_label or target_branch
         apply_parent_id = getattr(target_node, "objective_node_id", "")
@@ -6202,6 +6319,13 @@ class CrankshaftMainWindow(QMainWindow):
         if weigh_outcome == "WIDEN":
             distinct_new_widen_labels: list[str] = []
             seen_widen_labels: set[str] = set()
+            descendant_existing_labels = (
+                self._v8_1_3_6_descendant_normalized_labels(
+                    node=apply_parent_node,
+                    tree=tree,
+                )
+            )
+            descendant_duplicate_labels: list[str] = []
 
             for child in proposed_children:
                 if not isinstance(child, dict):
@@ -6215,8 +6339,27 @@ class CrankshaftMainWindow(QMainWindow):
                 if label in seen_widen_labels or label in existing_child_labels:
                     continue
 
+                if label in descendant_existing_labels:
+                    descendant_duplicate_labels.append(label)
+                    continue
+
                 seen_widen_labels.add(label)
                 distinct_new_widen_labels.append(label)
+
+            if descendant_duplicate_labels:
+                payload["v7_11_apply_blocking_flags"] = [
+                    "v8_1_3_6_widen_blocked_descendant_duplicate_label"
+                ]
+                payload["v8_1_3_6_descendant_duplicate_labels"] = sorted(
+                    set(descendant_duplicate_labels)
+                )
+                apply_parent_metadata[
+                    "v8_1_3_6_widen_blocked_descendant_duplicate_label"
+                ] = True
+                apply_parent_metadata[
+                    "v8_1_3_6_descendant_duplicate_labels"
+                ] = sorted(set(descendant_duplicate_labels))
+                return 0
 
             projected_direct_child_count = (
                 len(apply_parent_child_ids)
@@ -6269,48 +6412,63 @@ class CrankshaftMainWindow(QMainWindow):
 
             seen_labels.add(label)
 
-            tree.add_child_node(
-                parent_objective_node_id=apply_parent_id,
-                label=label,
-                description=purpose or label,
-                status=OBJECTIVE_NODE_STATUS_PROPOSED,
-                created_by=CRANKSHAFT_UI_VERSION,
-                notes=(
-                    "V7.11 Seed conductor child. Structure only; "
-                    "centralized Seed growth path."
-                ),
-                metadata={
-                    "organic_growth_enabled": False,
-                    "v6_17_seed_exempt": True,
-                    "v6_19_seed_conductor_child": True,
-                    "v6_19_seed_conductor_result": True,
-                    "v6_19_seed_parent_label": apply_parent_label,
-                    "v6_19_seed_parent_node_id": apply_parent_id,
-                    "v6_19_seed_child_index": index,
-                    "v6_19_structure_only": True,
-                    "v7_11_seed_nucleus_rewrite_child": True,
-                    "v7_11_weigh_outcome": weigh_outcome,
-                    "v7_11_seed_growth_parent_branch_label": (
-                        target_label or target_branch
+            try:
+                tree.add_child_node(
+                    parent_objective_node_id=apply_parent_id,
+                    label=label,
+                    description=purpose or label,
+                    status=OBJECTIVE_NODE_STATUS_PROPOSED,
+                    created_by=CRANKSHAFT_UI_VERSION,
+                    notes=(
+                        "V7.11 Seed conductor child. Structure only; "
+                        "centralized Seed growth path."
                     ),
-                    "v7_11_seed_growth_parent_branch_node_id": getattr(
-                        target_node,
-                        "objective_node_id",
-                        "",
-                    ),
-                    "v7_12_subdivide_existing_child_target_node_id": (
-                        apply_parent_id
-                        if weigh_outcome == "SUBDIVIDE_EXISTING_CHILD"
-                        else ""
-                    ),
-                    "v7_12_subdivide_existing_child_target_label": (
-                        apply_parent_label
-                        if weigh_outcome == "SUBDIVIDE_EXISTING_CHILD"
-                        else ""
-                    ),
-                    BRANCH_COMPLETION_STATE_KEY: BRANCH_COMPLETION_STATE_SEEDED,
-                },
-            )
+                    metadata={
+                        "organic_growth_enabled": False,
+                        "v6_17_seed_exempt": True,
+                        "v6_19_seed_conductor_child": True,
+                        "v6_19_seed_conductor_result": True,
+                        "v6_19_seed_parent_label": apply_parent_label,
+                        "v6_19_seed_parent_node_id": apply_parent_id,
+                        "v6_19_seed_child_index": index,
+                        "v6_19_structure_only": True,
+                        "v7_11_seed_nucleus_rewrite_child": True,
+                        "v7_11_weigh_outcome": weigh_outcome,
+                        "v7_11_seed_growth_parent_branch_label": (
+                            target_label or target_branch
+                        ),
+                        "v7_11_seed_growth_parent_branch_node_id": getattr(
+                            target_node,
+                            "objective_node_id",
+                            "",
+                        ),
+                        "v7_12_subdivide_existing_child_target_node_id": (
+                            apply_parent_id
+                            if weigh_outcome == "SUBDIVIDE_EXISTING_CHILD"
+                            else ""
+                        ),
+                        "v7_12_subdivide_existing_child_target_label": (
+                            apply_parent_label
+                            if weigh_outcome == "SUBDIVIDE_EXISTING_CHILD"
+                            else ""
+                        ),
+                        BRANCH_COMPLETION_STATE_KEY: BRANCH_COMPLETION_STATE_SEEDED,
+                    },
+                )
+            except ObjectiveTreeWidthCapExceeded as exc:
+                payload["v7_11_apply_blocking_flags"] = [
+                    "v7_13_universal_width_cap_blocked"
+                ]
+                apply_parent_metadata["v7_13_universal_width_cap_blocked"] = True
+                apply_parent_metadata["v7_13_universal_width_cap_message"] = str(exc)
+                apply_parent_metadata["v7_13_branch_width_cap"] = (
+                    V7_13_BRANCH_WIDTH_CAP
+                )
+                apply_parent_metadata["v7_13_existing_direct_child_count"] = (
+                    len(apply_parent_child_ids)
+                )
+                return added_count
+
             added_count += 1
 
         if added_count <= 0:

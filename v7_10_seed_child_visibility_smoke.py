@@ -276,7 +276,7 @@ def test_seed_conductor_prompt_contains_existing_child_visibility() -> None:
     assert "- STAKES_ESCALATION:" in prompt_text
 
 
-def test_seed_conductor_prompt_contains_same_parent_no_duplicate_framing() -> None:
+def test_seed_conductor_prompt_contains_same_branch_subtree_no_duplicate_framing() -> None:
     prompt_text, _metadata = _build_prompt_text_and_metadata()
 
     assert "existing_children:" in prompt_text
@@ -286,8 +286,9 @@ def test_seed_conductor_prompt_contains_same_parent_no_duplicate_framing() -> No
     assert "renamed variant" in prompt_text
     assert "near-synonym" in prompt_text
     assert "same branch" in prompt_text
-    assert "children under other branches" in prompt_text
-    assert "not to children under other branches" in prompt_text
+    assert "existing children and descendant" in prompt_text
+    assert "other top-level branches" in prompt_text
+
 
 
 def test_v6_21_and_v6_22_seed_rules_remain_present_under_v7_12() -> None:
@@ -298,8 +299,13 @@ def test_v6_21_and_v6_22_seed_rules_remain_present_under_v7_12() -> None:
     assert "3. WEIGH:" in prompt_text
     assert "4. SHAPE:" in prompt_text
 
-    assert "completion_state: contributed AND has_pending_depth: no" in prompt_text
-    assert "Do not choose a branch marked has_pending_depth: yes." in prompt_text
+    assert "completion_state: contributed, has_pending_depth: no," in prompt_text
+    assert "and recursive_pending_depth: no." in prompt_text
+    assert (
+        "Do not choose a branch marked has_pending_depth: yes or "
+        "recursive_pending_depth: yes."
+        in prompt_text
+    )
     assert "Do not choose a branch that has not yet contributed." in prompt_text
 
 
@@ -375,7 +381,7 @@ def run_all() -> None:
     test_branch_with_no_children_has_no_existing_children_list()
     test_wide_branch_lists_all_existing_children_by_label()
     test_seed_conductor_prompt_contains_existing_child_visibility()
-    test_seed_conductor_prompt_contains_same_parent_no_duplicate_framing()
+    test_seed_conductor_prompt_contains_same_branch_subtree_no_duplicate_framing()
     test_v6_21_and_v6_22_seed_rules_remain_present_under_v7_12()
     test_v7_12_seed_nucleus_vocabulary_present()
     test_v7_10_metadata_flags_present()

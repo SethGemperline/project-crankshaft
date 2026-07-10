@@ -54,6 +54,34 @@ _ALLOWED_OBJECTIVE_NODE_STATUSES = {
     OBJECTIVE_NODE_STATUS_PAUSED,
 }
 
+# V8.1.3.5 — universal ObjectiveTree child-width invariant.
+V7_13_BRANCH_WIDTH_CAP: int = 6
+
+
+class ObjectiveTreeWidthCapExceeded(RuntimeError):
+    """
+    Raised when any ObjectiveTree child-creation path would exceed the
+    universal direct-child width cap.
+    """
+
+    def __init__(
+        self,
+        *,
+        parent_objective_node_id: str,
+        parent_label: str,
+        child_count: int,
+        cap: int,
+    ) -> None:
+        self.parent_objective_node_id = parent_objective_node_id
+        self.parent_label = parent_label
+        self.child_count = int(child_count)
+        self.cap = int(cap)
+
+        super().__init__(
+            "ObjectiveTree width cap exceeded: "
+            f"parent={parent_label or parent_objective_node_id} "
+            f"child_count={child_count} cap={cap}"
+        )
 
 # ============================================================
 # DATA MODELS
@@ -242,8 +270,20 @@ class ObjectiveTree:
 
         parent = self.nodes_by_id[parent_objective_node_id]
 
+        existing_child_count = len(
+            list(parent.child_objective_node_ids or [])
+        )
+
+        if existing_child_count >= V7_13_BRANCH_WIDTH_CAP:
+            raise ObjectiveTreeWidthCapExceeded(
+                parent_objective_node_id=parent.objective_node_id,
+                parent_label=parent.label,
+                child_count=existing_child_count,
+                cap=V7_13_BRANCH_WIDTH_CAP,
+            )
+
         node = make_objective_tree_node(
-            label=label,
+            label=_v8_1_3_5_sanitize_node_label(label),
             objective_field_ref=objective_field_ref,
             description=description,
             parent_objective_node_id=parent.objective_node_id,
@@ -530,6 +570,52 @@ def make_objective_node_id() -> str:
 
 def _clean_text(value: Any) -> str:
     return str(value or "").strip()
+
+
+def _v8_1_3_5_sanitize_node_label(value: Any) -> str:
+    """
+    V8.1.3.5 — universal label sanitation at the ObjectiveTree mutation
+    boundary. This prevents bracket/markdown wrapper artifacts from leaking
+    through non-Seed child-creation paths.
+    """
+    label = _clean_text(value)
+
+    if not label:
+        return ""
+
+    for prefix in ("- ", "* ", "• "):
+        while label.startswith(prefix):
+            label = label[len(prefix):].strip()
+
+    label = label.strip().strip("`*_").strip()
+    label = label.strip('"').strip("'").strip("“”‘’").strip()
+
+    wrapper_pairs = [
+        ("[", "]"),
+        ("(", ")"),
+        ("{", "}"),
+        ("<", ">"),
+    ]
+
+    changed = True
+
+    while changed and label:
+        changed = False
+        label = label.strip().strip("`*_").strip()
+        label = label.strip('"').strip("'").strip("“”‘’").strip()
+
+        for left_wrapper, right_wrapper in wrapper_pairs:
+            if (
+                label.startswith(left_wrapper)
+                and label.endswith(right_wrapper)
+                and len(label) > 1
+            ):
+                label = label[1:-1].strip()
+                changed = True
+                break
+
+    return " ".join(label.strip().strip(":").split())
+
 
 def _safe_attr(obj: Any, attr_name: str, fallback: Any = None) -> Any:
     return getattr(obj, attr_name, fallback)

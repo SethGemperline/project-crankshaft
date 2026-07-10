@@ -1306,7 +1306,6 @@ def _seed_conductor_tree_state_lines(
             if direct_child_count >= SEED_BRANCH_WIDTH_CAP
             else "open"
         )
-        widen_available = "no" if width_status == "saturated" else "yes"
         has_children = "yes" if existing_child_nodes or _node_has_children(child_node) else "no"
         has_pending_depth = (
             "yes"
@@ -1321,6 +1320,17 @@ def _seed_conductor_tree_state_lines(
                 node=child_node,
                 objective_tree=objective_tree,
             )
+        )
+        has_recursive_pending_depth = bool(
+            recursive_pending_depth_report.get(
+                "has_recursive_pending_depth",
+                False,
+            )
+        )
+        widen_available = (
+            "no"
+            if width_status == "saturated" or has_recursive_pending_depth
+            else "yes"
         )
         local_branch_mature = _seed_conductor_local_branch_mature(
             node=child_node,
@@ -1541,6 +1551,11 @@ def build_seed_conductor_prompt(
         "  MATURE, choose SUBDIVIDE_EXISTING_CHILD on one of its",
         "  existing children, or consider a different branch entirely.",
         "",
+        "  Recursive pending-depth rule: If recursive_pending_depth is 'yes'",
+        "  for the branch you are considering, WIDEN is not available for it.",
+        "  That branch already has pending descendants waiting below it.",
+        "  Do not create sibling duplicates beside that pending depth.",
+        "",
         "  (c) WIDEN — Only if MATURE does not apply and no existing",
         "  child calls for SUBDIVIDE_EXISTING_CHILD, is there a genuinely",
         "  distinct concept this branch is missing entirely? If so, propose",
@@ -1563,17 +1578,19 @@ def build_seed_conductor_prompt(
         "These already exist. Do NOT propose a child that duplicates one of them —",
         "not by a renamed variant such as MOTIVATION vs MOTIVATIONS, not by a",
         "near-synonym, and not by a broader or narrower restatement of the same concept.",
-        "This duplicate check applies only to the existing children of the same branch",
-        "you are growing, not to children under other branches.",
+        "This duplicate check applies to the existing children and descendant",
+        "children of the same branch you are growing, not to children under",
+        "other top-level branches.",
         "",
         "=== TASK ===",
         "Apply your diagnostic reasoning above.",
-        "Only consider branches with completion_state: contributed AND has_pending_depth: no.",
-        "Do not choose a branch marked has_pending_depth: yes.",
+        "Only consider branches with completion_state: contributed, has_pending_depth: no,",
+        "and recursive_pending_depth: no.",
+        "Do not choose a branch marked has_pending_depth: yes or recursive_pending_depth: yes.",
         "Do not choose a branch that has not yet contributed.",
         "Choose MATURE, SUBDIVIDE_EXISTING_CHILD, or WIDEN before proposing anything.",
         "Only WIDEN if MATURE and SUBDIVIDE_EXISTING_CHILD were genuinely considered and rejected.",
-        "Every WIDEN child must be genuinely distinct from the existing_children of the branch.",
+        "Every WIDEN child must be genuinely distinct from the existing_children and descendants of the branch.",
         "Every SUBDIVIDE_EXISTING_CHILD child must be placed under TARGET_CHILD, not beside it.",
         "The proposed children must be structural reasoning domains, not final content.",
         "Each child label should reflect what specific aspect of the objective",
@@ -1667,6 +1684,9 @@ def build_seed_decomposition_prompt(
     node_description = _node_description(node) or node_label
     artifact_hint = _clean_text(artifact_type) or "a structured artifact"
 
+    # V8.1.3.6:
+    # Restore natural Seed germination breadth after the temporary V8.1.3.5
+    # 2-3 trim proved to add uncertainty without fixing the routing seam.
     prompt_lines = [
         "You are a reasoning agent within an objective hierarchy. /no_think",
         "Respond with exactly one section: SEED_DECOMPOSITION: [your domains]",
@@ -1677,7 +1697,7 @@ def build_seed_decomposition_prompt(
         f"You will produce: {artifact_hint}",
         "",
         "=== YOUR TASK ===",
-        "Identify the 3 to 4 primary domains needed to address this objective.",
+        "Identify the 3 to 5 primary domains needed to address this objective.",
         "Each domain should be a distinct area of work — not a step, not a subtask,",
         "but a genuine conceptual area that requires its own dedicated reasoning.",
         "Do not produce content. Produce structure only.",
@@ -1707,7 +1727,12 @@ def build_seed_decomposition_prompt(
             "v6_17_objective": node_description,
             "v6_17_artifact_hint": artifact_hint,
             "v6_17_structure_only": True,
-            "v7_13_seed_decomposition_target_domain_range": "3-4",
+            "v7_13_seed_decomposition_target_domain_range": "3-5",
+            "v8_1_3_5_germination_trim_active": False,
+            "v8_1_3_6_germination_restored": True,
+            "v8_1_3_6_germination_restore_reason": (
+                "restore_natural_seed_breadth_after_recursive_pending_depth_repair"
+            ),
         },
     )
 

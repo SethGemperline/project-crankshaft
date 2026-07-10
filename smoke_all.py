@@ -179,6 +179,8 @@ SMOKE_TESTS = [
     ("V8.1.3.2 prompt-visible label contract", "v8_1_3_2_prompt_visible_label_smoke.py"),
     ("V8.1.3.3 width cap and fresh ZIP export", "v8_1_3_3_width_cap_and_fresh_zip_smoke.py"),
     ("V8.1.3.4 Seed domain count contract", "v8_1_3_4_seed_domain_count_contract_smoke.py"),
+    ("V8.1.3.5 universal growth boundary", "v8_1_3_5_universal_growth_boundary_smoke.py"),
+    ("V8.1.3.6 recursive pending depth guard", "v8_1_3_6_recursive_pending_depth_guard_smoke.py"),
 ]
 
 

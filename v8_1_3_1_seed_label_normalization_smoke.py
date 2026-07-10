@@ -86,6 +86,22 @@ class SyntheticSeedWindow:
             CrankshaftMainWindow._v6_22_node_metadata_ref,
             self,
         )
+        self._v6_22_node_child_ids = MethodType(
+            CrankshaftMainWindow._v6_22_node_child_ids,
+            self,
+        )
+        self._v6_22_node_completion_state = MethodType(
+            CrankshaftMainWindow._v6_22_node_completion_state,
+            self,
+        )
+        self._v7_15_branch_recursive_pending_depth_report = MethodType(
+            CrankshaftMainWindow._v7_15_branch_recursive_pending_depth_report,
+            self,
+        )
+        self._v8_1_3_6_descendant_normalized_labels = MethodType(
+            CrankshaftMainWindow._v8_1_3_6_descendant_normalized_labels,
+            self,
+        )
 
     def _v6_18_reasoning_root_node(self) -> SyntheticNode:
         return self.story_root

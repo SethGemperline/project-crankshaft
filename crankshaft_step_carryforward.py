@@ -3,7 +3,10 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field, replace
 from typing import Any, Optional
 
-from objective_tree import OBJECTIVE_NODE_STATUS_PROPOSED
+from objective_tree import (
+    OBJECTIVE_NODE_STATUS_PROPOSED,
+    ObjectiveTreeWidthCapExceeded,
+)
 
 from objective_agent_runtime_step import (
     OBJECTIVE_AGENT_RUNTIME_STEP_TYPE_ANSWER_CHILD_QUESTION,
@@ -1370,6 +1373,10 @@ def update_step_carryforward_after_bridge_result(
         proposed_children: list[dict[str, str]] = []
         organically_grown_child_ids: list[str] = []
         organically_grown_child_labels: list[str] = []
+        universal_width_cap_blocked = False
+        universal_width_cap_message = ""
+        universal_width_cap_parent_node_id = ""
+        universal_width_cap_parent_label = ""
         spread_target_labels: list[str] = []
         spread_target_node_ids: list[str] = []
         spread_routing_mode_from_proposal = ""
@@ -1597,29 +1604,62 @@ def update_step_carryforward_after_bridge_result(
                         )
                         continue
 
-                    new_child = state.objective_tree.add_child_node(
-                        parent_objective_node_id=route_parent_node_id,
-                        label=child_label,
-                        description=child_description,
-                        status=OBJECTIVE_NODE_STATUS_PROPOSED,
-                        created_by="organic_growth_v6_5",
-                        notes=child_reason,
-                        metadata={
-                            "organic_growth_enabled": True,
-                            "v6_11_recursive_depth_enabled": True,
-                            "v6_5_organically_grown": True,
-                            "v6_5_parent_label": _clean_text(
-                                getattr(source_node, "label", "")
-                            ),
-                            "v6_5_growth_reason": child_reason,
-                        },
-                    )
+                    try:
+                        new_child = state.objective_tree.add_child_node(
+                            parent_objective_node_id=route_parent_node_id,
+                            label=child_label,
+                            description=child_description,
+                            status=OBJECTIVE_NODE_STATUS_PROPOSED,
+                            created_by="organic_growth_v6_5",
+                            notes=child_reason,
+                            metadata={
+                                "organic_growth_enabled": True,
+                                "v6_11_recursive_depth_enabled": True,
+                                "v6_5_organically_grown": True,
+                                "v6_5_parent_label": _clean_text(
+                                    getattr(source_node, "label", "")
+                                ),
+                                "v6_5_growth_reason": child_reason,
+                            },
+                        )
+                    except ObjectiveTreeWidthCapExceeded as exc:
+                        universal_width_cap_blocked = True
+                        universal_width_cap_message = str(exc)
+                        universal_width_cap_parent_node_id = _clean_text(
+                            getattr(exc, "parent_objective_node_id", "")
+                        )
+                        universal_width_cap_parent_label = _clean_text(
+                            getattr(exc, "parent_label", "")
+                        )
+
+                        if "v7_13_universal_width_cap_blocked" not in blocking_flags:
+                            blocking_flags.append(
+                                "v7_13_universal_width_cap_blocked"
+                            )
+
+                        warning_flags.append(
+                            "v6_5_organic_growth_blocked_by_universal_width_cap"
+                        )
+
+                        source_metadata[
+                            "v7_13_universal_width_cap_blocked"
+                        ] = True
+                        source_metadata[
+                            "v7_13_universal_width_cap_message"
+                        ] = universal_width_cap_message
+                        source_metadata[
+                            "v7_13_universal_width_cap_parent_node_id"
+                        ] = universal_width_cap_parent_node_id
+                        source_metadata[
+                            "v7_13_universal_width_cap_parent_label"
+                        ] = universal_width_cap_parent_label
+                        break
 
                     organically_grown_child_ids.append(
                         new_child.objective_node_id
                     )
                     organically_grown_child_labels.append(new_child.label)
-                    existing_child_labels.add(child_label.lower())
+                    existing_child_labels.add(new_child.label.lower())
 
                 if organically_grown_child_ids:
                     mutates_objective_tree_structure = True
@@ -1672,7 +1712,11 @@ def update_step_carryforward_after_bridge_result(
                         "v6_5_growth_guard_budget_not_allowed"
                     )
 
-        if named_target and not organically_grown_child_ids:
+        if (
+            named_target
+            and not organically_grown_child_ids
+            and not universal_width_cap_blocked
+        ):
             matched_id = _find_child_node_id_by_label(
                 target_label=named_target,
                 tree=state.objective_tree,
@@ -1699,7 +1743,11 @@ def update_step_carryforward_after_bridge_result(
                 warning_flags.append(
                     f"v5_59_named_target_not_found_{named_target}_falling_back"
                 )
-        elif proposal_candidate is not None and not organically_grown_child_ids:
+        elif (
+            proposal_candidate is not None
+            and not organically_grown_child_ids
+            and not universal_width_cap_blocked
+        ):
             warning_flags.append(
                 "v5_59_named_target_not_found_missing_target_falling_back"
             )
@@ -1737,6 +1785,16 @@ def update_step_carryforward_after_bridge_result(
                 "v6_6_organic_growth_created_child_count": len(
                     organically_grown_child_ids
                 ),
+                "v7_13_universal_width_cap_blocked": bool(
+                    universal_width_cap_blocked
+                ),
+                "v7_13_universal_width_cap_message": universal_width_cap_message,
+                "v7_13_universal_width_cap_parent_node_id": (
+                    universal_width_cap_parent_node_id
+                ),
+                "v7_13_universal_width_cap_parent_label": (
+                    universal_width_cap_parent_label
+                ),
                 "target_node_id": route_target_node_id,
                 "target_node_label": route_target_node_label,
                 "next_expected_step_type": (
@@ -1772,6 +1830,16 @@ def update_step_carryforward_after_bridge_result(
                 ),
                 "v6_6_organic_growth_created_child_count": len(
                     organically_grown_child_ids
+                ),
+                "v7_13_universal_width_cap_blocked": bool(
+                    universal_width_cap_blocked
+                ),
+                "v7_13_universal_width_cap_message": universal_width_cap_message,
+                "v7_13_universal_width_cap_parent_node_id": (
+                    universal_width_cap_parent_node_id
+                ),
+                "v7_13_universal_width_cap_parent_label": (
+                    universal_width_cap_parent_label
                 ),
                 "target_node_id": route_target_node_id,
                 "target_node_label": route_target_node_label,
