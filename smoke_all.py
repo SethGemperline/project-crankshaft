@@ -184,6 +184,7 @@ SMOKE_TESTS = [
     ("V8.1.3.7 stable maturity threshold lock", "v8_1_3_7_stable_maturity_lock_smoke.py"),
     ("V8.2 deterministic immediate-prior lookup", "v8_2_deterministic_immediate_prior_lookup_smoke.py"),
     ("V8.3 first canopy writing leaf", "v8_3_first_canopy_writing_leaf_smoke.py"),
+    ("V8-UI.1 production canopy visibility", "v8_ui_1_production_canopy_visibility_smoke.py"),
 ]
 
 

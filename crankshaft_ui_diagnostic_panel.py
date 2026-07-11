@@ -23,6 +23,7 @@ from crankshaft_runtime_history import (
     CrankshaftRuntimeHistoryEntry,
     CrankshaftRuntimeHistoryState,
 )
+from crankshaft_canopy_tree import flatten_canopy_sequence
 
 
 # ============================================================
@@ -148,6 +149,8 @@ def _clean_text(value: Any) -> str:
 
 LIVE_CALL_EMPTY_PLACEHOLDER = "No live call recorded for this node."
 LIVE_CALL_RAW_RESPONSE_MAX_CHARS = 500
+CANOPY_NODE_SELECTION_PREFIX = "canopy::"
+CANOPY_PROSE_TYPE_TAG = "canopy_prose"
 
 
 def _has_live_call_value(value: Any) -> bool:
@@ -315,6 +318,105 @@ def _live_call_fields_from_history_entry(
     entry: CrankshaftRuntimeHistoryEntry,
 ) -> dict[str, str]:
     return _live_call_fields_from_metadata(_metadata_dict(entry))
+
+def _is_canopy_selection_id(node_id: str) -> bool:
+    return _clean_text(node_id).startswith(CANOPY_NODE_SELECTION_PREFIX)
+
+
+def _canopy_node_id_from_selection(node_id: str) -> str:
+    cleaned = _clean_text(node_id)
+
+    if not cleaned.startswith(CANOPY_NODE_SELECTION_PREFIX):
+        return cleaned
+
+    return cleaned[len(CANOPY_NODE_SELECTION_PREFIX):]
+
+
+def _latest_active_canopy_commitment_for_node(
+    *,
+    trunk_store: Any,
+    node_id: str,
+) -> Any:
+    if trunk_store is None:
+        return None
+
+    try:
+        commitments = list(trunk_store.read_all())
+    except Exception:
+        return None
+
+    candidates = []
+
+    for commitment in commitments:
+        if _clean_text(getattr(commitment, "type_tag", "")) != CANOPY_PROSE_TYPE_TAG:
+            continue
+
+        if _clean_text(getattr(commitment, "superseded_by", "")):
+            continue
+
+        if _clean_text(getattr(commitment, "node_key", "")) != node_id:
+            continue
+
+        candidates.append(commitment)
+
+    if not candidates:
+        return None
+
+    candidates.sort(
+        key=lambda commitment: (
+            _safe_int(getattr(commitment, "cycle", -1), -1),
+            _clean_text(getattr(commitment, "commitment_id", "")),
+        )
+    )
+
+    return candidates[-1]
+
+
+def _safe_int(value: Any, default: int = 0) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _canopy_node_depth(canopy_tree: Any, node: Any) -> int:
+    depth = 0
+    current = node
+    visited_node_ids: set[str] = set()
+
+    while _clean_text(getattr(current, "parent_id", "")):
+        current_id = _clean_text(getattr(current, "node_id", ""))
+
+        if current_id in visited_node_ids:
+            return depth
+
+        visited_node_ids.add(current_id)
+        parent = canopy_tree.get_node(getattr(current, "parent_id", ""))
+
+        if parent is None:
+            return depth
+
+        current = parent
+        depth += 1
+
+    return depth
+
+
+def _canopy_global_sequence_index(
+    *,
+    canopy_tree: Any,
+    node_id: str,
+) -> int:
+    try:
+        flattened = flatten_canopy_sequence(canopy_tree)
+    except Exception:
+        return -1
+
+    for global_index, node in enumerate(flattened):
+        if _clean_text(getattr(node, "node_id", "")) == node_id:
+            return global_index
+
+    return -1
 
 def _tree_nodes_by_id(tree: Any) -> dict[str, Any]:
     nodes = getattr(tree, "nodes_by_id", {}) or {}
@@ -605,6 +707,8 @@ class CrankshaftNodeDiagnosticPanel(QFrame):
         trace_registry: Optional[CrankshaftTraceRegistry] = None,
         latest_parent_consumption_by_node_id: Optional[dict[str, Any]] = None,
         runtime_history_state: Optional[CrankshaftRuntimeHistoryState] = None,
+        canopy_tree: Any = None,
+        trunk_store: Any = None,
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(parent)
@@ -620,8 +724,11 @@ class CrankshaftNodeDiagnosticPanel(QFrame):
             latest_parent_consumption_by_node_id or {}
         )
         self.runtime_history_state = runtime_history_state
+        self.canopy_tree = canopy_tree
+        self.trunk_store = trunk_store
         self.selected_node_id = ""
         self.current_snapshot: Optional[CrankshaftNodeDiagnosticSnapshot] = None
+        self.current_canopy_snapshot: Optional[dict[str, Any]] = None
         self.selected_history_entry: Optional[CrankshaftRuntimeHistoryEntry] = None
 
         outer_layout = QVBoxLayout()
@@ -659,10 +766,14 @@ class CrankshaftNodeDiagnosticPanel(QFrame):
         self.value_labels: dict[str, QLabel] = {}
 
         fields = [
+            ("selection_kind", "Selection Kind"),
             ("node_id", "Node ID"),
             ("node_label", "Node Label"),
             ("parent_node_id", "Parent Node ID"),
             ("depth", "Depth"),
+            ("sequence_index", "Sequence Index"),
+            ("unit_type", "Unit Type"),
+            ("commitment_status", "Commitment Status"),
             ("objective_status", "Objective Status"),
             ("child_count", "Child Count"),
             ("agent_id", "Agent ID"),
@@ -718,6 +829,8 @@ class CrankshaftNodeDiagnosticPanel(QFrame):
         trace_registry: Optional[CrankshaftTraceRegistry] = None,
         latest_parent_consumption_by_node_id: Optional[dict[str, Any]] = None,
         runtime_history_state: Optional[CrankshaftRuntimeHistoryState] = None,
+        canopy_tree: Any = None,
+        trunk_store: Any = None,
     ) -> None:
         if tree is not None:
             self.tree = tree
@@ -742,6 +855,12 @@ class CrankshaftNodeDiagnosticPanel(QFrame):
         if runtime_history_state is not None:
             self.runtime_history_state = runtime_history_state
 
+        if canopy_tree is not None:
+            self.canopy_tree = canopy_tree
+
+        if trunk_store is not None:
+            self.trunk_store = trunk_store
+
         self._render_runtime_history()
 
         if self.selected_node_id:
@@ -757,6 +876,8 @@ class CrankshaftNodeDiagnosticPanel(QFrame):
         trace_registry: Optional[CrankshaftTraceRegistry] = None,
         latest_parent_consumption_by_node_id: Optional[dict[str, Any]] = None,
         runtime_history_state: Optional[CrankshaftRuntimeHistoryState] = None,
+        canopy_tree: Any = None,
+        trunk_store: Any = None,
     ) -> None:
         self.refresh_from_sources(
             tree=tree,
@@ -766,6 +887,8 @@ class CrankshaftNodeDiagnosticPanel(QFrame):
             trace_registry=trace_registry,
             latest_parent_consumption_by_node_id=latest_parent_consumption_by_node_id,
             runtime_history_state=runtime_history_state,
+            canopy_tree=canopy_tree,
+            trunk_store=trunk_store,
         )
 
     def set_runtime_history_state(
@@ -783,6 +906,7 @@ class CrankshaftNodeDiagnosticPanel(QFrame):
     def clear_selection(self) -> None:
         self.selected_node_id = ""
         self.current_snapshot = None
+        self.current_canopy_snapshot = None
         self.selected_history_entry = None
         self.selected_label.setText("Selected: none")
 
@@ -796,6 +920,12 @@ class CrankshaftNodeDiagnosticPanel(QFrame):
         cleaned_node_id = _clean_text(node_id)
         self.selected_node_id = cleaned_node_id
         self.selected_history_entry = None
+        self.current_snapshot = None
+        self.current_canopy_snapshot = None
+
+        if _is_canopy_selection_id(cleaned_node_id):
+            self._select_canopy_node(cleaned_node_id)
+            return
 
         snapshot = build_node_diagnostic_snapshot(
             tree=self.tree,
@@ -820,6 +950,95 @@ class CrankshaftNodeDiagnosticPanel(QFrame):
             f"Selected: {snapshot.node_label} ({snapshot.node_id})"
         )
         self._show_snapshot(snapshot)
+
+    def _select_canopy_node(self, selection_node_id: str) -> None:
+        canopy_node_id = _canopy_node_id_from_selection(selection_node_id)
+        canopy_tree = self.canopy_tree
+        canopy_node = None
+
+        if canopy_tree is not None:
+            try:
+                canopy_node = canopy_tree.get_node(canopy_node_id)
+            except Exception:
+                canopy_node = None
+
+        if canopy_node is None:
+            self.selected_label.setText(
+                f"Selected canopy node: {canopy_node_id or 'none'}"
+            )
+            self._show_missing_node(selection_node_id)
+            return
+
+        commitment = _latest_active_canopy_commitment_for_node(
+            trunk_store=self.trunk_store,
+            node_id=canopy_node_id,
+        )
+        commitment_status = "not yet written"
+
+        if commitment is not None:
+            commitment_text = _clean_text(getattr(commitment, "text", ""))
+            commitment_status = (
+                f"written — {len(commitment_text)} chars, "
+                f"cycle {_safe_int(getattr(commitment, 'cycle', -1), -1)}"
+            )
+
+        child_ids = list(getattr(canopy_node, "child_ids", []) or [])
+        global_sequence_index = _canopy_global_sequence_index(
+            canopy_tree=canopy_tree,
+            node_id=canopy_node_id,
+        )
+
+        values = {
+            "selection_kind": "canopy",
+            "node_id": canopy_node_id,
+            "node_label": _clean_text(getattr(canopy_node, "label", "")),
+            "parent_node_id": (
+                _clean_text(getattr(canopy_node, "parent_id", ""))
+                or "none"
+            ),
+            "depth": str(_canopy_node_depth(canopy_tree, canopy_node)),
+            "sequence_index": (
+                str(global_sequence_index)
+                if global_sequence_index >= 0
+                else "structure node"
+            ),
+            "unit_type": _clean_text(getattr(canopy_node, "unit_type", "")),
+            "commitment_status": commitment_status,
+            "objective_status": "not applicable",
+            "child_count": str(len(child_ids)),
+            "agent_id": "not applicable",
+            "agent_status": "canopy",
+            "agent_role": "production structure",
+            "readiness": "not applicable",
+            "current_stage": (
+                "written"
+                if commitment is not None
+                else "awaiting write"
+            ),
+            "last_result_ref": (
+                _clean_text(getattr(commitment, "commitment_id", ""))
+                if commitment is not None
+                else "none"
+            ),
+            "last_trace_record": "canopy selection",
+            "pending_prerequisite_count": "not applicable",
+            "blocking_flags": "none",
+            "last_parent_consumption_ref": "not applicable",
+            "source_fields_present": "canopy_tree, trunk_store",
+            "live_call_decision_point": "none",
+            "live_call_status": "none",
+            "live_call_prompt": "none",
+            "live_call_raw_response": "none",
+            "live_call_parsed_output": "none",
+        }
+
+        self.current_canopy_snapshot = dict(values)
+        self.selected_label.setText(
+            f"Selected canopy: {values['node_label']} ({canopy_node_id})"
+        )
+
+        for field_key, value in values.items():
+            self._set_value_label(field_key, value)
 
     def _render_runtime_history(self) -> None:
         self.history_list.clear()
@@ -874,10 +1093,14 @@ class CrankshaftNodeDiagnosticPanel(QFrame):
         live_call_fields = _live_call_fields_from_history_entry(entry)
 
         values = {
+            "selection_kind": "runtime history",
             "node_id": entry.node_id or "none",
             "node_label": "runtime history entry",
             "parent_node_id": "—",
             "depth": "—",
+            "sequence_index": "—",
+            "unit_type": "—",
+            "commitment_status": "—",
             "objective_status": "—",
             "child_count": "—",
             "agent_id": "—",
@@ -923,10 +1146,14 @@ class CrankshaftNodeDiagnosticPanel(QFrame):
 
     def _show_snapshot(self, snapshot: CrankshaftNodeDiagnosticSnapshot) -> None:
         values = {
+            "selection_kind": "objective tree",
             "node_id": snapshot.node_id,
             "node_label": snapshot.node_label,
             "parent_node_id": snapshot.parent_node_id or "none",
             "depth": str(snapshot.depth),
+            "sequence_index": "not applicable",
+            "unit_type": "not applicable",
+            "commitment_status": "not applicable",
             "objective_status": snapshot.objective_status,
             "child_count": str(snapshot.child_count),
             "agent_id": snapshot.agent_id or "none",
@@ -960,7 +1187,10 @@ class CrankshaftNodeDiagnosticPanel(QFrame):
         if self.tree is None:
             blocking_flags.append("missing_tree_source")
 
-        selected_node_found = self.current_snapshot is not None
+        selected_node_found = bool(
+            self.current_snapshot is not None
+            or self.current_canopy_snapshot is not None
+        )
 
         if self.selected_node_id and not selected_node_found and self.selected_history_entry is None:
             blocking_flags.append("selected_node_not_found")
@@ -1003,7 +1233,7 @@ class CrankshaftNodeDiagnosticPanel(QFrame):
             selected_node_id=self.selected_node_id,
             selected_node_found=selected_node_found,
             fields_rendered=fields_rendered,
-            reads_real_objective_tree_node=selected_node_found,
+            reads_real_objective_tree_node=self.current_snapshot is not None,
             reads_registry_when_available=True,
             reads_runtime_trace_when_available=True,
             read_only=True,

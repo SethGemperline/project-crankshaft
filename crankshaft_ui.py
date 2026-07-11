@@ -1826,6 +1826,13 @@ class CrankshaftMainWindow(QMainWindow):
             latest_trace_by_node_id=self.latest_trace_by_node_id,
             trace_registry=self.trace_registry,
             context_pressure_by_node_id=self.context_pressure_by_node_id,
+            canopy_tree=self.canopy_tree,
+            trunk_store=self.trunk_store,
+            production_mode_enabled=self.production_mode_enabled,
+            production_artifact_label=(
+                str(getattr(self.runtime_tree, "label", "") or "").strip()
+                or "Production Canopy"
+            ),
         )
 
         self.bootstrap_runtime_sources()
@@ -1838,6 +1845,8 @@ class CrankshaftMainWindow(QMainWindow):
             trace_registry=self.trace_registry,
             latest_parent_consumption_by_node_id=self.latest_parent_consumption_by_node_id,
             runtime_history_state=self.runtime_history_state,
+            canopy_tree=self.canopy_tree,
+            trunk_store=self.trunk_store,
         )
 
         self.map_panel.node_selected.connect(self.handle_map_node_selected)
@@ -4018,8 +4027,8 @@ class CrankshaftMainWindow(QMainWindow):
             "embedding_digest": embedding_digest,
         }
 
-    def _v8_1_trunk_state_hash(self) -> str:
-        commitments = list(self.trunk_store.read_all())
+    def _v8_1_trunk_state_hash_for_store(self, trunk_store: Any) -> str:
+        commitments = list(trunk_store.read_all())
         records = [
             self._v8_1_commitment_signature(commitment)
             for commitment in commitments
@@ -4033,6 +4042,9 @@ class CrankshaftMainWindow(QMainWindow):
         )
 
         return self._v8_1_json_digest(records)
+
+    def _v8_1_trunk_state_hash(self) -> str:
+        return self._v8_1_trunk_state_hash_for_store(self.trunk_store)
 
     def _v8_1_state_snapshot(self) -> dict[str, Any]:
         return {
@@ -4276,6 +4288,7 @@ class CrankshaftMainWindow(QMainWindow):
         result = self._v8_1_switch_to_production()
 
         if result.get("switched"):
+            self.handle_refresh_requested(check_provider_status=False)
             self.status_bar.show_ready(
                 "V8.1 production mode enabled — root/Seed reasoning is paused; "
                 "run Sprout Structure Proposal next."
@@ -4548,6 +4561,8 @@ class CrankshaftMainWindow(QMainWindow):
             }
         )
 
+        self.handle_refresh_requested(check_provider_status=False)
+
         root_units = self.canopy_tree.children_of(None)
         self.status_bar.show_ready(
             "V8.1 Sprout structure complete — "
@@ -4568,10 +4583,13 @@ class CrankshaftMainWindow(QMainWindow):
     ) -> dict[str, Any]:
         local_trunk_store: TrunkStore | None = None
         objective_tree_before_hash = self._v8_1_objective_tree_state_hash()
-        trunk_before_hash = self._v8_1_trunk_state_hash()
+        trunk_before_hash = ""
 
         try:
             local_trunk_store = TrunkStore(self.trunk_store.db_path)
+            trunk_before_hash = self._v8_1_trunk_state_hash_for_store(
+                local_trunk_store
+            )
             next_position = find_next_writable_canopy_position(
                 canopy_tree=self.canopy_tree,
                 trunk_store=local_trunk_store,
@@ -4708,7 +4726,9 @@ class CrankshaftMainWindow(QMainWindow):
                 warning_flags.extend(list(commit_result.warning_flags or []))
 
             objective_tree_after_hash = self._v8_1_objective_tree_state_hash()
-            trunk_after_hash = self._v8_1_trunk_state_hash()
+            trunk_after_hash = self._v8_1_trunk_state_hash_for_store(
+                local_trunk_store
+            )
             objective_tree_unchanged = (
                 objective_tree_before_hash == objective_tree_after_hash
             )
@@ -4900,6 +4920,8 @@ class CrankshaftMainWindow(QMainWindow):
                 ),
             }
         )
+
+        self.handle_refresh_requested(check_provider_status=False)
 
         self.status_bar.show_ready(
             "V8.3 canopy section written — "
@@ -9683,6 +9705,10 @@ class CrankshaftMainWindow(QMainWindow):
             session_history=self.global_session_history,
             cycle_count=self.runtime_cycle_count,
             context_pressure_by_node_id=self.context_pressure_by_node_id,
+            canopy_tree=self.canopy_tree,
+            trunk_store=self.trunk_store,
+            production_mode_enabled=self.production_mode_enabled,
+            production_artifact_label=self._v8_1_artifact_objective_text(),
         )
         self.diagnostic_panel.refresh_from_sources(
             tree=self.map_panel.tree,
@@ -9692,6 +9718,8 @@ class CrankshaftMainWindow(QMainWindow):
             trace_registry=self.trace_registry,
             latest_parent_consumption_by_node_id=self.latest_parent_consumption_by_node_id,
             runtime_history_state=self.runtime_history_state,
+            canopy_tree=self.canopy_tree,
+            trunk_store=self.trunk_store,
         )
 
         if self.map_panel.selected_node_id:

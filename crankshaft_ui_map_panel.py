@@ -21,6 +21,7 @@ from crankshaft_trace_registry import (
     get_latest_result_ref,
     get_latest_trace,
 )
+from crankshaft_canopy_tree import CanopyTree, flatten_canopy_sequence
 
 from objective_tree_demo_templates import build_default_novel_objective_tree
 
@@ -88,8 +89,11 @@ STAGE_TEXT_ROLE = Qt.ItemDataRole.UserRole + 3
 IS_ACTIVE_ROLE = Qt.ItemDataRole.UserRole + 4
 DEPTH_ROLE = Qt.ItemDataRole.UserRole + 5
 CONTEXT_PRESSURE_ROLE = Qt.ItemDataRole.UserRole + 6
+NODE_KIND_ROLE = Qt.ItemDataRole.UserRole + 7
 
 CRANKSHAFT_CONTEXT_PRESSURE_CAP_CHARS: int = 2000
+CANOPY_NODE_SELECTION_PREFIX = "canopy::"
+CANOPY_PROSE_TYPE_TAG = "canopy_prose"
 
 
 @dataclass(frozen=True)
@@ -121,6 +125,27 @@ class CrankshaftMapNodeRecord:
 
     warning_flags: list[str] = field(default_factory=list)
     blocking_flags: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class CrankshaftCanopyMapNodeRecord:
+    node_id: str
+    selection_node_id: str
+    label: str
+    unit_type: str
+    depth: int
+    parent_node_id: str
+    child_count: int
+    sequence_index: int
+    global_sequence_index: int
+    commitment_status: str
+    commitment_id: str = ""
+    commitment_cycle: int = -1
+    commitment_text_chars: int = 0
+
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
@@ -618,6 +643,139 @@ def _context_pressure_color(percent: int) -> str:
     return "#888888"
 
 
+
+def _canopy_selection_node_id(node_id: str) -> str:
+    cleaned = _clean_text(node_id)
+
+    if not cleaned:
+        return ""
+
+    return f"{CANOPY_NODE_SELECTION_PREFIX}{cleaned}"
+
+
+def _latest_active_canopy_commitments_by_node_key(
+    trunk_store: Any,
+) -> dict[str, Any]:
+    if trunk_store is None:
+        return {}
+
+    try:
+        commitments = list(trunk_store.read_all())
+    except Exception:
+        return {}
+
+    by_node_key: dict[str, Any] = {}
+
+    for commitment in commitments:
+        if _clean_text(getattr(commitment, "type_tag", "")) != CANOPY_PROSE_TYPE_TAG:
+            continue
+
+        if _clean_text(getattr(commitment, "superseded_by", "")):
+            continue
+
+        node_key = _clean_text(getattr(commitment, "node_key", ""))
+
+        if not node_key:
+            continue
+
+        current = by_node_key.get(node_key)
+
+        candidate_key = (
+            _safe_int(getattr(commitment, "cycle", -1), -1),
+            _clean_text(getattr(commitment, "commitment_id", "")),
+        )
+        current_key = (
+            _safe_int(getattr(current, "cycle", -1), -1),
+            _clean_text(getattr(current, "commitment_id", "")),
+        )
+
+        if current is None or candidate_key >= current_key:
+            by_node_key[node_key] = commitment
+
+    return by_node_key
+
+
+def build_canopy_map_node_records(
+    *,
+    canopy_tree: Any,
+    trunk_store: Any = None,
+) -> list[CrankshaftCanopyMapNodeRecord]:
+    if canopy_tree is None:
+        return []
+
+    nodes_by_id = getattr(canopy_tree, "nodes_by_id", {}) or {}
+
+    if not isinstance(nodes_by_id, dict) or not nodes_by_id:
+        return []
+
+    active_commitments = _latest_active_canopy_commitments_by_node_key(
+        trunk_store
+    )
+    flattened_leaf_positions = {
+        node.node_id: global_index
+        for global_index, node in enumerate(flatten_canopy_sequence(canopy_tree))
+    }
+
+    records: list[CrankshaftCanopyMapNodeRecord] = []
+
+    def visit(parent_id: Optional[str], depth: int) -> None:
+        try:
+            children = canopy_tree.children_of(parent_id)
+        except Exception:
+            children = []
+
+        for child in children:
+            node_id = _clean_text(getattr(child, "node_id", ""))
+            commitment = active_commitments.get(node_id)
+            commitment_status = "not yet written"
+            commitment_id = ""
+            commitment_cycle = -1
+            commitment_text_chars = 0
+
+            if commitment is not None:
+                commitment_text = _clean_text(getattr(commitment, "text", ""))
+                commitment_status = "written"
+                commitment_id = _clean_text(
+                    getattr(commitment, "commitment_id", "")
+                )
+                commitment_cycle = _safe_int(
+                    getattr(commitment, "cycle", -1),
+                    -1,
+                )
+                commitment_text_chars = len(commitment_text)
+
+            records.append(
+                CrankshaftCanopyMapNodeRecord(
+                    node_id=node_id,
+                    selection_node_id=_canopy_selection_node_id(node_id),
+                    label=_clean_text(getattr(child, "label", "")),
+                    unit_type=_clean_text(getattr(child, "unit_type", "")),
+                    depth=max(0, int(depth)),
+                    parent_node_id=_clean_text(
+                        getattr(child, "parent_id", "")
+                    ),
+                    child_count=len(
+                        list(getattr(child, "child_ids", []) or [])
+                    ),
+                    sequence_index=_safe_int(
+                        getattr(child, "sequence_index", 0),
+                        0,
+                    ),
+                    global_sequence_index=int(
+                        flattened_leaf_positions.get(node_id, -1)
+                    ),
+                    commitment_status=commitment_status,
+                    commitment_id=commitment_id,
+                    commitment_cycle=commitment_cycle,
+                    commitment_text_chars=commitment_text_chars,
+                )
+            )
+            visit(node_id, depth + 1)
+
+    visit(None, 0)
+
+    return records
+
 class CrankshaftNodeRowDelegate(QStyledItemDelegate):
     """
     Paints only the node label column as a compact card accent.
@@ -821,6 +979,10 @@ class CrankshaftObjectiveAgentMapPanel(QFrame):
         latest_trace_by_node_id: Optional[dict[str, Any]] = None,
         trace_registry: Optional[CrankshaftTraceRegistry] = None,
         context_pressure_by_node_id: Optional[dict[str, Any]] = None,
+        canopy_tree: Any = None,
+        trunk_store: Any = None,
+        production_mode_enabled: bool = False,
+        production_artifact_label: str = "",
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(parent)
@@ -838,6 +1000,13 @@ class CrankshaftObjectiveAgentMapPanel(QFrame):
         self.session_history_by_node_id: dict[str, list[dict[str, Any]]] = {}
         self.context_pressure_by_node_id: dict[str, Any] = dict(
             context_pressure_by_node_id or {}
+        )
+        self.canopy_tree = canopy_tree or CanopyTree(tree_id="v8_1_canopy_tree")
+        self.trunk_store = trunk_store
+        self.production_mode_enabled = bool(production_mode_enabled)
+        self.production_artifact_label = (
+            _clean_text(production_artifact_label)
+            or "Production Canopy"
         )
 
         layout = QVBoxLayout()
@@ -885,6 +1054,10 @@ class CrankshaftObjectiveAgentMapPanel(QFrame):
         session_history: Optional[list[dict[str, Any]]] = None,
         cycle_count: int = 0,
         context_pressure_by_node_id: Optional[dict[str, Any]] = None,
+        canopy_tree: Any = None,
+        trunk_store: Any = None,
+        production_mode_enabled: Optional[bool] = None,
+        production_artifact_label: str = "",
     ) -> None:
         if tree is not None:
             self.tree = tree
@@ -911,6 +1084,18 @@ class CrankshaftObjectiveAgentMapPanel(QFrame):
 
         if context_pressure_by_node_id is not None:
             self.context_pressure_by_node_id = dict(context_pressure_by_node_id)
+
+        if canopy_tree is not None:
+            self.canopy_tree = canopy_tree
+
+        if trunk_store is not None:
+            self.trunk_store = trunk_store
+
+        if production_mode_enabled is not None:
+            self.production_mode_enabled = bool(production_mode_enabled)
+
+        if _clean_text(production_artifact_label):
+            self.production_artifact_label = _clean_text(production_artifact_label)
 
         self._render_tree()
 
@@ -954,6 +1139,7 @@ class CrankshaftObjectiveAgentMapPanel(QFrame):
                 ]
             )
             item.setData(0, NODE_ID_ROLE, node_id)
+            item.setData(0, NODE_KIND_ROLE, "objective")
             item.setData(0, AGENT_STATUS_ROLE, record.agent_status)
             item.setData(0, DEPTH_ROLE, record.depth)
             item.setData(0, IS_ACTIVE_ROLE, node_id == self.active_node_id)
@@ -1004,10 +1190,12 @@ class CrankshaftObjectiveAgentMapPanel(QFrame):
             else:
                 self.tree_widget.addTopLevelItem(item)
 
+        self._render_canopy_section()
+
         self.tree_widget.expandAll()
         self.tree_widget.setColumnWidth(0, 280)
         self.tree_widget.setColumnWidth(1, 78)
-        self.tree_widget.setColumnWidth(2, 72)
+        self.tree_widget.setColumnWidth(2, 92)
         self.tree_widget.setColumnWidth(3, 190)
         self.tree_widget.setColumnWidth(4, 130)
 
@@ -1023,6 +1211,155 @@ class CrankshaftObjectiveAgentMapPanel(QFrame):
             f"Selected: {self.selected_node_id or 'none'}"
             f"{cycle_str}"
         )
+
+    def _render_canopy_section(self) -> None:
+        divider_item = QTreeWidgetItem(
+            [
+                "──────────────── Production / Canopy ────────────────",
+                "",
+                "",
+                "",
+                "",
+            ]
+        )
+        divider_item.setData(0, NODE_KIND_ROLE, "divider")
+        divider_item.setForeground(0, QBrush(QColor("#AEB4BC")))
+        divider_item.setBackground(0, QBrush(QColor("#202124")))
+        self.tree_widget.addTopLevelItem(divider_item)
+
+        sprout_status = (
+            AGENT_STATUS_ACTIVE
+            if self.production_mode_enabled
+            else AGENT_STATUS_DORMANT
+        )
+        sprout_stage = (
+            "production mode enabled"
+            if self.production_mode_enabled
+            else "awaiting production switch"
+        )
+        sprout_item = QTreeWidgetItem(
+            [
+                "Sprout",
+                _status_label(sprout_status),
+                "production",
+                sprout_stage,
+                "sprout",
+            ]
+        )
+        sprout_item.setData(0, NODE_KIND_ROLE, "sprout")
+        sprout_item.setData(0, AGENT_STATUS_ROLE, sprout_status)
+        sprout_item.setData(0, DEPTH_ROLE, 0)
+        sprout_item.setData(0, IS_ACTIVE_ROLE, False)
+        sprout_item.setToolTip(
+            0,
+            "Production-side Sprout / Canopy section. "
+            "Read-only visibility; no production mutation occurs here.",
+        )
+        sprout_item.setBackground(1, _status_brush(sprout_status))
+        sprout_item.setBackground(3, _stage_brush("clear"))
+        sprout_item.setForeground(4, QBrush(QColor("#888888")))
+        self.tree_widget.addTopLevelItem(sprout_item)
+
+        if not self.production_mode_enabled:
+            return
+
+        canopy_records = build_canopy_map_node_records(
+            canopy_tree=self.canopy_tree,
+            trunk_store=self.trunk_store,
+        )
+
+        artifact_item = QTreeWidgetItem(
+            [
+                f"{self.production_artifact_label} (production)",
+                "active",
+                (
+                    f"{len(canopy_records)} nodes"
+                    if canopy_records
+                    else "awaiting structure"
+                ),
+                (
+                    "canopy ready"
+                    if canopy_records
+                    else "awaiting Sprout Structure Proposal"
+                ),
+                "production",
+            ]
+        )
+        artifact_item.setData(0, NODE_KIND_ROLE, "canopy_root")
+        artifact_item.setData(0, AGENT_STATUS_ROLE, AGENT_STATUS_ACTIVE)
+        artifact_item.setData(0, DEPTH_ROLE, 1)
+        artifact_item.setData(0, IS_ACTIVE_ROLE, False)
+        artifact_item.setBackground(1, _status_brush(AGENT_STATUS_ACTIVE))
+        artifact_item.setBackground(3, _stage_brush("clear"))
+        artifact_item.setForeground(4, QBrush(QColor("#888888")))
+        sprout_item.addChild(artifact_item)
+
+        if not canopy_records:
+            return
+
+        items_by_canopy_node_id: dict[str, QTreeWidgetItem] = {}
+
+        for record in canopy_records:
+            stage_text = (
+                "written"
+                if record.commitment_status == "written"
+                else "awaiting write"
+            )
+            node_label = f"{record.label} [{record.unit_type}]"
+
+            item = QTreeWidgetItem(
+                [
+                    node_label,
+                    "canopy",
+                    record.commitment_status,
+                    stage_text,
+                    "production",
+                ]
+            )
+            item.setData(0, NODE_ID_ROLE, record.selection_node_id)
+            item.setData(0, NODE_KIND_ROLE, "canopy")
+            item.setData(0, AGENT_STATUS_ROLE, AGENT_STATUS_READY)
+            item.setData(0, DEPTH_ROLE, record.depth + 1)
+            item.setData(0, IS_ACTIVE_ROLE, False)
+            item.setToolTip(
+                0,
+                f"{record.label}\n"
+                f"canopy_node_id: {record.node_id}\n"
+                f"unit_type: {record.unit_type}\n"
+                f"sequence_index: {record.sequence_index}\n"
+                f"global_sequence_index: {record.global_sequence_index}",
+            )
+            item.setToolTip(
+                2,
+                (
+                    "Commitment status: written\n"
+                    f"commitment_id: {record.commitment_id}\n"
+                    f"cycle: {record.commitment_cycle}\n"
+                    f"text chars: {record.commitment_text_chars}"
+                    if record.commitment_status == "written"
+                    else "Commitment status: not yet written"
+                ),
+            )
+            item.setBackground(1, _status_brush(AGENT_STATUS_READY))
+            item.setBackground(3, _stage_brush("clear"))
+            item.setForeground(
+                2,
+                QBrush(
+                    QColor(
+                        "#27AE60"
+                        if record.commitment_status == "written"
+                        else "#E67E22"
+                    )
+                ),
+            )
+            item.setForeground(4, QBrush(QColor("#888888")))
+
+            items_by_canopy_node_id[record.node_id] = item
+
+            if record.parent_node_id and record.parent_node_id in items_by_canopy_node_id:
+                items_by_canopy_node_id[record.parent_node_id].addChild(item)
+            else:
+                artifact_item.addChild(item)
 
     def _emit_selected_node(self) -> None:
         selected_items = self.tree_widget.selectedItems()
@@ -1080,7 +1417,7 @@ class CrankshaftObjectiveAgentMapPanel(QFrame):
         if self.tree_widget.topLevelItemCount() <= 0:
             blocking_flags.append("map_tree_rendered_no_top_level_items")
 
-        rendered_node_count = self._count_rendered_items()
+        rendered_node_count = self._count_rendered_objective_items()
 
         if rendered_node_count != len(nodes):
             blocking_flags.append("rendered_node_count_does_not_match_tree_node_count")
@@ -1118,6 +1455,26 @@ class CrankshaftObjectiveAgentMapPanel(QFrame):
                 "next_milestone": "V5.43.4 Top Bar Step Counter",
             },
         )
+
+    def _count_rendered_objective_items(self) -> int:
+        def count_item(item: QTreeWidgetItem) -> int:
+            total = (
+                1
+                if _clean_text(item.data(0, NODE_KIND_ROLE)) == "objective"
+                else 0
+            )
+
+            for index in range(item.childCount()):
+                total += count_item(item.child(index))
+
+            return total
+
+        total = 0
+
+        for index in range(self.tree_widget.topLevelItemCount()):
+            total += count_item(self.tree_widget.topLevelItem(index))
+
+        return total
 
     def _count_rendered_items(self) -> int:
         def count_item(item: QTreeWidgetItem) -> int:

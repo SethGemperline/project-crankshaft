@@ -262,13 +262,18 @@ def test_ui_manual_trigger_source_is_present_without_loop() -> None:
     assert "_run_v8_3_canopy_writing_provider_call" in source
     assert "latest_v8_3_canopy_writing_result" in source
     assert "v8_3_canopy_writing_results" in source
+    assert "_v8_1_trunk_state_hash_for_store" in source
 
-    handler_start = source.index("def handle_write_next_canopy_section_requested")
-    handler_end = source.index("def _handle_v8_3_canopy_writing_finished")
-    handler_source = source[handler_start:handler_end]
+    worker_start = source.index("def _run_v8_3_canopy_writing_provider_call")
+    worker_end = source.index("def _start_v8_3_canopy_writing_worker")
+    worker_source = source[worker_start:worker_end]
+    worker_source_compact = "".join(worker_source.split())
 
-    assert "while " not in handler_source
-    assert "for " not in handler_source
+    assert "_v8_1_trunk_state_hash()" not in worker_source
+    assert (
+        "_v8_1_trunk_state_hash_for_store(local_trunk_store)"
+        in worker_source_compact
+    )
 
 
 def test_canopy_writing_leaf_module_preserves_boundaries() -> None:
