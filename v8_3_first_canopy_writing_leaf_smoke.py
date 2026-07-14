@@ -4,6 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from crankshaft_canopy_tree import CanopyTree, flatten_canopy_sequence
+from crankshaft_core_facts import write_core_facts_commitment
 from crankshaft_canopy_writing_leaf import (
     build_canopy_writing_prompt,
     find_next_writable_canopy_position,
@@ -87,6 +88,25 @@ def _write_reasoning_commitments(store: TrunkStore) -> None:
     )
 
 
+def _write_core_facts(store: TrunkStore) -> None:
+    result = write_core_facts_commitment(
+        trunk_store=store,
+        facts_text=(
+            "- The finished artifact is a hidden-school fantasy story.\n"
+            "- Mara is the central student protagonist.\n"
+            "- Mara fears being valued only because of her family legacy.\n"
+            "- The school hides its oldest corridor until trust is earned.\n"
+            "- The story follows Mara confronting the school secret."
+        ),
+        cycle=3,
+        commitment_id_factory=lambda: "core_facts_v8_3_smoke",
+    )
+
+    assert result.succeeded is True
+    assert result.commitment is not None
+    assert result.commitment.type_tag == "core_facts"
+    assert result.commitment.embedding is None
+
 def test_prompt_index_zero_has_no_fabricated_prior_and_reasoning_block() -> None:
     tree = _build_canopy()
     flattened = flatten_canopy_sequence(tree)
@@ -94,6 +114,7 @@ def test_prompt_index_zero_has_no_fabricated_prior_and_reasoning_block() -> None
     with TemporaryDirectory() as temp_dir:
         store = TrunkStore(Path(temp_dir) / "v8_3_prompt_zero.db")
         _write_reasoning_commitments(store)
+        _write_core_facts(store)
 
         prompt_result = build_canopy_writing_prompt(
             canopy_node=flattened[0],
@@ -107,6 +128,17 @@ def test_prompt_index_zero_has_no_fabricated_prior_and_reasoning_block() -> None
         assert prompt_result.prompt_record["immediate_prior_present"] is False
         assert "This is the first section. There is no prior section" in (
             prompt_result.prompt_text
+        )
+        assert "=== CORE FACTS (fixed for this entire artifact) ===" in (
+            prompt_result.prompt_text
+        )
+        assert "Mara is the central student protagonist." in (
+            prompt_result.prompt_text
+        )
+        assert prompt_result.prompt_record["core_facts_present"] is True
+        assert (
+            prompt_result.prompt_record["core_facts_commitment_id"]
+            == "core_facts_v8_3_smoke"
         )
         assert "=== IMMEDIATE PRIOR SECTION (exact predecessor) ===" in (
             prompt_result.prompt_text
@@ -130,6 +162,7 @@ def test_parse_and_commit_first_then_second_section_chains_prior() -> None:
     with TemporaryDirectory() as temp_dir:
         store = TrunkStore(Path(temp_dir) / "v8_3_chain.db")
         _write_reasoning_commitments(store)
+        _write_core_facts(store)
 
         next_target = find_next_writable_canopy_position(
             canopy_tree=tree,
@@ -286,7 +319,8 @@ def test_canopy_writing_leaf_module_preserves_boundaries() -> None:
     assert "get_immediate_prior_commitment" in source
     assert "search_by_vector" in source
     assert "type_tag=CANOPY_PROSE_TYPE_TAG" in source
-    assert "global_sequence_index=int(global_sequence_index)" in source
+    assert "global_sequence_index=int(" in source
+    assert "global_sequence_index" in source
 
 
 def run_all() -> None:

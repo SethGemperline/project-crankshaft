@@ -43,12 +43,29 @@ from crankshaft_ui_run_controls import CrankshaftRunControlsBar
 from objective_agent_prerequisite_runtime import build_bidirectional_growth_workflow_unit
 from objective_agent_registry import make_objective_agent_registry
 from crankshaft_ui_status_bar import CrankshaftStatusBar
-from crankshaft_canopy_tree import CanopyTree
+from crankshaft_canopy_tree import CanopyTree, flatten_canopy_sequence
 from crankshaft_canopy_writing_leaf import (
     build_canopy_writing_prompt,
     find_next_writable_canopy_position,
     parse_canopy_writing_response,
+    write_all_remaining_canopy_sections,
     write_canopy_prose_commitment,
+)
+from crankshaft_canopy_assembly import (
+    IncompleteCanopyError,
+    assemble_canopy_artifact,
+)
+from crankshaft_core_facts import (
+    build_core_facts_extraction_prompt,
+    get_core_facts,
+    parse_core_facts_response,
+    write_core_facts_commitment,
+)
+from crankshaft_reasoning_anchor import (
+    build_reasoning_anchor_extraction_prompt,
+    get_reasoning_anchor,
+    parse_reasoning_anchor_response,
+    write_reasoning_anchor_commitment,
 )
 from crankshaft_sprout_prompt_builder import (
     build_sprout_structure_prompt,
@@ -1738,6 +1755,33 @@ class CrankshaftLiveStepWorker(QObject):
 
         self.finished.emit(result)
 
+class CrankshaftCanopyWriteAllWorker(QObject):
+    progress = pyqtSignal(object)
+    finished = pyqtSignal(object)
+    failed = pyqtSignal(str)
+
+    def __init__(
+        self,
+        *,
+        run_callable: Any,
+        run_kwargs: dict[str, Any],
+    ) -> None:
+        super().__init__()
+        self.run_callable = run_callable
+        self.run_kwargs = dict(run_kwargs)
+
+    def run(self) -> None:
+        try:
+            result = self.run_callable(
+                progress_callback=self.progress.emit,
+                **self.run_kwargs,
+            )
+        except Exception as exc:
+            self.failed.emit(str(exc))
+            return
+
+        self.finished.emit(result)
+
 class CrankshaftMainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
@@ -1770,6 +1814,14 @@ class CrankshaftMainWindow(QMainWindow):
         self.v7_5_retrieval_event_records: list[dict[str, Any]] = []
         self.v7_8_synthesis_retrieval_failures: list[dict[str, Any]] = []
         self.v7_8_synthesis_retrieval_event_records: list[dict[str, Any]] = []
+
+        # V8.8:
+        # Corpse-visible evidence of every Seed WEIGH and reasoning-leaf
+        # decision point that received the fixed Reasoning Anchor.
+        self.v8_8_reasoning_anchor_decision_records: list[
+            dict[str, Any]
+        ] = []
+
         self.handler_registry = None
         self.handler_registry_blocking_flags = []
         self.rebuild_handler_registry()
@@ -1799,6 +1851,15 @@ class CrankshaftMainWindow(QMainWindow):
         self.latest_v8_3_canopy_writing_result: dict[str, Any] = {}
         self.v8_3_canopy_writing_results: list[dict[str, Any]] = []
         self.pending_v8_3_canopy_writing_context: dict[str, Any] = {}
+        self.latest_v8_4_write_all_result: dict[str, Any] = {}
+        self.v8_4_write_all_results: list[dict[str, Any]] = []
+        self.latest_v8_4_assembly_result: dict[str, Any] = {}
+        self.latest_v8_4_assembled_artifact_path: str = ""
+        self.pending_v8_4_write_all_context: dict[str, Any] = {}
+
+        self.latest_v8_6_core_facts_result: dict[str, Any] = {}
+        self.v8_6_core_facts_results: list[dict[str, Any]] = []
+        self.pending_v8_6_core_facts_context: dict[str, Any] = {}
 
         self.ollama_config = make_default_ollama_config()
         self.latest_ollama_check_result = None
@@ -2100,6 +2161,17 @@ class CrankshaftMainWindow(QMainWindow):
             self.handle_run_sprout_structure_requested
         )
 
+        self.extract_core_facts_action = QAction(
+            "Extract Core Facts",
+            self,
+        )
+        self.extract_core_facts_action.setObjectName(
+            "crankshaft_extract_core_facts_action"
+        )
+        self.extract_core_facts_action.triggered.connect(
+            self.handle_extract_core_facts_requested
+        )
+
         self.write_next_canopy_section_action = QAction(
             "Write Next Canopy Section",
             self,
@@ -2109,6 +2181,28 @@ class CrankshaftMainWindow(QMainWindow):
         )
         self.write_next_canopy_section_action.triggered.connect(
             self.handle_write_next_canopy_section_requested
+        )
+
+        self.write_all_remaining_canopy_sections_action = QAction(
+            "Write All Remaining Sections",
+            self,
+        )
+        self.write_all_remaining_canopy_sections_action.setObjectName(
+            "crankshaft_write_all_remaining_canopy_sections_action"
+        )
+        self.write_all_remaining_canopy_sections_action.triggered.connect(
+            self.handle_write_all_remaining_canopy_sections_requested
+        )
+
+        self.export_assembled_artifact_action = QAction(
+            "Export Assembled Artifact",
+            self,
+        )
+        self.export_assembled_artifact_action.setObjectName(
+            "crankshaft_export_assembled_artifact_action"
+        )
+        self.export_assembled_artifact_action.triggered.connect(
+            self.handle_export_assembled_artifact_requested
         )
 
         registry_menu.addAction(self.rebuild_registry_action)
@@ -2126,11 +2220,17 @@ class CrankshaftMainWindow(QMainWindow):
         registry_menu.addSeparator()
         registry_menu.addAction(self.switch_to_production_action)
         registry_menu.addAction(self.run_sprout_structure_action)
+        registry_menu.addAction(self.extract_core_facts_action)
         registry_menu.addAction(self.write_next_canopy_section_action)
+        registry_menu.addAction(
+            self.write_all_remaining_canopy_sections_action
+        )
+        registry_menu.addAction(self.export_assembled_artifact_action)
         registry_menu.addSeparator()
         registry_menu.addAction(self.clear_trunk_store_action)
 
         self._sync_live_provider_toggle_text()
+        self._sync_v8_4_canopy_action_states()
 
     def _live_provider_runtime_config(self):
         return replace_ollama_config(
@@ -3575,6 +3675,155 @@ class CrankshaftMainWindow(QMainWindow):
             f"message={failure_record['message']}"
         )
 
+    def _v8_8_reasoning_anchor_packet(self) -> dict[str, Any]:
+        """
+        V8.8: Retrieve the one active Reasoning Anchor by exact sentinel key.
+
+        This method is safe to call from worker threads because it opens a
+        short-lived SQLite connection at the UI-owned store's database path.
+        It performs no similarity search and no broad trunk read.
+        """
+        local_trunk_store: TrunkStore | None = None
+
+        try:
+            local_trunk_store = TrunkStore(
+                self.trunk_store.db_path
+            )
+            active_anchor = get_reasoning_anchor(
+                local_trunk_store
+            )
+
+            if active_anchor is None:
+                return {
+                    "v8_8_reasoning_anchor_packet": True,
+                    "available": False,
+                    "reason": (
+                        "active_reasoning_anchor_missing"
+                    ),
+                    "anchor_text": "",
+                    "commitment_id": "",
+                    "type_tag": "",
+                    "retrieval_mode": (
+                        "fixed_node_key_exact_match"
+                    ),
+                    "reads_broad_trunk": False,
+                    "uses_similarity_search": False,
+                    "embedding_present": False,
+                    "global_sequence_index": None,
+                    "blocking_flags": [
+                        "v8_8_active_reasoning_anchor_missing"
+                    ],
+                    "warning_flags": [],
+                }
+
+            anchor_text = _v6_17_clean_text(
+                getattr(active_anchor, "text", "")
+            )
+            commitment_id = _v6_17_clean_text(
+                getattr(
+                    active_anchor,
+                    "commitment_id",
+                    "",
+                )
+            )
+            type_tag = _v6_17_clean_text(
+                getattr(active_anchor, "type_tag", "")
+            )
+            embedding = getattr(
+                active_anchor,
+                "embedding",
+                None,
+            )
+            global_sequence_index = getattr(
+                active_anchor,
+                "global_sequence_index",
+                None,
+            )
+
+            blocking_flags: list[str] = []
+
+            if not anchor_text:
+                blocking_flags.append(
+                    "v8_8_active_reasoning_anchor_text_empty"
+                )
+
+            if not commitment_id:
+                blocking_flags.append(
+                    "v8_8_active_reasoning_anchor_id_missing"
+                )
+
+            if type_tag != "reasoning_anchor":
+                blocking_flags.append(
+                    "v8_8_active_reasoning_anchor_wrong_type"
+                )
+
+            if embedding is not None:
+                blocking_flags.append(
+                    "v8_8_reasoning_anchor_may_not_have_embedding"
+                )
+
+            if global_sequence_index is not None:
+                blocking_flags.append(
+                    "v8_8_reasoning_anchor_may_not_have_"
+                    "global_sequence_index"
+                )
+
+            return {
+                "v8_8_reasoning_anchor_packet": True,
+                "available": not blocking_flags,
+                "reason": (
+                    "active_reasoning_anchor_ready"
+                    if not blocking_flags
+                    else "active_reasoning_anchor_invalid"
+                ),
+                "anchor_text": (
+                    anchor_text
+                    if not blocking_flags
+                    else ""
+                ),
+                "commitment_id": commitment_id,
+                "type_tag": type_tag,
+                "retrieval_mode": (
+                    "fixed_node_key_exact_match"
+                ),
+                "reads_broad_trunk": False,
+                "uses_similarity_search": False,
+                "embedding_present": embedding is not None,
+                "global_sequence_index": (
+                    global_sequence_index
+                ),
+                "blocking_flags": blocking_flags,
+                "warning_flags": [],
+            }
+        except Exception as exc:
+            return {
+                "v8_8_reasoning_anchor_packet": True,
+                "available": False,
+                "reason": "reasoning_anchor_read_failed",
+                "anchor_text": "",
+                "commitment_id": "",
+                "type_tag": "",
+                "retrieval_mode": (
+                    "fixed_node_key_exact_match"
+                ),
+                "reads_broad_trunk": False,
+                "uses_similarity_search": False,
+                "embedding_present": False,
+                "global_sequence_index": None,
+                "blocking_flags": [
+                    "v8_8_reasoning_anchor_read_failed:"
+                    f"{exc}"
+                ],
+                "warning_flags": [],
+            }
+        finally:
+            if local_trunk_store is not None:
+                try:
+                    local_trunk_store.close()
+                except Exception:
+                    pass
+
+
     def _build_v7_5_retrieval_packet(self, node: Any) -> dict[str, Any]:
         local_trunk_store: TrunkStore | None = None
         packet: dict[str, Any] | None = None
@@ -3665,10 +3914,113 @@ class CrankshaftMainWindow(QMainWindow):
                 query_node_key=query_node_key,
                 query_text=query_text,
                 failure=True,
-                failure_message="retrieval packet builder returned no packet",
+                failure_message=(
+                    "retrieval packet builder returned no packet"
+                ),
                 global_step_count=self.global_step_count,
                 runtime_cycle_count=self.runtime_cycle_count,
             )
+
+        # V8.8:
+        # Carry the one fixed Reasoning Anchor beside the existing
+        # node-specific similarity-retrieval results.
+        #
+        # The anchor is not part of similarity search. It is obtained through
+        # one separate exact-key lookup and is required by every live reasoning
+        # leaf prompt.
+        reasoning_anchor_packet = (
+            self._v8_8_reasoning_anchor_packet()
+        )
+        reasoning_anchor_available = bool(
+            reasoning_anchor_packet.get(
+                "available",
+                False,
+            )
+        )
+        reasoning_anchor_text = _v6_17_clean_text(
+            reasoning_anchor_packet.get(
+                "anchor_text",
+                "",
+            )
+        )
+        reasoning_anchor_commitment_id = (
+            _v6_17_clean_text(
+                reasoning_anchor_packet.get(
+                    "commitment_id",
+                    "",
+                )
+            )
+        )
+
+        packet.update(
+            {
+                "v8_8_reasoning_anchor_required": True,
+                "v8_8_reasoning_anchor_present": (
+                    reasoning_anchor_available
+                ),
+                "v8_8_reasoning_anchor_text": (
+                    reasoning_anchor_text
+                    if reasoning_anchor_available
+                    else ""
+                ),
+                "v8_8_reasoning_anchor_commitment_id": (
+                    reasoning_anchor_commitment_id
+                ),
+                "v8_8_reasoning_anchor_packet": dict(
+                    reasoning_anchor_packet
+                ),
+                "v8_8_leaf_anchor_checked": (
+                    reasoning_anchor_available
+                ),
+                "v8_8_reasoning_anchor_retrieval_mode": (
+                    "fixed_node_key_exact_match"
+                ),
+                "v8_8_reasoning_anchor_reads_broad_trunk": False,
+                "v8_8_reasoning_anchor_uses_similarity_search": False,
+                "v8_8_similarity_retrieval_remains_separate": True,
+            }
+        )
+
+        # V8.8 diagnostic visibility:
+        # This packet is the prompt input for one reasoning-leaf execution.
+        # Record whether the required exact-key anchor was attached.
+        self.v8_8_reasoning_anchor_decision_records.append(
+            {
+                "v8_8_reasoning_anchor_decision_reference": True,
+                "decision_point_type": "leaf_execution",
+                "anchor_present": (
+                    reasoning_anchor_available
+                ),
+                "anchor_commitment_id": (
+                    reasoning_anchor_commitment_id
+                ),
+                "anchor_text_chars": len(
+                    reasoning_anchor_text
+                ),
+                "node_key": _v6_17_clean_text(
+                    packet.get(
+                        "query_node_key",
+                        "",
+                    )
+                ),
+                "node_label": _v7_10_1_node_label(
+                    node
+                ),
+                "global_step_count": int(
+                    self.global_step_count or 0
+                ),
+                "runtime_cycle_count": int(
+                    self.runtime_cycle_count or 0
+                ),
+                "prompt_input_packet_built": True,
+                "anchor_required": True,
+                "retrieval_mode": (
+                    "fixed_node_key_exact_match"
+                ),
+                "reads_broad_trunk": False,
+                "uses_similarity_search_for_anchor": False,
+            }
+        )
 
         if bool(packet.get("failure", False)):
             self._log_v7_5_retrieval_failure(packet)
@@ -4239,6 +4591,8 @@ class CrankshaftMainWindow(QMainWindow):
 
         self.production_mode_enabled = True
         self.canopy_tree = CanopyTree(tree_id="v8_1_canopy_tree")
+        self.latest_v8_6_core_facts_result = {}
+        self.pending_v8_6_core_facts_context = {}
         after_snapshot = self._v8_1_state_snapshot()
         objective_tree_unchanged = (
             before_snapshot.get("objective_tree_hash")
@@ -4539,6 +4893,8 @@ class CrankshaftMainWindow(QMainWindow):
             return
 
         self.canopy_tree = parse_result.canopy_tree
+        self.latest_v8_6_core_facts_result = {}
+        self.pending_v8_6_core_facts_context = {}
         self.latest_v8_1_sprout_structure_result["canopy_tree"] = (
             self.canopy_tree.to_dict()
         )
@@ -4575,6 +4931,886 @@ class CrankshaftMainWindow(QMainWindow):
         self.status_bar.show_error(
             f"V8.1 Sprout structure failed before provider result: {message}"
         )
+
+    def _v8_6_core_facts_status_report(self) -> dict[str, Any]:
+        canopy_ready = bool(
+            self.production_mode_enabled
+            and self.canopy_tree is not None
+            and self.canopy_tree.node_count() > 0
+        )
+        writing_started = False
+        active_commitment = None
+        blocking_flags: list[str] = []
+
+        try:
+            for commitment in self.trunk_store.read_all():
+                if (
+                    _v6_17_clean_text(
+                        getattr(commitment, "type_tag", "")
+                    )
+                    != "canopy_prose"
+                ):
+                    continue
+
+                if _v6_17_clean_text(
+                    getattr(commitment, "superseded_by", "")
+                ):
+                    continue
+
+                writing_started = True
+                break
+        except Exception as exc:
+            blocking_flags.append(
+                f"v8_6_canopy_prose_status_read_failed:{exc}"
+            )
+
+        try:
+            active_commitment = get_core_facts(
+                self.trunk_store
+            )
+        except Exception as exc:
+            blocking_flags.append(
+                f"v8_6_core_facts_status_read_failed:{exc}"
+            )
+
+        core_facts_text = (
+            _v6_17_clean_text(
+                getattr(active_commitment, "text", "")
+            )
+            if active_commitment is not None
+            else ""
+        )
+        fact_count = len(
+            [
+                line
+                for line in core_facts_text.splitlines()
+                if line.strip().startswith("- ")
+            ]
+        )
+
+        latest_result = getattr(
+            self,
+            "latest_v8_6_core_facts_result",
+            {},
+        ) or {}
+        latest_extraction_succeeded = bool(
+            latest_result.get("succeeded", False)
+        )
+        latest_commitment_id = _v6_17_clean_text(
+            latest_result.get(
+                "core_facts_commitment_id",
+                "",
+            )
+        )
+        active_commitment_id = (
+            _v6_17_clean_text(
+                getattr(
+                    active_commitment,
+                    "commitment_id",
+                    "",
+                )
+            )
+            if active_commitment is not None
+            else ""
+        )
+        current_canopy_core_facts_ready = bool(
+            latest_extraction_succeeded
+            and latest_commitment_id
+            and active_commitment_id
+            and latest_commitment_id
+            == active_commitment_id
+        )
+
+        return {
+            "v8_6_core_facts_status_report": True,
+            "production_mode_enabled": bool(
+                self.production_mode_enabled
+            ),
+            "canopy_ready": canopy_ready,
+            "canopy_node_count": (
+                self.canopy_tree.node_count()
+                if self.canopy_tree is not None
+                else 0
+            ),
+            "writing_started": writing_started,
+            "core_facts_present": (
+                active_commitment is not None
+            ),
+            "latest_extraction_succeeded": (
+                latest_extraction_succeeded
+            ),
+            "latest_extraction_commitment_id": (
+                latest_commitment_id
+            ),
+            "core_facts_ready_for_current_canopy": (
+                current_canopy_core_facts_ready
+            ),
+            "core_facts_commitment_id": (
+                _v6_17_clean_text(
+                    getattr(
+                        active_commitment,
+                        "commitment_id",
+                        "",
+                    )
+                )
+                if active_commitment is not None
+                else ""
+            ),
+            "core_facts_text": core_facts_text,
+            "core_facts_text_chars": len(
+                core_facts_text
+            ),
+            "fact_count": fact_count,
+            "embedding_present": bool(
+                active_commitment is not None
+                and getattr(
+                    active_commitment,
+                    "embedding",
+                    None,
+                )
+                is not None
+            ),
+            "extraction_allowed": bool(
+                canopy_ready
+                and not writing_started
+                and not blocking_flags
+            ),
+            "writing_allowed": bool(
+                canopy_ready
+                and current_canopy_core_facts_ready
+                and not blocking_flags
+            ),
+            "blocking_flags": blocking_flags,
+            "warning_flags": [],
+        }
+
+    def _run_v8_6_core_facts_provider_call(
+        self,
+        *,
+        artifact_objective: str,
+        config: Any,
+    ) -> dict[str, Any]:
+        local_trunk_store: TrunkStore | None = None
+        objective_tree_before_hash = (
+            self._v8_1_objective_tree_state_hash()
+        )
+        trunk_before_hash = ""
+
+        try:
+            local_trunk_store = TrunkStore(
+                self.trunk_store.db_path
+            )
+            trunk_before_hash = (
+                self._v8_1_trunk_state_hash_for_store(
+                    local_trunk_store
+                )
+            )
+            commitments = list(
+                local_trunk_store.read_all()
+            )
+            prompt_result = (
+                build_core_facts_extraction_prompt(
+                    artifact_objective=(
+                        artifact_objective
+                    ),
+                    commitments=commitments,
+                )
+            )
+
+            if prompt_result.blocking_flags:
+                return {
+                    "v8_6_core_facts_extraction": True,
+                    "succeeded": False,
+                    "blocking_flags": list(
+                        prompt_result.blocking_flags
+                    ),
+                    "warning_flags": list(
+                        prompt_result.warning_flags
+                    ),
+                    "artifact_objective": (
+                        _v6_17_clean_text(
+                            artifact_objective
+                        )
+                    ),
+                    "prompt_record": dict(
+                        prompt_result.prompt_record
+                    ),
+                    "prompt_text_chars": len(
+                        prompt_result.prompt_text
+                    ),
+                    "raw_text": "",
+                    "parse_result": {},
+                    "commit_result": {},
+                    "reads_trunk_commitments": True,
+                    "uses_similarity_search": False,
+                    "writes_trunk_store": False,
+                    "writes_objective_tree": False,
+                    "objective_tree_unchanged": True,
+                    "trunk_changed": False,
+                }
+
+            bridge_result = call_provider_bridge(
+                prompt=prompt_result.prompt_text,
+                config=config,
+                context={
+                    "v8_6_core_facts_extraction": True,
+                    "v5_45_decision_point": (
+                        "core_facts_extraction"
+                    ),
+                    "read_mode": (
+                        "broad_active_reasoning"
+                    ),
+                    "uses_similarity_search": False,
+                    "fixed_key_output": True,
+                    "bounded_facts_list": True,
+                },
+                prompt_ref=(
+                    "v8_6_core_facts_extraction_prompt"
+                ),
+                output_ref=(
+                    "v8_6_core_facts_extraction_output"
+                ),
+            )
+            bridge_blockers = (
+                validate_provider_bridge_result(
+                    bridge_result
+                )
+            )
+            provider_result = getattr(
+                bridge_result,
+                "provider_result",
+                None,
+            )
+            raw_text = (
+                _provider_result_text_for_seed(
+                    provider_result
+                )
+                or _provider_result_text_for_seed(
+                    bridge_result
+                )
+            )
+            parse_result = (
+                parse_core_facts_response(
+                    raw_text
+                )
+            )
+            blocking_flags: list[str] = []
+            warning_flags: list[str] = list(
+                getattr(
+                    bridge_result,
+                    "warning_flags",
+                    [],
+                )
+                or []
+            )
+            warning_flags.extend(
+                list(
+                    prompt_result.warning_flags
+                    or []
+                )
+            )
+            warning_flags.extend(
+                list(
+                    parse_result.warning_flags
+                    or []
+                )
+            )
+
+            if bridge_blockers:
+                blocking_flags.extend(
+                    f"bridge_validation:{flag}"
+                    for flag in bridge_blockers
+                )
+
+            if (
+                getattr(
+                    bridge_result,
+                    "status",
+                    "",
+                )
+                != CRANKSHAFT_PROVIDER_BRIDGE_STATUS_SUCCESS
+            ):
+                blocking_flags.append(
+                    "provider_bridge_status:"
+                    f"{getattr(bridge_result, 'status', 'unknown')}"
+                )
+                blocking_flags.extend(
+                    list(
+                        getattr(
+                            bridge_result,
+                            "blocking_flags",
+                            [],
+                        )
+                        or []
+                    )
+                )
+
+            if not parse_result.succeeded:
+                blocking_flags.extend(
+                    f"parse:{flag}"
+                    for flag in list(
+                        parse_result.blocking_flags
+                        or []
+                    )
+                )
+
+            commit_result = None
+
+            if not blocking_flags:
+                commit_result = (
+                    write_core_facts_commitment(
+                        trunk_store=(
+                            local_trunk_store
+                        ),
+                        facts_text=(
+                            parse_result.facts_text
+                        ),
+                        cycle=(
+                            self.global_step_count
+                        ),
+                    )
+                )
+
+                if not commit_result.succeeded:
+                    blocking_flags.extend(
+                        f"commit:{flag}"
+                        for flag in list(
+                            commit_result.blocking_flags
+                            or []
+                        )
+                    )
+
+                warning_flags.extend(
+                    list(
+                        commit_result.warning_flags
+                        or []
+                    )
+                )
+
+            objective_tree_after_hash = (
+                self._v8_1_objective_tree_state_hash()
+            )
+            trunk_after_hash = (
+                self._v8_1_trunk_state_hash_for_store(
+                    local_trunk_store
+                )
+            )
+            objective_tree_unchanged = bool(
+                objective_tree_before_hash
+                == objective_tree_after_hash
+            )
+            trunk_changed = bool(
+                trunk_before_hash
+                != trunk_after_hash
+            )
+
+            if not objective_tree_unchanged:
+                blocking_flags.append(
+                    "v8_6_objective_tree_changed"
+                )
+
+            succeeded = not blocking_flags
+
+            return {
+                "v8_6_core_facts_extraction": True,
+                "succeeded": succeeded,
+                "blocking_flags": blocking_flags,
+                "warning_flags": warning_flags,
+                "artifact_objective": (
+                    _v6_17_clean_text(
+                        artifact_objective
+                    )
+                ),
+                "prompt_record": dict(
+                    prompt_result.prompt_record
+                ),
+                "prompt_text_chars": len(
+                    prompt_result.prompt_text
+                ),
+                "provider_bridge_result": (
+                    bridge_result.to_dict()
+                    if hasattr(
+                        bridge_result,
+                        "to_dict",
+                    )
+                    else {}
+                ),
+                "raw_text": raw_text,
+                "parse_result": (
+                    parse_result.to_dict()
+                ),
+                "commit_result": (
+                    commit_result.to_dict()
+                    if commit_result is not None
+                    else {}
+                ),
+                "core_facts_commitment_id": (
+                    commit_result.commitment_id
+                    if commit_result is not None
+                    else ""
+                ),
+                "core_facts_text": (
+                    commit_result.facts_text
+                    if commit_result is not None
+                    else ""
+                ),
+                "fact_count": (
+                    commit_result.fact_count
+                    if commit_result is not None
+                    else 0
+                ),
+                "superseded_commitment_ids": (
+                    list(
+                        commit_result
+                        .superseded_commitment_ids
+                    )
+                    if commit_result is not None
+                    else []
+                ),
+                "core_facts_embedding_generated": False,
+                "retrieval_mode": (
+                    "broad_active_reasoning_read"
+                ),
+                "standing_retrieval_mode": (
+                    "fixed_node_key_exact_match"
+                ),
+                "reads_trunk_commitments": True,
+                "uses_similarity_search": False,
+                "writes_trunk_store": bool(
+                    commit_result is not None
+                    and commit_result.succeeded
+                ),
+                "writes_objective_tree": False,
+                "objective_tree_unchanged": (
+                    objective_tree_unchanged
+                ),
+                "trunk_changed": trunk_changed,
+            }
+        except Exception as exc:
+            return {
+                "v8_6_core_facts_extraction": True,
+                "succeeded": False,
+                "blocking_flags": [
+                    "v8_6_core_facts_exception:"
+                    f"{exc}"
+                ],
+                "warning_flags": [],
+                "artifact_objective": (
+                    _v6_17_clean_text(
+                        artifact_objective
+                    )
+                ),
+                "prompt_record": {},
+                "raw_text": "",
+                "parse_result": {},
+                "commit_result": {},
+                "reads_trunk_commitments": True,
+                "uses_similarity_search": False,
+                "writes_trunk_store": False,
+                "writes_objective_tree": False,
+                "objective_tree_unchanged": False,
+                "trunk_changed": False,
+            }
+        finally:
+            if local_trunk_store is not None:
+                try:
+                    local_trunk_store.close()
+                except Exception:
+                    pass
+
+    def _start_v8_6_core_facts_worker(
+        self,
+    ) -> bool:
+        if self.live_call_running:
+            return True
+
+        if not self._live_provider_enabled_for_runtime():
+            return False
+
+        run_kwargs = {
+            "artifact_objective": (
+                self._v8_1_artifact_objective_text()
+            ),
+            "config": (
+                self._live_provider_runtime_config()
+            ),
+        }
+        self.pending_v8_6_core_facts_context = dict(
+            run_kwargs
+        )
+
+        self.live_step_thread = QThread(self)
+        self.live_step_worker = (
+            CrankshaftLiveStepWorker(
+                run_callable=(
+                    self._run_v8_6_core_facts_provider_call
+                ),
+                run_kwargs=run_kwargs,
+            )
+        )
+        self.live_step_worker.moveToThread(
+            self.live_step_thread
+        )
+
+        self.live_step_thread.started.connect(
+            self.live_step_worker.run
+        )
+        self.live_step_worker.finished.connect(
+            self._handle_v8_6_core_facts_finished
+        )
+        self.live_step_worker.failed.connect(
+            self._handle_v8_6_core_facts_failed
+        )
+        self.live_step_worker.finished.connect(
+            self.live_step_thread.quit
+        )
+        self.live_step_worker.failed.connect(
+            self.live_step_thread.quit
+        )
+        self.live_step_thread.finished.connect(
+            self.live_step_worker.deleteLater
+        )
+        self.live_step_thread.finished.connect(
+            self.live_step_thread.deleteLater
+        )
+        self.live_step_thread.finished.connect(
+            self._clear_live_step_worker_refs
+        )
+
+        self._set_live_call_running(True)
+        self.status_bar.show_running(
+            "V8.6 Core Facts extraction — "
+            "waiting for qwen3."
+        )
+        self.live_step_thread.start()
+
+        return True
+
+    def handle_extract_core_facts_requested(
+        self,
+    ) -> None:
+        status_report = (
+            self._v8_6_core_facts_status_report()
+        )
+
+        if not self.production_mode_enabled:
+            self.status_bar.show_blocked(
+                "Core Facts extraction blocked — "
+                "switch to production first."
+            )
+            return
+
+        if self.canopy_tree.node_count() <= 0:
+            self.status_bar.show_blocked(
+                "Core Facts extraction blocked — "
+                "run Sprout Structure Proposal first."
+            )
+            return
+
+        if status_report.get(
+            "writing_started",
+            False,
+        ):
+            self.status_bar.show_blocked(
+                "Core Facts extraction blocked — "
+                "canopy writing has already begun."
+            )
+            return
+
+        if status_report.get("blocking_flags"):
+            self.status_bar.show_blocked(
+                "Core Facts extraction blocked — "
+                + ", ".join(
+                    status_report.get(
+                        "blocking_flags",
+                        [],
+                    )
+                )
+            )
+            return
+
+        if self.live_call_running:
+            self.status_bar.show_running(
+                "Core Facts extraction already running."
+            )
+            return
+
+        if not self._live_provider_enabled_for_runtime():
+            self.status_bar.show_blocked(
+                "Core Facts extraction blocked — "
+                "Live Provider is OFF."
+            )
+            return
+
+        worker_started = (
+            self._start_v8_6_core_facts_worker()
+        )
+
+        if not worker_started:
+            self.status_bar.show_blocked(
+                "Core Facts extraction blocked — "
+                "worker did not start."
+            )
+
+    def _handle_v8_6_core_facts_finished(
+        self,
+        payload: Any,
+    ) -> None:
+        self._set_live_call_running(False)
+
+        if not isinstance(payload, dict):
+            payload = {
+                "v8_6_core_facts_extraction": True,
+                "succeeded": False,
+                "blocking_flags": [
+                    "v8_6_invalid_core_facts_payload"
+                ],
+                "warning_flags": [],
+            }
+
+        self.latest_v8_6_core_facts_result = dict(
+            payload
+        )
+        self.v8_6_core_facts_results.append(
+            dict(payload)
+        )
+
+        if not bool(
+            payload.get("succeeded", False)
+        ):
+            blockers = list(
+                payload.get(
+                    "blocking_flags",
+                    [],
+                )
+                or []
+            )
+            self.status_bar.show_blocked(
+                "V8.6 Core Facts extraction "
+                "blocked — "
+                + ", ".join(
+                    blockers
+                    or [
+                        "unknown_core_facts_failure"
+                    ]
+                )
+            )
+            return
+
+        self.global_session_history.append(
+            {
+                "global_step": (
+                    self.global_step_count
+                ),
+                "node_id": (
+                    "__crankshaft_core_facts__"
+                ),
+                "node_label": "Core Facts",
+                "step_type": (
+                    "core_facts_extraction"
+                ),
+                "result_ref": (
+                    "v8_6_core_facts_result"
+                ),
+                "stop_reason": (
+                    "core_facts_extraction_complete"
+                ),
+                "v8_6_core_facts_extraction": True,
+                "fact_count": payload.get(
+                    "fact_count",
+                    0,
+                ),
+                "core_facts_commitment_id": (
+                    payload.get(
+                        "core_facts_commitment_id",
+                        "",
+                    )
+                ),
+                "superseded_commitment_ids": (
+                    list(
+                        payload.get(
+                            "superseded_commitment_ids",
+                            [],
+                        )
+                        or []
+                    )
+                ),
+                "uses_similarity_search": False,
+                "writes_trunk_store": bool(
+                    payload.get(
+                        "writes_trunk_store",
+                        False,
+                    )
+                ),
+                "writes_objective_tree": False,
+                "objective_tree_unchanged": (
+                    bool(
+                        payload.get(
+                            "objective_tree_unchanged",
+                            False,
+                        )
+                    )
+                ),
+            }
+        )
+
+        self.handle_refresh_requested(
+            check_provider_status=False
+        )
+
+        superseded_count = len(
+            list(
+                payload.get(
+                    "superseded_commitment_ids",
+                    [],
+                )
+                or []
+            )
+        )
+        supersession_text = (
+            f"; superseded {superseded_count} "
+            "prior record"
+            if superseded_count == 1
+            else (
+                f"; superseded {superseded_count} "
+                "prior records"
+                if superseded_count > 1
+                else ""
+            )
+        )
+
+        self.status_bar.show_ready(
+            "V8.6 Core Facts extracted — "
+            f"{payload.get('fact_count', 0)} facts"
+            f"{supersession_text}. "
+            "Canopy writing is now enabled."
+        )
+
+    def _handle_v8_6_core_facts_failed(
+        self,
+        message: str,
+    ) -> None:
+        self._set_live_call_running(False)
+        self.status_bar.show_error(
+            "V8.6 Core Facts extraction failed "
+            f"before provider result: {message}"
+        )
+
+    def _v8_6_internal_identifier_leak_report(
+        self,
+    ) -> dict[str, Any]:
+        flagged_sections: list[dict[str, Any]] = []
+        all_matches: list[str] = []
+        seen_matches: set[str] = set()
+
+        for result in list(
+            self.v8_3_canopy_writing_results or []
+        ):
+            if not isinstance(result, dict):
+                continue
+
+            matches = list(
+                result.get(
+                    "internal_identifier_matches",
+                    [],
+                )
+                or []
+            )
+
+            if not matches:
+                commit_result = (
+                    result.get(
+                        "commit_result",
+                        {},
+                    )
+                    or {}
+                )
+
+                if isinstance(commit_result, dict):
+                    matches = list(
+                        commit_result.get(
+                            "internal_identifier_matches",
+                            [],
+                        )
+                        or []
+                    )
+
+            if not matches:
+                continue
+
+            normalized_matches = [
+                str(match)
+                for match in matches
+                if str(match or "").strip()
+            ]
+
+            if not normalized_matches:
+                continue
+
+            for match in normalized_matches:
+                if match in seen_matches:
+                    continue
+
+                seen_matches.add(match)
+                all_matches.append(match)
+
+            flagged_sections.append(
+                {
+                    "global_sequence_index": result.get(
+                        "global_sequence_index",
+                        -1,
+                    ),
+                    "canopy_node_id": result.get(
+                        "canopy_node_id",
+                        "",
+                    ),
+                    "canopy_node_label": result.get(
+                        "canopy_node_label",
+                        "",
+                    ),
+                    "core_facts_commitment_id": (
+                        result.get(
+                            "core_facts_commitment_id",
+                            "",
+                        )
+                    ),
+                    "commitment_id": (
+                        (
+                            result.get(
+                                "commit_result",
+                                {},
+                            )
+                            or {}
+                        ).get(
+                            "commitment_id",
+                            "",
+                        )
+                        if isinstance(
+                            result.get(
+                                "commit_result",
+                                {},
+                            ),
+                            dict,
+                        )
+                        else ""
+                    ),
+                    "matches": normalized_matches,
+                }
+            )
+
+        return {
+            "v8_6_internal_identifier_leak_report": True,
+            "leak_detected": bool(flagged_sections),
+            "flagged_section_count": len(
+                flagged_sections
+            ),
+            "flagged_sections": flagged_sections,
+            "unique_match_count": len(all_matches),
+            "unique_matches": all_matches,
+            "detection_only": True,
+            "auto_edits_prose": False,
+            "blocks_commitment_write": False,
+        }
 
     def _run_v8_3_canopy_writing_provider_call(
         self,
@@ -4660,6 +5896,13 @@ class CrankshaftMainWindow(QMainWindow):
                     "canopy_node_label": next_position.canopy_node.label,
                     "global_sequence_index": next_position.global_sequence_index,
                     "total_units": next_position.total_units,
+                    "core_facts_commitment_id": (
+                        prompt_result.prompt_record.get(
+                            "core_facts_commitment_id",
+                            "",
+                        )
+                    ),
+                    "uses_core_facts_exact_lookup": True,
                     "return_only_prose": True,
                 },
                 prompt_ref="v8_3_canopy_writing_prompt",
@@ -4765,6 +6008,25 @@ class CrankshaftMainWindow(QMainWindow):
                 "global_sequence_index": next_position.global_sequence_index,
                 "total_units": next_position.total_units,
                 "text_chars": len(parse_result.prose_text),
+                "core_facts_present": bool(
+                    prompt_result.prompt_record.get(
+                        "core_facts_present",
+                        False,
+                    )
+                ),
+                "core_facts_commitment_id": (
+                    prompt_result.prompt_record.get(
+                        "core_facts_commitment_id",
+                        "",
+                    )
+                ),
+                "core_facts_text_chars": int(
+                    prompt_result.prompt_record.get(
+                        "core_facts_text_chars",
+                        0,
+                    )
+                    or 0
+                ),
                 "immediate_prior_present": bool(
                     prompt_result.prompt_record.get(
                         "immediate_prior_present",
@@ -4777,8 +6039,20 @@ class CrankshaftMainWindow(QMainWindow):
                         "",
                     )
                 ),
+                "internal_identifier_leak_detected": bool(
+                    commit_result is not None
+                    and commit_result.internal_identifier_leak_detected
+                ),
+                "internal_identifier_matches": (
+                    list(
+                        commit_result.internal_identifier_matches
+                    )
+                    if commit_result is not None
+                    else []
+                ),
                 "writes_trunk_store": bool(
-                    commit_result is not None and commit_result.succeeded
+                    commit_result is not None
+                    and commit_result.succeeded
                 ),
                 "writes_objective_tree": False,
                 "objective_tree_unchanged": objective_tree_unchanged,
@@ -4846,87 +6120,224 @@ class CrankshaftMainWindow(QMainWindow):
     def handle_write_next_canopy_section_requested(self) -> None:
         if not self.production_mode_enabled:
             self.status_bar.show_blocked(
-                "Canopy writing blocked — switch to production first."
+                "Canopy writing blocked — "
+                "switch to production first."
             )
             return
 
         if self.canopy_tree.node_count() <= 0:
             self.status_bar.show_blocked(
-                "Canopy writing blocked — run Sprout Structure Proposal first."
+                "Canopy writing blocked — "
+                "run Sprout Structure Proposal first."
             )
             return
 
         if self.live_call_running:
             self.status_bar.show_running(
-                "Canopy writing leaf already running."
+                "A live provider action is already running."
+            )
+            return
+
+        core_facts_status = (
+            self._v8_6_core_facts_status_report()
+        )
+
+        if not core_facts_status.get(
+            "writing_allowed",
+            False,
+        ):
+            blockers = list(
+                core_facts_status.get(
+                    "blocking_flags",
+                    [],
+                )
+                or []
+            )
+            detail = (
+                " — " + ", ".join(blockers)
+                if blockers
+                else ""
+            )
+            self._sync_v8_4_canopy_action_states()
+            self.status_bar.show_blocked(
+                "Canopy writing blocked — "
+                "run Extract Core Facts successfully "
+                f"for the current canopy first{detail}."
             )
             return
 
         if not self._live_provider_enabled_for_runtime():
             self.status_bar.show_blocked(
-                "Canopy writing blocked — Live Provider is OFF."
+                "Canopy writing blocked — "
+                "Live Provider is OFF."
             )
             return
 
-        worker_started = self._start_v8_3_canopy_writing_worker()
+        worker_started = (
+            self._start_v8_3_canopy_writing_worker()
+        )
 
         if not worker_started:
             self.status_bar.show_blocked(
-                "Canopy writing blocked — worker did not start."
+                "Canopy writing blocked — "
+                "worker did not start."
             )
 
-    def _handle_v8_3_canopy_writing_finished(self, payload: Any) -> None:
+    def _handle_v8_3_canopy_writing_finished(
+        self,
+        payload: Any,
+    ) -> None:
         self._set_live_call_running(False)
 
         if not isinstance(payload, dict):
             payload = {
                 "v8_3_canopy_writing_leaf": True,
                 "succeeded": False,
-                "blocking_flags": ["v8_3_invalid_canopy_writing_payload"],
+                "blocking_flags": [
+                    "v8_3_invalid_canopy_writing_payload"
+                ],
                 "warning_flags": [],
             }
 
-        self.latest_v8_3_canopy_writing_result = dict(payload)
-        self.v8_3_canopy_writing_results.append(dict(payload))
+        self.latest_v8_3_canopy_writing_result = dict(
+            payload
+        )
+        self.v8_3_canopy_writing_results.append(
+            dict(payload)
+        )
 
-        if not bool(payload.get("succeeded", False)):
-            blockers = list(payload.get("blocking_flags", []) or [])
+        if not bool(
+            payload.get("succeeded", False)
+        ):
+            blockers = list(
+                payload.get(
+                    "blocking_flags",
+                    [],
+                )
+                or []
+            )
             self.status_bar.show_blocked(
                 "V8.3 canopy writing blocked — "
-                + ", ".join(blockers or ["unknown_canopy_writing_failure"])
+                + ", ".join(
+                    blockers
+                    or [
+                        "unknown_canopy_writing_failure"
+                    ]
+                )
             )
             return
 
+        identifier_matches = list(
+            payload.get(
+                "internal_identifier_matches",
+                [],
+            )
+            or []
+        )
+        identifier_leak_detected = bool(
+            payload.get(
+                "internal_identifier_leak_detected",
+                False,
+            )
+            or identifier_matches
+        )
+
         self.global_session_history.append(
             {
-                "global_step": self.global_step_count,
-                "node_id": payload.get("canopy_node_id", "v8_3_canopy"),
-                "node_label": payload.get("canopy_node_label", "Canopy"),
-                "step_type": "canopy_writing_leaf",
-                "result_ref": "v8_3_canopy_writing_leaf_result",
-                "stop_reason": "canopy_writing_leaf_complete",
+                "global_step": (
+                    self.global_step_count
+                ),
+                "node_id": payload.get(
+                    "canopy_node_id",
+                    "v8_3_canopy",
+                ),
+                "node_label": payload.get(
+                    "canopy_node_label",
+                    "Canopy",
+                ),
+                "step_type": (
+                    "canopy_writing_leaf"
+                ),
+                "result_ref": (
+                    "v8_3_canopy_writing_leaf_result"
+                ),
+                "stop_reason": (
+                    "canopy_writing_leaf_complete"
+                ),
                 "v8_3_canopy_writing_leaf": True,
-                "global_sequence_index": payload.get("global_sequence_index", -1),
-                "text_chars": payload.get("text_chars", 0),
+                "global_sequence_index": (
+                    payload.get(
+                        "global_sequence_index",
+                        -1,
+                    )
+                ),
+                "text_chars": payload.get(
+                    "text_chars",
+                    0,
+                ),
+                "core_facts_present": bool(
+                    payload.get(
+                        "core_facts_present",
+                        False,
+                    )
+                ),
+                "core_facts_commitment_id": (
+                    payload.get(
+                        "core_facts_commitment_id",
+                        "",
+                    )
+                ),
                 "immediate_prior_present": bool(
-                    payload.get("immediate_prior_present", False)
+                    payload.get(
+                        "immediate_prior_present",
+                        False,
+                    )
+                ),
+                "immediate_prior_commitment_id": (
+                    payload.get(
+                        "immediate_prior_commitment_id",
+                        "",
+                    )
+                ),
+                "internal_identifier_leak_detected": (
+                    identifier_leak_detected
+                ),
+                "internal_identifier_matches": (
+                    identifier_matches
                 ),
                 "writes_trunk_store": bool(
-                    payload.get("writes_trunk_store", False)
+                    payload.get(
+                        "writes_trunk_store",
+                        False,
+                    )
                 ),
                 "writes_objective_tree": False,
                 "objective_tree_unchanged": bool(
-                    payload.get("objective_tree_unchanged", False)
+                    payload.get(
+                        "objective_tree_unchanged",
+                        False,
+                    )
                 ),
             }
         )
 
-        self.handle_refresh_requested(check_provider_status=False)
+        self.handle_refresh_requested(
+            check_provider_status=False
+        )
+
+        leakage_text = (
+            " Internal identifier leakage was "
+            "detected and recorded."
+            if identifier_leak_detected
+            else ""
+        )
 
         self.status_bar.show_ready(
             "V8.3 canopy section written — "
-            f"position {payload.get('global_sequence_index', '?')} "
+            f"position "
+            f"{payload.get('global_sequence_index', '?')} "
             f"({payload.get('text_chars', 0)} chars)."
+            f"{leakage_text}"
         )
 
     def _handle_v8_3_canopy_writing_failed(self, message: str) -> None:
@@ -4934,6 +6345,960 @@ class CrankshaftMainWindow(QMainWindow):
         self.status_bar.show_error(
             f"V8.3 canopy writing failed before provider result: {message}"
         )
+
+    def _v8_4_canopy_completion_report(self) -> dict[str, Any]:
+        if not self.production_mode_enabled:
+            return {
+                "v8_4_canopy_completion_report": True,
+                "complete": False,
+                "available": False,
+                "reason": "production_mode_not_enabled",
+                "blocking_flags": [],
+                "warning_flags": [],
+            }
+
+        if (
+            self.canopy_tree is None
+            or self.canopy_tree.node_count() <= 0
+        ):
+            return {
+                "v8_4_canopy_completion_report": True,
+                "complete": False,
+                "available": False,
+                "reason": "canopy_tree_not_ready",
+                "blocking_flags": [],
+                "warning_flags": [],
+            }
+
+        try:
+            next_position = find_next_writable_canopy_position(
+                canopy_tree=self.canopy_tree,
+                trunk_store=self.trunk_store,
+            )
+        except Exception as exc:
+            return {
+                "v8_4_canopy_completion_report": True,
+                "complete": False,
+                "available": False,
+                "reason": "completion_check_failed",
+                "blocking_flags": [
+                    f"v8_4_completion_check_failed:{exc}"
+                ],
+                "warning_flags": [],
+            }
+
+        return {
+            "v8_4_canopy_completion_report": True,
+            "complete": bool(next_position.complete),
+            "available": True,
+            "reason": (
+                "all_canopy_leaves_written"
+                if next_position.complete
+                else "unwritten_canopy_leaves_remain"
+            ),
+            "next_writable_position": next_position.to_dict(),
+            "blocking_flags": list(next_position.blocking_flags),
+            "warning_flags": list(next_position.warning_flags),
+        }
+
+    def _sync_v8_4_canopy_action_states(self) -> None:
+        extract_action = getattr(
+            self,
+            "extract_core_facts_action",
+            None,
+        )
+        write_next_action = getattr(
+            self,
+            "write_next_canopy_section_action",
+            None,
+        )
+        write_all_action = getattr(
+            self,
+            "write_all_remaining_canopy_sections_action",
+            None,
+        )
+        export_action = getattr(
+            self,
+            "export_assembled_artifact_action",
+            None,
+        )
+
+        if (
+            extract_action is None
+            and write_next_action is None
+            and write_all_action is None
+            and export_action is None
+        ):
+            return
+
+        busy = bool(self.live_call_running)
+        core_facts_status = (
+            self._v8_6_core_facts_status_report()
+        )
+        canopy_ready = bool(
+            core_facts_status.get(
+                "canopy_ready",
+                False,
+            )
+        )
+        extraction_allowed = bool(
+            core_facts_status.get(
+                "extraction_allowed",
+                False,
+            )
+        )
+        writing_allowed = bool(
+            core_facts_status.get(
+                "writing_allowed",
+                False,
+            )
+        )
+
+        completion_report = (
+            self._v8_4_canopy_completion_report()
+        )
+        complete = bool(
+            completion_report.get(
+                "complete",
+                False,
+            )
+        )
+
+        if extract_action is not None:
+            extract_action.setEnabled(
+                extraction_allowed
+                and not busy
+            )
+
+        if write_next_action is not None:
+            write_next_action.setEnabled(
+                canopy_ready
+                and writing_allowed
+                and not busy
+                and not complete
+            )
+
+        if write_all_action is not None:
+            write_all_action.setEnabled(
+                canopy_ready
+                and writing_allowed
+                and not busy
+                and not complete
+            )
+
+        if export_action is not None:
+            export_action.setEnabled(
+                canopy_ready
+                and not busy
+                and complete
+            )
+
+    def _run_v8_4_write_all_remaining_sections_provider_call(
+        self,
+        *,
+        config: Any,
+        progress_callback: Any = None,
+    ) -> dict[str, Any]:
+        local_trunk_store: TrunkStore | None = None
+        objective_tree_before_hash = (
+            self._v8_1_objective_tree_state_hash()
+        )
+        trunk_before_hash = ""
+
+        try:
+            local_trunk_store = TrunkStore(
+                self.trunk_store.db_path
+            )
+            trunk_before_hash = (
+                self._v8_1_trunk_state_hash_for_store(
+                    local_trunk_store
+                )
+            )
+            result = write_all_remaining_canopy_sections(
+                canopy_tree=self.canopy_tree,
+                trunk_store=local_trunk_store,
+                write_next_callable=(
+                    lambda: (
+                        self._run_v8_3_canopy_writing_provider_call(
+                            config=config,
+                        )
+                    )
+                ),
+                progress_callback=progress_callback,
+            )
+
+            objective_tree_after_hash = (
+                self._v8_1_objective_tree_state_hash()
+            )
+            trunk_after_hash = (
+                self._v8_1_trunk_state_hash_for_store(
+                    local_trunk_store
+                )
+            )
+            objective_tree_unchanged = (
+                objective_tree_before_hash
+                == objective_tree_after_hash
+            )
+            trunk_changed = (
+                trunk_before_hash
+                != trunk_after_hash
+            )
+            blocking_flags = list(
+                result.get("blocking_flags", []) or []
+            )
+
+            if not objective_tree_unchanged:
+                blocking_flags.append(
+                    "v8_4_objective_tree_changed"
+                )
+                result["completed"] = False
+
+            result.update(
+                {
+                    "v8_4_write_all_remaining_sections": True,
+                    "blocking_flags": blocking_flags,
+                    "writes_trunk_store": bool(
+                        result.get("written_count", 0)
+                    ),
+                    "writes_objective_tree": False,
+                    "objective_tree_unchanged": (
+                        objective_tree_unchanged
+                    ),
+                    "trunk_changed": trunk_changed,
+                    "objective_tree_before_hash": (
+                        objective_tree_before_hash
+                    ),
+                    "objective_tree_after_hash": (
+                        objective_tree_after_hash
+                    ),
+                    "trunk_before_hash": trunk_before_hash,
+                    "trunk_after_hash": trunk_after_hash,
+                }
+            )
+            return result
+        except Exception as exc:
+            return {
+                "v8_4_write_all_remaining_sections": True,
+                "v8_4_sequential_canopy_completion": True,
+                "completed": False,
+                "written": [],
+                "written_count": 0,
+                "failed_at": None,
+                "reason": [
+                    f"v8_4_write_all_exception:{exc}"
+                ],
+                "blocking_flags": [
+                    f"v8_4_write_all_exception:{exc}"
+                ],
+                "warning_flags": [],
+                "writes_trunk_store": False,
+                "writes_objective_tree": False,
+                "objective_tree_unchanged": False,
+                "trunk_changed": False,
+            }
+        finally:
+            if local_trunk_store is not None:
+                try:
+                    local_trunk_store.close()
+                except Exception:
+                    pass
+
+    def _start_v8_4_write_all_remaining_sections_worker(
+        self,
+    ) -> bool:
+        if self.live_call_running:
+            return True
+
+        if not self._live_provider_enabled_for_runtime():
+            return False
+
+        run_kwargs = {
+            "config": self._live_provider_runtime_config(),
+        }
+        self.pending_v8_4_write_all_context = dict(
+            run_kwargs
+        )
+
+        self.live_step_thread = QThread(self)
+        self.live_step_worker = (
+            CrankshaftCanopyWriteAllWorker(
+                run_callable=(
+                    self._run_v8_4_write_all_remaining_sections_provider_call
+                ),
+                run_kwargs=run_kwargs,
+            )
+        )
+        self.live_step_worker.moveToThread(
+            self.live_step_thread
+        )
+
+        self.live_step_thread.started.connect(
+            self.live_step_worker.run
+        )
+        self.live_step_worker.progress.connect(
+            self._handle_v8_4_write_all_progress
+        )
+        self.live_step_worker.finished.connect(
+            self._handle_v8_4_write_all_finished
+        )
+        self.live_step_worker.failed.connect(
+            self._handle_v8_4_write_all_failed
+        )
+        self.live_step_worker.finished.connect(
+            self.live_step_thread.quit
+        )
+        self.live_step_worker.failed.connect(
+            self.live_step_thread.quit
+        )
+        self.live_step_thread.finished.connect(
+            self.live_step_worker.deleteLater
+        )
+        self.live_step_thread.finished.connect(
+            self.live_step_thread.deleteLater
+        )
+        self.live_step_thread.finished.connect(
+            self._clear_live_step_worker_refs
+        )
+
+        self._set_live_call_running(True)
+        self._sync_v8_4_canopy_action_states()
+        self.status_bar.show_running(
+            "V8.4 writing all remaining canopy sections — "
+            "waiting for qwen3."
+        )
+        self.live_step_thread.start()
+
+        return True
+
+    def handle_write_all_remaining_canopy_sections_requested(
+        self,
+    ) -> None:
+        if not self.production_mode_enabled:
+            self.status_bar.show_blocked(
+                "Write-all blocked — "
+                "switch to production first."
+            )
+            return
+
+        if self.canopy_tree.node_count() <= 0:
+            self.status_bar.show_blocked(
+                "Write-all blocked — "
+                "run Sprout Structure Proposal first."
+            )
+            return
+
+        if self.live_call_running:
+            self.status_bar.show_running(
+                "A live provider action is already running."
+            )
+            return
+
+        core_facts_status = (
+            self._v8_6_core_facts_status_report()
+        )
+
+        if not core_facts_status.get(
+            "writing_allowed",
+            False,
+        ):
+            blockers = list(
+                core_facts_status.get(
+                    "blocking_flags",
+                    [],
+                )
+                or []
+            )
+            detail = (
+                " — " + ", ".join(blockers)
+                if blockers
+                else ""
+            )
+            self._sync_v8_4_canopy_action_states()
+            self.status_bar.show_blocked(
+                "Write-all blocked — "
+                "run Extract Core Facts successfully "
+                f"for the current canopy first{detail}."
+            )
+            return
+
+        if not self._live_provider_enabled_for_runtime():
+            self.status_bar.show_blocked(
+                "Write-all blocked — "
+                "Live Provider is OFF."
+            )
+            return
+
+        completion_report = (
+            self._v8_4_canopy_completion_report()
+        )
+
+        if completion_report.get("complete"):
+            self._sync_v8_4_canopy_action_states()
+            self.status_bar.show_ready(
+                "Canopy is already complete — "
+                "Export Assembled Artifact is ready."
+            )
+            return
+
+        worker_started = (
+            self._start_v8_4_write_all_remaining_sections_worker()
+        )
+
+        if not worker_started:
+            self.status_bar.show_blocked(
+                "Write-all blocked — "
+                "worker did not start."
+            )
+
+    def _handle_v8_4_write_all_progress(
+        self,
+        payload: Any,
+    ) -> None:
+        if not isinstance(payload, dict):
+            self.status_bar.show_error(
+                "V8.4 write-all emitted an invalid "
+                "progress payload."
+            )
+            return
+
+        self.latest_v8_3_canopy_writing_result = dict(
+            payload
+        )
+        self.v8_3_canopy_writing_results.append(
+            dict(payload)
+        )
+
+        self.global_session_history.append(
+            {
+                "global_step": self.global_step_count,
+                "node_id": payload.get(
+                    "canopy_node_id",
+                    "v8_4_canopy",
+                ),
+                "node_label": payload.get(
+                    "canopy_node_label",
+                    "Canopy",
+                ),
+                "step_type": "canopy_writing_leaf",
+                "result_ref": (
+                    "v8_3_canopy_writing_leaf_result"
+                ),
+                "stop_reason": (
+                    "canopy_writing_leaf_complete"
+                ),
+                "v8_3_canopy_writing_leaf": True,
+                "v8_4_write_all_progress": True,
+                "global_sequence_index": payload.get(
+                    "global_sequence_index",
+                    -1,
+                ),
+                "text_chars": payload.get(
+                    "text_chars",
+                    0,
+                ),
+                "core_facts_present": bool(
+                    payload.get(
+                        "core_facts_present",
+                        False,
+                    )
+                ),
+                "core_facts_commitment_id": (
+                    payload.get(
+                        "core_facts_commitment_id",
+                        "",
+                    )
+                ),
+                "immediate_prior_present": bool(
+                    payload.get(
+                        "immediate_prior_present",
+                        False,
+                    )
+                ),
+                "immediate_prior_commitment_id": (
+                    payload.get(
+                        "immediate_prior_commitment_id",
+                        "",
+                    )
+                ),
+                "internal_identifier_leak_detected": bool(
+                    payload.get(
+                        "internal_identifier_leak_detected",
+                        False,
+                    )
+                ),
+                "internal_identifier_matches": list(
+                    payload.get(
+                        "internal_identifier_matches",
+                        [],
+                    )
+                    or []
+                ),
+                "writes_trunk_store": bool(
+                    payload.get(
+                        "writes_trunk_store",
+                        False,
+                    )
+                ),
+                "writes_objective_tree": False,
+                "objective_tree_unchanged": bool(
+                    payload.get(
+                        "objective_tree_unchanged",
+                        False,
+                    )
+                ),
+            }
+        )
+
+        self.handle_refresh_requested(
+            check_provider_status=False
+        )
+
+        position = int(
+            payload.get("global_sequence_index", -1)
+        ) + 1
+        total_units = int(
+            payload.get("total_units", 0) or 0
+        )
+        self.status_bar.show_running(
+            "V8.4 canopy progress — "
+            f"written {position}/{total_units}; continuing."
+        )
+
+    def _handle_v8_4_write_all_finished(
+        self,
+        payload: Any,
+    ) -> None:
+        self._set_live_call_running(False)
+
+        if not isinstance(payload, dict):
+            payload = {
+                "v8_4_write_all_remaining_sections": True,
+                "completed": False,
+                "written": [],
+                "written_count": 0,
+                "blocking_flags": [
+                    "v8_4_invalid_write_all_payload"
+                ],
+                "warning_flags": [],
+            }
+
+        self.latest_v8_4_write_all_result = dict(
+            payload
+        )
+        self.v8_4_write_all_results.append(
+            dict(payload)
+        )
+
+        self.global_session_history.append(
+            {
+                "global_step": self.global_step_count,
+                "node_id": "v8_4_canopy",
+                "node_label": "Canopy",
+                "step_type": (
+                    "write_all_remaining_canopy_sections"
+                ),
+                "result_ref": (
+                    "v8_4_write_all_remaining_sections_result"
+                ),
+                "stop_reason": (
+                    "canopy_write_all_complete"
+                    if payload.get("completed")
+                    else "canopy_write_all_stopped_on_failure"
+                ),
+                "v8_4_write_all_remaining_sections": True,
+                "completed": bool(
+                    payload.get("completed", False)
+                ),
+                "written_count": int(
+                    payload.get("written_count", 0) or 0
+                ),
+                "writes_trunk_store": bool(
+                    payload.get(
+                        "writes_trunk_store",
+                        False,
+                    )
+                ),
+                "writes_objective_tree": False,
+                "objective_tree_unchanged": bool(
+                    payload.get(
+                        "objective_tree_unchanged",
+                        False,
+                    )
+                ),
+            }
+        )
+
+        self.handle_refresh_requested(
+            check_provider_status=False
+        )
+
+        if not bool(payload.get("completed", False)):
+            blockers = list(
+                payload.get("blocking_flags", []) or []
+            )
+            failed_at = (
+                payload.get("failed_at", {}) or {}
+            )
+            failed_index = failed_at.get(
+                "global_sequence_index",
+                "?",
+            )
+            self.status_bar.show_blocked(
+                "V8.4 write-all stopped at position "
+                f"{failed_index} — "
+                + ", ".join(
+                    blockers
+                    or ["unknown_write_all_failure"]
+                )
+            )
+            return
+
+        self.status_bar.show_ready(
+            "V8.4 canopy complete — "
+            f"{payload.get('written_count', 0)} "
+            "remaining sections written; "
+            "Export Assembled Artifact is ready."
+        )
+
+    def _handle_v8_4_write_all_failed(
+        self,
+        message: str,
+    ) -> None:
+        self._set_live_call_running(False)
+        self._sync_v8_4_canopy_action_states()
+        self.status_bar.show_error(
+            "V8.4 write-all failed before a result "
+            f"was returned: {message}"
+        )
+
+    def _v8_4_default_artifact_export_path(
+        self,
+    ) -> Path:
+        objective_text = (
+            self._v8_1_artifact_objective_text()
+        )
+        objective_label = objective_text.split(
+            ":",
+            1,
+        )[0].strip()
+        safe_name = "_".join(
+            part
+            for part in "".join(
+                character.lower()
+                if character.isalnum()
+                else "_"
+                for character in objective_label
+            ).split("_")
+            if part
+        )
+
+        if not safe_name:
+            safe_name = "canopy_artifact"
+
+        return (
+            Path("assembled_artifacts")
+            / f"{safe_name}_assembled.md"
+        )
+
+    def handle_export_assembled_artifact_requested(
+        self,
+    ) -> None:
+        completion_report = (
+            self._v8_4_canopy_completion_report()
+        )
+
+        if not bool(
+            completion_report.get("complete", False)
+        ):
+            self._sync_v8_4_canopy_action_states()
+            self.status_bar.show_blocked(
+                "Artifact export blocked — "
+                "every canopy leaf must be written first."
+            )
+            return
+
+        before_snapshot = self._v8_1_state_snapshot()
+
+        try:
+            artifact_text = assemble_canopy_artifact(
+                self.trunk_store,
+                self.canopy_tree,
+            )
+            output_path = (
+                self._v8_4_default_artifact_export_path()
+            )
+            output_path.parent.mkdir(
+                parents=True,
+                exist_ok=True,
+            )
+            output_path.write_text(
+                artifact_text,
+                encoding="utf-8",
+            )
+        except IncompleteCanopyError as exc:
+            self._sync_v8_4_canopy_action_states()
+            self.status_bar.show_blocked(
+                f"Artifact export blocked — {exc}"
+            )
+            return
+        except OSError as exc:
+            self.status_bar.show_error(
+                "Artifact export failed while writing "
+                f"the file: {exc}"
+            )
+            return
+        except Exception as exc:
+            self.status_bar.show_error(
+                f"Artifact export failed: {exc}"
+            )
+            return
+
+        after_snapshot = self._v8_1_state_snapshot()
+        objective_tree_unchanged = (
+            before_snapshot.get("objective_tree_hash")
+            == after_snapshot.get("objective_tree_hash")
+        )
+        trunk_unchanged = (
+            before_snapshot.get("trunk_hash")
+            == after_snapshot.get("trunk_hash")
+        )
+        section_count = len(
+            flatten_canopy_sequence(self.canopy_tree)
+        )
+        result = {
+            "v8_4_deterministic_assembly": True,
+            "v8_4_export_assembled_artifact": True,
+            "exported": True,
+            "output_path": str(output_path),
+            "artifact_chars": len(artifact_text),
+            "section_count": section_count,
+            "artifact_sha256": hashlib.sha256(
+                artifact_text.encode("utf-8")
+            ).hexdigest(),
+            "provider_calls": 0,
+            "embedding_calls": 0,
+            "writes_trunk_store": False,
+            "writes_objective_tree": False,
+            "objective_tree_unchanged": (
+                objective_tree_unchanged
+            ),
+            "trunk_unchanged": trunk_unchanged,
+            "blocking_flags": [],
+            "warning_flags": [],
+        }
+        self.latest_v8_4_assembly_result = result
+        self.latest_v8_4_assembled_artifact_path = str(
+            output_path
+        )
+
+        self.global_session_history.append(
+            {
+                "global_step": self.global_step_count,
+                "node_id": "v8_4_canopy",
+                "node_label": "Canopy",
+                "step_type": "assemble_canopy_artifact",
+                "result_ref": (
+                    "v8_4_deterministic_assembly_result"
+                ),
+                "stop_reason": (
+                    "assembled_artifact_exported"
+                ),
+                "v8_4_deterministic_assembly": True,
+                "output_path": str(output_path),
+                "section_count": section_count,
+                "artifact_chars": len(artifact_text),
+                "writes_trunk_store": False,
+                "writes_objective_tree": False,
+                "objective_tree_unchanged": (
+                    objective_tree_unchanged
+                ),
+                "trunk_unchanged": trunk_unchanged,
+            }
+        )
+
+        self._sync_v8_4_canopy_action_states()
+        self.status_bar.show_ready(
+            "V8.4 assembled artifact exported — "
+            f"{output_path} ({section_count} sections, "
+            f"{len(artifact_text)} chars)."
+        )
+
+    def _v8_8_reasoning_anchor_status_report(
+        self,
+    ) -> dict[str, Any]:
+        """
+        V8.8 corpse-visible Reasoning Anchor report.
+
+        Includes the active anchor content once and summarizes every recorded
+        Seed WEIGH and reasoning-leaf prompt reference. This is visibility
+        only and does not alter routing, reasoning, or trunk state.
+        """
+        anchor_packet = (
+            self._v8_8_reasoning_anchor_packet()
+        )
+        decision_records = [
+            dict(record)
+            for record in list(
+                self.v8_8_reasoning_anchor_decision_records
+                or []
+            )
+            if isinstance(record, dict)
+        ]
+
+        seed_weigh_records = [
+            record
+            for record in decision_records
+            if (
+                _v6_17_clean_text(
+                    record.get(
+                        "decision_point_type",
+                        "",
+                    )
+                )
+                == "seed_weigh"
+            )
+        ]
+        leaf_execution_records = [
+            record
+            for record in decision_records
+            if (
+                _v6_17_clean_text(
+                    record.get(
+                        "decision_point_type",
+                        "",
+                    )
+                )
+                == "leaf_execution"
+            )
+        ]
+        referenced_records = [
+            record
+            for record in decision_records
+            if bool(
+                record.get(
+                    "anchor_present",
+                    False,
+                )
+            )
+        ]
+        missing_records = [
+            record
+            for record in decision_records
+            if not bool(
+                record.get(
+                    "anchor_present",
+                    False,
+                )
+            )
+        ]
+
+        active_anchor_text = _v6_17_clean_text(
+            anchor_packet.get(
+                "anchor_text",
+                "",
+            )
+        )
+
+        return {
+            "v8_8_reasoning_anchor_status_report": True,
+            "anchor_available": bool(
+                anchor_packet.get(
+                    "available",
+                    False,
+                )
+            ),
+            "anchor_content": active_anchor_text,
+            "anchor_content_chars": len(
+                active_anchor_text
+            ),
+            "anchor_commitment_id": (
+                _v6_17_clean_text(
+                    anchor_packet.get(
+                        "commitment_id",
+                        "",
+                    )
+                )
+            ),
+            "anchor_type_tag": _v6_17_clean_text(
+                anchor_packet.get(
+                    "type_tag",
+                    "",
+                )
+            ),
+            "anchor_retrieval_mode": (
+                "fixed_node_key_exact_match"
+            ),
+            "anchor_reads_broad_trunk": False,
+            "anchor_uses_similarity_search": False,
+            "anchor_embedding_present": bool(
+                anchor_packet.get(
+                    "embedding_present",
+                    False,
+                )
+            ),
+            "anchor_global_sequence_index": (
+                anchor_packet.get(
+                    "global_sequence_index",
+                    None,
+                )
+            ),
+            "decision_point_count": len(
+                decision_records
+            ),
+            "decision_points_with_anchor_count": len(
+                referenced_records
+            ),
+            "decision_points_missing_anchor_count": len(
+                missing_records
+            ),
+            "seed_weigh_reference_count": len(
+                seed_weigh_records
+            ),
+            "seed_weigh_with_anchor_count": sum(
+                1
+                for record in seed_weigh_records
+                if bool(
+                    record.get(
+                        "anchor_present",
+                        False,
+                    )
+                )
+            ),
+            "leaf_execution_reference_count": len(
+                leaf_execution_records
+            ),
+            "leaf_execution_with_anchor_count": sum(
+                1
+                for record in leaf_execution_records
+                if bool(
+                    record.get(
+                        "anchor_present",
+                        False,
+                    )
+                )
+            ),
+            "decision_point_records": (
+                decision_records
+            ),
+            "missing_anchor_decision_points": (
+                missing_records
+            ),
+            "anchor_packet_blocking_flags": list(
+                anchor_packet.get(
+                    "blocking_flags",
+                    [],
+                )
+                or []
+            ),
+            "anchor_packet_warning_flags": list(
+                anchor_packet.get(
+                    "warning_flags",
+                    [],
+                )
+                or []
+            ),
+        }
+
 
     def _build_current_run_capture_packet(self) -> Any:
         return make_crankshaft_run_capture(
@@ -4979,6 +7344,12 @@ class CrankshaftMainWindow(QMainWindow):
                 "v7_16_context_pressure_report": (
                     self._v7_16_context_pressure_report()
                 ),
+                "v8_8_reasoning_anchor_status_report": (
+                    self._v8_8_reasoning_anchor_status_report()
+                ),
+                "v8_8_reasoning_anchor_decision_point_count": len(
+                    self.v8_8_reasoning_anchor_decision_records
+                ),
                 "context_pressure_by_node_id": dict(
                     self.context_pressure_by_node_id
                 ),
@@ -5013,6 +7384,21 @@ class CrankshaftMainWindow(QMainWindow):
                 "v8_1_latest_sprout_structure_result": dict(
                     self.latest_v8_1_sprout_structure_result
                 ),
+                "v8_6_latest_core_facts_result": dict(
+                    self.latest_v8_6_core_facts_result
+                ),
+                "v8_6_core_facts_results": list(
+                    self.v8_6_core_facts_results
+                ),
+                "v8_6_core_facts_result_count": len(
+                    self.v8_6_core_facts_results
+                ),
+                "v8_6_core_facts_status_report": (
+                    self._v8_6_core_facts_status_report()
+                ),
+                "v8_6_internal_identifier_leak_report": (
+                    self._v8_6_internal_identifier_leak_report()
+                ),
                 "v8_3_latest_canopy_writing_result": dict(
                     self.latest_v8_3_canopy_writing_result
                 ),
@@ -5021,6 +7407,24 @@ class CrankshaftMainWindow(QMainWindow):
                 ),
                 "v8_3_canopy_writing_result_count": len(
                     self.v8_3_canopy_writing_results
+                ),
+                "v8_4_latest_write_all_result": dict(
+                    self.latest_v8_4_write_all_result
+                ),
+                "v8_4_write_all_results": list(
+                    self.v8_4_write_all_results
+                ),
+                "v8_4_write_all_result_count": len(
+                    self.v8_4_write_all_results
+                ),
+                "v8_4_latest_assembly_result": dict(
+                    self.latest_v8_4_assembly_result
+                ),
+                "v8_4_assembled_artifact_path": str(
+                    self.latest_v8_4_assembled_artifact_path
+                ),
+                "v8_4_canopy_completion_report": (
+                    self._v8_4_canopy_completion_report()
                 ),
                 "v7_5_retrieval_events": len(
                     self.v7_5_retrieval_event_records
@@ -5490,6 +7894,15 @@ class CrankshaftMainWindow(QMainWindow):
         root_node_id: str,
         config: Any,
     ) -> dict[str, Any]:
+        """
+        V8.8:
+        Establish the fixed Reasoning Anchor before Seed germination.
+
+        The extraction call reads only the bare objective. It does not read
+        trunk reasoning, perform similarity search, or inspect grown tree
+        content. Seed decomposition cannot proceed unless the anchor parses,
+        commits, and is exactly retrievable from its fixed sentinel key.
+        """
         tree = self.map_panel.tree
 
         root_node = (
@@ -5501,92 +7914,672 @@ class CrankshaftMainWindow(QMainWindow):
         if root_node is None:
             return {
                 "succeeded": False,
-                "blocking_flags": ["v6_17_missing_seed_root_node"],
+                "blocking_flags": [
+                    "v6_17_missing_seed_root_node"
+                ],
                 "warning_flags": [],
                 "domains": [],
                 "raw_text": "",
+                "v8_8_reasoning_anchor_required": True,
+                "v8_8_reasoning_anchor_established": False,
             }
 
-        prompt_result = build_seed_decomposition_prompt(
-            node=root_node,
-            artifact_type="a structured artifact",
+        artifact_objective = _v6_17_clean_text(
+            getattr(root_node, "description", "")
+            or getattr(root_node, "label", "")
         )
-        prompt_blockers = validate_crankshaft_prompt_build_result(prompt_result)
 
-        if prompt_blockers:
+        local_trunk_store: TrunkStore | None = None
+
+        try:
+            # ------------------------------------------------------------
+            # V8.8 stage one:
+            # Blind objective-only Reasoning Anchor extraction.
+            # ------------------------------------------------------------
+            anchor_prompt_result = (
+                build_reasoning_anchor_extraction_prompt(
+                    artifact_objective=artifact_objective,
+                )
+            )
+
+            if anchor_prompt_result.blocking_flags:
+                return {
+                    "succeeded": False,
+                    "blocking_flags": [
+                        f"anchor_prompt:{flag}"
+                        for flag in list(
+                            anchor_prompt_result.blocking_flags
+                            or []
+                        )
+                    ],
+                    "warning_flags": list(
+                        anchor_prompt_result.warning_flags
+                        or []
+                    ),
+                    "domains": [],
+                    "raw_text": "",
+                    "prompt_text": "",
+                    "prompt_record": {},
+                    "v6_17_seed_decomposition": True,
+                    "v8_8_reasoning_anchor_required": True,
+                    "v8_8_reasoning_anchor_established": False,
+                    "v8_8_anchor_prompt_text": (
+                        anchor_prompt_result.prompt_text
+                    ),
+                    "v8_8_anchor_prompt_record": dict(
+                        anchor_prompt_result.prompt_record
+                    ),
+                    "v8_8_anchor_raw_text": "",
+                    "v8_8_anchor_parse_result": {},
+                    "v8_8_anchor_commit_result": {},
+                    "v8_8_germination_blocked_before_seed_call": True,
+                    "v8_8_anchor_reads_bare_objective_only": True,
+                    "v8_8_anchor_reads_trunk_commitments": False,
+                    "v8_8_anchor_uses_similarity_search": False,
+                }
+
+            anchor_bridge_result = call_provider_bridge(
+                prompt=anchor_prompt_result.prompt_text,
+                config=config,
+                context={
+                    "v8_8_reasoning_anchor_extraction": True,
+                    "v5_45_decision_point": (
+                        "reasoning_anchor_extraction"
+                    ),
+                    "read_mode": "blind_objective_only",
+                    "reads_trunk_commitments": False,
+                    "uses_similarity_search": False,
+                    "fixed_key_output": True,
+                    "node_id": getattr(
+                        root_node,
+                        "objective_node_id",
+                        root_node_id,
+                    ),
+                    "node_label": getattr(
+                        root_node,
+                        "label",
+                        root_node_id,
+                    ),
+                },
+                prompt_ref=(
+                    "v8_8_reasoning_anchor_prompt_"
+                    f"{root_node_id}"
+                ),
+                output_ref=(
+                    "v8_8_reasoning_anchor_output_"
+                    f"{root_node_id}"
+                ),
+            )
+
+            anchor_bridge_blockers = (
+                validate_provider_bridge_result(
+                    anchor_bridge_result
+                )
+            )
+            anchor_provider_result = getattr(
+                anchor_bridge_result,
+                "provider_result",
+                None,
+            )
+            anchor_raw_text = (
+                _provider_result_text_for_seed(
+                    anchor_provider_result
+                )
+                or _provider_result_text_for_seed(
+                    anchor_bridge_result
+                )
+            )
+            anchor_parse_result = (
+                parse_reasoning_anchor_response(
+                    anchor_raw_text
+                )
+            )
+
+            anchor_blocking_flags: list[str] = []
+            anchor_warning_flags: list[str] = list(
+                getattr(
+                    anchor_bridge_result,
+                    "warning_flags",
+                    [],
+                )
+                or []
+            )
+            anchor_warning_flags.extend(
+                list(
+                    anchor_prompt_result.warning_flags
+                    or []
+                )
+            )
+            anchor_warning_flags.extend(
+                list(
+                    anchor_parse_result.warning_flags
+                    or []
+                )
+            )
+
+            if anchor_bridge_blockers:
+                anchor_blocking_flags.extend(
+                    f"anchor_bridge_validation:{flag}"
+                    for flag in anchor_bridge_blockers
+                )
+
+            if (
+                getattr(
+                    anchor_bridge_result,
+                    "status",
+                    "",
+                )
+                != CRANKSHAFT_PROVIDER_BRIDGE_STATUS_SUCCESS
+            ):
+                anchor_blocking_flags.append(
+                    "anchor_provider_bridge_status:"
+                    f"{getattr(anchor_bridge_result, 'status', 'unknown')}"
+                )
+                anchor_blocking_flags.extend(
+                    f"anchor_provider:{flag}"
+                    for flag in list(
+                        getattr(
+                            anchor_bridge_result,
+                            "blocking_flags",
+                            [],
+                        )
+                        or []
+                    )
+                )
+
+            if not anchor_parse_result.succeeded:
+                anchor_blocking_flags.extend(
+                    f"anchor_parse:{flag}"
+                    for flag in list(
+                        anchor_parse_result.blocking_flags
+                        or []
+                    )
+                )
+
+            if anchor_blocking_flags:
+                return {
+                    "succeeded": False,
+                    "blocking_flags": anchor_blocking_flags,
+                    "warning_flags": anchor_warning_flags,
+                    "domains": [],
+                    "raw_text": "",
+                    "prompt_text": "",
+                    "prompt_record": {},
+                    "v6_17_seed_decomposition": True,
+                    "v8_8_reasoning_anchor_required": True,
+                    "v8_8_reasoning_anchor_established": False,
+                    "v8_8_anchor_prompt_text": (
+                        anchor_prompt_result.prompt_text
+                    ),
+                    "v8_8_anchor_prompt_record": dict(
+                        anchor_prompt_result.prompt_record
+                    ),
+                    "v8_8_anchor_provider_bridge_result": (
+                        anchor_bridge_result.to_dict()
+                        if hasattr(
+                            anchor_bridge_result,
+                            "to_dict",
+                        )
+                        else {}
+                    ),
+                    "v8_8_anchor_raw_text": anchor_raw_text,
+                    "v8_8_anchor_parse_result": (
+                        anchor_parse_result.to_dict()
+                    ),
+                    "v8_8_anchor_commit_result": {},
+                    "v8_8_germination_blocked_before_seed_call": True,
+                    "v8_8_anchor_reads_bare_objective_only": True,
+                    "v8_8_anchor_reads_trunk_commitments": False,
+                    "v8_8_anchor_uses_similarity_search": False,
+                }
+
+            # ------------------------------------------------------------
+            # V8.8 stage two:
+            # Store one exact-key, non-embedded anchor commitment.
+            # Use a worker-local SQLite connection.
+            # ------------------------------------------------------------
+            local_trunk_store = TrunkStore(
+                self.trunk_store.db_path
+            )
+            anchor_commit_result = (
+                write_reasoning_anchor_commitment(
+                    trunk_store=local_trunk_store,
+                    anchor_response_text=(
+                        anchor_parse_result.anchor_text
+                    ),
+                    cycle=self.global_step_count,
+                )
+            )
+
+            if not anchor_commit_result.succeeded:
+                return {
+                    "succeeded": False,
+                    "blocking_flags": [
+                        f"anchor_commit:{flag}"
+                        for flag in list(
+                            anchor_commit_result.blocking_flags
+                            or []
+                        )
+                    ],
+                    "warning_flags": [
+                        *anchor_warning_flags,
+                        *list(
+                            anchor_commit_result.warning_flags
+                            or []
+                        ),
+                    ],
+                    "domains": [],
+                    "raw_text": "",
+                    "prompt_text": "",
+                    "prompt_record": {},
+                    "v6_17_seed_decomposition": True,
+                    "v8_8_reasoning_anchor_required": True,
+                    "v8_8_reasoning_anchor_established": False,
+                    "v8_8_anchor_prompt_text": (
+                        anchor_prompt_result.prompt_text
+                    ),
+                    "v8_8_anchor_prompt_record": dict(
+                        anchor_prompt_result.prompt_record
+                    ),
+                    "v8_8_anchor_provider_bridge_result": (
+                        anchor_bridge_result.to_dict()
+                        if hasattr(
+                            anchor_bridge_result,
+                            "to_dict",
+                        )
+                        else {}
+                    ),
+                    "v8_8_anchor_raw_text": anchor_raw_text,
+                    "v8_8_anchor_parse_result": (
+                        anchor_parse_result.to_dict()
+                    ),
+                    "v8_8_anchor_commit_result": (
+                        anchor_commit_result.to_dict()
+                    ),
+                    "v8_8_germination_blocked_before_seed_call": True,
+                    "v8_8_anchor_reads_bare_objective_only": True,
+                    "v8_8_anchor_reads_trunk_commitments": False,
+                    "v8_8_anchor_uses_similarity_search": False,
+                }
+
+            active_anchor = get_reasoning_anchor(
+                local_trunk_store
+            )
+
+            if active_anchor is None:
+                return {
+                    "succeeded": False,
+                    "blocking_flags": [
+                        "v8_8_reasoning_anchor_missing_after_commit"
+                    ],
+                    "warning_flags": [
+                        *anchor_warning_flags,
+                        *list(
+                            anchor_commit_result.warning_flags
+                            or []
+                        ),
+                    ],
+                    "domains": [],
+                    "raw_text": "",
+                    "prompt_text": "",
+                    "prompt_record": {},
+                    "v6_17_seed_decomposition": True,
+                    "v8_8_reasoning_anchor_required": True,
+                    "v8_8_reasoning_anchor_established": False,
+                    "v8_8_anchor_prompt_text": (
+                        anchor_prompt_result.prompt_text
+                    ),
+                    "v8_8_anchor_prompt_record": dict(
+                        anchor_prompt_result.prompt_record
+                    ),
+                    "v8_8_anchor_provider_bridge_result": (
+                        anchor_bridge_result.to_dict()
+                        if hasattr(
+                            anchor_bridge_result,
+                            "to_dict",
+                        )
+                        else {}
+                    ),
+                    "v8_8_anchor_raw_text": anchor_raw_text,
+                    "v8_8_anchor_parse_result": (
+                        anchor_parse_result.to_dict()
+                    ),
+                    "v8_8_anchor_commit_result": (
+                        anchor_commit_result.to_dict()
+                    ),
+                    "v8_8_germination_blocked_before_seed_call": True,
+                    "v8_8_anchor_reads_bare_objective_only": True,
+                    "v8_8_anchor_reads_trunk_commitments": False,
+                    "v8_8_anchor_uses_similarity_search": False,
+                }
+
+            anchor_text = _v6_17_clean_text(
+                getattr(active_anchor, "text", "")
+            )
+
+            if not anchor_text:
+                return {
+                    "succeeded": False,
+                    "blocking_flags": [
+                        "v8_8_reasoning_anchor_text_empty_after_commit"
+                    ],
+                    "warning_flags": anchor_warning_flags,
+                    "domains": [],
+                    "raw_text": "",
+                    "prompt_text": "",
+                    "prompt_record": {},
+                    "v6_17_seed_decomposition": True,
+                    "v8_8_reasoning_anchor_required": True,
+                    "v8_8_reasoning_anchor_established": False,
+                    "v8_8_anchor_prompt_text": (
+                        anchor_prompt_result.prompt_text
+                    ),
+                    "v8_8_anchor_prompt_record": dict(
+                        anchor_prompt_result.prompt_record
+                    ),
+                    "v8_8_anchor_provider_bridge_result": (
+                        anchor_bridge_result.to_dict()
+                        if hasattr(
+                            anchor_bridge_result,
+                            "to_dict",
+                        )
+                        else {}
+                    ),
+                    "v8_8_anchor_raw_text": anchor_raw_text,
+                    "v8_8_anchor_parse_result": (
+                        anchor_parse_result.to_dict()
+                    ),
+                    "v8_8_anchor_commit_result": (
+                        anchor_commit_result.to_dict()
+                    ),
+                    "v8_8_germination_blocked_before_seed_call": True,
+                    "v8_8_anchor_reads_bare_objective_only": True,
+                    "v8_8_anchor_reads_trunk_commitments": False,
+                    "v8_8_anchor_uses_similarity_search": False,
+                }
+
+            # ------------------------------------------------------------
+            # V8.8 stage three:
+            # Seed decomposition receives the exact stored anchor.
+            # ------------------------------------------------------------
+            prompt_result = build_seed_decomposition_prompt(
+                node=root_node,
+                artifact_type="a structured artifact",
+                reasoning_anchor=anchor_text,
+            )
+            prompt_blockers = (
+                validate_crankshaft_prompt_build_result(
+                    prompt_result
+                )
+            )
+
+            if prompt_blockers:
+                return {
+                    "succeeded": False,
+                    "blocking_flags": [
+                        f"prompt:{flag}"
+                        for flag in prompt_blockers
+                    ],
+                    "warning_flags": [
+                        *anchor_warning_flags,
+                        *list(
+                            prompt_result.warning_flags
+                            or []
+                        ),
+                    ],
+                    "domains": [],
+                    "raw_text": "",
+                    "prompt_text": prompt_result.prompt_text,
+                    "prompt_record": (
+                        prompt_result.prompt_record.to_dict()
+                    ),
+                    "v6_17_seed_decomposition": True,
+                    "v8_8_reasoning_anchor_required": True,
+                    "v8_8_reasoning_anchor_established": True,
+                    "v8_8_reasoning_anchor_text": anchor_text,
+                    "v8_8_reasoning_anchor_commitment_id": (
+                        anchor_commit_result.commitment_id
+                    ),
+                    "v8_8_anchor_prompt_text": (
+                        anchor_prompt_result.prompt_text
+                    ),
+                    "v8_8_anchor_prompt_record": dict(
+                        anchor_prompt_result.prompt_record
+                    ),
+                    "v8_8_anchor_provider_bridge_result": (
+                        anchor_bridge_result.to_dict()
+                        if hasattr(
+                            anchor_bridge_result,
+                            "to_dict",
+                        )
+                        else {}
+                    ),
+                    "v8_8_anchor_raw_text": anchor_raw_text,
+                    "v8_8_anchor_parse_result": (
+                        anchor_parse_result.to_dict()
+                    ),
+                    "v8_8_anchor_commit_result": (
+                        anchor_commit_result.to_dict()
+                    ),
+                    "v8_8_germination_blocked_before_seed_call": True,
+                    "v8_8_anchor_reads_bare_objective_only": True,
+                    "v8_8_anchor_reads_trunk_commitments": False,
+                    "v8_8_anchor_uses_similarity_search": False,
+                }
+
+            bridge_result = call_provider_bridge(
+                prompt=prompt_result.prompt_text,
+                config=config,
+                context={
+                    "v6_17_seed_decomposition": True,
+                    "v8_8_reasoning_anchor_present": True,
+                    "v8_8_reasoning_anchor_commitment_id": (
+                        anchor_commit_result.commitment_id
+                    ),
+                    "v5_45_decision_point": (
+                        "seed_decomposition"
+                    ),
+                    "node_id": getattr(
+                        root_node,
+                        "objective_node_id",
+                        root_node_id,
+                    ),
+                    "node_label": getattr(
+                        root_node,
+                        "label",
+                        root_node_id,
+                    ),
+                },
+                prompt_ref=(
+                    "v6_17_seed_decomposition_prompt_"
+                    f"{root_node_id}"
+                ),
+                output_ref=(
+                    "v6_17_seed_decomposition_output_"
+                    f"{root_node_id}"
+                ),
+            )
+            bridge_blockers = (
+                validate_provider_bridge_result(
+                    bridge_result
+                )
+            )
+
+            provider_result = getattr(
+                bridge_result,
+                "provider_result",
+                None,
+            )
+            raw_text = (
+                _provider_result_text_for_seed(
+                    provider_result
+                )
+                or _provider_result_text_for_seed(
+                    bridge_result
+                )
+            )
+            domains = _parse_seed_decomposition(
+                raw_text
+            )
+
+            blocking_flags: list[str] = []
+            warning_flags: list[str] = [
+                *anchor_warning_flags,
+                *list(
+                    anchor_commit_result.warning_flags
+                    or []
+                ),
+                *list(
+                    getattr(
+                        bridge_result,
+                        "warning_flags",
+                        [],
+                    )
+                    or []
+                ),
+                *list(
+                    prompt_result.warning_flags
+                    or []
+                ),
+            ]
+
+            if bridge_blockers:
+                blocking_flags.extend(
+                    f"bridge_validation:{flag}"
+                    for flag in bridge_blockers
+                )
+
+            if (
+                getattr(
+                    bridge_result,
+                    "status",
+                    "",
+                )
+                != CRANKSHAFT_PROVIDER_BRIDGE_STATUS_SUCCESS
+            ):
+                blocking_flags.append(
+                    "provider_bridge_status:"
+                    f"{getattr(bridge_result, 'status', 'unknown')}"
+                )
+                blocking_flags.extend(
+                    list(
+                        getattr(
+                            bridge_result,
+                            "blocking_flags",
+                            [],
+                        )
+                        or []
+                    )
+                )
+
+            if len(domains) < 3:
+                blocking_flags.append(
+                    "v6_17_seed_domain_count_below_3"
+                )
+
+            if len(domains) > 5:
+                blocking_flags.append(
+                    "v6_17_seed_domain_count_above_5"
+                )
+
+            return {
+                "succeeded": not blocking_flags,
+                "blocking_flags": blocking_flags,
+                "warning_flags": warning_flags,
+                "domains": domains,
+                "domain_count": len(domains),
+                "raw_text": raw_text,
+                "prompt_text": prompt_result.prompt_text,
+                "prompt_record": (
+                    prompt_result.prompt_record.to_dict()
+                ),
+                "provider_bridge_result": (
+                    bridge_result.to_dict()
+                    if hasattr(
+                        bridge_result,
+                        "to_dict",
+                    )
+                    else {}
+                ),
+                "v6_17_seed_decomposition": True,
+                "v8_1_3_5_germination_trim_active": False,
+                "v8_1_3_6_germination_restored": True,
+                "v8_1_3_6_seed_decomposition_target_domain_range": (
+                    "3-5"
+                ),
+                "v8_8_reasoning_anchor_required": True,
+                "v8_8_reasoning_anchor_established": True,
+                "v8_8_reasoning_anchor_text": anchor_text,
+                "v8_8_reasoning_anchor_commitment_id": (
+                    anchor_commit_result.commitment_id
+                ),
+                "v8_8_reasoning_anchor_operational_step_count": (
+                    anchor_commit_result.operational_step_count
+                ),
+                "v8_8_reasoning_anchor_identity_element_count": (
+                    anchor_commit_result.identity_element_count
+                ),
+                "v8_8_reasoning_anchor_identity_none_declared": (
+                    anchor_commit_result.identity_none_declared
+                ),
+                "v8_8_reasoning_anchor_embedding_generated": False,
+                "v8_8_reasoning_anchor_global_sequence_index": None,
+                "v8_8_reasoning_anchor_retrieval_mode": (
+                    "fixed_node_key_exact_match"
+                ),
+                "v8_8_anchor_prompt_text": (
+                    anchor_prompt_result.prompt_text
+                ),
+                "v8_8_anchor_prompt_record": dict(
+                    anchor_prompt_result.prompt_record
+                ),
+                "v8_8_anchor_provider_bridge_result": (
+                    anchor_bridge_result.to_dict()
+                    if hasattr(
+                        anchor_bridge_result,
+                        "to_dict",
+                    )
+                    else {}
+                ),
+                "v8_8_anchor_raw_text": anchor_raw_text,
+                "v8_8_anchor_parse_result": (
+                    anchor_parse_result.to_dict()
+                ),
+                "v8_8_anchor_commit_result": (
+                    anchor_commit_result.to_dict()
+                ),
+                "v8_8_germination_blocked_before_seed_call": False,
+                "v8_8_anchor_reads_bare_objective_only": True,
+                "v8_8_anchor_reads_trunk_commitments": False,
+                "v8_8_anchor_uses_similarity_search": False,
+                "v8_8_seed_decomposition_uses_similarity_search": False,
+            }
+        except Exception as exc:
             return {
                 "succeeded": False,
-                "blocking_flags": [f"prompt:{flag}" for flag in prompt_blockers],
-                "warning_flags": list(prompt_result.warning_flags),
+                "blocking_flags": [
+                    "v8_8_reasoning_anchor_germination_exception:"
+                    f"{exc}"
+                ],
+                "warning_flags": [],
                 "domains": [],
                 "raw_text": "",
-                "prompt_text": prompt_result.prompt_text,
-                "prompt_record": prompt_result.prompt_record.to_dict(),
-            }
-
-        bridge_result = call_provider_bridge(
-            prompt=prompt_result.prompt_text,
-            config=config,
-            context={
+                "prompt_text": "",
+                "prompt_record": {},
                 "v6_17_seed_decomposition": True,
-                "v5_45_decision_point": "seed_decomposition",
-                "node_id": getattr(root_node, "objective_node_id", root_node_id),
-                "node_label": getattr(root_node, "label", root_node_id),
-            },
-            prompt_ref=f"v6_17_seed_decomposition_prompt_{root_node_id}",
-            output_ref=f"v6_17_seed_decomposition_output_{root_node_id}",
-        )
-        bridge_blockers = validate_provider_bridge_result(bridge_result)
-
-        provider_result = getattr(bridge_result, "provider_result", None)
-        raw_text = (
-            _provider_result_text_for_seed(provider_result)
-            or _provider_result_text_for_seed(bridge_result)
-        )
-        domains = _parse_seed_decomposition(raw_text)
-
-        blocking_flags: list[str] = []
-        warning_flags: list[str] = list(getattr(bridge_result, "warning_flags", []) or [])
-
-        if bridge_blockers:
-            blocking_flags.extend(
-                f"bridge_validation:{flag}"
-                for flag in bridge_blockers
-            )
-
-        if getattr(bridge_result, "status", "") != CRANKSHAFT_PROVIDER_BRIDGE_STATUS_SUCCESS:
-            blocking_flags.append(
-                f"provider_bridge_status:{getattr(bridge_result, 'status', 'unknown')}"
-            )
-            blocking_flags.extend(
-                list(getattr(bridge_result, "blocking_flags", []) or [])
-            )
-
-        if len(domains) < 3:
-            blocking_flags.append("v6_17_seed_domain_count_below_3")
-
-        if len(domains) > 5:
-            blocking_flags.append("v6_17_seed_domain_count_above_5")
-
-        return {
-            "succeeded": not blocking_flags,
-            "blocking_flags": blocking_flags,
-            "warning_flags": warning_flags,
-            "domains": domains,
-            "domain_count": len(domains),
-            "raw_text": raw_text,
-            "prompt_text": prompt_result.prompt_text,
-            "prompt_record": prompt_result.prompt_record.to_dict(),
-            "provider_bridge_result": (
-                bridge_result.to_dict()
-                if hasattr(bridge_result, "to_dict")
-                else {}
-            ),
-            "v6_17_seed_decomposition": True,
-            "v8_1_3_5_germination_trim_active": False,
-            "v8_1_3_6_germination_restored": True,
-            "v8_1_3_6_seed_decomposition_target_domain_range": "3-5",
-        }
+                "v8_8_reasoning_anchor_required": True,
+                "v8_8_reasoning_anchor_established": False,
+                "v8_8_germination_blocked_before_seed_call": True,
+                "v8_8_anchor_reads_bare_objective_only": True,
+                "v8_8_anchor_reads_trunk_commitments": False,
+                "v8_8_anchor_uses_similarity_search": False,
+            }
+        finally:
+            if local_trunk_store is not None:
+                try:
+                    local_trunk_store.close()
+                except Exception:
+                    pass
 
     def _start_seed_decomposition_worker_if_needed(self) -> bool:
         root_node = self._seed_decomposition_pending_root_node()
@@ -6317,6 +9310,62 @@ class CrankshaftMainWindow(QMainWindow):
             tree=tree,
         )
 
+        reasoning_anchor_packet = (
+            self._v8_8_reasoning_anchor_packet()
+        )
+        reasoning_anchor_text = _v6_17_clean_text(
+            reasoning_anchor_packet.get(
+                "anchor_text",
+                "",
+            )
+        )
+
+        if not bool(
+            reasoning_anchor_packet.get(
+                "available",
+                False,
+            )
+        ):
+            return {
+                "succeeded": False,
+                "blocking_flags": list(
+                    reasoning_anchor_packet.get(
+                        "blocking_flags",
+                        [],
+                    )
+                    or [
+                        "v8_8_seed_conductor_anchor_unavailable"
+                    ]
+                ),
+                "warning_flags": list(
+                    reasoning_anchor_packet.get(
+                        "warning_flags",
+                        [],
+                    )
+                    or []
+                ),
+                "raw_text": "",
+                "prompt_text": "",
+                "prompt_record": {},
+                "v7_10_1_branch_existing_children_snapshots": (
+                    existing_children_snapshot
+                ),
+                "v7_10_1_prompt_flags_present": {},
+                "root_child_node_id": root_child_node_id,
+                "root_child_node_label": (
+                    root_child_node_label
+                ),
+                "ready_answer_id": ready_answer_id,
+                "seed_check_count": seed_check_count,
+                "v6_19_seed_conductor": True,
+                "v8_8_reasoning_anchor_required": True,
+                "v8_8_reasoning_anchor_present": False,
+                "v8_8_reasoning_anchor_packet": dict(
+                    reasoning_anchor_packet
+                ),
+                "v8_8_seed_provider_call_suppressed": True,
+            }
+
         prompt_result = build_seed_conductor_prompt(
             seed_node=seed_node,
             story_outline_node=story_outline_node,
@@ -6325,6 +9374,7 @@ class CrankshaftMainWindow(QMainWindow):
             seed_check_count=seed_check_count,
             artifact_type="a structured artifact",
             objective_tree=tree,
+            reasoning_anchor=reasoning_anchor_text,
         )
         prompt_blockers = validate_crankshaft_prompt_build_result(prompt_result)
 
@@ -6346,6 +9396,48 @@ class CrankshaftMainWindow(QMainWindow):
                 "v6_19_seed_conductor": True,
             }
 
+        # V8.8 diagnostic visibility:
+        # Validation succeeded, so this exact Seed WEIGH prompt contains the
+        # fixed Reasoning Anchor and is about to be sent to the provider.
+        self.v8_8_reasoning_anchor_decision_records.append(
+            {
+                "v8_8_reasoning_anchor_decision_reference": True,
+                "decision_point_type": "seed_weigh",
+                "anchor_present": bool(
+                    reasoning_anchor_text
+                ),
+                "anchor_commitment_id": _v6_17_clean_text(
+                    reasoning_anchor_packet.get(
+                        "commitment_id",
+                        "",
+                    )
+                ),
+                "anchor_text_chars": len(
+                    reasoning_anchor_text
+                ),
+                "seed_node_id": seed_node_id,
+                "story_outline_node_id": (
+                    story_outline_node_id
+                ),
+                "seed_check_count": int(
+                    seed_check_count or 0
+                ),
+                "global_step_count": int(
+                    self.global_step_count or 0
+                ),
+                "runtime_cycle_count": int(
+                    self.runtime_cycle_count or 0
+                ),
+                "prompt_validated": True,
+                "provider_call_pending": True,
+                "retrieval_mode": (
+                    "fixed_node_key_exact_match"
+                ),
+                "reads_broad_trunk": False,
+                "uses_similarity_search_for_anchor": False,
+            }
+        )
+
         bridge_result = call_provider_bridge(
             prompt=prompt_result.prompt_text,
             config=config,
@@ -6362,6 +9454,19 @@ class CrankshaftMainWindow(QMainWindow):
                 ),
                 "ready_answer_id": ready_answer_id,
                 "seed_check_count": seed_check_count,
+                "v8_8_reasoning_anchor_present": True,
+                "v8_8_reasoning_anchor_commitment_id": (
+                    reasoning_anchor_packet.get(
+                        "commitment_id",
+                        "",
+                    )
+                ),
+                "v8_8_reasoning_anchor_retrieval_mode": (
+                    "fixed_node_key_exact_match"
+                ),
+                "v8_8_seed_weigh_anchor_checked": True,
+                "v8_8_seed_reads_broad_trunk": False,
+                "v8_8_seed_uses_similarity_search_for_anchor": False,
             },
             prompt_ref=f"v6_19_seed_conductor_prompt_{seed_node_id}_{seed_check_count}",
             output_ref=f"v6_19_seed_conductor_output_{seed_node_id}_{seed_check_count}",
@@ -6436,6 +9541,26 @@ class CrankshaftMainWindow(QMainWindow):
             "ready_answer_id": ready_answer_id,
             "seed_check_count": seed_check_count,
             "v6_19_seed_conductor": True,
+            "v8_8_reasoning_anchor_required": True,
+            "v8_8_reasoning_anchor_present": True,
+            "v8_8_reasoning_anchor_text": (
+                reasoning_anchor_text
+            ),
+            "v8_8_reasoning_anchor_commitment_id": (
+                reasoning_anchor_packet.get(
+                    "commitment_id",
+                    "",
+                )
+            ),
+            "v8_8_reasoning_anchor_packet": dict(
+                reasoning_anchor_packet
+            ),
+            "v8_8_seed_weigh_anchor_checked": True,
+            "v8_8_seed_anchor_retrieval_mode": (
+                "fixed_node_key_exact_match"
+            ),
+            "v8_8_seed_anchor_reads_broad_trunk": False,
+            "v8_8_seed_anchor_uses_similarity_search": False,
         }
 
     def _apply_seed_conductor_payload(self, payload: dict[str, Any]) -> int:
@@ -9725,8 +12850,13 @@ class CrankshaftMainWindow(QMainWindow):
         if self.map_panel.selected_node_id:
             self.diagnostic_panel.select_node(self.map_panel.selected_node_id)
 
-        self.top_bar.set_agent_count(len(self.runtime_registry.states_by_node_id))
-        self.top_bar.set_step_count(self.step_carryforward_state.step_count)
+        self.top_bar.set_agent_count(
+            len(self.runtime_registry.states_by_node_id)
+        )
+        self.top_bar.set_step_count(
+            self.step_carryforward_state.step_count
+        )
+        self._sync_v8_4_canopy_action_states()
 
         if check_provider_status:
             self.refresh_provider_status_indicator(show_action=False)
@@ -9906,10 +13036,12 @@ class CrankshaftMainWindow(QMainWindow):
             self.top_bar.set_live_call_running(True)
             self.status_bar.show_running("Waiting for qwen3.")
             self.live_waiting_timer.start()
+            self._sync_v8_4_canopy_action_states()
             return
 
         self.live_waiting_timer.stop()
         self.top_bar.set_live_call_running(False)
+        self._sync_v8_4_canopy_action_states()
 
     def _update_live_waiting_indicator(self) -> None:
         if not self.live_call_running:

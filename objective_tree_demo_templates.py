@@ -155,14 +155,15 @@ def _add_leaf_candidate(
 
 def build_default_novel_objective_tree() -> ObjectiveTree:
     """
-    V6.18: Seed-node bootstrap demo tree.
+    V8.7: Seed-node bootstrap tree for the concrete Wi-Fi installation proof.
 
-    Seed is the ObjectiveTree root. Story Outline is now Seed's child and
-    retains the V6.17 seed decomposition bootstrap metadata.
+    Seed remains the ObjectiveTree root. The reasoning root now describes one
+    contained, event-driven short story so Sprout section differentiation and
+    concrete-only Core Facts can be evaluated on a clean premise.
     """
 
     tree = make_objective_tree(
-        label="Demo Template: Write a Hidden Magical School Short Story",
+        label="Demo Template: The First Wi-Fi at Hogwarts",
     )
 
     seed = tree.add_root_node(
@@ -186,12 +187,23 @@ def build_default_novel_objective_tree() -> ObjectiveTree:
 
     root = tree.add_child_node(
         parent_objective_node_id=seed.objective_node_id,
-        label="Hidden Magical School Short Story",
-        objective_field_ref="demo_hidden_magical_school_short_story_root",
+        label="The First Wi-Fi at Hogwarts",
+        objective_field_ref="demo_first_wifi_at_hogwarts_short_story_root",
         description=(
-            "Write a complete short story about a young student's first year "
-            "at a hidden magical school, where they begin to uncover a secret "
-            "tied to the school's past."
+            "Write a complete whimsical, comic, lightly mysterious short "
+            "story about a nonmagical cable technician arriving at a "
+            "traditional magical boarding school to install its first "
+            "high-speed Wi-Fi network. The staff must conceal the school's "
+            "magic while portraits, ghosts, moving staircases, and protective "
+            "wards interfere with the installation. Keep the central cast to "
+            "the technician, one curious student, one traditionalist "
+            "professor, one practical modernizing teacher or administrator, "
+            "and optionally one ghost, portrait, or creature. Keep the story "
+            "focused on this single installation event, approximately "
+            "1,500-3,000 words, with no war, prophecy, dark-lord plot, global "
+            "magical politics, sprawling curriculum, or more than five named "
+            "major characters. End with the installation event resolved and "
+            "one small mystery hook."
         ),
         status=OBJECTIVE_NODE_STATUS_ACTIVE,
         created_by=DEFAULT_NOVEL_OBJECTIVE_TREE_TEMPLATE_VERSION,
@@ -204,9 +216,9 @@ def build_default_novel_objective_tree() -> ObjectiveTree:
     root.metadata["organic_growth_enabled"] = True
     root.metadata["v6_7_root_organic_growth"] = True
     root.metadata["v6_17_seed_decomposition_pending"] = True
-    root.metadata["v8_1_3_hidden_magical_school_objective"] = True
-    root.metadata["v8_1_3_plain_single_sentence_objective"] = True
-    root.metadata["v8_1_3_named_ip_free_objective"] = True
+    root.metadata["v8_7_first_wifi_objective"] = True
+    root.metadata["v8_7_concrete_event_driven_objective"] = True
+    root.metadata["v8_7_contained_cast_and_scope"] = True
 
     validation = validate_objective_tree(tree)
 

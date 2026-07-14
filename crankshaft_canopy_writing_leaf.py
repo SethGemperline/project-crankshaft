@@ -5,6 +5,10 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Callable, Optional
 
 from crankshaft_canopy_tree import CanopyNode, CanopyTree, flatten_canopy_sequence
+from crankshaft_core_facts import (
+    detect_internal_identifier_leak,
+    get_core_facts,
+)
 from crankshaft_trunk_store import Commitment
 
 
@@ -23,11 +27,17 @@ class CanopyWritingPromptBuildResult:
     prompt_record: dict[str, Any]
     blocking_flags: list[str] = field(default_factory=list)
     warning_flags: list[str] = field(default_factory=list)
+    core_facts_commitment: Optional[Commitment] = None
     immediate_prior_commitment: Optional[Commitment] = None
     relevant_commitments: list[dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         payload = asdict(self)
+        payload["core_facts_commitment"] = (
+            asdict(self.core_facts_commitment)
+            if self.core_facts_commitment is not None
+            else None
+        )
         payload["immediate_prior_commitment"] = (
             asdict(self.immediate_prior_commitment)
             if self.immediate_prior_commitment is not None
@@ -56,6 +66,8 @@ class CanopyWritingCommitResult:
     global_sequence_index: int = -1
     text_chars: int = 0
     immediate_prior_retrievable_after_write: bool = False
+    internal_identifier_leak_detected: bool = False
+    internal_identifier_matches: list[str] = field(default_factory=list)
     commitment: Optional[Commitment] = None
     blocking_flags: list[str] = field(default_factory=list)
     warning_flags: list[str] = field(default_factory=list)
@@ -190,6 +202,21 @@ def build_canopy_writing_prompt(
     if trunk_store is None:
         blocking_flags.append("v8_3_missing_trunk_store")
 
+    core_facts_commitment = None
+
+    if trunk_store is not None:
+        try:
+            core_facts_commitment = get_core_facts(trunk_store)
+        except Exception as exc:
+            blocking_flags.append(
+                f"v8_6_core_facts_retrieval_failed:{exc}"
+            )
+
+    if core_facts_commitment is None:
+        blocking_flags.append(
+            "v8_6_missing_core_facts_commitment"
+        )
+
     immediate_prior = None
 
     if trunk_store is not None:
@@ -198,7 +225,9 @@ def build_canopy_writing_prompt(
         )
 
     if safe_global_sequence_index > 0 and immediate_prior is None:
-        blocking_flags.append("v8_3_missing_immediate_prior_for_nonzero_index")
+        blocking_flags.append(
+            "v8_3_missing_immediate_prior_for_nonzero_index"
+        )
 
     query_text = " — ".join(
         part
@@ -209,16 +238,23 @@ def build_canopy_writing_prompt(
     relevant_blocks: list[str] = []
 
     if not query_text:
-        warning_flags.append("v8_3_empty_similarity_query_text")
+        warning_flags.append(
+            "v8_3_empty_similarity_query_text"
+        )
     elif trunk_store is not None and not blocking_flags:
         try:
             query_vector = embed_callable(query_text)
             search_results = trunk_store.search_by_vector(
                 query_vector,
-                top_k=max(int(search_top_k or 0), int(top_k or 0)),
+                top_k=max(
+                    int(search_top_k or 0),
+                    int(top_k or 0),
+                ),
             )
 
-            for commitment, score in list(search_results or []):
+            for commitment, score in list(
+                search_results or []
+            ):
                 commitment_type = _clean_text(
                     getattr(commitment, "type_tag", "")
                 ) or "reasoning"
@@ -226,7 +262,12 @@ def build_canopy_writing_prompt(
                 if commitment_type != "reasoning":
                     continue
 
-                if _clean_text(getattr(commitment, "node_key", "")) == node_key:
+                if (
+                    _clean_text(
+                        getattr(commitment, "node_key", "")
+                    )
+                    == node_key
+                ):
                     continue
 
                 record = _reasoning_record(
@@ -242,10 +283,23 @@ def build_canopy_writing_prompt(
                     )
                 )
 
-                if len(relevant_blocks) >= int(top_k or V8_3_REASONING_TOP_K):
+                if (
+                    len(relevant_blocks)
+                    >= int(top_k or V8_3_REASONING_TOP_K)
+                ):
                     break
         except Exception as exc:
-            blocking_flags.append(f"v8_3_similarity_retrieval_failed:{exc}")
+            blocking_flags.append(
+                f"v8_3_similarity_retrieval_failed:{exc}"
+            )
+
+    core_facts_text = (
+        _clean_text(
+            getattr(core_facts_commitment, "text", "")
+        )
+        if core_facts_commitment is not None
+        else "[missing core facts]"
+    )
 
     if immediate_prior is None:
         prior_block = (
@@ -253,7 +307,9 @@ def build_canopy_writing_prompt(
             "continue from."
         )
     else:
-        prior_block = _clean_text(getattr(immediate_prior, "text", ""))
+        prior_block = _clean_text(
+            getattr(immediate_prior, "text", "")
+        )
 
     reasoning_block = (
         "\n\n".join(relevant_blocks).strip()
@@ -264,6 +320,13 @@ def build_canopy_writing_prompt(
     prompt_text = f"""=== SECTION TO WRITE ===
 {node_label or '[missing label]'} [{unit_type or 'missing'}] — position {safe_global_sequence_index} of {safe_total_units}
 canopy_node_id: {node_key or '[missing node id]'}
+
+=== CORE FACTS (fixed for this entire artifact) ===
+These facts apply to every section, not just this one. Do not
+contradict them. Do not drift away from what they establish.
+
+{core_facts_text}
+=== END CORE FACTS ===
 
 === IMMEDIATE PRIOR SECTION (exact predecessor) ===
 {prior_block}
@@ -284,27 +347,77 @@ Return only the prose.""".strip()
         prompt_text=prompt_text,
         prompt_record={
             "v8_3_canopy_writing_prompt": True,
+            "v8_6_core_facts_injected": (
+                core_facts_commitment is not None
+            ),
             "canopy_node_id": node_key,
             "canopy_node_label": node_label,
             "unit_type": unit_type,
-            "global_sequence_index": safe_global_sequence_index,
+            "global_sequence_index": (
+                safe_global_sequence_index
+            ),
             "total_units": safe_total_units,
             "query_text": query_text,
             "uses_similarity_search": True,
             "uses_immediate_prior_lookup": True,
-            "immediate_prior_present": immediate_prior is not None,
+            "uses_core_facts_exact_lookup": True,
+            "core_facts_retrieval_mode": (
+                "fixed_node_key_exact_match"
+            ),
+            "core_facts_present": (
+                core_facts_commitment is not None
+            ),
+            "core_facts_commitment_id": (
+                _clean_text(
+                    getattr(
+                        core_facts_commitment,
+                        "commitment_id",
+                        "",
+                    )
+                )
+                if core_facts_commitment is not None
+                else ""
+            ),
+            "core_facts_node_key": (
+                _clean_text(
+                    getattr(
+                        core_facts_commitment,
+                        "node_key",
+                        "",
+                    )
+                )
+                if core_facts_commitment is not None
+                else ""
+            ),
+            "core_facts_text": core_facts_text,
+            "core_facts_text_chars": len(
+                core_facts_text
+            ),
+            "immediate_prior_present": (
+                immediate_prior is not None
+            ),
             "immediate_prior_commitment_id": (
-                _clean_text(getattr(immediate_prior, "commitment_id", ""))
+                _clean_text(
+                    getattr(
+                        immediate_prior,
+                        "commitment_id",
+                        "",
+                    )
+                )
                 if immediate_prior is not None
                 else ""
             ),
-            "relevant_reasoning_count": len(relevant_commitments),
+            "relevant_reasoning_count": len(
+                relevant_commitments
+            ),
             "differentiated_context_blocks": True,
+            "context_block_count": 3,
             "return_only_prose": True,
             "prompt_text_chars": len(prompt_text),
         },
         blocking_flags=blocking_flags,
         warning_flags=warning_flags,
+        core_facts_commitment=core_facts_commitment,
         immediate_prior_commitment=immediate_prior,
         relevant_commitments=relevant_commitments,
     )
@@ -344,6 +457,15 @@ def write_canopy_prose_commitment(
     clean_prose = _clean_text(prose_text)
     blocking_flags: list[str] = []
 
+    internal_identifier_matches = (
+        detect_internal_identifier_leak(clean_prose)
+        if clean_prose
+        else []
+    )
+    internal_identifier_leak_detected = bool(
+        internal_identifier_matches
+    )
+
     if trunk_store is None:
         blocking_flags.append("v8_3_missing_trunk_store")
 
@@ -351,16 +473,28 @@ def write_canopy_prose_commitment(
         blocking_flags.append("v8_3_missing_canopy_node")
         node_key = ""
     else:
-        node_key = _clean_text(getattr(canopy_node, "node_id", ""))
+        node_key = _clean_text(
+            getattr(canopy_node, "node_id", "")
+        )
 
     if not clean_prose:
-        blocking_flags.append("v8_3_empty_canopy_prose_commitment")
+        blocking_flags.append(
+            "v8_3_empty_canopy_prose_commitment"
+        )
 
     if blocking_flags:
         return CanopyWritingCommitResult(
             succeeded=False,
             node_key=node_key,
-            global_sequence_index=int(global_sequence_index),
+            global_sequence_index=int(
+                global_sequence_index
+            ),
+            internal_identifier_leak_detected=(
+                internal_identifier_leak_detected
+            ),
+            internal_identifier_matches=list(
+                internal_identifier_matches
+            ),
             blocking_flags=blocking_flags,
         )
 
@@ -370,9 +504,19 @@ def write_canopy_prose_commitment(
         return CanopyWritingCommitResult(
             succeeded=False,
             node_key=node_key,
-            global_sequence_index=int(global_sequence_index),
+            global_sequence_index=int(
+                global_sequence_index
+            ),
             text_chars=len(clean_prose),
-            blocking_flags=[f"v8_3_canopy_prose_embedding_failed:{exc}"],
+            internal_identifier_leak_detected=(
+                internal_identifier_leak_detected
+            ),
+            internal_identifier_matches=list(
+                internal_identifier_matches
+            ),
+            blocking_flags=[
+                f"v8_3_canopy_prose_embedding_failed:{exc}"
+            ],
         )
 
     factory = commitment_id_factory or (
@@ -387,38 +531,72 @@ def write_canopy_prose_commitment(
         commitment_id=commitment_id,
         text=clean_prose,
         node_key=node_key,
-        depth=canopy_node_depth(canopy_tree, canopy_node),
+        depth=canopy_node_depth(
+            canopy_tree,
+            canopy_node,
+        ),
         cycle=int(cycle or 0),
         type_tag=CANOPY_PROSE_TYPE_TAG,
-        global_sequence_index=int(global_sequence_index),
+        global_sequence_index=int(
+            global_sequence_index
+        ),
         superseded_by=None,
         embedding=embedding,
     )
     trunk_store.write_commitment(commitment)
 
-    immediate_prior = trunk_store.get_immediate_prior_commitment(
-        int(global_sequence_index) + 1
+    immediate_prior = (
+        trunk_store.get_immediate_prior_commitment(
+            int(global_sequence_index) + 1
+        )
     )
     immediate_prior_retrievable = bool(
         immediate_prior is not None
-        and _clean_text(getattr(immediate_prior, "commitment_id", ""))
+        and _clean_text(
+            getattr(
+                immediate_prior,
+                "commitment_id",
+                "",
+            )
+        )
         == commitment_id
     )
+
+    warning_flags: list[str] = []
+
+    if not immediate_prior_retrievable:
+        warning_flags.append(
+            "v8_3_written_commitment_not_immediately_retrievable"
+        )
+
+    for matched_identifier in (
+        internal_identifier_matches
+    ):
+        warning_flags.append(
+            "v8_6_internal_identifier_leak_detected:"
+            f"{matched_identifier}"
+        )
 
     return CanopyWritingCommitResult(
         succeeded=True,
         commitment_id=commitment_id,
         node_key=node_key,
-        global_sequence_index=int(global_sequence_index),
+        global_sequence_index=int(
+            global_sequence_index
+        ),
         text_chars=len(clean_prose),
-        immediate_prior_retrievable_after_write=immediate_prior_retrievable,
+        immediate_prior_retrievable_after_write=(
+            immediate_prior_retrievable
+        ),
+        internal_identifier_leak_detected=(
+            internal_identifier_leak_detected
+        ),
+        internal_identifier_matches=list(
+            internal_identifier_matches
+        ),
         commitment=commitment,
         blocking_flags=[],
-        warning_flags=(
-            []
-            if immediate_prior_retrievable
-            else ["v8_3_written_commitment_not_immediately_retrievable"]
-        ),
+        warning_flags=warning_flags,
     )
 
 
@@ -496,3 +674,132 @@ def find_next_writable_canopy_position(
         blocking_flags=[],
         warning_flags=[],
     )
+
+def write_all_remaining_canopy_sections(
+    *,
+    canopy_tree: CanopyTree,
+    trunk_store: Any,
+    write_next_callable: Callable[[], dict[str, Any]],
+    progress_callback: Optional[Callable[[dict[str, Any]], None]] = None,
+) -> dict[str, Any]:
+    """
+    V8.4 bounded orchestration over the proven V8.3 single-write path.
+
+    The callable must perform exactly one existing V8.3 write attempt. This
+    function decides only whether another attempt is needed, stops loudly on
+    the first failure, and never skips or retries a failed position.
+    """
+    written: list[dict[str, Any]] = []
+    attempted_positions: set[int] = set()
+
+    while True:
+        next_position = find_next_writable_canopy_position(
+            canopy_tree=canopy_tree,
+            trunk_store=trunk_store,
+        )
+
+        if next_position.complete:
+            return {
+                "v8_4_sequential_canopy_completion": True,
+                "completed": True,
+                "written": written,
+                "written_count": len(written),
+                "failed_at": None,
+                "reason": [],
+                "blocking_flags": [],
+                "warning_flags": [],
+                "completion_position": next_position.to_dict(),
+            }
+
+        if not next_position.found or next_position.canopy_node is None:
+            blockers = list(
+                next_position.blocking_flags
+                or ["v8_4_no_next_writable_canopy_position"]
+            )
+            return {
+                "v8_4_sequential_canopy_completion": True,
+                "completed": False,
+                "written": written,
+                "written_count": len(written),
+                "failed_at": next_position.to_dict(),
+                "reason": blockers,
+                "blocking_flags": blockers,
+                "warning_flags": list(next_position.warning_flags),
+            }
+
+        position_index = int(next_position.global_sequence_index)
+
+        if position_index in attempted_positions:
+            blockers = ["v8_4_no_forward_progress_after_successful_write"]
+            return {
+                "v8_4_sequential_canopy_completion": True,
+                "completed": False,
+                "written": written,
+                "written_count": len(written),
+                "failed_at": next_position.to_dict(),
+                "reason": blockers,
+                "blocking_flags": blockers,
+                "warning_flags": [],
+            }
+
+        attempted_positions.add(position_index)
+        result = write_next_callable()
+
+        if not isinstance(result, dict):
+            blockers = ["v8_4_invalid_single_write_result"]
+            return {
+                "v8_4_sequential_canopy_completion": True,
+                "completed": False,
+                "written": written,
+                "written_count": len(written),
+                "failed_at": next_position.to_dict(),
+                "reason": blockers,
+                "blocking_flags": blockers,
+                "warning_flags": [],
+            }
+
+        if not bool(result.get("succeeded", False)):
+            blockers = list(
+                result.get("blocking_flags", [])
+                or ["v8_4_single_write_failed"]
+            )
+            return {
+                "v8_4_sequential_canopy_completion": True,
+                "completed": False,
+                "written": written,
+                "written_count": len(written),
+                "failed_at": next_position.to_dict(),
+                "failed_result": dict(result),
+                "reason": blockers,
+                "blocking_flags": blockers,
+                "warning_flags": list(
+                    result.get("warning_flags", []) or []
+                ),
+            }
+
+        try:
+            result_position = int(
+                result.get("global_sequence_index", -1)
+            )
+        except (TypeError, ValueError):
+            result_position = -1
+
+        if result_position != position_index:
+            blockers = ["v8_4_single_write_position_mismatch"]
+            return {
+                "v8_4_sequential_canopy_completion": True,
+                "completed": False,
+                "written": written,
+                "written_count": len(written),
+                "failed_at": next_position.to_dict(),
+                "failed_result": dict(result),
+                "reason": blockers,
+                "blocking_flags": blockers,
+                "warning_flags": [],
+            }
+
+        written_result = dict(result)
+        written.append(written_result)
+
+        if progress_callback is not None:
+            progress_callback(written_result)

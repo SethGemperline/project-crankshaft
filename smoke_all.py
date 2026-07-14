@@ -184,6 +184,10 @@ SMOKE_TESTS = [
     ("V8.1.3.7 stable maturity threshold lock", "v8_1_3_7_stable_maturity_lock_smoke.py"),
     ("V8.2 deterministic immediate-prior lookup", "v8_2_deterministic_immediate_prior_lookup_smoke.py"),
     ("V8.3 first canopy writing leaf", "v8_3_first_canopy_writing_leaf_smoke.py"),
+    ("V8.4 sequential canopy completion and assembly", "v8_4_sequential_canopy_completion_and_assembly_smoke.py"),
+    ("V8.6 deterministic core facts and leakage detection", "v8_6_deterministic_core_facts_and_leakage_detection_smoke.py"),
+    ("V8.7 Sprout label integrity and concrete Core Facts", "v8_7_sprout_label_integrity_and_concrete_core_facts_smoke.py"),
+    ("V8.8 root operational shape and identity anchor", "v8_8_root_operational_shape_and_identity_anchor_smoke.py"),
     ("V8-UI.1 production canopy visibility", "v8_ui_1_production_canopy_visibility_smoke.py"),
 ]
 

@@ -17,6 +17,55 @@ def _field(value: Any, field_name: str, default: Any = "") -> Any:
     return getattr(value, field_name, default)
 
 
+_INCOMPLETE_LABEL_END_WORDS = frozenset(
+    {
+        "a",
+        "an",
+        "the",
+        "and",
+        "or",
+        "but",
+        "of",
+        "at",
+        "to",
+        "for",
+        "from",
+        "in",
+        "on",
+        "into",
+        "onto",
+        "with",
+        "without",
+        "within",
+        "through",
+        "throughout",
+        "between",
+        "among",
+        "against",
+        "before",
+        "after",
+        "during",
+        "under",
+        "over",
+        "by",
+        "as",
+    }
+)
+
+
+def _label_ends_in_incomplete_phrase(label: Any) -> bool:
+    cleaned = _clean_text(label).rstrip(
+        " \t\r\n.,;:!?—–-)]}\"'"
+    )
+
+    if not cleaned:
+        return False
+
+    final_word = cleaned.split()[-1].casefold()
+
+    return final_word in _INCOMPLETE_LABEL_END_WORDS
+
+
 @dataclass(frozen=True)
 class SproutPromptBuildResult:
     prompt_text: str
@@ -119,6 +168,13 @@ of content — do not organize by topic (e.g. 'characters', 'setting',
 'themes'). Organize by where in the sequence the reader encounters it.
 Structure only. Do not write prose or content.
 
+Every UNIT and SUBUNIT label must be a complete, well-formed phrase.
+Do not end a label with an unfinished article, preposition, or
+conjunction such as 'the', 'at', 'of', 'with', or 'and'.
+
+Every UNIT and SUBUNIT line MUST end with an explicit bracketed
+unit_type. Do not omit the bracketed unit_type.
+
 Return only this format:
 SPROUT_STRUCTURE:
 UNIT: [label] [unit_type]
@@ -159,19 +215,24 @@ def _parse_label_and_unit_type(payload: str) -> tuple[str, str]:
     if cleaned.endswith("]") and "[" in cleaned:
         bracket_index = cleaned.rfind("[")
         label = _clean_text(cleaned[:bracket_index])
-        unit_type = _clean_text(cleaned[bracket_index + 1 : -1])
+        unit_type = _clean_text(
+            cleaned[bracket_index + 1 : -1]
+        )
         return label, unit_type.lower()
 
     if "|" in cleaned:
         label, unit_type = cleaned.rsplit("|", 1)
-        return _clean_text(label), _clean_text(unit_type).lower()
+        return (
+            _clean_text(label),
+            _clean_text(unit_type).lower(),
+        )
 
-    parts = cleaned.rsplit(" ", 1)
-
-    if len(parts) != 2:
-        return cleaned, ""
-
-    return _clean_text(parts[0]), _clean_text(parts[1]).lower()
+    # V8.7:
+    # Preserve the complete provider-returned label when no explicit
+    # unit-type delimiter exists. The previous fallback incorrectly
+    # stole the final word of the label and treated it as unit_type.
+    # Missing unit_type validation below will now fail loudly.
+    return cleaned, ""
 
 
 def parse_sprout_structure_response(response_text: str) -> SproutStructureParseResult:
@@ -236,26 +297,61 @@ def parse_sprout_structure_response(response_text: str) -> SproutStructureParseR
         blocking_flags.append("v8_1_missing_sprout_structure_units")
 
     for unit_index, unit in enumerate(units, start=1):
-        if not _clean_text(unit.get("label", "")):
-            blocking_flags.append(f"v8_1_unit_{unit_index}_missing_label")
+        unit_label = _clean_text(
+            unit.get("label", "")
+        )
+
+        if not unit_label:
+            blocking_flags.append(
+                f"v8_1_unit_{unit_index}_missing_label"
+            )
+        elif _label_ends_in_incomplete_phrase(
+            unit_label
+        ):
+            blocking_flags.append(
+                f"v8_7_unit_{unit_index}_incomplete_label"
+            )
 
         if not _clean_text(unit.get("unit_type", "")):
-            blocking_flags.append(f"v8_1_unit_{unit_index}_missing_unit_type")
+            blocking_flags.append(
+                f"v8_1_unit_{unit_index}_missing_unit_type"
+            )
 
         subunits = list(unit.get("subunits", []) or [])
 
         if not subunits:
             blocking_flags.append(f"v8_1_unit_{unit_index}_missing_subunits")
 
-        for subunit_index, subunit in enumerate(subunits, start=1):
-            if not _clean_text(subunit.get("label", "")):
+        for subunit_index, subunit in enumerate(
+            subunits,
+            start=1,
+        ):
+            subunit_label = _clean_text(
+                subunit.get("label", "")
+            )
+
+            if not subunit_label:
                 blocking_flags.append(
-                    f"v8_1_unit_{unit_index}_subunit_{subunit_index}_missing_label"
+                    "v8_1_unit_"
+                    f"{unit_index}_subunit_"
+                    f"{subunit_index}_missing_label"
+                )
+            elif _label_ends_in_incomplete_phrase(
+                subunit_label
+            ):
+                blocking_flags.append(
+                    "v8_7_unit_"
+                    f"{unit_index}_subunit_"
+                    f"{subunit_index}_incomplete_label"
                 )
 
-            if not _clean_text(subunit.get("unit_type", "")):
+            if not _clean_text(
+                subunit.get("unit_type", "")
+            ):
                 blocking_flags.append(
-                    f"v8_1_unit_{unit_index}_subunit_{subunit_index}_missing_unit_type"
+                    "v8_1_unit_"
+                    f"{unit_index}_subunit_"
+                    f"{subunit_index}_missing_unit_type"
                 )
 
     if blocking_flags:

@@ -767,6 +767,142 @@ def _v7_5_retrieval_block_lines(
     return lines
 
 
+def _v8_8_reasoning_anchor_from_retrieval_packet(
+    retrieval_packet: Any,
+) -> dict[str, Any]:
+    """
+    V8.8: Read the fixed Reasoning Anchor carried alongside the existing
+    leaf retrieval packet.
+
+    This helper performs no trunk read and no similarity search. The caller
+    is responsible for obtaining the one exact-key record and placing it in
+    the packet before prompt construction.
+    """
+    if not isinstance(retrieval_packet, dict):
+        return {
+            "declared": False,
+            "required": False,
+            "available": False,
+            "anchor_text": "",
+            "commitment_id": "",
+            "blocking_flags": [],
+        }
+
+    declared = bool(
+        "v8_8_reasoning_anchor_required"
+        in retrieval_packet
+        or "v8_8_reasoning_anchor_packet"
+        in retrieval_packet
+        or "v8_8_reasoning_anchor_text"
+        in retrieval_packet
+    )
+    required = bool(
+        retrieval_packet.get(
+            "v8_8_reasoning_anchor_required",
+            False,
+        )
+    )
+
+    raw_anchor_packet = retrieval_packet.get(
+        "v8_8_reasoning_anchor_packet",
+        {},
+    )
+
+    if not isinstance(raw_anchor_packet, dict):
+        raw_anchor_packet = {}
+
+    anchor_text = _clean_text(
+        retrieval_packet.get(
+            "v8_8_reasoning_anchor_text",
+            "",
+        )
+        or raw_anchor_packet.get(
+            "anchor_text",
+            "",
+        )
+    )
+    commitment_id = _clean_text(
+        retrieval_packet.get(
+            "v8_8_reasoning_anchor_commitment_id",
+            "",
+        )
+        or raw_anchor_packet.get(
+            "commitment_id",
+            "",
+        )
+    )
+    packet_available = bool(
+        retrieval_packet.get(
+            "v8_8_reasoning_anchor_present",
+            False,
+        )
+        or raw_anchor_packet.get(
+            "available",
+            False,
+        )
+    )
+    available = bool(
+        anchor_text
+        and packet_available
+    )
+
+    blocking_flags = [
+        _clean_text(flag)
+        for flag in list(
+            raw_anchor_packet.get(
+                "blocking_flags",
+                [],
+            )
+            or []
+        )
+        if _clean_text(flag)
+    ]
+
+    if required and not available:
+        if not blocking_flags:
+            blocking_flags.append(
+                "v8_8_leaf_reasoning_anchor_unavailable"
+            )
+
+    return {
+        "declared": declared,
+        "required": required,
+        "available": available,
+        "anchor_text": (
+            anchor_text
+            if available
+            else ""
+        ),
+        "commitment_id": commitment_id,
+        "blocking_flags": blocking_flags,
+    }
+
+
+def _v8_8_reasoning_anchor_block_lines(
+    anchor_text: str,
+) -> list[str]:
+    cleaned_anchor_text = _clean_text(
+        anchor_text
+    )
+
+    if not cleaned_anchor_text:
+        return []
+
+    return [
+        "",
+        "=== REASONING ANCHOR "
+        "(fixed for this entire run) ===",
+        "This applies to every leaf, not just this one.",
+        "Do not invent, rename, or alter an identity element",
+        "already decided here.",
+        "Let your reasoning serve the operational shape stated",
+        "below rather than exploring interesting tangents from it.",
+        "",
+        cleaned_anchor_text,
+        "=== END REASONING ANCHOR ===",
+    ]
+
+
 def _common_blockers(node: Any) -> list[str]:
     blockers: list[str] = []
 
@@ -815,9 +951,58 @@ def build_leaf_execution_prompt(
     if not cleaned_context:
         warnings.append("missing_parent_context")
 
-    cleaned_artifact_type = _clean_text(artifact_type)
-    retrieval_block_lines = _v7_5_retrieval_block_lines(retrieval_packet)
-    retrieval_items = _v7_5_retrieval_items_from_packet(retrieval_packet)
+    cleaned_artifact_type = _clean_text(
+        artifact_type
+    )
+    retrieval_block_lines = (
+        _v7_5_retrieval_block_lines(
+            retrieval_packet
+        )
+    )
+    retrieval_items = (
+        _v7_5_retrieval_items_from_packet(
+            retrieval_packet
+        )
+    )
+    reasoning_anchor_details = (
+        _v8_8_reasoning_anchor_from_retrieval_packet(
+            retrieval_packet
+        )
+    )
+    reasoning_anchor_text = _clean_text(
+        reasoning_anchor_details.get(
+            "anchor_text",
+            "",
+        )
+    )
+    reasoning_anchor_block_lines = (
+        _v8_8_reasoning_anchor_block_lines(
+            reasoning_anchor_text
+        )
+    )
+
+    if (
+        reasoning_anchor_details.get(
+            "required",
+            False,
+        )
+        and not reasoning_anchor_details.get(
+            "available",
+            False,
+        )
+    ):
+        blockers.extend(
+            list(
+                reasoning_anchor_details.get(
+                    "blocking_flags",
+                    [],
+                )
+                or [
+                    "v8_8_leaf_reasoning_anchor_unavailable"
+                ]
+            )
+        )
+
     prompt_visible_label = _node_prompt_label(node)
     parent_prompt_visible_label = _parent_node_prompt_label(parent_node)
 
@@ -829,8 +1014,8 @@ def build_leaf_execution_prompt(
         f"Your task: {cleaned_task or prompt_visible_label}",
         f"Context from your parent: {cleaned_context or '[none provided]'}",
         *retrieval_block_lines,
+        *reasoning_anchor_block_lines,
     ]
-
     if cleaned_artifact_type:
         prompt_lines.extend(
             [
@@ -876,8 +1061,48 @@ def build_leaf_execution_prompt(
             "v7_5_retrieval_packet_supported": True,
             "v7_5_retrieval_block_included": bool(retrieval_block_lines),
             "v7_5_retrieved_count": len(retrieval_items),
-            "v7_7_coherence_guard_included": bool(retrieval_block_lines),
+            "v7_7_coherence_guard_included": bool(
+                retrieval_block_lines
+            ),
             "v8_1_2_no_self_heading_instruction": True,
+            "v8_8_reasoning_anchor_packet_declared": bool(
+                reasoning_anchor_details.get(
+                    "declared",
+                    False,
+                )
+            ),
+            "v8_8_reasoning_anchor_required": bool(
+                reasoning_anchor_details.get(
+                    "required",
+                    False,
+                )
+            ),
+            "v8_8_reasoning_anchor_present": bool(
+                reasoning_anchor_details.get(
+                    "available",
+                    False,
+                )
+            ),
+            "v8_8_reasoning_anchor_chars": len(
+                reasoning_anchor_text
+            ),
+            "v8_8_reasoning_anchor_commitment_id": (
+                reasoning_anchor_details.get(
+                    "commitment_id",
+                    "",
+                )
+            ),
+            "v8_8_leaf_anchor_checked": bool(
+                reasoning_anchor_details.get(
+                    "available",
+                    False,
+                )
+            ),
+            "v8_8_leaf_anchor_hard_constraint": bool(
+                reasoning_anchor_block_lines
+            ),
+            "v8_8_leaf_anchor_reads_broad_trunk": False,
+            "v8_8_leaf_anchor_uses_similarity_search": False,
         },
     )
 
@@ -1443,12 +1668,17 @@ def build_seed_conductor_prompt(
     seed_check_count: int = 0,
     artifact_type: str = "",
     objective_tree: Any = None,
+    reasoning_anchor: str = "",
 ) -> CrankshaftPromptBuildResult:
     """
     V6.19: Build the Seed conductor growth prompt.
 
+    V8.8: The caller may supply the single fixed Reasoning Anchor so every
+    Seed WEIGH decision can compare proposed growth against the deliverable's
+    operational shape and tree-wide identity decisions.
+
     This is a prompt-build-only function. It does not call the provider,
-    parse output, or mutate ObjectiveTree structure.
+    parse output, read the trunk, or mutate ObjectiveTree structure.
     """
     blockers: list[str] = []
     warnings: list[str] = []
@@ -1466,10 +1696,23 @@ def build_seed_conductor_prompt(
     if not child_nodes:
         blockers.append("missing_story_outline_child_nodes")
 
-    cleaned_artifact_type = _clean_text(artifact_type) or "a structured artifact"
-    safe_seed_check_count = _safe_int(seed_check_count, fallback=0)
+    cleaned_artifact_type = (
+        _clean_text(artifact_type)
+        or "a structured artifact"
+    )
+    cleaned_reasoning_anchor = _clean_text(
+        reasoning_anchor
+    )
+    safe_seed_check_count = _safe_int(
+        seed_check_count,
+        fallback=0,
+    )
 
-    seed_label = _node_label(seed_node) if seed_node is not None else "Seed"
+    seed_label = (
+        _node_label(seed_node)
+        if seed_node is not None
+        else "Seed"
+    )
     story_outline_label = (
         _node_label(story_outline_node)
         if story_outline_node is not None
@@ -1481,11 +1724,24 @@ def build_seed_conductor_prompt(
         child_contribution_index=child_contribution_index,
         objective_tree=objective_tree,
     )
-    maturity_visibility_lines = _seed_conductor_root_maturity_visibility_lines(
-        story_outline_node=story_outline_node,
-        child_nodes=child_nodes,
-        objective_tree=objective_tree,
+    maturity_visibility_lines = (
+        _seed_conductor_root_maturity_visibility_lines(
+            story_outline_node=story_outline_node,
+            child_nodes=child_nodes,
+            objective_tree=objective_tree,
+        )
     )
+
+    reasoning_anchor_lines: list[str] = []
+
+    if cleaned_reasoning_anchor:
+        reasoning_anchor_lines = [
+            "",
+            "=== REASONING ANCHOR "
+            "(fixed for this entire run) ===",
+            cleaned_reasoning_anchor,
+            "=== END REASONING ANCHOR ===",
+        ]
 
     prompt_lines = [
         "You are the Seed conductor for an objective hierarchy. /no_think",
@@ -1510,6 +1766,7 @@ def build_seed_conductor_prompt(
         *tree_state_lines,
         "",
         *maturity_visibility_lines,
+        *reasoning_anchor_lines,
         "",
         "=== DIAGNOSTIC REASONING ===","Direct children of Story Outline:",
         *tree_state_lines,
@@ -1527,6 +1784,12 @@ def build_seed_conductor_prompt(
         "",
         "3. WEIGH: For the branch you are evaluating, consider these three",
         "   outcomes IN THIS ORDER. Do not skip to WIDEN by default.",
+        "   When weighing MATURE, SUBDIVIDE_EXISTING_CHILD, or WIDEN,",
+        "   consider whether the branch is serving the operational shape",
+        "   in the fixed Reasoning Anchor or has drifted into exploration",
+        "   that does not help produce the intended deliverable.",
+        "   Do not invent or alter identity elements already decided in",
+        "   the fixed Reasoning Anchor.",
         "",
         "  (a) MATURE — Look at this branch's existing_children (listed",
         "  above). Do they already adequately cover what this branch of",
@@ -1658,6 +1921,23 @@ def build_seed_conductor_prompt(
             "v7_15_seed_prompt_exposes_local_branch_mature": True,
             "v7_15_seed_prompt_exposes_recursive_tree_mature": True,
             "v7_15_seed_prompt_recursive_maturity_informational_only": True,
+            "v8_8_reasoning_anchor_supported": True,
+            "v8_8_reasoning_anchor_present": bool(
+                cleaned_reasoning_anchor
+            ),
+            "v8_8_reasoning_anchor_chars": len(
+                cleaned_reasoning_anchor
+            ),
+            "v8_8_reasoning_anchor_retrieval_mode": (
+                "caller_supplied_fixed_key_record"
+                if cleaned_reasoning_anchor
+                else "not_supplied"
+            ),
+            "v8_8_seed_weigh_anchor_checked": bool(
+                cleaned_reasoning_anchor
+            ),
+            "v8_8_seed_anchor_reads_broad_trunk": False,
+            "v8_8_seed_anchor_uses_similarity_search": False,
         },
     )
 
@@ -1671,40 +1951,109 @@ def build_seed_decomposition_prompt(
     *,
     node: Any,
     artifact_type: str = "",
+    reasoning_anchor: str = "",
 ) -> CrankshaftPromptBuildResult:
     """
     V6.17: Build the one-time root seed decomposition prompt.
 
+    V8.8: When the fixed reasoning anchor is available, germination must
+    organize its initial domains around the deliverable's operational shape
+    and stable identity decisions instead of defaulting to open-ended topic
+    exploration.
+
     This is a prompt-build-only function. It does not call the provider,
-    parse output, or mutate ObjectiveTree structure.
+    parse output, read the trunk, or mutate ObjectiveTree structure.
     """
     blockers = _common_blockers(node)
+    warnings: list[str] = []
 
     node_label = _node_label(node)
     node_description = _node_description(node) or node_label
-    artifact_hint = _clean_text(artifact_type) or "a structured artifact"
+    artifact_hint = (
+        _clean_text(artifact_type)
+        or "a structured artifact"
+    )
+    cleaned_reasoning_anchor = _clean_text(
+        reasoning_anchor
+    )
+
+    if not cleaned_reasoning_anchor:
+        warnings.append(
+            "v8_8_reasoning_anchor_not_supplied_to_"
+            "seed_decomposition"
+        )
+
+    reasoning_anchor_lines: list[str] = []
+
+    if cleaned_reasoning_anchor:
+        reasoning_anchor_lines = [
+            "",
+            "=== REASONING ANCHOR "
+            "(fixed for this entire run) ===",
+            "This anchor was derived once from the bare objective.",
+            "Use it to shape the initial reasoning domains.",
+            "Do not replace its operational sequence with merely",
+            "interesting topics, themes, or areas of exploration.",
+            "Do not invent identity elements already decided here.",
+            "",
+            cleaned_reasoning_anchor,
+            "=== END REASONING ANCHOR ===",
+        ]
 
     # V8.1.3.6:
     # Restore natural Seed germination breadth after the temporary V8.1.3.5
     # 2-3 trim proved to add uncertainty without fixing the routing seam.
+    #
+    # V8.8:
+    # The breadth remains 3-5, but the decomposition now serves the
+    # objective-specific operational shape instead of conceptual exploration.
     prompt_lines = [
         "You are a reasoning agent within an objective hierarchy. /no_think",
-        "Respond with exactly one section: SEED_DECOMPOSITION: [your domains]",
+        (
+            "Respond with exactly one section: "
+            "SEED_DECOMPOSITION: [your domains]"
+        ),
         "",
         "=== YOUR OBJECTIVE ===",
         f"Agent: {node_label}",
         f"Objective: {node_description}",
         f"You will produce: {artifact_hint}",
+        *reasoning_anchor_lines,
         "",
         "=== YOUR TASK ===",
-        "Identify the 3 to 5 primary domains needed to address this objective.",
-        "Each domain should be a distinct area of work — not a step, not a subtask,",
-        "but a genuine conceptual area that requires its own dedicated reasoning.",
-        "Do not produce content. Produce structure only.",
+        (
+            "Identify the 3 to 5 primary domains needed to address this objective."
+        ),
+        (
+            "Choose those domains so they collectively organize the concrete "
+            "operational shape above and the work required to produce the "
+            "intended deliverable."
+        ),
+        (
+            "Do not default to broad thematic categories or merely "
+            "interesting aspects of the topic."
+        ),
+        (
+            "Choose domains that collectively organize the concrete "
+            "events, decisions, steps, dependencies, or responsibilities "
+            "the deliverable actually requires."
+        ),
+        (
+            "Each domain should own a distinct portion of that necessary "
+            "work and should help move the objective toward completion."
+        ),
+        (
+            "The full set of domains must cover the operational sequence "
+            "and honor every identity decision in the fixed anchor."
+        ),
+        "Do not produce finished content. Produce structure only.",
         "",
         "For each domain provide:",
         "DOMAIN: [short label]",
-        "PURPOSE: [one sentence — what this domain covers and why it is needed]",
+        (
+            "PURPOSE: [one sentence explaining what necessary part of "
+            "the operational shape this domain owns]"
+        ),
         "",
         "SEED_DECOMPOSITION: [list your domains below]",
     ]
@@ -1717,10 +2066,13 @@ def build_seed_decomposition_prompt(
         parent_node=None,
         task_description=node_description,
         parent_context="",
-        expected_output_section=CRANKSHAFT_PROMPT_SECTION_SEED_DECOMPOSITION,
+        expected_output_section=(
+            CRANKSHAFT_PROMPT_SECTION_SEED_DECOMPOSITION
+        ),
         structured_output_required=True,
         thinking_mode_disabled=True,
         prompt_text=prompt_text,
+        warning_flags=warnings,
         blocking_flags=blockers,
         metadata={
             "v6_17_seed_decomposition_prompt": True,
@@ -1731,14 +2083,36 @@ def build_seed_decomposition_prompt(
             "v8_1_3_5_germination_trim_active": False,
             "v8_1_3_6_germination_restored": True,
             "v8_1_3_6_germination_restore_reason": (
-                "restore_natural_seed_breadth_after_recursive_pending_depth_repair"
+                "restore_natural_seed_breadth_after_"
+                "recursive_pending_depth_repair"
             ),
+            "v8_8_reasoning_anchor_supported": True,
+            "v8_8_reasoning_anchor_present": bool(
+                cleaned_reasoning_anchor
+            ),
+            "v8_8_reasoning_anchor_chars": len(
+                cleaned_reasoning_anchor
+            ),
+            "v8_8_reasoning_anchor_read_mode": (
+                "caller_supplied_fixed_anchor"
+                if cleaned_reasoning_anchor
+                else "not_supplied"
+            ),
+            "v8_8_seed_decomposition_operationally_shaped": bool(
+                cleaned_reasoning_anchor
+            ),
+            "v8_8_seed_decomposition_identity_anchored": bool(
+                cleaned_reasoning_anchor
+            ),
+            "v8_8_seed_decomposition_reads_trunk": False,
+            "v8_8_seed_decomposition_uses_similarity_search": False,
         },
     )
 
     return _result(
         prompt_text=prompt_text,
         prompt_record=prompt_record,
+        warning_flags=warnings,
         blocking_flags=blockers,
     )
 

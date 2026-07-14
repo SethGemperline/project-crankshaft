@@ -225,6 +225,128 @@ class TrunkStore:
         self._connection.commit()
         return commitment.commitment_id
 
+    def write_commitment_superseding_active(
+        self,
+        *,
+        commitment: Commitment,
+        active_node_key: str,
+        active_type_tag: str,
+    ) -> list[str]:
+        """
+        Atomically write one replacement commitment and supersede every
+        previously active commitment at the same exact node key and type tag.
+
+        V8.6 uses this for the single standing core_facts record.
+        """
+        node_key = str(active_node_key or "").strip()
+        type_tag = str(active_type_tag or "").strip()
+        new_commitment_id = str(
+            commitment.commitment_id or ""
+        ).strip()
+
+        if not node_key:
+            raise ValueError(
+                "Supersession requires a non-empty active_node_key."
+            )
+
+        if not type_tag:
+            raise ValueError(
+                "Supersession requires a non-empty active_type_tag."
+            )
+
+        if not new_commitment_id:
+            raise ValueError(
+                "Supersession requires a non-empty commitment_id."
+            )
+
+        if str(commitment.node_key or "").strip() != node_key:
+            raise ValueError(
+                "Replacement commitment node_key does not match "
+                "active_node_key."
+            )
+
+        if str(commitment.type_tag or "").strip() != type_tag:
+            raise ValueError(
+                "Replacement commitment type_tag does not match "
+                "active_type_tag."
+            )
+
+        if commitment.superseded_by is not None:
+            raise ValueError(
+                "Replacement commitment must be active when written."
+            )
+
+        cursor = self._connection.execute(
+            """
+            SELECT commitment_id
+            FROM commitments
+            WHERE node_key = ?
+              AND type_tag = ?
+              AND superseded_by IS NULL
+            ORDER BY cycle ASC, commitment_id ASC
+            """,
+            (
+                node_key,
+                type_tag,
+            ),
+        )
+        superseded_commitment_ids = [
+            str(row["commitment_id"])
+            for row in cursor.fetchall()
+        ]
+
+        with self._connection:
+            self._connection.execute(
+                """
+                INSERT INTO commitments (
+                    commitment_id,
+                    text,
+                    node_key,
+                    depth,
+                    cycle,
+                    type_tag,
+                    global_sequence_index,
+                    superseded_by,
+                    embedding
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    new_commitment_id,
+                    commitment.text,
+                    node_key,
+                    int(commitment.depth),
+                    int(commitment.cycle),
+                    type_tag,
+                    (
+                        int(commitment.global_sequence_index)
+                        if commitment.global_sequence_index is not None
+                        else None
+                    ),
+                    None,
+                    self._encode_embedding(commitment.embedding),
+                ),
+            )
+
+            self._connection.execute(
+                """
+                UPDATE commitments
+                SET superseded_by = ?
+                WHERE node_key = ?
+                  AND type_tag = ?
+                  AND superseded_by IS NULL
+                  AND commitment_id <> ?
+                """,
+                (
+                    new_commitment_id,
+                    node_key,
+                    type_tag,
+                    new_commitment_id,
+                ),
+            )
+
+        return superseded_commitment_ids
+
     def read_by_node_key(self, node_key: str) -> list[Commitment]:
         cursor = self._connection.execute(
             """
