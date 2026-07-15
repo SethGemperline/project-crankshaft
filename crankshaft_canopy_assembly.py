@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any, Optional
 
 from crankshaft_canopy_tree import CanopyNode, CanopyTree, flatten_canopy_sequence
+from crankshaft_core_facts import detect_internal_identifier_leak
 
 
 CANOPY_PROSE_TYPE_TAG = "canopy_prose"
@@ -10,6 +11,30 @@ CANOPY_PROSE_TYPE_TAG = "canopy_prose"
 
 class IncompleteCanopyError(RuntimeError):
     """Raised when deterministic assembly finds an unwritten canopy leaf."""
+
+
+def strip_internal_identifiers_for_export(
+    text: str,
+) -> tuple[str, list[str]]:
+    """
+    V8.9 export-only internal-identifier stripping.
+
+    Uses the unchanged V8.6 narrow detector. Stored canopy commitments are
+    never edited; callers apply this only to the assembled reader-facing copy.
+    """
+    source_text = str(text or "")
+    matches = detect_internal_identifier_leak(
+        source_text
+    )
+    cleaned_text = source_text
+
+    for matched_text in matches:
+        cleaned_text = cleaned_text.replace(
+            matched_text,
+            "",
+        )
+
+    return cleaned_text, list(matches)
 
 
 def _active_canopy_commitment_for_leaf(

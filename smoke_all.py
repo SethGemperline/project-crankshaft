@@ -188,6 +188,7 @@ SMOKE_TESTS = [
     ("V8.6 deterministic core facts and leakage detection", "v8_6_deterministic_core_facts_and_leakage_detection_smoke.py"),
     ("V8.7 Sprout label integrity and concrete Core Facts", "v8_7_sprout_label_integrity_and_concrete_core_facts_smoke.py"),
     ("V8.8 root operational shape and identity anchor", "v8_8_root_operational_shape_and_identity_anchor_smoke.py"),
+    ("V8.9 deep-pending routing aging and export stripping", "v8_9_deep_pending_routing_aging_and_export_stripping_smoke.py"),
     ("V8-UI.1 production canopy visibility", "v8_ui_1_production_canopy_visibility_smoke.py"),
 ]
 

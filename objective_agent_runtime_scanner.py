@@ -95,6 +95,17 @@ ORGANIC_GROWTH_CONTEXT_CAP_CHARS: int = 2000
 # Stored on node metadata; no new persistence layer.
 V7_12_LAST_ROUTED_GLOBAL_STEP_METADATA_KEY = "v7_12_last_routed_global_step"
 
+# V8.9: Absolute routing wait-time aging.
+#
+# A node that waits longer than a normal rotation may rise above ordinary
+# CONTRIBUTED-tier churn. The ceiling remains rank 3, so aging can never
+# outrank ACTIVE (rank 1) or PENDING_DEPTH (rank 2).
+V8_9_ROUTING_AGE_ORIGIN_GLOBAL_STEP_METADATA_KEY = (
+    "v8_9_routing_age_origin_global_step"
+)
+V8_9_ROUTING_AGING_ESCALATION_THRESHOLD_STEPS: int = 24
+V8_9_ROUTING_AGED_PRIORITY_CEILING: int = 3
+
 # V7.13: Chainmail load cap for per-branch direct children.
 BRANCH_WIDTH_CAP: int = 6
 
@@ -744,6 +755,80 @@ def _v7_12_last_routed_global_step(node: Any) -> int:
     )
 
 
+def _v8_9_routing_age_origin_global_step(
+    *,
+    node: Any,
+    current_global_step_count: Any,
+) -> tuple[int, str]:
+    """
+    Resolve the point from which this node's current routing wait began.
+
+    Last route is authoritative when available. Before the first route, use
+    existing creation-step metadata when present. Older nodes without such
+    metadata receive a stable first-observation origin so their wait can begin
+    accumulating without requiring a new persistence layer.
+    """
+    last_routed_global_step = (
+        _v7_12_last_routed_global_step(node)
+    )
+
+    if last_routed_global_step >= 0:
+        return (
+            last_routed_global_step,
+            "last_routed_global_step",
+        )
+
+    metadata = _v6_22_node_metadata_ref(node)
+
+    candidate_creation_keys = [
+        V8_9_ROUTING_AGE_ORIGIN_GLOBAL_STEP_METADATA_KEY,
+        "created_global_step",
+        "creation_global_step",
+        "node_created_global_step",
+        "v6_17_created_global_step",
+        "v6_19_created_global_step",
+        "v7_11_created_global_step",
+    ]
+
+    for metadata_key in candidate_creation_keys:
+        candidate_step = _v7_12_safe_int(
+            metadata.get(metadata_key, None),
+            fallback=-1,
+        )
+
+        if candidate_step < 0:
+            continue
+
+        metadata[
+            V8_9_ROUTING_AGE_ORIGIN_GLOBAL_STEP_METADATA_KEY
+        ] = candidate_step
+        metadata[
+            "v8_9_routing_age_origin_source"
+        ] = metadata_key
+
+        return candidate_step, metadata_key
+
+    resolved_current_step = _v7_12_safe_int(
+        current_global_step_count,
+        fallback=-1,
+    )
+
+    if resolved_current_step < 0:
+        return -1, "unavailable"
+
+    metadata[
+        V8_9_ROUTING_AGE_ORIGIN_GLOBAL_STEP_METADATA_KEY
+    ] = resolved_current_step
+    metadata[
+        "v8_9_routing_age_origin_source"
+    ] = "first_priority_observation"
+
+    return (
+        resolved_current_step,
+        "first_priority_observation",
+    )
+
+
 def _v7_12_int_field_from_object(value: Any, field_names: list[str]) -> int:
     if value is None:
         return -1
@@ -1172,6 +1257,129 @@ def _v6_22_contextual_child_priority_record(
     return updated_record
 
 
+def _v8_9_apply_routing_aging(
+    *,
+    priority_record: dict[str, Any],
+    node: Any,
+    current_global_step_count: Any,
+) -> dict[str, Any]:
+    """
+    Layer bounded wait-time aging over the completed V6.22 priority record.
+
+    Aging may promote stale ordinary work to rank 3 and may break rank-3 ties
+    ahead of unaged churn. It never promotes anything above ACTIVE rank 1 or
+    PENDING_DEPTH rank 2.
+    """
+    updated_record = dict(priority_record)
+
+    current_global_step = _v7_12_safe_int(
+        current_global_step_count,
+        fallback=-1,
+    )
+    wait_origin_global_step, wait_origin_source = (
+        _v8_9_routing_age_origin_global_step(
+            node=node,
+            current_global_step_count=current_global_step,
+        )
+    )
+
+    wait_steps = 0
+
+    if (
+        current_global_step >= 0
+        and wait_origin_global_step >= 0
+    ):
+        wait_steps = max(
+            0,
+            current_global_step - wait_origin_global_step,
+        )
+
+    base_priority_rank = _v7_12_safe_int(
+        updated_record.get(
+            "routing_priority_rank",
+            99,
+        ),
+        fallback=99,
+    )
+    base_priority_label = _clean_text(
+        updated_record.get(
+            "routing_priority_label",
+            "",
+        )
+    )
+
+    aging_eligible = bool(
+        base_priority_rank
+        >= V8_9_ROUTING_AGED_PRIORITY_CEILING
+    )
+    aging_applied = bool(
+        aging_eligible
+        and current_global_step >= 0
+        and wait_origin_global_step >= 0
+        and wait_steps
+        > V8_9_ROUTING_AGING_ESCALATION_THRESHOLD_STEPS
+    )
+
+    effective_priority_rank = base_priority_rank
+
+    if aging_applied:
+        effective_priority_rank = min(
+            base_priority_rank,
+            V8_9_ROUTING_AGED_PRIORITY_CEILING,
+        )
+
+    updated_record[
+        "v8_9_routing_aging_checked"
+    ] = True
+    updated_record[
+        "v8_9_routing_aging_eligible"
+    ] = aging_eligible
+    updated_record[
+        "v8_9_routing_aging_applied"
+    ] = aging_applied
+    updated_record[
+        "v8_9_routing_wait_origin_global_step"
+    ] = wait_origin_global_step
+    updated_record[
+        "v8_9_routing_wait_origin_source"
+    ] = wait_origin_source
+    updated_record[
+        "v8_9_routing_current_global_step"
+    ] = current_global_step
+    updated_record[
+        "v8_9_routing_wait_steps"
+    ] = wait_steps
+    updated_record[
+        "v8_9_routing_aging_threshold_steps"
+    ] = (
+        V8_9_ROUTING_AGING_ESCALATION_THRESHOLD_STEPS
+    )
+    updated_record[
+        "v8_9_routing_aged_priority_ceiling"
+    ] = V8_9_ROUTING_AGED_PRIORITY_CEILING
+    updated_record[
+        "v8_9_base_routing_priority_rank"
+    ] = base_priority_rank
+    updated_record[
+        "v8_9_base_routing_priority_label"
+    ] = base_priority_label
+    updated_record[
+        "v8_9_effective_routing_priority_rank"
+    ] = effective_priority_rank
+    updated_record[
+        "routing_priority_rank"
+    ] = effective_priority_rank
+
+    if aging_applied:
+        updated_record[
+            "routing_priority_label"
+        ] = (
+            f"aged_{base_priority_label or 'ordinary'}"
+        )
+
+    return updated_record
+
+
 def _v6_22_sequential_sweep_in_progress(
     *,
     spread_routing_mode: str = "",
@@ -1208,20 +1416,43 @@ def _v6_22_order_child_nodes_for_routing(
     spread_target_children: Optional[list[str]] = None,
     spread_completed_children: Optional[list[str]] = None,
     spread_cycle_complete: bool = False,
+    current_global_step_count: Any = -1,
 ) -> tuple[list[Any], list[dict[str, Any]], bool]:
     child_nodes = list(child_nodes or [])
 
-    priority_records = [
-        _v6_22_contextual_child_priority_record(
-            priority_record=_v6_22_branch_routing_priority_record(
-                node=child_node,
-                objective_tree=objective_tree,
-                original_index=index,
+    resolved_current_global_step = (
+        _v7_12_resolve_current_route_global_step(
+            current_global_step_count=(
+                current_global_step_count
             ),
-            owner_node=owner_node,
             objective_tree=objective_tree,
+            child_nodes=child_nodes,
         )
-        for index, child_node in enumerate(child_nodes)
+    )
+
+    priority_records = [
+        _v8_9_apply_routing_aging(
+            priority_record=(
+                _v6_22_contextual_child_priority_record(
+                    priority_record=(
+                        _v6_22_branch_routing_priority_record(
+                            node=child_node,
+                            objective_tree=objective_tree,
+                            original_index=index,
+                        )
+                    ),
+                    owner_node=owner_node,
+                    objective_tree=objective_tree,
+                )
+            ),
+            node=child_node,
+            current_global_step_count=(
+                resolved_current_global_step
+            ),
+        )
+        for index, child_node in enumerate(
+            child_nodes
+        )
     ]
 
     if _v6_22_sequential_sweep_in_progress(
@@ -1235,17 +1466,57 @@ def _v6_22_order_child_nodes_for_routing(
     ordered_pairs = sorted(
         zip(child_nodes, priority_records),
         key=lambda pair: (
-            int(pair[1].get("routing_priority_rank", 99) or 99),
-            int(pair[1].get("last_routed_global_step", -1)),
-            int(pair[1].get("original_index", 0) or 0),
+            int(
+                pair[1].get(
+                    "routing_priority_rank",
+                    99,
+                )
+                or 99
+            ),
+            (
+                0
+                if bool(
+                    pair[1].get(
+                        "v8_9_routing_aging_applied",
+                        False,
+                    )
+                )
+                else 1
+            ),
+            int(
+                pair[1].get(
+                    "last_routed_global_step",
+                    -1,
+                )
+            ),
+            int(
+                pair[1].get(
+                    "original_index",
+                    0,
+                )
+                or 0
+            ),
         ),
     )
 
-    ordered_nodes = [node for node, _record in ordered_pairs]
-    ordered_records = [dict(_record) for _node, _record in ordered_pairs]
-    reordered = [id(node) for node in ordered_nodes] != [id(node) for node in child_nodes]
+    ordered_nodes = [
+        node
+        for node, _record in ordered_pairs
+    ]
+    ordered_records = [
+        dict(record)
+        for _node, record in ordered_pairs
+    ]
+    reordered = (
+        [id(node) for node in ordered_nodes]
+        != [id(node) for node in child_nodes]
+    )
 
-    return ordered_nodes, ordered_records, reordered
+    return (
+        ordered_nodes,
+        ordered_records,
+        reordered,
+    )
 
 
 def _v6_22_branch_priority_context_lines(
@@ -1281,6 +1552,23 @@ def _v6_22_branch_priority_context_lines(
         direct_child_count = int(record.get("direct_child_count", 0) or 0)
         width_status = _clean_text(record.get("width_status", "open")) or "open"
         widen_available = "yes" if bool(record.get("widen_available", True)) else "no"
+        v8_9_wait_steps = int(
+            record.get(
+                "v8_9_routing_wait_steps",
+                0,
+            )
+            or 0
+        )
+        v8_9_aging_applied = (
+            "yes"
+            if bool(
+                record.get(
+                    "v8_9_routing_aging_applied",
+                    False,
+                )
+            )
+            else "no"
+        )
 
         lines.append(
             f"- {label}: priority={priority_label}, "
@@ -1288,7 +1576,9 @@ def _v6_22_branch_priority_context_lines(
             f"direct_child_count={direct_child_count}, "
             f"width_status={width_status}, "
             f"WIDEN_AVAILABLE={widen_available}, "
-            f"last_routed_global_step={last_routed_global_step}"
+            f"last_routed_global_step={last_routed_global_step}, "
+            f"wait_steps={v8_9_wait_steps}, "
+            f"AGING_APPLIED={v8_9_aging_applied}"
         )
 
     return lines
@@ -2183,6 +2473,7 @@ def _scan_route_child_question_candidate(
                     spread_target_children=spread_target_children,
                     spread_completed_children=spread_completed_children,
                     spread_cycle_complete=spread_cycle_complete,
+                    current_global_step_count=current_global_step_count,
                 )
 
                 child_node_dicts: list[dict[str, Any]] = []
@@ -2970,6 +3261,7 @@ def _scan_organic_growth_route_candidate(
             spread_target_children=spread_target_children,
             spread_completed_children=spread_completed_children,
             spread_cycle_complete=spread_cycle_complete,
+            current_global_step_count=current_global_step_count,
         )
         v6_22_priority_record_by_node_id = {
             _clean_text(record.get("node_id", "")): dict(record)

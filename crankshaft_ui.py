@@ -54,6 +54,7 @@ from crankshaft_canopy_writing_leaf import (
 from crankshaft_canopy_assembly import (
     IncompleteCanopyError,
     assemble_canopy_artifact,
+    strip_internal_identifiers_for_export,
 )
 from crankshaft_core_facts import (
     build_core_facts_extraction_prompt,
@@ -7018,12 +7019,38 @@ class CrankshaftMainWindow(QMainWindow):
             return
 
         before_snapshot = self._v8_1_state_snapshot()
+        raw_artifact_text = ""
+        artifact_text = ""
+        stripped_matches: list[str] = []
+        strip_records: list[dict[str, Any]] = []
 
         try:
-            artifact_text = assemble_canopy_artifact(
+            raw_artifact_text = assemble_canopy_artifact(
                 self.trunk_store,
                 self.canopy_tree,
             )
+            (
+                artifact_text,
+                stripped_matches,
+            ) = strip_internal_identifiers_for_export(
+                raw_artifact_text
+            )
+            strip_records = [
+                {
+                    "matched_text": matched_text,
+                    "occurrence_count": (
+                        raw_artifact_text.count(
+                            matched_text
+                        )
+                    ),
+                    "source": (
+                        "assembled_artifact_export_copy"
+                    ),
+                    "removed": True,
+                }
+                for matched_text in stripped_matches
+            ]
+
             output_path = (
                 self._v8_4_default_artifact_export_path()
             )
@@ -7065,6 +7092,14 @@ class CrankshaftMainWindow(QMainWindow):
         section_count = len(
             flatten_canopy_sequence(self.canopy_tree)
         )
+        warning_flags = [
+            (
+                "v8_9_export_internal_identifier_stripped:"
+                f"{matched_text}"
+            )
+            for matched_text in stripped_matches
+        ]
+
         result = {
             "v8_4_deterministic_assembly": True,
             "v8_4_export_assembled_artifact": True,
@@ -7075,6 +7110,43 @@ class CrankshaftMainWindow(QMainWindow):
             "artifact_sha256": hashlib.sha256(
                 artifact_text.encode("utf-8")
             ).hexdigest(),
+            "v8_9_export_identifier_stripping": True,
+            "v8_9_export_copy_cleaned": bool(
+                stripped_matches
+            ),
+            "v8_9_internal_identifiers_detected": bool(
+                stripped_matches
+            ),
+            "v8_9_internal_identifiers_removed": bool(
+                stripped_matches
+            ),
+            "v8_9_internal_identifier_match_count": len(
+                stripped_matches
+            ),
+            "v8_9_internal_identifier_matches": list(
+                stripped_matches
+            ),
+            "v8_9_internal_identifier_strip_records": list(
+                strip_records
+            ),
+            "v8_9_pre_export_assembly_chars": len(
+                raw_artifact_text
+            ),
+            "v8_9_export_copy_chars": len(
+                artifact_text
+            ),
+            "v8_9_pre_export_assembly_sha256": (
+                hashlib.sha256(
+                    raw_artifact_text.encode("utf-8")
+                ).hexdigest()
+            ),
+            "v8_9_export_copy_sha256": hashlib.sha256(
+                artifact_text.encode("utf-8")
+            ).hexdigest(),
+            "v8_9_stripping_scope": (
+                "v8_6_narrow_internal_identifier_patterns"
+            ),
+            "v8_9_stored_commitments_edited": False,
             "provider_calls": 0,
             "embedding_calls": 0,
             "writes_trunk_store": False,
@@ -7084,7 +7156,7 @@ class CrankshaftMainWindow(QMainWindow):
             ),
             "trunk_unchanged": trunk_unchanged,
             "blocking_flags": [],
-            "warning_flags": [],
+            "warning_flags": warning_flags,
         }
         self.latest_v8_4_assembly_result = result
         self.latest_v8_4_assembled_artifact_path = str(
@@ -7104,23 +7176,52 @@ class CrankshaftMainWindow(QMainWindow):
                     "assembled_artifact_exported"
                 ),
                 "v8_4_deterministic_assembly": True,
+                "v8_9_export_identifier_stripping": True,
                 "output_path": str(output_path),
                 "section_count": section_count,
                 "artifact_chars": len(artifact_text),
+                "v8_9_pre_export_assembly_chars": len(
+                    raw_artifact_text
+                ),
+                "v8_9_internal_identifier_match_count": (
+                    len(stripped_matches)
+                ),
+                "v8_9_internal_identifier_matches": list(
+                    stripped_matches
+                ),
+                "v8_9_internal_identifier_strip_records": list(
+                    strip_records
+                ),
+                "v8_9_internal_identifiers_removed": bool(
+                    stripped_matches
+                ),
+                "v8_9_stored_commitments_edited": False,
                 "writes_trunk_store": False,
                 "writes_objective_tree": False,
                 "objective_tree_unchanged": (
                     objective_tree_unchanged
                 ),
                 "trunk_unchanged": trunk_unchanged,
+                "warning_flags": warning_flags,
             }
         )
 
         self._sync_v8_4_canopy_action_states()
+
+        strip_message = ""
+
+        if stripped_matches:
+            strip_message = (
+                "; stripped "
+                f"{len(stripped_matches)} "
+                "internal identifier pattern(s)"
+            )
+
         self.status_bar.show_ready(
-            "V8.4 assembled artifact exported — "
+            "V8.9 assembled artifact exported — "
             f"{output_path} ({section_count} sections, "
-            f"{len(artifact_text)} chars)."
+            f"{len(artifact_text)} chars"
+            f"{strip_message})."
         )
 
     def _v8_8_reasoning_anchor_status_report(
