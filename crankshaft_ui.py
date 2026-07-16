@@ -13162,6 +13162,7 @@ class CrankshaftMainWindow(QMainWindow):
                 )
             ),
             **carryforward_kwargs,
+            "current_global_step_count": self.global_step_count,
         }
 
     def _sync_runtime_step_limit_from_controls(self) -> None:

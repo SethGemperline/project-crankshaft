@@ -256,6 +256,7 @@ def run_objective_agent_runtime_one_step(
     plan_id: str = "",
     execution_id: str = "",
     trace_id: str = "",
+    current_global_step_count: Any = -1,
     step_handlers: Optional[dict[str, ObjectiveAgentRuntimeStepHandler]] = None,
     workflow: Any = None,
     child_question_plan: Any = None,
@@ -310,6 +311,7 @@ def run_objective_agent_runtime_one_step(
 
     scan_report = scan_runtime_eligible_steps(
         scan_id=cleaned_scan_id,
+        current_global_step_count=current_global_step_count,
         workflow=workflow,
         child_question_plan=child_question_plan,
         child_route_execution_result=child_route_execution_result,

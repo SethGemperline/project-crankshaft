@@ -143,6 +143,7 @@ def _clean_text(value: Any) -> str:
 def _default_step_input_provider(
     *,
     workflow: Any,
+    current_global_step_count: Any = -1,
     child_question_plan: Any = None,
     child_route_execution_result: Any = None,
     live_candidate_material_by_decision_point: Optional[dict[str, Any]] = None,
@@ -180,6 +181,7 @@ def _default_step_input_provider(
     def provider(step_index, prior_records):
         step_inputs = {
             "workflow": workflow,
+            "current_global_step_count": current_global_step_count,
             "child_question_plan": child_question_plan,
             "child_route_execution_result": child_route_execution_result,
             "leaf_need_plan": leaf_need_plan,
@@ -468,6 +470,7 @@ def run_crankshaft_one_step(
     tree: Any,
     registry: ObjectiveAgentRegistry,
     workflow: Any,
+    current_global_step_count: Any = -1,
     trace_registry: Optional[CrankshaftTraceRegistry] = None,
     handler_registry: Optional[ObjectiveAgentRuntimeHandlerRegistry] = None,
     bridge_id: str = "v5_41_1_crankshaft_one_step",
@@ -615,6 +618,7 @@ def run_crankshaft_one_step(
             step_handlers=handler_map,
             step_input_provider=_default_step_input_provider(
                 workflow=workflow,
+                current_global_step_count=current_global_step_count,
                 child_question_plan=child_question_plan,
                 child_route_execution_result=child_route_execution_result,
                 live_candidate_material_by_decision_point=live_candidate_material_by_decision_point,
