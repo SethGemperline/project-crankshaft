@@ -192,6 +192,7 @@ SMOKE_TESTS = [
     ("V8-UI.1 production canopy visibility", "v8_ui_1_production_canopy_visibility_smoke.py"),
     ("V8.10 trunk retrieval integrity", "v8_10_trunk_retrieval_integrity_smoke.py"),
     ("V8.11 identifier leak root-cause closure", "v8_11_identifier_leak_root_cause_smoke.py"),
+    ("V8.12 provider pipe defenses", "v8_12_provider_pipe_defenses_smoke.py"),
 ]
 
 

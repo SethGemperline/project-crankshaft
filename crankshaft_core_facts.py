@@ -28,6 +28,63 @@ _INTERNAL_IDENTIFIER_PATTERN = re.compile(
 def _clean_text(value: Any) -> str:
     return str(value or "").strip()
 
+def detect_prompt_truncation(
+    *,
+    prompt_text: str,
+    structured_payload: dict[str, Any],
+    shortfall_ratio: float = 0.7,
+) -> dict[str, Any]:
+    """
+    V8.12 consumption-boundary prompt truncation signal.
+
+    Ollama reports prompt_eval_count in the structured /api/generate
+    response. This helper compares that count against a deliberately rough
+    character-based token estimate. It detects and reports only; callers
+    decide whether suspected truncation is blocking or warning-level.
+    """
+    prompt_chars = len(str(prompt_text or ""))
+    estimated_tokens = max(
+        1,
+        prompt_chars // 4,
+    )
+    raw_count = (
+        dict(structured_payload or {})
+        .get("prompt_eval_count")
+    )
+
+    try:
+        prompt_eval_count = int(raw_count)
+    except (TypeError, ValueError):
+        return {
+            "v8_12_prompt_truncation_check": True,
+            "checked": False,
+            "reason": "prompt_eval_count_unavailable",
+            "prompt_chars": prompt_chars,
+            "estimated_tokens": estimated_tokens,
+            "prompt_eval_count": None,
+            "shortfall_ratio": float(shortfall_ratio),
+            "truncation_suspected": False,
+        }
+
+    threshold_tokens = int(
+        estimated_tokens
+        * float(shortfall_ratio)
+    )
+    truncation_suspected = bool(
+        prompt_eval_count < threshold_tokens
+    )
+
+    return {
+        "v8_12_prompt_truncation_check": True,
+        "checked": True,
+        "reason": "",
+        "prompt_chars": prompt_chars,
+        "estimated_tokens": estimated_tokens,
+        "prompt_eval_count": prompt_eval_count,
+        "shortfall_ratio": float(shortfall_ratio),
+        "threshold_tokens": threshold_tokens,
+        "truncation_suspected": truncation_suspected,
+    }
 
 @dataclass(frozen=True)
 class CoreFactsPromptBuildResult:
@@ -247,6 +304,21 @@ def parse_core_facts_response(
             warning_flags=[],
         )
 
+    if (
+        "<think>" in raw_text
+        or "</think>" in raw_text
+    ):
+        return CoreFactsParseResult(
+            succeeded=False,
+            facts=[],
+            facts_text="",
+            raw_text=raw_text,
+            blocking_flags=[
+                "v8_12_think_block_in_core_facts_response"
+            ],
+            warning_flags=[],
+        )
+
     for raw_line in raw_text.splitlines():
         line = _clean_text(raw_line)
 
@@ -264,6 +336,12 @@ def parse_core_facts_response(
             "CORE FACTS LIST",
             "CORE_FACTS LIST",
         }:
+            continue
+
+        if line.endswith(":"):
+            warning_flags.append(
+                "v8_12_core_facts_preamble_line_skipped"
+            )
             continue
 
         fact = _strip_fact_prefix(line)

@@ -58,6 +58,7 @@ from crankshaft_canopy_assembly import (
 )
 from crankshaft_core_facts import (
     build_core_facts_extraction_prompt,
+    detect_prompt_truncation,
     get_core_facts,
     parse_core_facts_response,
     write_core_facts_commitment,
@@ -5182,6 +5183,26 @@ class CrankshaftMainWindow(QMainWindow):
                 "provider_result",
                 None,
             )
+            structured_payload = getattr(
+                provider_result,
+                "structured_payload",
+                {},
+            )
+            truncation_check = (
+                detect_prompt_truncation(
+                    prompt_text=(
+                        prompt_result.prompt_text
+                    ),
+                    structured_payload=(
+                        structured_payload
+                        if isinstance(
+                            structured_payload,
+                            dict,
+                        )
+                        else {}
+                    ),
+                )
+            )
             raw_text = (
                 _provider_result_text_for_seed(
                     provider_result
@@ -5244,6 +5265,14 @@ class CrankshaftMainWindow(QMainWindow):
                         )
                         or []
                     )
+                )
+
+            if truncation_check.get(
+                "truncation_suspected",
+                False,
+            ):
+                blocking_flags.append(
+                    "v8_12_core_facts_prompt_truncation_suspected"
                 )
 
             if not parse_result.succeeded:
@@ -5327,6 +5356,9 @@ class CrankshaftMainWindow(QMainWindow):
                 ),
                 "prompt_text_chars": len(
                     prompt_result.prompt_text
+                ),
+                "v8_12_prompt_truncation_check": dict(
+                    truncation_check
                 ),
                 "provider_bridge_result": (
                     bridge_result.to_dict()
@@ -5910,12 +5942,44 @@ class CrankshaftMainWindow(QMainWindow):
                 output_ref="v8_3_canopy_writing_output",
             )
             bridge_blockers = validate_provider_bridge_result(bridge_result)
-            provider_result = getattr(bridge_result, "provider_result", None)
-            raw_text = (
-                _provider_result_text_for_seed(provider_result)
-                or _provider_result_text_for_seed(bridge_result)
+            provider_result = getattr(
+                bridge_result,
+                "provider_result",
+                None,
             )
-            parse_result = parse_canopy_writing_response(raw_text)
+            structured_payload = getattr(
+                provider_result,
+                "structured_payload",
+                {},
+            )
+            truncation_check = (
+                detect_prompt_truncation(
+                    prompt_text=(
+                        prompt_result.prompt_text
+                    ),
+                    structured_payload=(
+                        structured_payload
+                        if isinstance(
+                            structured_payload,
+                            dict,
+                        )
+                        else {}
+                    ),
+                )
+            )
+            raw_text = (
+                _provider_result_text_for_seed(
+                    provider_result
+                )
+                or _provider_result_text_for_seed(
+                    bridge_result
+                )
+            )
+            parse_result = (
+                parse_canopy_writing_response(
+                    raw_text
+                )
+            )
 
             blocking_flags: list[str] = []
             warning_flags: list[str] = list(
@@ -5923,6 +5987,16 @@ class CrankshaftMainWindow(QMainWindow):
             )
             warning_flags.extend(list(prompt_result.warning_flags))
             warning_flags.extend(list(parse_result.warning_flags))
+
+            if truncation_check.get(
+                "truncation_suspected",
+                False,
+            ):
+                warning_flags.append(
+                    "v8_12_writing_prompt_truncation_suspected:"
+                    f"{truncation_check.get('prompt_eval_count')}/"
+                    f"{truncation_check.get('estimated_tokens')}"
+                )
 
             if bridge_blockers:
                 blocking_flags.extend(
@@ -5992,6 +6066,9 @@ class CrankshaftMainWindow(QMainWindow):
                 "next_writable_position": next_position.to_dict(),
                 "prompt_record": dict(prompt_result.prompt_record),
                 "prompt_text_chars": len(prompt_result.prompt_text),
+                "v8_12_prompt_truncation_check": dict(
+                    truncation_check
+                ),
                 "provider_bridge_result": (
                     bridge_result.to_dict()
                     if hasattr(bridge_result, "to_dict")

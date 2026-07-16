@@ -485,15 +485,31 @@ def parse_canopy_writing_response(response_text: str) -> CanopyWritingParseResul
     prose_text = raw_text.strip()
     blocking_flags: list[str] = []
 
+    if (
+        "<think>" in raw_text
+        or "</think>" in raw_text
+    ):
+        blocking_flags.append(
+            "v8_12_think_block_in_canopy_prose_response"
+        )
+
     if not prose_text:
-        blocking_flags.append("v8_3_empty_canopy_prose_response")
+        blocking_flags.append(
+            "v8_3_empty_canopy_prose_response"
+        )
 
     if prose_text.upper().startswith("ERROR"):
-        blocking_flags.append("v8_3_malformed_canopy_prose_response")
+        blocking_flags.append(
+            "v8_3_malformed_canopy_prose_response"
+        )
 
     return CanopyWritingParseResult(
         succeeded=not blocking_flags,
-        prose_text=prose_text if not blocking_flags else "",
+        prose_text=(
+            prose_text
+            if not blocking_flags
+            else ""
+        ),
         raw_text=raw_text,
         blocking_flags=blocking_flags,
         warning_flags=[],
