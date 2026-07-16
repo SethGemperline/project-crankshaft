@@ -4,6 +4,9 @@ import uuid
 from dataclasses import asdict, dataclass, field
 from typing import Any, Callable, Optional
 
+from crankshaft_canopy_assembly import (
+    strip_internal_identifiers_for_export,
+)
 from crankshaft_canopy_tree import CanopyNode, CanopyTree, flatten_canopy_sequence
 from crankshaft_core_facts import (
     detect_internal_identifier_leak,
@@ -136,14 +139,15 @@ def _format_relevant_commitment(
     score: float,
     index: int,
 ) -> str:
-    text = _clean_text(getattr(commitment, "text", ""))
+    text = _clean_text(
+        getattr(
+            commitment,
+            "text",
+            "",
+        )
+    )
 
     return f"""[RELEVANT_REASONING {index}]
-commitment_id: {_clean_text(getattr(commitment, "commitment_id", ""))}
-node_key: {_clean_text(getattr(commitment, "node_key", ""))}
-type_tag: {_clean_text(getattr(commitment, "type_tag", "")) or "reasoning"}
-score: {float(score):.6f}
-text:
 {text}""".rstrip()
 
 
@@ -320,9 +324,25 @@ def build_canopy_writing_prompt(
             "continue from."
         )
     else:
-        prior_block = _clean_text(
-            getattr(immediate_prior, "text", "")
+        prior_text = _clean_text(
+            getattr(
+                immediate_prior,
+                "text",
+                "",
+            )
         )
+        (
+            prior_block,
+            stripped_prior_matches,
+        ) = strip_internal_identifiers_for_export(
+            prior_text
+        )
+
+        for matched_identifier in stripped_prior_matches:
+            warning_flags.append(
+                "v8_11_prior_block_identifier_stripped:"
+                f"{matched_identifier}"
+            )
 
     reasoning_block = (
         "\n\n".join(relevant_blocks).strip()
@@ -330,9 +350,24 @@ def build_canopy_writing_prompt(
         else "No relevant established reasoning was retrieved."
     )
 
+    final_section_signal_injected = bool(
+        safe_total_units > 0
+        and (
+            safe_global_sequence_index + 1
+            == safe_total_units
+        )
+    )
+    final_section_signal_text = (
+        "This is the final section of the artifact. Bring it to its\n"
+        "intended conclusion. Do not introduce new threads or set up\n"
+        "further sections."
+        if final_section_signal_injected
+        else ""
+    )
+
     prompt_text = f"""=== SECTION TO WRITE ===
-{node_label or '[missing label]'} [{unit_type or 'missing'}] — position {safe_global_sequence_index} of {safe_total_units}
-canopy_node_id: {node_key or '[missing node id]'}
+{node_label or '[missing label]'} [{unit_type or 'missing'}] — section {safe_global_sequence_index + 1} of {safe_total_units}
+{final_section_signal_text}
 
 === CORE FACTS (fixed for this entire artifact) ===
 These facts apply to every section, not just this one. Do not
@@ -370,6 +405,9 @@ Return only the prose.""".strip()
                 safe_global_sequence_index
             ),
             "total_units": safe_total_units,
+            "final_section_signal_injected": (
+                final_section_signal_injected
+            ),
             "query_text": query_text,
             "uses_similarity_search": True,
             "uses_immediate_prior_lookup": True,

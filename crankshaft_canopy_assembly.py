@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import Any, Optional
 
 from crankshaft_canopy_tree import CanopyNode, CanopyTree, flatten_canopy_sequence
@@ -17,24 +18,86 @@ def strip_internal_identifiers_for_export(
     text: str,
 ) -> tuple[str, list[str]]:
     """
-    V8.9 export-only internal-identifier stripping.
+    V8.9/V8.11 reader-view internal-identifier stripping.
 
     Uses the unchanged V8.6 narrow detector. Stored canopy commitments are
-    never edited; callers apply this only to the assembled reader-facing copy.
+    never edited. Whitespace repair is limited to lines where a recognized
+    identifier was actually removed.
     """
     source_text = str(text or "")
     matches = detect_internal_identifier_leak(
         source_text
     )
-    cleaned_text = source_text
 
-    for matched_text in matches:
-        cleaned_text = cleaned_text.replace(
-            matched_text,
-            "",
-        )
+    if not matches:
+        return source_text, []
 
-    return cleaned_text, list(matches)
+    cleaned_lines: list[str] = []
+
+    for source_line in source_text.splitlines(
+        keepends=True
+    ):
+        cleaned_line = source_line
+        line_changed = False
+
+        for matched_text in matches:
+            if matched_text not in cleaned_line:
+                continue
+
+            cleaned_line = cleaned_line.replace(
+                matched_text,
+                "",
+            )
+            line_changed = True
+
+        if line_changed:
+            line_ending = ""
+
+            if cleaned_line.endswith("\r\n"):
+                line_ending = "\r\n"
+                line_body = cleaned_line[:-2]
+            elif cleaned_line.endswith("\n"):
+                line_ending = "\n"
+                line_body = cleaned_line[:-1]
+            elif cleaned_line.endswith("\r"):
+                line_ending = "\r"
+                line_body = cleaned_line[:-1]
+            else:
+                line_body = cleaned_line
+
+            indentation_match = re.match(
+                r"^[ \t]*",
+                line_body,
+            )
+            indentation = (
+                indentation_match.group(0)
+                if indentation_match is not None
+                else ""
+            )
+            line_content = line_body[
+                len(indentation):
+            ]
+
+            line_content = re.sub(
+                r"[ \t]{2,}",
+                " ",
+                line_content,
+            )
+            line_content = re.sub(
+                r"[ \t]+([,.;:!?])",
+                r"\1",
+                line_content,
+            )
+
+            cleaned_line = (
+                indentation
+                + line_content
+                + line_ending
+            )
+
+        cleaned_lines.append(cleaned_line)
+
+    return "".join(cleaned_lines), list(matches)
 
 
 def _active_canopy_commitment_for_leaf(

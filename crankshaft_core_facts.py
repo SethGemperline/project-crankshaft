@@ -108,10 +108,6 @@ def _format_reasoning_commitment(
     index: int,
 ) -> str:
     return f"""[REASONING COMMITMENT {index}]
-commitment_id: {_clean_text(getattr(commitment, "commitment_id", ""))}
-node_key: {_clean_text(getattr(commitment, "node_key", ""))}
-cycle: {int(getattr(commitment, "cycle", 0) or 0)}
-text:
 {_clean_text(getattr(commitment, "text", ""))}""".rstrip()
 
 

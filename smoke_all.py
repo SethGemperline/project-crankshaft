@@ -191,6 +191,7 @@ SMOKE_TESTS = [
     ("V8.9 deep-pending routing aging and export stripping", "v8_9_deep_pending_routing_aging_and_export_stripping_smoke.py"),
     ("V8-UI.1 production canopy visibility", "v8_ui_1_production_canopy_visibility_smoke.py"),
     ("V8.10 trunk retrieval integrity", "v8_10_trunk_retrieval_integrity_smoke.py"),
+    ("V8.11 identifier leak root-cause closure", "v8_11_identifier_leak_root_cause_smoke.py"),
 ]
 
 
