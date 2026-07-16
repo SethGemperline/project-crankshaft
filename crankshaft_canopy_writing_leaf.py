@@ -236,6 +236,9 @@ def build_canopy_writing_prompt(
     ).strip()
     relevant_commitments: list[dict[str, Any]] = []
     relevant_blocks: list[str] = []
+    requested_top_k = int(
+        top_k or V8_3_REASONING_TOP_K
+    )
 
     if not query_text:
         warning_flags.append(
@@ -248,8 +251,9 @@ def build_canopy_writing_prompt(
                 query_vector,
                 top_k=max(
                     int(search_top_k or 0),
-                    int(top_k or 0),
+                    requested_top_k,
                 ),
+                type_tag="reasoning",
             )
 
             for commitment, score in list(
@@ -285,13 +289,22 @@ def build_canopy_writing_prompt(
 
                 if (
                     len(relevant_blocks)
-                    >= int(top_k or V8_3_REASONING_TOP_K)
+                    >= requested_top_k
                 ):
                     break
         except Exception as exc:
             blocking_flags.append(
                 f"v8_3_similarity_retrieval_failed:{exc}"
             )
+
+    if (
+        len(relevant_commitments)
+        < requested_top_k
+    ):
+        warning_flags.append(
+            "v8_10_reasoning_yield_below_top_k:"
+            f"{len(relevant_commitments)}/{requested_top_k}"
+        )
 
     core_facts_text = (
         _clean_text(
@@ -410,6 +423,12 @@ Return only the prose.""".strip()
             "relevant_reasoning_count": len(
                 relevant_commitments
             ),
+            "relevant_reasoning_requested": (
+                requested_top_k
+            ),
+            "relevant_reasoning_yield": len(
+                relevant_commitments
+            ),
             "differentiated_context_blocks": True,
             "context_block_count": 3,
             "return_only_prose": True,
@@ -456,6 +475,7 @@ def write_canopy_prose_commitment(
 ) -> CanopyWritingCommitResult:
     clean_prose = _clean_text(prose_text)
     blocking_flags: list[str] = []
+    warning_flags: list[str] = []
 
     internal_identifier_matches = (
         detect_internal_identifier_leak(clean_prose)
@@ -482,6 +502,85 @@ def write_canopy_prose_commitment(
             "v8_3_empty_canopy_prose_commitment"
         )
 
+    existing_indexes: set[int] = set()
+
+    if trunk_store is not None:
+        index_reader = getattr(
+            trunk_store,
+            "read_active_sequence_indexes",
+            None,
+        )
+
+        if callable(index_reader):
+            try:
+                existing_indexes = {
+                    int(sequence_index)
+                    for sequence_index in index_reader(
+                        CANOPY_PROSE_TYPE_TAG
+                    )
+                }
+            except Exception as exc:
+                blocking_flags.append(
+                    "v8_10_duplicate_active_canopy_prose_check_failed:"
+                    f"{exc}"
+                )
+        else:
+            warning_flags.append(
+                "v8_10_duplicate_guard_lean_index_query_unavailable"
+            )
+
+            try:
+                for commitment in list(
+                    trunk_store.read_all()
+                ):
+                    if (
+                        _clean_text(
+                            getattr(
+                                commitment,
+                                "type_tag",
+                                "",
+                            )
+                        )
+                        != CANOPY_PROSE_TYPE_TAG
+                    ):
+                        continue
+
+                    if _clean_text(
+                        getattr(
+                            commitment,
+                            "superseded_by",
+                            "",
+                        )
+                    ):
+                        continue
+
+                    stored_index = getattr(
+                        commitment,
+                        "global_sequence_index",
+                        None,
+                    )
+
+                    if stored_index is None:
+                        continue
+
+                    existing_indexes.add(
+                        int(stored_index)
+                    )
+            except Exception as exc:
+                blocking_flags.append(
+                    "v8_10_duplicate_active_canopy_prose_check_failed:"
+                    f"{exc}"
+                )
+
+    if (
+        int(global_sequence_index)
+        in existing_indexes
+    ):
+        blocking_flags.append(
+            "v8_10_duplicate_active_canopy_prose_at_index:"
+            f"{int(global_sequence_index)}"
+        )
+
     if blocking_flags:
         return CanopyWritingCommitResult(
             succeeded=False,
@@ -496,6 +595,7 @@ def write_canopy_prose_commitment(
                 internal_identifier_matches
             ),
             blocking_flags=blocking_flags,
+            warning_flags=warning_flags,
         )
 
     try:
@@ -517,6 +617,7 @@ def write_canopy_prose_commitment(
             blocking_flags=[
                 f"v8_3_canopy_prose_embedding_failed:{exc}"
             ],
+            warning_flags=warning_flags,
         )
 
     factory = commitment_id_factory or (
@@ -561,8 +662,6 @@ def write_canopy_prose_commitment(
         )
         == commitment_id
     )
-
-    warning_flags: list[str] = []
 
     if not immediate_prior_retrievable:
         warning_flags.append(
@@ -630,24 +729,65 @@ def find_next_writable_canopy_position(
             blocking_flags=["v8_3_missing_trunk_store"],
         )
 
+    warning_flags: list[str] = []
     written_positions: set[int] = set()
+    index_reader = getattr(
+        trunk_store,
+        "read_active_sequence_indexes",
+        None,
+    )
 
-    for commitment in list(trunk_store.read_all()):
-        if _clean_text(getattr(commitment, "type_tag", "")) != CANOPY_PROSE_TYPE_TAG:
-            continue
+    if callable(index_reader):
+        written_positions = {
+            int(sequence_index)
+            for sequence_index in index_reader(
+                CANOPY_PROSE_TYPE_TAG
+            )
+        }
+    else:
+        warning_flags.append(
+            "v8_10_lean_index_query_unavailable"
+        )
 
-        if _clean_text(getattr(commitment, "superseded_by", "")):
-            continue
+        for commitment in list(
+            trunk_store.read_all()
+        ):
+            if (
+                _clean_text(
+                    getattr(
+                        commitment,
+                        "type_tag",
+                        "",
+                    )
+                )
+                != CANOPY_PROSE_TYPE_TAG
+            ):
+                continue
 
-        global_sequence_index = getattr(commitment, "global_sequence_index", None)
+            if _clean_text(
+                getattr(
+                    commitment,
+                    "superseded_by",
+                    "",
+                )
+            ):
+                continue
 
-        if global_sequence_index is None:
-            continue
+            global_sequence_index = getattr(
+                commitment,
+                "global_sequence_index",
+                None,
+            )
 
-        try:
-            written_positions.add(int(global_sequence_index))
-        except (TypeError, ValueError):
-            continue
+            if global_sequence_index is None:
+                continue
+
+            try:
+                written_positions.add(
+                    int(global_sequence_index)
+                )
+            except (TypeError, ValueError):
+                continue
 
     for global_index, node in enumerate(flattened):
         if global_index in written_positions:
@@ -659,9 +799,11 @@ def find_next_writable_canopy_position(
             global_sequence_index=global_index,
             total_units=len(flattened),
             canopy_node=node,
-            written_positions=sorted(written_positions),
+            written_positions=sorted(
+                written_positions
+            ),
             blocking_flags=[],
-            warning_flags=[],
+            warning_flags=warning_flags,
         )
 
     return NextWritableCanopyPosition(
@@ -670,9 +812,11 @@ def find_next_writable_canopy_position(
         global_sequence_index=-1,
         total_units=len(flattened),
         canopy_node=None,
-        written_positions=sorted(written_positions),
+        written_positions=sorted(
+            written_positions
+        ),
         blocking_flags=[],
-        warning_flags=[],
+        warning_flags=warning_flags,
     )
 
 def write_all_remaining_canopy_sections(

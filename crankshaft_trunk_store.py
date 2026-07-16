@@ -387,12 +387,41 @@ class TrunkStore:
         )
         return [self._commitment_from_row(row) for row in cursor.fetchall()]
 
+    def read_active_sequence_indexes(
+        self,
+        type_tag: str,
+    ) -> list[int]:
+        cleaned_type_tag = str(
+            type_tag or ""
+        ).strip()
+
+        cursor = self._connection.execute(
+            """
+            SELECT DISTINCT global_sequence_index
+            FROM commitments
+            WHERE type_tag = ?
+              AND superseded_by IS NULL
+              AND global_sequence_index IS NOT NULL
+            ORDER BY global_sequence_index ASC
+            """,
+            (
+                cleaned_type_tag,
+            ),
+        )
+
+        return [
+            int(row["global_sequence_index"])
+            for row in cursor.fetchall()
+        ]
+
+
     def search_by_vector(
         self,
         query_vector: list[float],
         *,
         top_k: int = 5,
         include_superseded: bool = False,
+        type_tag: Optional[str] = None,
     ) -> list[tuple[Commitment, float]]:
         if len(query_vector) != 768:
             raise ValueError(
@@ -403,48 +432,103 @@ class TrunkStore:
         if top_k <= 0:
             return []
 
-        if include_superseded:
-            cursor = self._connection.execute(
-                """
-                SELECT
-                    commitment_id,
-                    text,
-                    node_key,
-                    depth,
-                    cycle,
-                    type_tag,
-                    global_sequence_index,
-                    superseded_by,
-                    embedding
-                FROM commitments
-                WHERE embedding IS NOT NULL
-                ORDER BY cycle ASC, commitment_id ASC
-                """
-            )
-        else:
-            cursor = self._connection.execute(
-                """
-                SELECT
-                    commitment_id,
-                    text,
-                    node_key,
-                    depth,
-                    cycle,
-                    type_tag,
-                    global_sequence_index,
-                    superseded_by,
-                    embedding
-                FROM commitments
-                WHERE embedding IS NOT NULL
-                  AND superseded_by IS NULL
-                ORDER BY cycle ASC, commitment_id ASC
-                """
-            )
+        cleaned_type_tag = str(
+            type_tag or ""
+        ).strip()
 
-        scored_commitments: list[tuple[Commitment, float]] = []
+        if include_superseded:
+            if cleaned_type_tag:
+                cursor = self._connection.execute(
+                    """
+                    SELECT
+                        commitment_id,
+                        text,
+                        node_key,
+                        depth,
+                        cycle,
+                        type_tag,
+                        global_sequence_index,
+                        superseded_by,
+                        embedding
+                    FROM commitments
+                    WHERE embedding IS NOT NULL
+                      AND type_tag = ?
+                    ORDER BY cycle ASC, commitment_id ASC
+                    """,
+                    (
+                        cleaned_type_tag,
+                    ),
+                )
+            else:
+                cursor = self._connection.execute(
+                    """
+                    SELECT
+                        commitment_id,
+                        text,
+                        node_key,
+                        depth,
+                        cycle,
+                        type_tag,
+                        global_sequence_index,
+                        superseded_by,
+                        embedding
+                    FROM commitments
+                    WHERE embedding IS NOT NULL
+                    ORDER BY cycle ASC, commitment_id ASC
+                    """
+                )
+        else:
+            if cleaned_type_tag:
+                cursor = self._connection.execute(
+                    """
+                    SELECT
+                        commitment_id,
+                        text,
+                        node_key,
+                        depth,
+                        cycle,
+                        type_tag,
+                        global_sequence_index,
+                        superseded_by,
+                        embedding
+                    FROM commitments
+                    WHERE embedding IS NOT NULL
+                      AND superseded_by IS NULL
+                      AND type_tag = ?
+                    ORDER BY cycle ASC, commitment_id ASC
+                    """,
+                    (
+                        cleaned_type_tag,
+                    ),
+                )
+            else:
+                cursor = self._connection.execute(
+                    """
+                    SELECT
+                        commitment_id,
+                        text,
+                        node_key,
+                        depth,
+                        cycle,
+                        type_tag,
+                        global_sequence_index,
+                        superseded_by,
+                        embedding
+                    FROM commitments
+                    WHERE embedding IS NOT NULL
+                      AND superseded_by IS NULL
+                    ORDER BY cycle ASC, commitment_id ASC
+                    """
+                )
+
+        scored_commitments: list[
+            tuple[Commitment, float]
+        ] = []
 
         for row in cursor.fetchall():
-            commitment = self._commitment_from_row(row)
+            commitment = self._commitment_from_row(
+                row
+            )
 
             if commitment.embedding is None:
                 continue
@@ -473,15 +557,22 @@ class TrunkStore:
     def get_immediate_prior_commitment(
         self,
         global_sequence_index: int,
+        *,
+        type_tag: str = "canopy_prose",
     ) -> Optional[Commitment]:
         """
         V8.2 deterministic immediate-prior lookup.
 
-        Returns the active canopy_prose commitment whose sequence position is
-        exactly one less than the requested position. This is an exact keyed
-        lookup: no ranking and no similarity fallback.
+        Returns the active commitment of the requested type whose sequence
+        position is exactly one less than the requested position. This is an
+        exact keyed lookup: no ranking and no similarity fallback.
         """
-        target_sequence_index = int(global_sequence_index) - 1
+        target_sequence_index = (
+            int(global_sequence_index) - 1
+        )
+        cleaned_type_tag = str(
+            type_tag or ""
+        ).strip()
 
         if target_sequence_index < 0:
             return None
@@ -499,12 +590,15 @@ class TrunkStore:
                 superseded_by
             FROM commitments
             WHERE global_sequence_index = ?
-              AND type_tag = 'canopy_prose'
+              AND type_tag = ?
               AND superseded_by IS NULL
             ORDER BY cycle DESC, commitment_id DESC
             LIMIT 1
             """,
-            (target_sequence_index,),
+            (
+                target_sequence_index,
+                cleaned_type_tag,
+            ),
         )
         row = cursor.fetchone()
 
@@ -512,7 +606,9 @@ class TrunkStore:
             return None
 
         return Commitment(
-            commitment_id=str(row["commitment_id"]),
+            commitment_id=str(
+                row["commitment_id"]
+            ),
             text=str(row["text"]),
             node_key=str(row["node_key"]),
             depth=int(row["depth"]),
@@ -520,7 +616,8 @@ class TrunkStore:
             type_tag=str(row["type_tag"]),
             global_sequence_index=(
                 int(row["global_sequence_index"])
-                if row["global_sequence_index"] is not None
+                if row["global_sequence_index"]
+                is not None
                 else None
             ),
             superseded_by=row["superseded_by"],
