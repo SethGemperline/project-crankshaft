@@ -133,6 +133,7 @@ CRANKSHAFT_CONSUME_COHERENCE_REVIEW_BLOCKED_REF = (
 LiveFallbackHandler: TypeAlias = Callable[[Any], ObjectiveAgentRuntimeStepHandlerResult]
 RetrievalPacketBuilder: TypeAlias = Callable[[Any], dict[str, Any]]
 SynthesisPacketBuilder: TypeAlias = Callable[[Any, Any], dict[str, Any]]
+CanonFactOriginWriter: TypeAlias = Callable[..., Any]
 
 
 @dataclass(frozen=True)
@@ -1179,6 +1180,7 @@ def _blocked_handler_result(
     parsed_output: Optional[CrankshaftParsedAgentOutput] = None,
     called_live_provider: bool = False,
     warning_flags: Optional[list[str]] = None,
+    extra_metadata: Optional[dict[str, Any]] = None,
 ) -> ObjectiveAgentRuntimeStepHandlerResult:
     return make_runtime_step_handler_result(
         handler_id=CRANKSHAFT_LIVE_LEAF_EXECUTION_HANDLER_ID,
@@ -1193,7 +1195,10 @@ def _blocked_handler_result(
             prompt_result=prompt_result,
             provider_bridge_result=provider_bridge_result,
             parsed_output=parsed_output,
-            extra={"blocked_reason": reason},
+            extra={
+                "blocked_reason": reason,
+                **dict(extra_metadata or {}),
+            },
         ),
     )
 
@@ -1205,6 +1210,9 @@ def make_live_leaf_execution_handler(
     transport: Optional[ProviderGenerateTransport] = None,
     model_check_transport: Optional[ProviderModelCheckTransport] = None,
     retrieval_packet_builder: Optional[RetrievalPacketBuilder] = None,
+    canon_fact_origin_writer: Optional[
+        CanonFactOriginWriter
+    ] = None,
 ) -> ObjectiveAgentRuntimeStepHandler:
     """
     Build an executor-compatible execute_leaf handler.
@@ -1368,19 +1376,243 @@ def make_live_leaf_execution_handler(
 
         if (
             parse_blockers
-            or parsed_output.parse_status != CRANKSHAFT_AGENT_OUTPUT_PARSE_STATUS_SUCCESS
+            or parsed_output.parse_status
+            != CRANKSHAFT_AGENT_OUTPUT_PARSE_STATUS_SUCCESS
             or not parsed_output.safe_for_backbone_candidate
         ):
             return _blocked_handler_result(
-                reason=f"Live leaf output parse failed: {parsed_output.parse_status}.",
-                blocking_flags=[f"parse:{flag}" for flag in parse_blockers]
-                or [f"parse_status:{parsed_output.parse_status}"],
+                reason=(
+                    "Live leaf output parse failed: "
+                    f"{parsed_output.parse_status}."
+                ),
+                blocking_flags=[
+                    f"parse:{flag}"
+                    for flag in parse_blockers
+                ]
+                or [
+                    f"parse_status:"
+                    f"{parsed_output.parse_status}"
+                ],
                 prompt_result=prompt_result,
                 provider_bridge_result=bridge_result,
                 parsed_output=parsed_output,
-                called_live_provider=bool(bridge_result.live_provider_used),
-                warning_flags=list(parsed_output.warning_flags),
+                called_live_provider=bool(
+                    bridge_result.live_provider_used
+                ),
+                warning_flags=list(
+                    parsed_output.warning_flags
+                ),
             )
+
+        parsed_metadata = dict(
+            parsed_output.metadata or {}
+        )
+        candidate_canon_facts = [
+            _clean_text(fact_text)
+            for fact_text in list(
+                parsed_metadata.get(
+                    "v8_13_candidate_canon_facts",
+                    [],
+                )
+                or []
+            )
+            if _clean_text(fact_text)
+        ]
+        canon_fact_write_results: list[
+            dict[str, Any]
+        ] = []
+
+        if candidate_canon_facts:
+            if canon_fact_origin_writer is None:
+                return _blocked_handler_result(
+                    reason=(
+                        "Leaf proposed canon facts, but no "
+                        "origin writer was supplied."
+                    ),
+                    blocking_flags=[
+                        "v8_13_missing_canon_fact_origin_writer"
+                    ],
+                    prompt_result=prompt_result,
+                    provider_bridge_result=bridge_result,
+                    parsed_output=parsed_output,
+                    called_live_provider=bool(
+                        bridge_result.live_provider_used
+                    ),
+                    warning_flags=list(
+                        parsed_output.warning_flags
+                    ),
+                    extra_metadata={
+                        "v8_13_candidate_canon_facts": list(
+                            candidate_canon_facts
+                        ),
+                        "v8_13_candidate_canon_fact_count": len(
+                            candidate_canon_facts
+                        ),
+                        "v8_13_canon_fact_write_results": [],
+                    },
+                )
+
+            raw_cycle = (
+                dict(retrieval_packet or {}).get(
+                    "runtime_cycle_count",
+                    0,
+                )
+                or _step_metadata_text(
+                    step,
+                    "runtime_cycle_count",
+                )
+                or _step_metadata_text(
+                    step,
+                    "cycle",
+                )
+                or 0
+            )
+
+            try:
+                canon_cycle = int(raw_cycle)
+            except (TypeError, ValueError):
+                canon_cycle = 0
+
+            for fact_text in candidate_canon_facts:
+                try:
+                    write_result = (
+                        canon_fact_origin_writer(
+                            node_key=(
+                                leaf_node.objective_node_id
+                            ),
+                            fact_text=fact_text,
+                            depth=int(
+                                getattr(
+                                    leaf_node,
+                                    "depth",
+                                    0,
+                                )
+                                or 0
+                            ),
+                            cycle=canon_cycle,
+                        )
+                    )
+                except Exception as exc:
+                    return _blocked_handler_result(
+                        reason=(
+                            "Leaf canon fact origin write "
+                            "raised an exception."
+                        ),
+                        blocking_flags=[
+                            "v8_13_canon_fact_origin_write_"
+                            f"exception:{exc}"
+                        ],
+                        prompt_result=prompt_result,
+                        provider_bridge_result=bridge_result,
+                        parsed_output=parsed_output,
+                        called_live_provider=bool(
+                            bridge_result.live_provider_used
+                        ),
+                        warning_flags=list(
+                            parsed_output.warning_flags
+                        ),
+                        extra_metadata={
+                            "v8_13_candidate_canon_facts": list(
+                                candidate_canon_facts
+                            ),
+                            "v8_13_candidate_canon_fact_count": len(
+                                candidate_canon_facts
+                            ),
+                            "v8_13_canon_fact_write_results": list(
+                                canon_fact_write_results
+                            ),
+                            "v8_13_canon_fact_write_failed_text": (
+                                fact_text
+                            ),
+                        },
+                    )
+
+                write_payload = _object_to_dict(
+                    write_result
+                )
+
+                if not isinstance(
+                    write_payload,
+                    dict,
+                ):
+                    write_payload = {
+                        "succeeded": False,
+                        "blocking_flags": [
+                            "v8_13_invalid_origin_write_result"
+                        ],
+                    }
+
+                canon_fact_write_results.append(
+                    dict(write_payload)
+                )
+
+                if not bool(
+                    write_payload.get(
+                        "succeeded",
+                        False,
+                    )
+                ):
+                    write_blockers = [
+                        _clean_text(flag)
+                        for flag in list(
+                            write_payload.get(
+                                "blocking_flags",
+                                [],
+                            )
+                            or []
+                        )
+                        if _clean_text(flag)
+                    ]
+
+                    return _blocked_handler_result(
+                        reason=(
+                            "Leaf canon fact origin write "
+                            "failed."
+                        ),
+                        blocking_flags=(
+                            write_blockers
+                            or [
+                                "v8_13_canon_fact_origin_"
+                                "write_failed"
+                            ]
+                        ),
+                        prompt_result=prompt_result,
+                        provider_bridge_result=bridge_result,
+                        parsed_output=parsed_output,
+                        called_live_provider=bool(
+                            bridge_result.live_provider_used
+                        ),
+                        warning_flags=[
+                            *list(
+                                parsed_output.warning_flags
+                            ),
+                            *[
+                                _clean_text(flag)
+                                for flag in list(
+                                    write_payload.get(
+                                        "warning_flags",
+                                        [],
+                                    )
+                                    or []
+                                )
+                                if _clean_text(flag)
+                            ],
+                        ],
+                        extra_metadata={
+                            "v8_13_candidate_canon_facts": list(
+                                candidate_canon_facts
+                            ),
+                            "v8_13_candidate_canon_fact_count": len(
+                                candidate_canon_facts
+                            ),
+                            "v8_13_canon_fact_write_results": list(
+                                canon_fact_write_results
+                            ),
+                            "v8_13_canon_fact_write_failed_text": (
+                                fact_text
+                            ),
+                        },
+                    )
 
         return make_runtime_step_handler_result(
             handler_id=CRANKSHAFT_LIVE_LEAF_EXECUTION_HANDLER_ID,
@@ -1423,8 +1655,30 @@ def make_live_leaf_execution_handler(
                             prompt_result.prompt_record,
                             "metadata",
                             {},
-                        ).get("v7_5_retrieved_count", 0)
+                        ).get(
+                            "v7_5_retrieved_count",
+                            0,
+                        )
                         or 0
+                    ),
+                    "v8_13_candidate_canon_facts": list(
+                        candidate_canon_facts
+                    ),
+                    "v8_13_candidate_canon_fact_count": len(
+                        candidate_canon_facts
+                    ),
+                    "v8_13_canon_fact_origin_writer_present": (
+                        canon_fact_origin_writer is not None
+                    ),
+                    "v8_13_canon_fact_write_results": list(
+                        canon_fact_write_results
+                    ),
+                    "v8_13_canon_fact_write_count": len(
+                        canon_fact_write_results
+                    ),
+                    "v8_13_canon_fact_write_succeeded": bool(
+                        len(canon_fact_write_results)
+                        == len(candidate_canon_facts)
                     ),
                 },
             ),

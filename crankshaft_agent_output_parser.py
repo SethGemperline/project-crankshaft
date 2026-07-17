@@ -47,6 +47,9 @@ CRANKSHAFT_AGENT_OUTPUT_SECTION_PROPOSAL = "PROPOSAL"
 CRANKSHAFT_AGENT_OUTPUT_SECTION_SYNTHESIS = "SYNTHESIS"
 CRANKSHAFT_AGENT_OUTPUT_SECTION_FULL_TEXT = "FULL_TEXT"
 
+CRANKSHAFT_AGENT_OUTPUT_SECTION_CANON_FACTS = "CANON_FACTS"
+CRANKSHAFT_AGENT_OUTPUT_CANON_FACT_PREFIX = "FACT:"
+
 _STRUCTURED_STEP_TO_SECTION = {
     CRANKSHAFT_AGENT_OUTPUT_STEP_OBJECTIVE_INTERPRETATION: CRANKSHAFT_AGENT_OUTPUT_SECTION_INTERPRETATION,
     CRANKSHAFT_AGENT_OUTPUT_STEP_CHILD_PROPOSAL: CRANKSHAFT_AGENT_OUTPUT_SECTION_PROPOSAL,
@@ -218,6 +221,103 @@ def _find_organic_child_proposal(raw_text: str) -> tuple[str, bool]:
 
     return "", False
 
+def _parse_leaf_execution_sections(
+    raw_text: str,
+) -> tuple[
+    str,
+    list[str],
+    bool,
+    list[str],
+    list[str],
+]:
+    """
+    V8.13: Separate optional leaf-created canon facts from
+    the leaf's ordinary reasoning output.
+
+    When no CANON_FACTS section exists, parsed reasoning
+    remains byte-for-byte equivalent to the prior trimmed
+    full-text behavior.
+
+    Canon facts remain candidate material only. This parser
+    does not write them to the trunk.
+    """
+    cleaned_raw = str(raw_text or "").strip()
+    raw_lines = cleaned_raw.splitlines()
+    canon_section_index: Optional[int] = None
+
+    for index, raw_line in enumerate(raw_lines):
+        if (
+            raw_line.strip().upper()
+            == (
+                CRANKSHAFT_AGENT_OUTPUT_SECTION_CANON_FACTS
+                + ":"
+            )
+        ):
+            canon_section_index = index
+            break
+
+    if canon_section_index is None:
+        return (
+            cleaned_raw,
+            [],
+            False,
+            [],
+            [],
+        )
+
+    leaf_text = "\n".join(
+        raw_lines[:canon_section_index]
+    ).strip()
+    candidate_facts: list[str] = []
+    warning_flags: list[str] = []
+    blocking_flags: list[str] = []
+
+    if not leaf_text:
+        blocking_flags.append(
+            "v8_13_leaf_reasoning_missing_before_canon_facts"
+        )
+
+    for raw_line in raw_lines[
+        canon_section_index + 1:
+    ]:
+        line = raw_line.strip()
+
+        if not line:
+            continue
+
+        if line.startswith("```"):
+            continue
+
+        if not line.upper().startswith(
+            CRANKSHAFT_AGENT_OUTPUT_CANON_FACT_PREFIX
+        ):
+            blocking_flags.append(
+                "v8_13_malformed_canon_facts_line"
+            )
+            continue
+
+        fact_text = line.split(":", 1)[1].strip()
+
+        if not fact_text:
+            blocking_flags.append(
+                "v8_13_empty_candidate_canon_fact"
+            )
+            continue
+
+        candidate_facts.append(fact_text)
+
+    if not candidate_facts and not blocking_flags:
+        warning_flags.append(
+            "v8_13_empty_canon_facts_section_ignored"
+        )
+
+    return (
+        leaf_text,
+        candidate_facts,
+        True,
+        warning_flags,
+        blocking_flags,
+    )
 
 def _looks_like_prompt_echo(
     *,
@@ -356,7 +456,51 @@ def parse_agent_output(
             )
 
         if normalized_step_type == CRANKSHAFT_AGENT_OUTPUT_STEP_LEAF_EXECUTION:
-            parsed_text = _clean_text(raw_text)
+            (
+                parsed_text,
+                candidate_canon_facts,
+                canon_section_present,
+                canon_warning_flags,
+                canon_blocking_flags,
+            ) = _parse_leaf_execution_sections(
+                raw_text
+            )
+
+            canon_metadata = {
+                "v8_13_leaf_canon_parse": True,
+                "v8_13_canon_facts_section_present": (
+                    canon_section_present
+                ),
+                "v8_13_candidate_canon_facts": list(
+                    candidate_canon_facts
+                ),
+                "v8_13_candidate_canon_fact_count": len(
+                    candidate_canon_facts
+                ),
+                "v8_13_canon_facts_removed_from_reasoning_text": (
+                    canon_section_present
+                ),
+                "v8_13_leaf_reasoning_text_chars": len(
+                    parsed_text
+                ),
+            }
+
+            if canon_blocking_flags:
+                return _make_result(
+                    step_type=normalized_step_type,
+                    parse_status=(
+                        CRANKSHAFT_AGENT_OUTPUT_PARSE_STATUS_MALFORMED
+                    ),
+                    parsed_text=parsed_text,
+                    raw_text=raw_text,
+                    expected_section=expected_section,
+                    section_found=True,
+                    provider_result_status=provider_status,
+                    warning_flags=canon_warning_flags,
+                    blocking_flags=canon_blocking_flags,
+                    metadata=canon_metadata,
+                )
+
             echo_detected = _looks_like_prompt_echo(
                 raw_text=raw_text,
                 parsed_text=parsed_text,
@@ -366,24 +510,34 @@ def parse_agent_output(
             if echo_detected:
                 return _make_result(
                     step_type=normalized_step_type,
-                    parse_status=CRANKSHAFT_AGENT_OUTPUT_PARSE_STATUS_ECHO_DETECTED,
+                    parse_status=(
+                        CRANKSHAFT_AGENT_OUTPUT_PARSE_STATUS_ECHO_DETECTED
+                    ),
                     parsed_text=parsed_text,
                     raw_text=raw_text,
                     expected_section=expected_section,
                     section_found=True,
                     provider_result_status=provider_status,
                     prompt_echo_detected=True,
-                    blocking_flags=["provider_output_appears_to_echo_prompt"],
+                    warning_flags=canon_warning_flags,
+                    blocking_flags=[
+                        "provider_output_appears_to_echo_prompt"
+                    ],
+                    metadata=canon_metadata,
                 )
 
             return _make_result(
                 step_type=normalized_step_type,
-                parse_status=CRANKSHAFT_AGENT_OUTPUT_PARSE_STATUS_SUCCESS,
+                parse_status=(
+                    CRANKSHAFT_AGENT_OUTPUT_PARSE_STATUS_SUCCESS
+                ),
                 parsed_text=parsed_text,
                 raw_text=raw_text,
                 expected_section=expected_section,
                 section_found=True,
                 provider_result_status=provider_status,
+                warning_flags=canon_warning_flags,
+                metadata=canon_metadata,
             )
 
         if normalized_step_type == CRANKSHAFT_AGENT_OUTPUT_STEP_CHILD_PROPOSAL:

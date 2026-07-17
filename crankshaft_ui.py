@@ -63,6 +63,9 @@ from crankshaft_core_facts import (
     parse_core_facts_response,
     write_core_facts_commitment,
 )
+from crankshaft_canon_facts import (
+    write_origin_canon_fact,
+)
 from crankshaft_reasoning_anchor import (
     build_reasoning_anchor_extraction_prompt,
     get_reasoning_anchor,
@@ -2048,12 +2051,48 @@ class CrankshaftMainWindow(QMainWindow):
             """
         )
 
+    def _write_v8_13_origin_canon_fact(
+        self,
+        *,
+        node_key: str,
+        fact_text: str,
+        depth: int,
+        cycle: int,
+    ) -> Any:
+        """
+        V8.13: Bind live reasoning-leaf canon creation
+        to this window's persistent TrunkStore.
+
+        The live handler remains storage-agnostic. All
+        duplicate, lineage, and atomic-write enforcement
+        remains inside crankshaft_canon_facts.
+        """
+        return write_origin_canon_fact(
+            self.trunk_store,
+            node_key=node_key,
+            fact_text=fact_text,
+            depth=depth,
+            cycle=cycle,
+        )
+
+
     def rebuild_handler_registry(self) -> None:
         self.handler_registry, self.handler_registry_blocking_flags = (
             build_crankshaft_handler_registry(
-                ollama_config=getattr(self, "ollama_config", None),
-                leaf_retrieval_packet_builder=self._build_v7_5_retrieval_packet,
-                synthesis_retrieval_packet_builder=self._build_v7_8_synthesis_packet,
+                ollama_config=getattr(
+                    self,
+                    "ollama_config",
+                    None,
+                ),
+                leaf_retrieval_packet_builder=(
+                    self._build_v7_5_retrieval_packet
+                ),
+                synthesis_retrieval_packet_builder=(
+                    self._build_v7_8_synthesis_packet
+                ),
+                canon_fact_origin_writer=(
+                    self._write_v8_13_origin_canon_fact
+                ),
             )
         )
 

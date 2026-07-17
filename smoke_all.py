@@ -193,6 +193,9 @@ SMOKE_TESTS = [
     ("V8.10 trunk retrieval integrity", "v8_10_trunk_retrieval_integrity_smoke.py"),
     ("V8.11 identifier leak root-cause closure", "v8_11_identifier_leak_root_cause_smoke.py"),
     ("V8.12 provider pipe defenses", "v8_12_provider_pipe_defenses_smoke.py"),
+    ("V8.13.1 canon storage foundation", "v8_13_1_canon_storage_foundation_smoke.py"),
+    ("V8.13.2 leaf candidate facts", "v8_13_2_leaf_candidate_facts_smoke.py"),
+    ("V8.13.2 leaf origin integration", "v8_13_2_leaf_origin_integration_smoke.py"),
 ]
 
 

@@ -349,6 +349,7 @@ def make_crankshaft_live_handler_registry(
     model_check_transport: Optional[ProviderModelCheckTransport] = None,
     leaf_retrieval_packet_builder: Optional[Any] = None,
     synthesis_retrieval_packet_builder: Optional[Any] = None,
+    canon_fact_origin_writer: Optional[Any] = None,
 ) -> ObjectiveAgentRuntimeHandlerRegistry:
     active_config = config or make_default_ollama_config()
 
@@ -371,6 +372,7 @@ def make_crankshaft_live_handler_registry(
             transport=transport,
             model_check_transport=model_check_transport,
             retrieval_packet_builder=leaf_retrieval_packet_builder,
+            canon_fact_origin_writer=canon_fact_origin_writer,
         ),
         description=(
             "V5.45.9 live-over-stub execute_leaf handler. Calls provider only "
@@ -388,6 +390,10 @@ def make_crankshaft_live_handler_registry(
             "v7_5_leaf_retrieval_packet_builder_present": (
                 leaf_retrieval_packet_builder is not None
             ),
+            "v8_13_canon_fact_origin_writer_present": (
+                canon_fact_origin_writer is not None
+            ),
+            "v8_13_canon_fact_origin_write_deferred_until_leaf_parse": True,
         },
     )
 

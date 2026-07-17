@@ -261,6 +261,7 @@ def build_crankshaft_handler_registry(
     ollama_config: Any = None,
     leaf_retrieval_packet_builder: Any = None,
     synthesis_retrieval_packet_builder: Any = None,
+    canon_fact_origin_writer: Any = None,
 ) -> tuple[
     Optional[ObjectiveAgentRuntimeHandlerRegistry],
     list[str],
@@ -290,8 +291,15 @@ def build_crankshaft_handler_registry(
     if getattr(ollama_config, "enabled", False):
         handler_registry = make_crankshaft_live_handler_registry(
             config=ollama_config,
-            leaf_retrieval_packet_builder=leaf_retrieval_packet_builder,
-            synthesis_retrieval_packet_builder=synthesis_retrieval_packet_builder,
+            leaf_retrieval_packet_builder=(
+                leaf_retrieval_packet_builder
+            ),
+            synthesis_retrieval_packet_builder=(
+                synthesis_retrieval_packet_builder
+            ),
+            canon_fact_origin_writer=(
+                canon_fact_origin_writer
+            ),
         )
     else:
         handler_registry = make_v540_stub_handler_registry()
