@@ -262,6 +262,8 @@ def build_crankshaft_handler_registry(
     leaf_retrieval_packet_builder: Any = None,
     synthesis_retrieval_packet_builder: Any = None,
     canon_fact_origin_writer: Any = None,
+    canon_fact_packet_builder: Any = None,
+    canon_fact_reconciliation_writer: Any = None,
 ) -> tuple[
     Optional[ObjectiveAgentRuntimeHandlerRegistry],
     list[str],
@@ -299,6 +301,12 @@ def build_crankshaft_handler_registry(
             ),
             canon_fact_origin_writer=(
                 canon_fact_origin_writer
+            ),
+            canon_fact_packet_builder=(
+                canon_fact_packet_builder
+            ),
+            canon_fact_reconciliation_writer=(
+                canon_fact_reconciliation_writer
             ),
         )
     else:

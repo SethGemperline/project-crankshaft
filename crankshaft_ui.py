@@ -64,7 +64,9 @@ from crankshaft_core_facts import (
     write_core_facts_commitment,
 )
 from crankshaft_canon_facts import (
+    build_child_canon_fact_packet,
     write_origin_canon_fact,
+    write_reconciled_canon_fact,
 )
 from crankshaft_reasoning_anchor import (
     build_reasoning_anchor_extraction_prompt,
@@ -2060,21 +2062,146 @@ class CrankshaftMainWindow(QMainWindow):
         cycle: int,
     ) -> Any:
         """
-        V8.13: Bind live reasoning-leaf canon creation
-        to this window's persistent TrunkStore.
+        Persist one reasoning-leaf ORIGIN fact through a
+        worker-thread-local connection to the UI-owned store.
 
-        The live handler remains storage-agnostic. All
-        duplicate, lineage, and atomic-write enforcement
-        remains inside crankshaft_canon_facts.
+        Duplicate detection, lineage enforcement, and atomic
+        storage remain inside crankshaft_canon_facts.
         """
-        return write_origin_canon_fact(
-            self.trunk_store,
-            node_key=node_key,
-            fact_text=fact_text,
-            depth=depth,
-            cycle=cycle,
+        local_trunk_store: TrunkStore | None = None
+
+        try:
+            local_trunk_store = TrunkStore(
+                self.trunk_store.db_path
+            )
+
+            return write_origin_canon_fact(
+                local_trunk_store,
+                node_key=node_key,
+                fact_text=fact_text,
+                depth=depth,
+                cycle=cycle,
+            )
+        finally:
+            if local_trunk_store is not None:
+                local_trunk_store.close()
+
+    def _build_v8_13_canon_fact_packet(
+        self,
+        node: Any,
+        tree: Any,
+    ) -> Any:
+        """
+        Build the synthesis canon packet from active facts owned
+        by the synthesizing node's direct children only.
+
+        Synthesis runs in a worker thread, so this callback opens
+        a short-lived TrunkStore connection at the UI-owned
+        database path instead of using the UI connection directly.
+        """
+        map_panel = getattr(self, "map_panel", None)
+        fallback_tree = getattr(map_panel, "tree", None)
+        runtime_node, runtime_tree = (
+            _v7_8_resolve_node_and_tree_for_scope(
+                node=node,
+                tree=tree,
+                fallback_tree=fallback_tree,
+            )
         )
 
+        parent_node_key = _v7_8_node_key(
+            runtime_node
+        )
+
+        raw_parent_depth = getattr(
+            runtime_node,
+            "depth",
+            None,
+        )
+
+        if raw_parent_depth is None:
+            metadata = getattr(
+                runtime_node,
+                "metadata",
+                {},
+            ) or {}
+
+            if isinstance(metadata, dict):
+                raw_parent_depth = metadata.get(
+                    "depth",
+                    0,
+                )
+
+        try:
+            parent_depth = int(
+                raw_parent_depth or 0
+            )
+        except (TypeError, ValueError):
+            parent_depth = 0
+
+        direct_child_node_keys = (
+            _v7_8_child_node_keys(
+                runtime_node
+            )
+        )
+        nodes_by_id = _v7_8_nodes_by_id(
+            runtime_tree
+        )
+        child_labels_by_node_key = {
+            child_node_key: _v7_8_node_label(
+                nodes_by_id.get(
+                    child_node_key
+                ),
+                child_node_key,
+            )
+            for child_node_key
+            in direct_child_node_keys
+        }
+
+        local_trunk_store: TrunkStore | None = None
+
+        try:
+            local_trunk_store = TrunkStore(
+                self.trunk_store.db_path
+            )
+
+            return build_child_canon_fact_packet(
+                local_trunk_store,
+                parent_node_key=parent_node_key,
+                parent_depth=parent_depth,
+                direct_child_node_keys=(
+                    direct_child_node_keys
+                ),
+                child_labels_by_node_key=(
+                    child_labels_by_node_key
+                ),
+            )
+        finally:
+            if local_trunk_store is not None:
+                local_trunk_store.close()
+
+    def _write_v8_13_reconciled_canon_fact(
+        self,
+        **kwargs: Any,
+    ) -> Any:
+        """
+        Persist one parsed synthesis reconciliation through a
+        worker-thread-local connection to the UI-owned store.
+        """
+        local_trunk_store: TrunkStore | None = None
+
+        try:
+            local_trunk_store = TrunkStore(
+                self.trunk_store.db_path
+            )
+
+            return write_reconciled_canon_fact(
+                local_trunk_store,
+                **kwargs,
+            )
+        finally:
+            if local_trunk_store is not None:
+                local_trunk_store.close()
 
     def rebuild_handler_registry(self) -> None:
         self.handler_registry, self.handler_registry_blocking_flags = (
@@ -2092,6 +2219,12 @@ class CrankshaftMainWindow(QMainWindow):
                 ),
                 canon_fact_origin_writer=(
                     self._write_v8_13_origin_canon_fact
+                ),
+                canon_fact_packet_builder=(
+                    self._build_v8_13_canon_fact_packet
+                ),
+                canon_fact_reconciliation_writer=(
+                    self._write_v8_13_reconciled_canon_fact
                 ),
             )
         )
@@ -2203,7 +2336,7 @@ class CrankshaftMainWindow(QMainWindow):
         )
 
         self.extract_core_facts_action = QAction(
-            "Extract Core Facts",
+            "Extract Core Facts (Optional Report)",
             self,
         )
         self.extract_core_facts_action.setObjectName(
@@ -5118,8 +5251,13 @@ class CrankshaftMainWindow(QMainWindow):
             ),
             "writing_allowed": bool(
                 canopy_ready
-                and current_canopy_core_facts_ready
-                and not blocking_flags
+            ),
+            "v8_13_core_facts_optional_report": True,
+            "v8_13_core_facts_authoritative": False,
+            "v8_13_core_facts_blocks_writing": False,
+            "v8_13_production_writing_gate": (
+                "reasoning_anchor_plus_root_canon_"
+                "prompt_validation"
             ),
             "blocking_flags": blocking_flags,
             "warning_flags": [],
@@ -5752,10 +5890,11 @@ class CrankshaftMainWindow(QMainWindow):
         )
 
         self.status_bar.show_ready(
-            "V8.6 Core Facts extracted — "
+            "V8.6 optional Core Facts report extracted — "
             f"{payload.get('fact_count', 0)} facts"
             f"{supersession_text}. "
-            "Canopy writing is now enabled."
+            "Production writing remains governed by the "
+            "Reasoning Anchor and root canon."
         )
 
     def _handle_v8_6_core_facts_failed(
@@ -5940,6 +6079,9 @@ class CrankshaftMainWindow(QMainWindow):
                 total_units=next_position.total_units,
                 trunk_store=local_trunk_store,
                 embed_callable=embed_text,
+                root_node_key=(
+                    self._v6_18_reasoning_root_node_id()
+                ),
             )
 
             if prompt_result.blocking_flags:
@@ -5968,13 +6110,28 @@ class CrankshaftMainWindow(QMainWindow):
                     "canopy_node_label": next_position.canopy_node.label,
                     "global_sequence_index": next_position.global_sequence_index,
                     "total_units": next_position.total_units,
-                    "core_facts_commitment_id": (
+                    "reasoning_anchor_commitment_id": (
                         prompt_result.prompt_record.get(
-                            "core_facts_commitment_id",
+                            "v8_8_reasoning_anchor_commitment_id",
                             "",
                         )
                     ),
-                    "uses_core_facts_exact_lookup": True,
+                    "root_node_key": (
+                        prompt_result.prompt_record.get(
+                            "v8_13_root_node_key",
+                            "",
+                        )
+                    ),
+                    "canon_fact_count": int(
+                        prompt_result.prompt_record.get(
+                            "v8_13_canon_fact_count",
+                            0,
+                        )
+                        or 0
+                    ),
+                    "uses_reasoning_anchor_exact_lookup": True,
+                    "uses_root_canon_exact_lookup": True,
+                    "core_facts_authoritative": False,
                     "return_only_prose": True,
                 },
                 prompt_ref="v8_3_canopy_writing_prompt",
@@ -6125,25 +6282,71 @@ class CrankshaftMainWindow(QMainWindow):
                 "global_sequence_index": next_position.global_sequence_index,
                 "total_units": next_position.total_units,
                 "text_chars": len(parse_result.prose_text),
-                "core_facts_present": bool(
+                "reasoning_anchor_present": bool(
                     prompt_result.prompt_record.get(
-                        "core_facts_present",
+                        "v8_8_reasoning_anchor_present",
                         False,
                     )
                 ),
-                "core_facts_commitment_id": (
+                "reasoning_anchor_commitment_id": (
                     prompt_result.prompt_record.get(
-                        "core_facts_commitment_id",
+                        "v8_8_reasoning_anchor_commitment_id",
                         "",
                     )
                 ),
-                "core_facts_text_chars": int(
+                "reasoning_anchor_text_chars": int(
                     prompt_result.prompt_record.get(
-                        "core_facts_text_chars",
+                        "v8_8_reasoning_anchor_text_chars",
                         0,
                     )
                     or 0
                 ),
+                "root_node_key": (
+                    prompt_result.prompt_record.get(
+                        "v8_13_root_node_key",
+                        "",
+                    )
+                ),
+                "canon_fact_count": int(
+                    prompt_result.prompt_record.get(
+                        "v8_13_canon_fact_count",
+                        0,
+                    )
+                    or 0
+                ),
+                "canon_fact_commitment_ids": list(
+                    prompt_result.prompt_record.get(
+                        "v8_13_canon_fact_commitment_ids",
+                        [],
+                    )
+                    or []
+                ),
+                "canon_fact_text_chars": int(
+                    prompt_result.prompt_record.get(
+                        "v8_13_canon_fact_text_chars",
+                        0,
+                    )
+                    or 0
+                ),
+                "canon_retrieval_mode": (
+                    prompt_result.prompt_record.get(
+                        "v8_13_canon_retrieval_mode",
+                        "",
+                    )
+                ),
+                "real_commitment_ids_model_visible": bool(
+                    prompt_result.prompt_record.get(
+                        "v8_13_real_commitment_ids_model_visible",
+                        False,
+                    )
+                ),
+
+                # Retained as legacy diagnostic fields only.
+                "core_facts_present": False,
+                "core_facts_commitment_id": "",
+                "core_facts_text_chars": 0,
+                "core_facts_authoritative": False,
+                "core_facts_blocks_writing": False,
                 "immediate_prior_present": bool(
                     prompt_result.prompt_record.get(
                         "immediate_prior_present",
@@ -6252,34 +6455,6 @@ class CrankshaftMainWindow(QMainWindow):
         if self.live_call_running:
             self.status_bar.show_running(
                 "A live provider action is already running."
-            )
-            return
-
-        core_facts_status = (
-            self._v8_6_core_facts_status_report()
-        )
-
-        if not core_facts_status.get(
-            "writing_allowed",
-            False,
-        ):
-            blockers = list(
-                core_facts_status.get(
-                    "blocking_flags",
-                    [],
-                )
-                or []
-            )
-            detail = (
-                " — " + ", ".join(blockers)
-                if blockers
-                else ""
-            )
-            self._sync_v8_4_canopy_action_states()
-            self.status_bar.show_blocked(
-                "Canopy writing blocked — "
-                "run Extract Core Facts successfully "
-                f"for the current canopy first{detail}."
             )
             return
 
@@ -6564,12 +6739,6 @@ class CrankshaftMainWindow(QMainWindow):
                 False,
             )
         )
-        writing_allowed = bool(
-            core_facts_status.get(
-                "writing_allowed",
-                False,
-            )
-        )
 
         completion_report = (
             self._v8_4_canopy_completion_report()
@@ -6581,16 +6750,21 @@ class CrankshaftMainWindow(QMainWindow):
             )
         )
 
+        # Core Facts remains an optional report that may
+        # only be generated before writing begins.
         if extract_action is not None:
             extract_action.setEnabled(
                 extraction_allowed
                 and not busy
             )
 
+        # V8.13:
+        # Writing readiness depends on the canopy existing.
+        # Reasoning Anchor and root-canon validity are checked
+        # by the production prompt builder itself.
         if write_next_action is not None:
             write_next_action.setEnabled(
                 canopy_ready
-                and writing_allowed
                 and not busy
                 and not complete
             )
@@ -6598,7 +6772,6 @@ class CrankshaftMainWindow(QMainWindow):
         if write_all_action is not None:
             write_all_action.setEnabled(
                 canopy_ready
-                and writing_allowed
                 and not busy
                 and not complete
             )
@@ -6807,34 +6980,6 @@ class CrankshaftMainWindow(QMainWindow):
         if self.live_call_running:
             self.status_bar.show_running(
                 "A live provider action is already running."
-            )
-            return
-
-        core_facts_status = (
-            self._v8_6_core_facts_status_report()
-        )
-
-        if not core_facts_status.get(
-            "writing_allowed",
-            False,
-        ):
-            blockers = list(
-                core_facts_status.get(
-                    "blocking_flags",
-                    [],
-                )
-                or []
-            )
-            detail = (
-                " — " + ", ".join(blockers)
-                if blockers
-                else ""
-            )
-            self._sync_v8_4_canopy_action_states()
-            self.status_bar.show_blocked(
-                "Write-all blocked — "
-                "run Extract Core Facts successfully "
-                f"for the current canopy first{detail}."
             )
             return
 

@@ -8,9 +8,14 @@ from crankshaft_canopy_assembly import (
     strip_internal_identifiers_for_export,
 )
 from crankshaft_canopy_tree import CanopyNode, CanopyTree, flatten_canopy_sequence
+from crankshaft_canon_facts import (
+    get_active_canon_facts,
+)
 from crankshaft_core_facts import (
     detect_internal_identifier_leak,
-    get_core_facts,
+)
+from crankshaft_reasoning_anchor import (
+    get_reasoning_anchor,
 )
 from crankshaft_trunk_store import Commitment
 
@@ -30,9 +35,27 @@ class CanopyWritingPromptBuildResult:
     prompt_record: dict[str, Any]
     blocking_flags: list[str] = field(default_factory=list)
     warning_flags: list[str] = field(default_factory=list)
-    core_facts_commitment: Optional[Commitment] = None
-    immediate_prior_commitment: Optional[Commitment] = None
-    relevant_commitments: list[dict[str, Any]] = field(default_factory=list)
+    reasoning_anchor_commitment: Optional[
+        Commitment
+    ] = None
+    canon_fact_commitments: list[
+        Commitment
+    ] = field(default_factory=list)
+
+    # V8.13:
+    # Retained only for backward-compatible diagnostic
+    # serialization. Core Facts no longer participates in
+    # production prompt construction.
+    core_facts_commitment: Optional[
+        Commitment
+    ] = None
+
+    immediate_prior_commitment: Optional[
+        Commitment
+    ] = None
+    relevant_commitments: list[
+        dict[str, Any]
+    ] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         payload = asdict(self)
@@ -174,71 +197,208 @@ def build_canopy_writing_prompt(
     global_sequence_index: int,
     total_units: int,
     trunk_store: Any,
-    embed_callable: Callable[[str], list[float]],
+    embed_callable: Callable[
+        [str],
+        list[float],
+    ],
+    root_node_key: str = "",
     top_k: int = V8_3_REASONING_TOP_K,
-    search_top_k: int = V8_3_REASONING_SEARCH_TOP_K,
+    search_top_k: int = (
+        V8_3_REASONING_SEARCH_TOP_K
+    ),
 ) -> CanopyWritingPromptBuildResult:
     blocking_flags: list[str] = []
     warning_flags: list[str] = []
 
     if canopy_node is None:
-        blocking_flags.append("v8_3_missing_canopy_node")
+        blocking_flags.append(
+            "v8_3_missing_canopy_node"
+        )
         node_label = ""
         unit_type = ""
         node_key = ""
     else:
-        node_label = _clean_text(getattr(canopy_node, "label", ""))
-        unit_type = _clean_text(getattr(canopy_node, "unit_type", ""))
-        node_key = _clean_text(getattr(canopy_node, "node_id", ""))
+        node_label = _clean_text(
+            getattr(
+                canopy_node,
+                "label",
+                "",
+            )
+        )
+        unit_type = _clean_text(
+            getattr(
+                canopy_node,
+                "unit_type",
+                "",
+            )
+        )
+        node_key = _clean_text(
+            getattr(
+                canopy_node,
+                "node_id",
+                "",
+            )
+        )
 
-    safe_global_sequence_index = int(global_sequence_index)
-    safe_total_units = max(0, int(total_units or 0))
+    safe_global_sequence_index = int(
+        global_sequence_index
+    )
+    safe_total_units = max(
+        0,
+        int(total_units or 0),
+    )
+    cleaned_root_node_key = _clean_text(
+        root_node_key
+    )
 
     if safe_global_sequence_index < 0:
-        blocking_flags.append("v8_3_invalid_global_sequence_index")
+        blocking_flags.append(
+            "v8_3_invalid_global_sequence_index"
+        )
 
     if not node_label:
-        blocking_flags.append("v8_3_missing_canopy_node_label")
+        blocking_flags.append(
+            "v8_3_missing_canopy_node_label"
+        )
 
     if not unit_type:
-        blocking_flags.append("v8_3_missing_canopy_node_unit_type")
+        blocking_flags.append(
+            "v8_3_missing_canopy_node_unit_type"
+        )
 
     if trunk_store is None:
-        blocking_flags.append("v8_3_missing_trunk_store")
+        blocking_flags.append(
+            "v8_3_missing_trunk_store"
+        )
 
-    core_facts_commitment = None
+    if not cleaned_root_node_key:
+        blocking_flags.append(
+            "v8_13_missing_root_node_key"
+        )
+
+    reasoning_anchor_commitment = None
+    canon_fact_commitments: list[
+        Commitment
+    ] = []
 
     if trunk_store is not None:
         try:
-            core_facts_commitment = get_core_facts(trunk_store)
+            reasoning_anchor_commitment = (
+                get_reasoning_anchor(
+                    trunk_store
+                )
+            )
         except Exception as exc:
             blocking_flags.append(
-                f"v8_6_core_facts_retrieval_failed:{exc}"
+                "v8_13_reasoning_anchor_"
+                f"retrieval_failed:{exc}"
             )
 
-    if core_facts_commitment is None:
-        blocking_flags.append(
-            "v8_6_missing_core_facts_commitment"
-        )
+        if reasoning_anchor_commitment is None:
+            blocking_flags.append(
+                "v8_8_active_reasoning_anchor_missing"
+            )
+        else:
+            anchor_text = _clean_text(
+                getattr(
+                    reasoning_anchor_commitment,
+                    "text",
+                    "",
+                )
+            )
+            anchor_type_tag = _clean_text(
+                getattr(
+                    reasoning_anchor_commitment,
+                    "type_tag",
+                    "",
+                )
+            )
+
+            if not anchor_text:
+                blocking_flags.append(
+                    "v8_8_active_reasoning_anchor_"
+                    "text_empty"
+                )
+
+            if (
+                anchor_type_tag
+                != "reasoning_anchor"
+            ):
+                blocking_flags.append(
+                    "v8_8_active_reasoning_anchor_"
+                    "wrong_type"
+                )
+
+            if (
+                getattr(
+                    reasoning_anchor_commitment,
+                    "embedding",
+                    None,
+                )
+                is not None
+            ):
+                blocking_flags.append(
+                    "v8_8_reasoning_anchor_may_not_"
+                    "have_embedding"
+                )
+
+            if (
+                getattr(
+                    reasoning_anchor_commitment,
+                    "global_sequence_index",
+                    None,
+                )
+                is not None
+            ):
+                blocking_flags.append(
+                    "v8_8_reasoning_anchor_may_not_"
+                    "have_global_sequence_index"
+                )
+
+        if cleaned_root_node_key:
+            try:
+                canon_fact_commitments = (
+                    get_active_canon_facts(
+                        trunk_store,
+                        cleaned_root_node_key,
+                    )
+                )
+            except Exception as exc:
+                blocking_flags.append(
+                    "v8_13_root_canon_"
+                    f"retrieval_failed:{exc}"
+                )
 
     immediate_prior = None
 
     if trunk_store is not None:
-        immediate_prior = trunk_store.get_immediate_prior_commitment(
-            safe_global_sequence_index
+        immediate_prior = (
+            trunk_store
+            .get_immediate_prior_commitment(
+                safe_global_sequence_index
+            )
         )
 
-    if safe_global_sequence_index > 0 and immediate_prior is None:
+    if (
+        safe_global_sequence_index > 0
+        and immediate_prior is None
+    ):
         blocking_flags.append(
-            "v8_3_missing_immediate_prior_for_nonzero_index"
+            "v8_3_missing_immediate_prior_"
+            "for_nonzero_index"
         )
 
     query_text = " — ".join(
         part
-        for part in [node_label, unit_type]
+        for part in [
+            node_label,
+            unit_type,
+        ]
         if part
     ).strip()
-    relevant_commitments: list[dict[str, Any]] = []
+    relevant_commitments: list[
+        dict[str, Any]
+    ] = []
     relevant_blocks: list[str] = []
     requested_top_k = int(
         top_k or V8_3_REASONING_TOP_K
@@ -248,23 +408,36 @@ def build_canopy_writing_prompt(
         warning_flags.append(
             "v8_3_empty_similarity_query_text"
         )
-    elif trunk_store is not None and not blocking_flags:
+    elif (
+        trunk_store is not None
+        and not blocking_flags
+    ):
         try:
-            query_vector = embed_callable(query_text)
-            search_results = trunk_store.search_by_vector(
-                query_vector,
-                top_k=max(
-                    int(search_top_k or 0),
-                    requested_top_k,
-                ),
-                type_tag="reasoning",
+            query_vector = embed_callable(
+                query_text
+            )
+            search_results = (
+                trunk_store.search_by_vector(
+                    query_vector,
+                    top_k=max(
+                        int(
+                            search_top_k or 0
+                        ),
+                        requested_top_k,
+                    ),
+                    type_tag="reasoning",
+                )
             )
 
             for commitment, score in list(
                 search_results or []
             ):
                 commitment_type = _clean_text(
-                    getattr(commitment, "type_tag", "")
+                    getattr(
+                        commitment,
+                        "type_tag",
+                        "",
+                    )
                 ) or "reasoning"
 
                 if commitment_type != "reasoning":
@@ -272,7 +445,11 @@ def build_canopy_writing_prompt(
 
                 if (
                     _clean_text(
-                        getattr(commitment, "node_key", "")
+                        getattr(
+                            commitment,
+                            "node_key",
+                            "",
+                        )
                     )
                     == node_key
                 ):
@@ -282,12 +459,19 @@ def build_canopy_writing_prompt(
                     commitment=commitment,
                     score=score,
                 )
-                relevant_commitments.append(record)
+                relevant_commitments.append(
+                    record
+                )
                 relevant_blocks.append(
                     _format_relevant_commitment(
                         commitment=commitment,
                         score=score,
-                        index=len(relevant_blocks) + 1,
+                        index=(
+                            len(
+                                relevant_blocks
+                            )
+                            + 1
+                        ),
                     )
                 )
 
@@ -298,7 +482,8 @@ def build_canopy_writing_prompt(
                     break
         except Exception as exc:
             blocking_flags.append(
-                f"v8_3_similarity_retrieval_failed:{exc}"
+                "v8_3_similarity_retrieval_"
+                f"failed:{exc}"
             )
 
     if (
@@ -307,21 +492,66 @@ def build_canopy_writing_prompt(
     ):
         warning_flags.append(
             "v8_10_reasoning_yield_below_top_k:"
-            f"{len(relevant_commitments)}/{requested_top_k}"
+            f"{len(relevant_commitments)}/"
+            f"{requested_top_k}"
         )
 
-    core_facts_text = (
+    reasoning_anchor_text = (
         _clean_text(
-            getattr(core_facts_commitment, "text", "")
+            getattr(
+                reasoning_anchor_commitment,
+                "text",
+                "",
+            )
         )
-        if core_facts_commitment is not None
-        else "[missing core facts]"
+        if reasoning_anchor_commitment
+        is not None
+        else "[missing reasoning anchor]"
+    )
+
+    canon_fact_lines: list[str] = []
+
+    for canon_fact in list(
+        canon_fact_commitments or []
+    ):
+        fact_text = _clean_text(
+            getattr(
+                canon_fact,
+                "text",
+                "",
+            )
+        )
+        commitment_id = _clean_text(
+            getattr(
+                canon_fact,
+                "commitment_id",
+                "",
+            )
+        )
+
+        if not fact_text:
+            blocking_flags.append(
+                "v8_13_root_canon_fact_"
+                f"text_empty:{commitment_id}"
+            )
+            continue
+
+        canon_fact_lines.append(
+            f"- {fact_text}"
+        )
+
+    established_canon_text = (
+        "\n".join(
+            canon_fact_lines
+        ).strip()
+        if canon_fact_lines
+        else "[no established canon facts]"
     )
 
     if immediate_prior is None:
         prior_block = (
-            "This is the first section. There is no prior section to "
-            "continue from."
+            "This is the first section. There is "
+            "no prior section to continue from."
         )
     else:
         prior_text = _clean_text(
@@ -338,16 +568,23 @@ def build_canopy_writing_prompt(
             prior_text
         )
 
-        for matched_identifier in stripped_prior_matches:
+        for matched_identifier in (
+            stripped_prior_matches
+        ):
             warning_flags.append(
-                "v8_11_prior_block_identifier_stripped:"
-                f"{matched_identifier}"
+                "v8_11_prior_block_identifier_"
+                f"stripped:{matched_identifier}"
             )
 
     reasoning_block = (
-        "\n\n".join(relevant_blocks).strip()
+        "\n\n".join(
+            relevant_blocks
+        ).strip()
         if relevant_blocks
-        else "No relevant established reasoning was retrieved."
+        else (
+            "No relevant established reasoning "
+            "was retrieved."
+        )
     )
 
     final_section_signal_injected = bool(
@@ -358,8 +595,10 @@ def build_canopy_writing_prompt(
         )
     )
     final_section_signal_text = (
-        "This is the final section of the artifact. Bring it to its\n"
-        "intended conclusion. Do not introduce new threads or set up\n"
+        "This is the final section of the "
+        "artifact. Bring it to its\n"
+        "intended conclusion. Do not introduce "
+        "new threads or set up\n"
         "further sections."
         if final_section_signal_injected
         else ""
@@ -369,12 +608,22 @@ def build_canopy_writing_prompt(
 {node_label or '[missing label]'} [{unit_type or 'missing'}] — section {safe_global_sequence_index + 1} of {safe_total_units}
 {final_section_signal_text}
 
-=== CORE FACTS (fixed for this entire artifact) ===
-These facts apply to every section, not just this one. Do not
-contradict them. Do not drift away from what they establish.
+=== REASONING ANCHOR (fixed for this entire run) ===
+This applies to every section, not just this one.
+Do not invent, rename, or alter an identity element already
+decided here. Let the section serve the operational shape
+established below rather than drifting into unrelated themes.
 
-{core_facts_text}
-=== END CORE FACTS ===
+{reasoning_anchor_text}
+=== END REASONING ANCHOR ===
+
+=== ESTABLISHED CANON (reconciled throughout reasoning) ===
+These are the active, authoritative facts promoted to the
+reasoning root. They apply to every section. Do not contradict
+them, rename what they establish, or drift away from them.
+
+{established_canon_text}
+=== END ESTABLISHED CANON ===
 
 === IMMEDIATE PRIOR SECTION (exact predecessor) ===
 {prior_block}
@@ -383,7 +632,7 @@ You must continue directly from this exact predecessor when one exists. Do not r
 === END IMMEDIATE PRIOR ===
 
 === RELEVANT ESTABLISHED REASONING (reference only) ===
-This material is background for consistency, not instruction text to restate and not a replacement for the immediate-prior continuity requirement.
+This material is background for consistency, not instruction text to restate and not a replacement for the fixed Reasoning Anchor, Established Canon, or immediate-prior continuity requirement.
 
 {reasoning_block}
 === END RELEVANT REASONING ===
@@ -391,13 +640,23 @@ This material is background for consistency, not instruction text to restate and
 TASK: Write the prose content for this section now.
 Return only the prose.""".strip()
 
+    canon_fact_ids = [
+        _clean_text(
+            getattr(
+                commitment,
+                "commitment_id",
+                "",
+            )
+        )
+        for commitment in (
+            canon_fact_commitments
+        )
+    ]
+
     return CanopyWritingPromptBuildResult(
         prompt_text=prompt_text,
         prompt_record={
             "v8_3_canopy_writing_prompt": True,
-            "v8_6_core_facts_injected": (
-                core_facts_commitment is not None
-            ),
             "canopy_node_id": node_key,
             "canopy_node_label": node_label,
             "unit_type": unit_type,
@@ -411,39 +670,83 @@ Return only the prose.""".strip()
             "query_text": query_text,
             "uses_similarity_search": True,
             "uses_immediate_prior_lookup": True,
-            "uses_core_facts_exact_lookup": True,
-            "core_facts_retrieval_mode": (
-                "fixed_node_key_exact_match"
+
+            "v8_8_reasoning_anchor_injected": (
+                reasoning_anchor_commitment
+                is not None
             ),
-            "core_facts_present": (
-                core_facts_commitment is not None
+            "v8_8_reasoning_anchor_present": (
+                reasoning_anchor_commitment
+                is not None
             ),
-            "core_facts_commitment_id": (
+            "v8_8_reasoning_anchor_commitment_id": (
                 _clean_text(
                     getattr(
-                        core_facts_commitment,
+                        reasoning_anchor_commitment,
                         "commitment_id",
                         "",
                     )
                 )
-                if core_facts_commitment is not None
+                if reasoning_anchor_commitment
+                is not None
                 else ""
             ),
-            "core_facts_node_key": (
-                _clean_text(
-                    getattr(
-                        core_facts_commitment,
-                        "node_key",
-                        "",
-                    )
-                )
-                if core_facts_commitment is not None
-                else ""
+            "v8_8_reasoning_anchor_text": (
+                reasoning_anchor_text
             ),
-            "core_facts_text": core_facts_text,
-            "core_facts_text_chars": len(
-                core_facts_text
+            "v8_8_reasoning_anchor_text_chars": len(
+                reasoning_anchor_text
             ),
+            "v8_8_reasoning_anchor_retrieval_mode": (
+                "fixed_node_key_exact_match"
+            ),
+            "v8_8_reasoning_anchor_reads_broad_trunk": (
+                False
+            ),
+            "v8_8_reasoning_anchor_uses_similarity_search": (
+                False
+            ),
+
+            "v8_13_established_canon_injected": True,
+            "v8_13_root_node_key": (
+                cleaned_root_node_key
+            ),
+            "v8_13_canon_retrieval_mode": (
+                "root_node_key_exact_match"
+            ),
+            "v8_13_canon_reads_broad_trunk": False,
+            "v8_13_canon_uses_similarity_search": False,
+            "v8_13_canon_uses_embeddings": False,
+            "v8_13_canon_active_only": True,
+            "v8_13_canon_fact_count": len(
+                canon_fact_commitments
+            ),
+            "v8_13_canon_fact_commitment_ids": (
+                canon_fact_ids
+            ),
+            "v8_13_canon_fact_text": (
+                established_canon_text
+            ),
+            "v8_13_canon_fact_text_chars": len(
+                established_canon_text
+            ),
+            "v8_13_real_commitment_ids_model_visible": (
+                False
+            ),
+
+            # Core Facts remains available elsewhere as
+            # an optional report generator, but is neither
+            # read nor trusted by this production prompt.
+            "v8_13_core_facts_demoted": True,
+            "v8_13_core_facts_authoritative": False,
+            "v8_6_core_facts_injected": False,
+            "uses_core_facts_exact_lookup": False,
+            "core_facts_present": False,
+            "core_facts_commitment_id": "",
+            "core_facts_node_key": "",
+            "core_facts_text": "",
+            "core_facts_text_chars": 0,
+
             "immediate_prior_present": (
                 immediate_prior is not None
             ),
@@ -468,15 +771,27 @@ Return only the prose.""".strip()
                 relevant_commitments
             ),
             "differentiated_context_blocks": True,
-            "context_block_count": 3,
+            "context_block_count": 4,
             "return_only_prose": True,
-            "prompt_text_chars": len(prompt_text),
+            "prompt_text_chars": len(
+                prompt_text
+            ),
         },
         blocking_flags=blocking_flags,
         warning_flags=warning_flags,
-        core_facts_commitment=core_facts_commitment,
-        immediate_prior_commitment=immediate_prior,
-        relevant_commitments=relevant_commitments,
+        reasoning_anchor_commitment=(
+            reasoning_anchor_commitment
+        ),
+        canon_fact_commitments=list(
+            canon_fact_commitments
+        ),
+        core_facts_commitment=None,
+        immediate_prior_commitment=(
+            immediate_prior
+        ),
+        relevant_commitments=(
+            relevant_commitments
+        ),
     )
 
 

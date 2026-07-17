@@ -67,6 +67,117 @@ class CanonFactOriginWriteResult:
         )
         return payload
 
+@dataclass(frozen=True)
+class CanonFactReconciliationWriteResult:
+    """
+    Result of converting one parsed synthesis
+    reconciliation record into durable canon state.
+    """
+
+    succeeded: bool
+    written: bool
+    skipped_idempotent: bool
+
+    resolution_form: str
+    commitment_id: str = ""
+    existing_commitment_id: str = ""
+
+    commitment: Optional[Commitment] = None
+    lineage: Optional[CanonFactLineage] = None
+
+    source_commitment_ids: list[str] = field(
+        default_factory=list
+    )
+    superseded_commitment_ids: list[str] = field(
+        default_factory=list
+    )
+
+    blocking_flags: list[str] = field(
+        default_factory=list
+    )
+    warning_flags: list[str] = field(
+        default_factory=list
+    )
+
+    def to_dict(self) -> dict[str, Any]:
+        payload = asdict(self)
+        payload["commitment"] = (
+            asdict(self.commitment)
+            if self.commitment is not None
+            else None
+        )
+        payload["lineage"] = (
+            self.lineage.to_dict()
+            if self.lineage is not None
+            else None
+        )
+        return payload
+
+@dataclass(frozen=True)
+class CanonFactCandidate:
+    """
+    One active direct-child fact exposed to one synthesis
+    call through a temporary alias.
+
+    commitment_id remains system-side data. Prompt builders
+    may display alias, child_label, and fact_text only.
+    """
+
+    alias: str
+    commitment_id: str
+    child_node_key: str
+    child_label: str
+    fact_text: str
+    depth: int
+    cycle: int
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class CanonFactCandidatePacket:
+    """
+    V8.13 direct-child-only synthesis packet.
+
+    The alias mapping is durable only for the lifetime of the
+    call and audit record. Real identifiers must never enter
+    model-visible prompt text.
+    """
+
+    built: bool
+    parent_node_key: str
+    parent_depth: int
+
+    direct_child_node_keys: list[str]
+    candidates: list[CanonFactCandidate]
+
+    candidate_count: int
+    total_candidate_chars: int
+
+    alias_to_commitment_id: dict[str, str]
+    scope_node_keys: list[str]
+
+    reads_direct_children_only: bool = True
+    sibling_fact_channel_used: bool = False
+    uses_similarity_search: bool = False
+    uses_embeddings: bool = False
+
+    warning_flags: list[str] = field(
+        default_factory=list
+    )
+    blocking_flags: list[str] = field(
+        default_factory=list
+    )
+
+    def to_dict(self) -> dict[str, Any]:
+        payload = asdict(self)
+        payload["candidates"] = [
+            candidate.to_dict()
+            for candidate in self.candidates
+        ]
+        return payload
+
 
 def _clean_text(value: Any) -> str:
     return str(value or "").strip()
@@ -402,6 +513,190 @@ def get_active_canon_facts(
     )
 
     return active_facts
+
+
+def build_child_canon_fact_packet(
+    trunk_store: Any,
+    *,
+    parent_node_key: str,
+    parent_depth: int,
+    direct_child_node_keys: list[str],
+    child_labels_by_node_key: (
+        dict[str, str] | None
+    ) = None,
+) -> CanonFactCandidatePacket:
+    """
+    Build one synthesis call's fact channel.
+
+    Scope is deliberately narrower than V7.8 prose
+    chainmail: active canon facts owned by the synthesizing
+    node's direct children only. Siblings, grandchildren,
+    ancestors, broad trunk reads, similarity search, and
+    embeddings are all excluded.
+
+    Aliases are deterministic for this call:
+        supplied child order
+        -> each child's active facts in canonical store order
+        -> F1, F2, F3, ...
+
+    Real commitment ids remain inside the packet for runtime
+    resolution and prompt-record audit. They must not be
+    rendered into model-visible text.
+    """
+    cleaned_parent_node_key = _clean_text(
+        parent_node_key
+    )
+
+    if not cleaned_parent_node_key:
+        raise ValueError(
+            "v8_13_candidate_packet_missing_parent_node_key"
+        )
+
+    cleaned_child_keys: list[str] = []
+    seen_child_keys: set[str] = set()
+
+    for raw_child_key in list(
+        direct_child_node_keys or []
+    ):
+        child_key = _clean_text(raw_child_key)
+
+        if not child_key:
+            raise ValueError(
+                "v8_13_candidate_packet_empty_child_node_key"
+            )
+
+        if child_key == cleaned_parent_node_key:
+            raise ValueError(
+                "v8_13_candidate_packet_parent_listed_as_child"
+            )
+
+        if child_key in seen_child_keys:
+            raise ValueError(
+                "v8_13_candidate_packet_duplicate_child_node_key:"
+                f"{child_key}"
+            )
+
+        seen_child_keys.add(child_key)
+        cleaned_child_keys.append(child_key)
+
+    raw_labels = dict(
+        child_labels_by_node_key or {}
+    )
+    cleaned_labels = {
+        _clean_text(node_key): _clean_text(label)
+        for node_key, label in raw_labels.items()
+        if _clean_text(node_key)
+    }
+
+    candidates: list[CanonFactCandidate] = []
+    seen_commitment_ids: set[str] = set()
+
+    for child_node_key in cleaned_child_keys:
+        child_label = (
+            cleaned_labels.get(
+                child_node_key,
+                "",
+            )
+            or child_node_key
+        )
+
+        child_facts = get_active_canon_facts(
+            trunk_store,
+            child_node_key,
+        )
+
+        for commitment in child_facts:
+            commitment_id = _clean_text(
+                commitment.commitment_id
+            )
+            fact_text = _clean_text(
+                commitment.text
+            )
+
+            if not commitment_id:
+                raise RuntimeError(
+                    "v8_13_candidate_fact_missing_commitment_id"
+                )
+
+            if commitment_id in seen_commitment_ids:
+                raise RuntimeError(
+                    "v8_13_candidate_fact_repeated_across_children:"
+                    f"{commitment_id}"
+                )
+
+            if not fact_text:
+                raise RuntimeError(
+                    "v8_13_candidate_fact_empty_text:"
+                    f"{commitment_id}"
+                )
+
+            if commitment.node_key != child_node_key:
+                raise RuntimeError(
+                    "v8_13_candidate_fact_wrong_owner:"
+                    f"{commitment_id}"
+                )
+
+            seen_commitment_ids.add(commitment_id)
+            alias = f"F{len(candidates) + 1}"
+
+            candidates.append(
+                CanonFactCandidate(
+                    alias=alias,
+                    commitment_id=commitment_id,
+                    child_node_key=child_node_key,
+                    child_label=child_label,
+                    fact_text=fact_text,
+                    depth=int(
+                        getattr(
+                            commitment,
+                            "depth",
+                            0,
+                        )
+                        or 0
+                    ),
+                    cycle=int(
+                        getattr(
+                            commitment,
+                            "cycle",
+                            0,
+                        )
+                        or 0
+                    ),
+                )
+            )
+
+    alias_to_commitment_id = {
+        candidate.alias: candidate.commitment_id
+        for candidate in candidates
+    }
+
+    return CanonFactCandidatePacket(
+        built=True,
+        parent_node_key=cleaned_parent_node_key,
+        parent_depth=int(parent_depth or 0),
+        direct_child_node_keys=list(
+            cleaned_child_keys
+        ),
+        candidates=list(candidates),
+        candidate_count=len(candidates),
+        total_candidate_chars=sum(
+            len(candidate.fact_text)
+            for candidate in candidates
+        ),
+        alias_to_commitment_id=(
+            alias_to_commitment_id
+        ),
+        scope_node_keys=[
+            cleaned_parent_node_key,
+            *cleaned_child_keys,
+        ],
+        reads_direct_children_only=True,
+        sibling_fact_channel_used=False,
+        uses_similarity_search=False,
+        uses_embeddings=False,
+        warning_flags=[],
+        blocking_flags=[],
+    )
 
 
 def find_leaf_fact_by_normalized_text(
@@ -1163,3 +1458,496 @@ def write_origin_canon_fact(
         commitment=commitment,
         lineage=lineage,
     )
+
+def write_reconciled_canon_fact(
+    trunk_store: Any,
+    *,
+    parent_node_key: str,
+    parent_depth: int,
+    cycle: int,
+    reconciliation_record: dict[str, Any],
+    alias_to_commitment_id: dict[str, str],
+    scope_node_keys: list[str],
+    commitment_id_factory: (
+        Callable[[], str] | None
+    ) = None,
+) -> CanonFactReconciliationWriteResult:
+    """
+    Persist one parsed synthesis reconciliation record.
+
+    CARRY and RESOLVE never trust model-written fact text.
+    Their resulting text is copied byte-for-byte from the
+    winning source commitment.
+
+    FACT is the only above-leaf form allowed to introduce
+    newly reconciled wording.
+
+    Repeated synthesis is idempotent when an active
+    parent-owned fact already has the same normalized text,
+    source-id set, and superseded-id set.
+    """
+    cleaned_parent_node_key = _clean_text(
+        parent_node_key
+    )
+
+    if not cleaned_parent_node_key:
+        return CanonFactReconciliationWriteResult(
+            succeeded=False,
+            written=False,
+            skipped_idempotent=False,
+            resolution_form="",
+            blocking_flags=[
+                "v8_13_reconciliation_missing_parent_node_key"
+            ],
+        )
+
+    if not isinstance(
+        reconciliation_record,
+        dict,
+    ):
+        return CanonFactReconciliationWriteResult(
+            succeeded=False,
+            written=False,
+            skipped_idempotent=False,
+            resolution_form="",
+            blocking_flags=[
+                "v8_13_reconciliation_record_not_dict"
+            ],
+        )
+
+    resolution_form = _clean_text(
+        reconciliation_record.get(
+            "resolution_form",
+            "",
+        )
+    ).upper()
+
+    if resolution_form not in {
+        CANON_RESOLUTION_FORM_CARRY,
+        CANON_RESOLUTION_FORM_RESOLVE,
+        CANON_RESOLUTION_FORM_FACT,
+    }:
+        return CanonFactReconciliationWriteResult(
+            succeeded=False,
+            written=False,
+            skipped_idempotent=False,
+            resolution_form=resolution_form,
+            blocking_flags=[
+                "v8_13_reconciliation_invalid_resolution_form:"
+                f"{resolution_form or '[missing]'}"
+            ],
+        )
+
+    try:
+        if not isinstance(
+            alias_to_commitment_id,
+            dict,
+        ):
+            raise ValueError(
+                "v8_13_reconciliation_alias_map_not_dict"
+            )
+
+        cleaned_alias_map: dict[str, str] = {}
+        seen_commitment_ids: set[str] = set()
+
+        for raw_alias, raw_commitment_id in (
+            alias_to_commitment_id.items()
+        ):
+            alias = _clean_text(
+                raw_alias
+            ).upper()
+            commitment_id = _clean_text(
+                raw_commitment_id
+            )
+
+            if not alias:
+                raise ValueError(
+                    "v8_13_reconciliation_alias_map_empty_alias"
+                )
+
+            if not commitment_id:
+                raise ValueError(
+                    "v8_13_reconciliation_alias_map_empty_id:"
+                    f"{alias}"
+                )
+
+            if alias in cleaned_alias_map:
+                raise ValueError(
+                    "v8_13_reconciliation_alias_map_duplicate_alias:"
+                    f"{alias}"
+                )
+
+            if commitment_id in seen_commitment_ids:
+                raise ValueError(
+                    "v8_13_reconciliation_alias_map_duplicate_id:"
+                    f"{commitment_id}"
+                )
+
+            cleaned_alias_map[alias] = (
+                commitment_id
+            )
+            seen_commitment_ids.add(
+                commitment_id
+            )
+
+        def clean_record_aliases(
+            field_name: str,
+        ) -> list[str]:
+            raw_values = reconciliation_record.get(
+                field_name,
+                [],
+            )
+
+            if not isinstance(
+                raw_values,
+                (list, tuple),
+            ):
+                raise ValueError(
+                    "v8_13_reconciliation_alias_field_not_list:"
+                    f"{field_name}"
+                )
+
+            aliases: list[str] = []
+            seen_aliases: set[str] = set()
+
+            for raw_alias in raw_values:
+                alias = _clean_text(
+                    raw_alias
+                ).upper()
+
+                if not alias:
+                    raise ValueError(
+                        "v8_13_reconciliation_empty_alias:"
+                        f"{field_name}"
+                    )
+
+                if alias in seen_aliases:
+                    raise ValueError(
+                        "v8_13_reconciliation_duplicate_alias:"
+                        f"{field_name}:{alias}"
+                    )
+
+                if alias not in cleaned_alias_map:
+                    raise ValueError(
+                        "v8_13_reconciliation_unknown_alias:"
+                        f"{alias}"
+                    )
+
+                seen_aliases.add(alias)
+                aliases.append(alias)
+
+            return aliases
+
+        source_aliases = clean_record_aliases(
+            "source_aliases"
+        )
+        superseded_aliases = (
+            clean_record_aliases(
+                "superseded_aliases"
+            )
+        )
+        winning_alias = _clean_text(
+            reconciliation_record.get(
+                "winning_alias",
+                "",
+            )
+        ).upper()
+
+        if (
+            winning_alias
+            and winning_alias not in cleaned_alias_map
+        ):
+            raise ValueError(
+                "v8_13_reconciliation_unknown_winner:"
+                f"{winning_alias}"
+            )
+
+        source_commitment_ids = [
+            cleaned_alias_map[alias]
+            for alias in source_aliases
+        ]
+        superseded_commitment_ids = [
+            cleaned_alias_map[alias]
+            for alias in superseded_aliases
+        ]
+
+        if resolution_form == (
+            CANON_RESOLUTION_FORM_CARRY
+        ):
+            if len(source_aliases) != 1:
+                raise ValueError(
+                    "v8_13_carry_requires_one_source_alias"
+                )
+
+            if winning_alias != source_aliases[0]:
+                raise ValueError(
+                    "v8_13_carry_winner_source_mismatch"
+                )
+
+            if superseded_aliases != source_aliases:
+                raise ValueError(
+                    "v8_13_carry_supersession_mismatch"
+                )
+
+        elif resolution_form == (
+            CANON_RESOLUTION_FORM_RESOLVE
+        ):
+            if len(source_aliases) != 1:
+                raise ValueError(
+                    "v8_13_resolve_requires_one_source_alias"
+                )
+
+            if winning_alias != source_aliases[0]:
+                raise ValueError(
+                    "v8_13_resolve_winner_source_mismatch"
+                )
+
+            if (
+                winning_alias
+                not in superseded_aliases
+            ):
+                raise ValueError(
+                    "v8_13_resolve_winner_not_superseded"
+                )
+
+            if len(superseded_aliases) < 2:
+                raise ValueError(
+                    "v8_13_resolve_requires_loser"
+                )
+
+        elif resolution_form == (
+            CANON_RESOLUTION_FORM_FACT
+        ):
+            if winning_alias:
+                raise ValueError(
+                    "v8_13_fact_may_not_have_winning_alias"
+                )
+
+            if not source_aliases:
+                raise ValueError(
+                    "v8_13_fact_requires_source_alias"
+                )
+
+            if not set(
+                source_aliases
+            ).issubset(
+                set(superseded_aliases)
+            ):
+                raise ValueError(
+                    "v8_13_fact_sources_not_subset_of_supersedes"
+                )
+
+        _validate_resolution_form_contract(
+            resolution_form=resolution_form,
+            source_commitment_ids=(
+                source_commitment_ids
+            ),
+            superseded_commitment_ids=(
+                superseded_commitment_ids
+            ),
+        )
+
+        if resolution_form in {
+            CANON_RESOLUTION_FORM_CARRY,
+            CANON_RESOLUTION_FORM_RESOLVE,
+        }:
+            winning_commitment_id = (
+                cleaned_alias_map[
+                    winning_alias
+                ]
+            )
+            winning_commitments = (
+                _load_commitments_by_ids(
+                    trunk_store,
+                    [winning_commitment_id],
+                )
+            )
+            winning_commitment = (
+                winning_commitments.get(
+                    winning_commitment_id
+                )
+            )
+
+            if winning_commitment is None:
+                raise ValueError(
+                    "v8_13_reconciliation_winner_missing:"
+                    f"{winning_commitment_id}"
+                )
+
+            if (
+                winning_commitment.type_tag
+                != CANON_FACT_TYPE_TAG
+            ):
+                raise ValueError(
+                    "v8_13_reconciliation_winner_not_canon:"
+                    f"{winning_commitment_id}"
+                )
+
+            if (
+                winning_commitment.embedding
+                is not None
+            ):
+                raise ValueError(
+                    "v8_13_reconciliation_winner_has_embedding:"
+                    f"{winning_commitment_id}"
+                )
+
+            fact_text = winning_commitment.text
+
+        else:
+            fact_text = _clean_text(
+                reconciliation_record.get(
+                    "fact_text",
+                    "",
+                )
+            )
+
+            if not fact_text:
+                raise ValueError(
+                    "v8_13_reconciled_fact_empty_text"
+                )
+
+        cleaned_scope_node_keys = _clean_id_list(
+            scope_node_keys,
+            field_name="scope_node_keys",
+        )
+
+        if (
+            cleaned_parent_node_key
+            not in set(cleaned_scope_node_keys)
+        ):
+            raise ValueError(
+                "v8_13_reconciliation_parent_outside_scope"
+            )
+
+        existing = (
+            find_active_canon_fact_by_signature(
+                trunk_store,
+                node_key=cleaned_parent_node_key,
+                fact_text=fact_text,
+                source_commitment_ids=(
+                    source_commitment_ids
+                ),
+                superseded_commitment_ids=(
+                    superseded_commitment_ids
+                ),
+            )
+        )
+
+        if existing is not None:
+            existing_lineage = (
+                require_canon_fact_lineage(
+                    trunk_store,
+                    existing.commitment_id,
+                )
+            )
+
+            return CanonFactReconciliationWriteResult(
+                succeeded=True,
+                written=False,
+                skipped_idempotent=True,
+                resolution_form=resolution_form,
+                commitment_id=(
+                    existing.commitment_id
+                ),
+                existing_commitment_id=(
+                    existing.commitment_id
+                ),
+                commitment=existing,
+                lineage=existing_lineage,
+                source_commitment_ids=list(
+                    source_commitment_ids
+                ),
+                superseded_commitment_ids=list(
+                    superseded_commitment_ids
+                ),
+                warning_flags=[
+                    "v8_13_reconciliation_idempotent_skip"
+                ],
+            )
+
+        factory = commitment_id_factory or (
+            lambda: (
+                "v8_13_canon_fact_"
+                f"{uuid.uuid4().hex}"
+            )
+        )
+        commitment_id = (
+            _clean_text(factory())
+            or (
+                "v8_13_canon_fact_"
+                f"{uuid.uuid4().hex}"
+            )
+        )
+        commitment = Commitment(
+            commitment_id=commitment_id,
+            text=fact_text,
+            node_key=cleaned_parent_node_key,
+            depth=int(parent_depth or 0),
+            cycle=int(cycle or 0),
+            type_tag=CANON_FACT_TYPE_TAG,
+            global_sequence_index=None,
+            superseded_by=None,
+            embedding=None,
+        )
+
+        write_canon_fact_superseding(
+            trunk_store,
+            commitment=commitment,
+            source_commitment_ids=(
+                source_commitment_ids
+            ),
+            superseded_commitment_ids=(
+                superseded_commitment_ids
+            ),
+            resolution_form=resolution_form,
+            scope_node_keys=(
+                cleaned_scope_node_keys
+            ),
+        )
+        lineage = require_canon_fact_lineage(
+            trunk_store,
+            commitment_id,
+        )
+
+        return CanonFactReconciliationWriteResult(
+            succeeded=True,
+            written=True,
+            skipped_idempotent=False,
+            resolution_form=resolution_form,
+            commitment_id=commitment_id,
+            commitment=commitment,
+            lineage=lineage,
+            source_commitment_ids=list(
+                source_commitment_ids
+            ),
+            superseded_commitment_ids=list(
+                superseded_commitment_ids
+            ),
+        )
+
+    except Exception as exc:
+        return CanonFactReconciliationWriteResult(
+            succeeded=False,
+            written=False,
+            skipped_idempotent=False,
+            resolution_form=resolution_form,
+            source_commitment_ids=list(
+                locals().get(
+                    "source_commitment_ids",
+                    [],
+                )
+                or []
+            ),
+            superseded_commitment_ids=list(
+                locals().get(
+                    "superseded_commitment_ids",
+                    [],
+                )
+                or []
+            ),
+            blocking_flags=[
+                "v8_13_reconciliation_write_failed:"
+                f"{exc}"
+            ],
+        )

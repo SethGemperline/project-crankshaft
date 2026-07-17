@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 from dataclasses import asdict, dataclass, field
 from typing import Any, Optional
 
@@ -49,6 +51,10 @@ CRANKSHAFT_AGENT_OUTPUT_SECTION_FULL_TEXT = "FULL_TEXT"
 
 CRANKSHAFT_AGENT_OUTPUT_SECTION_CANON_FACTS = "CANON_FACTS"
 CRANKSHAFT_AGENT_OUTPUT_CANON_FACT_PREFIX = "FACT:"
+
+CRANKSHAFT_AGENT_OUTPUT_SECTION_RECONCILED_FACTS = (
+    "RECONCILED_FACTS"
+)
 
 _STRUCTURED_STEP_TO_SECTION = {
     CRANKSHAFT_AGENT_OUTPUT_STEP_OBJECTIVE_INTERPRETATION: CRANKSHAFT_AGENT_OUTPUT_SECTION_INTERPRETATION,
@@ -163,6 +169,7 @@ def _section_labels() -> list[str]:
         CRANKSHAFT_AGENT_OUTPUT_SECTION_INTERPRETATION,
         CRANKSHAFT_AGENT_OUTPUT_SECTION_PROPOSAL,
         CRANKSHAFT_AGENT_OUTPUT_SECTION_SYNTHESIS,
+        CRANKSHAFT_AGENT_OUTPUT_SECTION_RECONCILED_FACTS,
     ]
 
 
@@ -319,7 +326,543 @@ def _parse_leaf_execution_sections(
         blocking_flags,
     )
 
+def _v8_13_expected_canon_aliases_from_prompt(
+    prompt_text: str,
+) -> tuple[list[str], list[str]]:
+    """
+    Read only the temporary F-number aliases exposed in the
+    model-visible candidate-facts block.
+
+    Real commitment ids are intentionally unavailable here.
+    """
+    aliases: list[str] = []
+    blocking_flags: list[str] = []
+    inside_candidate_block = False
+
+    for raw_line in str(prompt_text or "").splitlines():
+        line = raw_line.strip()
+
+        if (
+            line
+            == "=== CANDIDATE FACTS FROM CHILDREN ==="
+        ):
+            inside_candidate_block = True
+            continue
+
+        if (
+            line
+            == "=== END CANDIDATE FACTS ==="
+        ):
+            inside_candidate_block = False
+            break
+
+        if not inside_candidate_block or not line:
+            continue
+
+        if not line.startswith("["):
+            continue
+
+        match = re.match(
+            r"^\[(F[1-9][0-9]*)\](?:\s|$)",
+            line,
+            flags=re.IGNORECASE,
+        )
+
+        if match is None:
+            blocking_flags.append(
+                "v8_13_malformed_candidate_alias_in_prompt"
+            )
+            continue
+
+        alias = match.group(1).upper()
+
+        if alias in aliases:
+            blocking_flags.append(
+                "v8_13_duplicate_candidate_alias_in_prompt:"
+                f"{alias}"
+            )
+            continue
+
+        aliases.append(alias)
+
+    for index, alias in enumerate(
+        aliases,
+        start=1,
+    ):
+        expected_alias = f"F{index}"
+
+        if alias != expected_alias:
+            blocking_flags.append(
+                "v8_13_nonsequential_candidate_alias_in_prompt:"
+                f"{alias}:expected_{expected_alias}"
+            )
+
+    return aliases, blocking_flags
+
+
+def _v8_13_parse_alias_list(
+    raw_value: str,
+    *,
+    field_name: str,
+) -> tuple[list[str], list[str]]:
+    aliases: list[str] = []
+    blocking_flags: list[str] = []
+    seen_aliases: set[str] = set()
+
+    raw_parts = [
+        part.strip()
+        for part in str(raw_value or "").split(",")
+    ]
+
+    for raw_part in raw_parts:
+        alias = raw_part.upper()
+
+        if not alias:
+            continue
+
+        if re.fullmatch(
+            r"F[1-9][0-9]*",
+            alias,
+        ) is None:
+            blocking_flags.append(
+                "v8_13_invalid_reconciliation_alias:"
+                f"{field_name}:{raw_part}"
+            )
+            continue
+
+        if alias in seen_aliases:
+            blocking_flags.append(
+                "v8_13_duplicate_alias_in_reconciliation_field:"
+                f"{field_name}:{alias}"
+            )
+            continue
+
+        seen_aliases.add(alias)
+        aliases.append(alias)
+
+    if not aliases:
+        blocking_flags.append(
+            "v8_13_empty_reconciliation_alias_list:"
+            f"{field_name}"
+        )
+
+    return aliases, blocking_flags
+
+
+def _parse_answer_synthesis_sections(
+    *,
+    raw_text: str,
+    prompt_text: str,
+) -> tuple[
+    str,
+    bool,
+    list[dict[str, Any]],
+    bool,
+    list[str],
+    list[str],
+    dict[str, Any],
+]:
+    """
+    V8.13: Separate ordinary synthesis prose from strict
+    canon reconciliation records.
+
+    Every candidate alias advertised in the prompt must be
+    consumed by exactly one reconciliation record.
+    """
+    synthesis_text, synthesis_found = (
+        _find_labeled_section(
+            raw_text,
+            CRANKSHAFT_AGENT_OUTPUT_SECTION_SYNTHESIS,
+        )
+    )
+    reconciled_text, reconciled_section_found = (
+        _find_labeled_section(
+            raw_text,
+            (
+                CRANKSHAFT_AGENT_OUTPUT_SECTION_RECONCILED_FACTS
+            ),
+        )
+    )
+    (
+        expected_aliases,
+        prompt_alias_blockers,
+    ) = _v8_13_expected_canon_aliases_from_prompt(
+        prompt_text
+    )
+
+    expected_alias_set = set(expected_aliases)
+    reconciliation_required = bool(
+        expected_aliases
+    )
+    warning_flags: list[str] = []
+    blocking_flags: list[str] = list(
+        prompt_alias_blockers
+    )
+    records: list[dict[str, Any]] = []
+    accounted_aliases: set[str] = set()
+    unknown_aliases: set[str] = set()
+
+    if (
+        reconciliation_required
+        and not reconciled_section_found
+    ):
+        blocking_flags.append(
+            "v8_13_missing_reconciled_facts_section"
+        )
+
+    if (
+        not reconciliation_required
+        and reconciled_section_found
+    ):
+        blocking_flags.append(
+            "v8_13_unexpected_reconciled_facts_section"
+        )
+
+    reconciliation_lines = [
+        raw_line.strip()
+        for raw_line in str(
+            reconciled_text or ""
+        ).splitlines()
+        if (
+            raw_line.strip()
+            and not raw_line.strip().startswith("```")
+        )
+    ]
+
+    if (
+        reconciliation_required
+        and reconciled_section_found
+        and not reconciliation_lines
+    ):
+        blocking_flags.append(
+            "v8_13_empty_reconciled_facts_section"
+        )
+
+    index = 0
+
+    while index < len(reconciliation_lines):
+        line = reconciliation_lines[index]
+        upper_line = line.upper()
+
+        resolution_form = ""
+        fact_text = ""
+        winning_alias = ""
+        source_aliases: list[str] = []
+        superseded_aliases: list[str] = []
+        record_blockers: list[str] = []
+
+        if upper_line.startswith("CARRY:"):
+            resolution_form = "CARRY"
+            raw_aliases = line.split(":", 1)[1]
+
+            (
+                carry_aliases,
+                alias_blockers,
+            ) = _v8_13_parse_alias_list(
+                raw_aliases,
+                field_name="CARRY",
+            )
+            record_blockers.extend(alias_blockers)
+
+            if len(carry_aliases) != 1:
+                record_blockers.append(
+                    "v8_13_carry_requires_one_alias"
+                )
+            else:
+                winning_alias = carry_aliases[0]
+                source_aliases = [winning_alias]
+                superseded_aliases = [
+                    winning_alias
+                ]
+
+            index += 1
+
+        elif upper_line.startswith("RESOLVE:"):
+            resolution_form = "RESOLVE"
+            raw_winner = line.split(":", 1)[1]
+
+            (
+                winner_aliases,
+                alias_blockers,
+            ) = _v8_13_parse_alias_list(
+                raw_winner,
+                field_name="RESOLVE",
+            )
+            record_blockers.extend(alias_blockers)
+
+            if len(winner_aliases) != 1:
+                record_blockers.append(
+                    "v8_13_resolve_requires_one_winner"
+                )
+            else:
+                winning_alias = winner_aliases[0]
+                source_aliases = [winning_alias]
+
+            if (
+                index + 1
+                >= len(reconciliation_lines)
+                or not reconciliation_lines[
+                    index + 1
+                ].upper().startswith(
+                    "SUPERSEDES:"
+                )
+            ):
+                record_blockers.append(
+                    "v8_13_resolve_missing_supersedes"
+                )
+                index += 1
+            else:
+                supersedes_line = (
+                    reconciliation_lines[
+                        index + 1
+                    ]
+                )
+                (
+                    superseded_aliases,
+                    alias_blockers,
+                ) = _v8_13_parse_alias_list(
+                    supersedes_line.split(
+                        ":",
+                        1,
+                    )[1],
+                    field_name="RESOLVE_SUPERSEDES",
+                )
+                record_blockers.extend(
+                    alias_blockers
+                )
+                index += 2
+
+            if (
+                winning_alias
+                and winning_alias
+                not in superseded_aliases
+            ):
+                record_blockers.append(
+                    "v8_13_resolve_winner_not_superseded"
+                )
+
+            if len(superseded_aliases) < 2:
+                record_blockers.append(
+                    "v8_13_resolve_requires_loser"
+                )
+
+        elif upper_line.startswith("FACT:"):
+            resolution_form = "FACT"
+            fact_text = line.split(":", 1)[1].strip()
+
+            if not fact_text:
+                record_blockers.append(
+                    "v8_13_reconciled_fact_empty_text"
+                )
+
+            if (
+                index + 1
+                >= len(reconciliation_lines)
+                or not reconciliation_lines[
+                    index + 1
+                ].upper().startswith(
+                    "SOURCE_IDS:"
+                )
+            ):
+                record_blockers.append(
+                    "v8_13_fact_missing_source_ids"
+                )
+                index += 1
+            elif (
+                index + 2
+                >= len(reconciliation_lines)
+                or not reconciliation_lines[
+                    index + 2
+                ].upper().startswith(
+                    "SUPERSEDES:"
+                )
+            ):
+                record_blockers.append(
+                    "v8_13_fact_missing_supersedes"
+                )
+                index += 2
+            else:
+                source_line = reconciliation_lines[
+                    index + 1
+                ]
+                supersedes_line = (
+                    reconciliation_lines[
+                        index + 2
+                    ]
+                )
+
+                (
+                    source_aliases,
+                    source_blockers,
+                ) = _v8_13_parse_alias_list(
+                    source_line.split(
+                        ":",
+                        1,
+                    )[1],
+                    field_name="FACT_SOURCE_IDS",
+                )
+                (
+                    superseded_aliases,
+                    supersedes_blockers,
+                ) = _v8_13_parse_alias_list(
+                    supersedes_line.split(
+                        ":",
+                        1,
+                    )[1],
+                    field_name="FACT_SUPERSEDES",
+                )
+                record_blockers.extend(
+                    source_blockers
+                )
+                record_blockers.extend(
+                    supersedes_blockers
+                )
+                index += 3
+
+            if not set(source_aliases).issubset(
+                set(superseded_aliases)
+            ):
+                record_blockers.append(
+                    "v8_13_fact_sources_not_subset_of_supersedes"
+                )
+
+        else:
+            blocking_flags.append(
+                "v8_13_malformed_reconciled_facts_line:"
+                f"{line}"
+            )
+            index += 1
+            continue
+
+        all_referenced_aliases = set(
+            source_aliases
+        ) | set(
+            superseded_aliases
+        )
+
+        if winning_alias:
+            all_referenced_aliases.add(
+                winning_alias
+            )
+
+        record_unknown_aliases = (
+            all_referenced_aliases
+            - expected_alias_set
+        )
+        unknown_aliases.update(
+            record_unknown_aliases
+        )
+
+        if record_unknown_aliases:
+            record_blockers.append(
+                "v8_13_reconciliation_unknown_alias:"
+                + ",".join(
+                    sorted(record_unknown_aliases)
+                )
+            )
+
+        record_accounted_aliases = set(
+            superseded_aliases
+        )
+        repeated_across_records = (
+            record_accounted_aliases
+            & accounted_aliases
+        )
+
+        if repeated_across_records:
+            record_blockers.append(
+                "v8_13_alias_accounted_for_more_than_once:"
+                + ",".join(
+                    sorted(repeated_across_records)
+                )
+            )
+
+        blocking_flags.extend(record_blockers)
+
+        if not record_blockers:
+            record = {
+                "record_index": len(records) + 1,
+                "resolution_form": resolution_form,
+                "fact_text": fact_text,
+                "winning_alias": winning_alias,
+                "source_aliases": list(
+                    source_aliases
+                ),
+                "superseded_aliases": list(
+                    superseded_aliases
+                ),
+                "accounted_aliases": sorted(
+                    record_accounted_aliases
+                ),
+            }
+            records.append(record)
+            accounted_aliases.update(
+                record_accounted_aliases
+            )
+
+    unaccounted_aliases = (
+        expected_alias_set
+        - accounted_aliases
+    )
+
+    if unaccounted_aliases:
+        blocking_flags.append(
+            "v8_13_unaccounted_candidate_aliases:"
+            + ",".join(
+                sorted(unaccounted_aliases)
+            )
+        )
+
+    metadata = {
+        "v8_13_synthesis_canon_parse": True,
+        "v8_13_reconciled_facts_required": (
+            reconciliation_required
+        ),
+        "v8_13_reconciled_facts_section_present": (
+            reconciled_section_found
+        ),
+        "v8_13_expected_canon_aliases": list(
+            expected_aliases
+        ),
+        "v8_13_expected_canon_alias_count": len(
+            expected_aliases
+        ),
+        "v8_13_reconciled_canon_records": list(
+            records
+        ),
+        "v8_13_reconciled_canon_record_count": len(
+            records
+        ),
+        "v8_13_accounted_canon_aliases": sorted(
+            accounted_aliases
+        ),
+        "v8_13_unaccounted_canon_aliases": sorted(
+            unaccounted_aliases
+        ),
+        "v8_13_unknown_canon_aliases": sorted(
+            unknown_aliases
+        ),
+        "v8_13_reconciled_facts_removed_from_synthesis_text": (
+            reconciled_section_found
+        ),
+        "v8_13_synthesis_text_chars": len(
+            synthesis_text
+        ),
+    }
+
+    return (
+        synthesis_text,
+        synthesis_found,
+        records,
+        reconciled_section_found,
+        warning_flags,
+        blocking_flags,
+        metadata,
+    )
+
+
 def _looks_like_prompt_echo(
+
     *,
     raw_text: str,
     parsed_text: str,
@@ -579,6 +1122,129 @@ def parse_agent_output(
                         "v6_5_propose_child_section_accepted": True,
                     },
                 )
+        if (
+            normalized_step_type
+            == CRANKSHAFT_AGENT_OUTPUT_STEP_ANSWER_SYNTHESIS
+        ):
+            (
+                parsed_text,
+                section_found,
+                reconciled_records,
+                reconciled_section_found,
+                reconciliation_warning_flags,
+                reconciliation_blocking_flags,
+                reconciliation_metadata,
+            ) = _parse_answer_synthesis_sections(
+                raw_text=raw_text,
+                prompt_text=prompt_text,
+            )
+
+            if not section_found:
+                return _make_result(
+                    step_type=normalized_step_type,
+                    parse_status=(
+                        CRANKSHAFT_AGENT_OUTPUT_PARSE_STATUS_MALFORMED
+                    ),
+                    parsed_text="",
+                    raw_text=raw_text,
+                    expected_section=expected_section,
+                    section_found=False,
+                    provider_result_status=provider_status,
+                    warning_flags=(
+                        reconciliation_warning_flags
+                    ),
+                    blocking_flags=[
+                        "missing_synthesis_section",
+                        *reconciliation_blocking_flags,
+                    ],
+                    metadata=(
+                        reconciliation_metadata
+                    ),
+                )
+
+            if not _clean_text(parsed_text):
+                return _make_result(
+                    step_type=normalized_step_type,
+                    parse_status=(
+                        CRANKSHAFT_AGENT_OUTPUT_PARSE_STATUS_EMPTY
+                    ),
+                    parsed_text="",
+                    raw_text=raw_text,
+                    expected_section=expected_section,
+                    section_found=True,
+                    provider_result_status=provider_status,
+                    warning_flags=(
+                        reconciliation_warning_flags
+                    ),
+                    blocking_flags=[
+                        "empty_synthesis_section",
+                        *reconciliation_blocking_flags,
+                    ],
+                    metadata=(
+                        reconciliation_metadata
+                    ),
+                )
+
+            if reconciliation_blocking_flags:
+                return _make_result(
+                    step_type=normalized_step_type,
+                    parse_status=(
+                        CRANKSHAFT_AGENT_OUTPUT_PARSE_STATUS_MALFORMED
+                    ),
+                    parsed_text=parsed_text,
+                    raw_text=raw_text,
+                    expected_section=expected_section,
+                    section_found=True,
+                    provider_result_status=provider_status,
+                    warning_flags=(
+                        reconciliation_warning_flags
+                    ),
+                    blocking_flags=(
+                        reconciliation_blocking_flags
+                    ),
+                    metadata=(
+                        reconciliation_metadata
+                    ),
+                )
+
+            echo_detected = _looks_like_prompt_echo(
+                raw_text=raw_text,
+                parsed_text=parsed_text,
+                prompt_text=prompt_text,
+            )
+
+            # Answer synthesis is expected to overlap with
+            # child material supplied in its prompt.
+            if (
+                echo_detected
+                and section_found
+                and _clean_text(parsed_text)
+            ):
+                echo_detected = False
+
+            return _make_result(
+                step_type=normalized_step_type,
+                parse_status=(
+                    CRANKSHAFT_AGENT_OUTPUT_PARSE_STATUS_SUCCESS
+                ),
+                parsed_text=parsed_text,
+                raw_text=raw_text,
+                expected_section=expected_section,
+                section_found=True,
+                provider_result_status=provider_status,
+                warning_flags=(
+                    reconciliation_warning_flags
+                ),
+                metadata={
+                    **reconciliation_metadata,
+                    "v8_13_reconciled_canon_records": list(
+                        reconciled_records
+                    ),
+                    "v8_13_reconciled_facts_section_present": (
+                        reconciled_section_found
+                    ),
+                },
+            )
 
         parsed_text, section_found = _find_labeled_section(raw_text, expected_section)
 

@@ -2645,6 +2645,398 @@ def _v7_8_synthesis_packet_block_lines(
 
     return lines
 
+def _v8_13_canon_candidate_packet_details(
+    canon_fact_packet: Any,
+) -> dict[str, Any]:
+    """
+    Validate and normalize one V8.13 synthesis-call
+    candidate packet.
+
+    Real commitment ids remain in private prompt-record
+    metadata for audit and runtime resolution. Model-visible
+    text receives aliases, child labels, and fact text only.
+    """
+    if canon_fact_packet is None:
+        return {
+            "declared": False,
+            "candidates": [],
+            "candidate_count": 0,
+            "total_candidate_chars": 0,
+            "parent_node_key": "",
+            "parent_depth": 0,
+            "alias_to_commitment_id": {},
+            "scope_node_keys": [],
+            "warning_flags": [],
+            "blocking_flags": [],
+        }
+
+    if (
+        hasattr(canon_fact_packet, "to_dict")
+        and callable(canon_fact_packet.to_dict)
+    ):
+        packet = canon_fact_packet.to_dict()
+    elif isinstance(canon_fact_packet, dict):
+        packet = dict(canon_fact_packet)
+    else:
+        return {
+            "declared": True,
+            "candidates": [],
+            "candidate_count": 0,
+            "total_candidate_chars": 0,
+            "parent_node_key": "",
+            "parent_depth": 0,
+            "alias_to_commitment_id": {},
+            "scope_node_keys": [],
+            "warning_flags": [],
+            "blocking_flags": [
+                "v8_13_invalid_canon_candidate_packet"
+            ],
+        }
+
+    warning_flags = [
+        _clean_text(flag)
+        for flag in list(
+            packet.get("warning_flags", [])
+            or []
+        )
+        if _clean_text(flag)
+    ]
+    blocking_flags = [
+        _clean_text(flag)
+        for flag in list(
+            packet.get("blocking_flags", [])
+            or []
+        )
+        if _clean_text(flag)
+    ]
+
+    if packet.get("built", True) is not True:
+        blocking_flags.append(
+            "v8_13_canon_candidate_packet_not_built"
+        )
+
+    if (
+        packet.get(
+            "reads_direct_children_only",
+            True,
+        )
+        is not True
+    ):
+        blocking_flags.append(
+            "v8_13_canon_candidate_packet_not_direct_child_only"
+        )
+
+    if packet.get(
+        "sibling_fact_channel_used",
+        False,
+    ):
+        blocking_flags.append(
+            "v8_13_sibling_fact_channel_forbidden"
+        )
+
+    if packet.get(
+        "uses_similarity_search",
+        False,
+    ):
+        blocking_flags.append(
+            "v8_13_canon_similarity_search_forbidden"
+        )
+
+    if packet.get(
+        "uses_embeddings",
+        False,
+    ):
+        blocking_flags.append(
+            "v8_13_canon_embeddings_forbidden"
+        )
+
+    candidates: list[dict[str, Any]] = []
+    seen_aliases: set[str] = set()
+    seen_commitment_ids: set[str] = set()
+
+    for index, raw_candidate in enumerate(
+        list(packet.get("candidates", []) or []),
+        start=1,
+    ):
+        if not isinstance(raw_candidate, dict):
+            blocking_flags.append(
+                "v8_13_invalid_canon_candidate_record"
+            )
+            continue
+
+        alias = _clean_text(
+            raw_candidate.get("alias", "")
+        ).upper()
+        expected_alias = f"F{index}"
+        commitment_id = _clean_text(
+            raw_candidate.get(
+                "commitment_id",
+                "",
+            )
+        )
+        child_node_key = _clean_text(
+            raw_candidate.get(
+                "child_node_key",
+                "",
+            )
+        )
+        child_label = _clean_text(
+            raw_candidate.get(
+                "child_label",
+                "",
+            )
+        ) or child_node_key
+        fact_text = _clean_text(
+            raw_candidate.get(
+                "fact_text",
+                "",
+            )
+        )
+
+        if alias != expected_alias:
+            blocking_flags.append(
+                "v8_13_nonsequential_canon_alias:"
+                f"{alias or '[missing]'}:"
+                f"expected_{expected_alias}"
+            )
+
+        if alias in seen_aliases:
+            blocking_flags.append(
+                "v8_13_duplicate_canon_alias:"
+                f"{alias}"
+            )
+
+        if not commitment_id:
+            blocking_flags.append(
+                "v8_13_candidate_missing_commitment_id:"
+                f"{expected_alias}"
+            )
+
+        if (
+            commitment_id
+            and commitment_id in seen_commitment_ids
+        ):
+            blocking_flags.append(
+                "v8_13_duplicate_candidate_commitment_id:"
+                f"{commitment_id}"
+            )
+
+        if not child_node_key:
+            blocking_flags.append(
+                "v8_13_candidate_missing_child_node_key:"
+                f"{expected_alias}"
+            )
+
+        if not fact_text:
+            blocking_flags.append(
+                "v8_13_candidate_missing_fact_text:"
+                f"{expected_alias}"
+            )
+
+        if alias:
+            seen_aliases.add(alias)
+
+        if commitment_id:
+            seen_commitment_ids.add(commitment_id)
+
+        candidates.append(
+            {
+                "alias": alias or expected_alias,
+                "commitment_id": commitment_id,
+                "child_node_key": child_node_key,
+                "child_label": (
+                    child_label
+                    or child_node_key
+                    or "Child"
+                ),
+                "fact_text": fact_text,
+                "depth": _safe_int(
+                    raw_candidate.get("depth", 0),
+                    fallback=0,
+                ),
+                "cycle": _safe_int(
+                    raw_candidate.get("cycle", 0),
+                    fallback=0,
+                ),
+            }
+        )
+
+    declared_count = _safe_int(
+        packet.get(
+            "candidate_count",
+            len(candidates),
+        ),
+        fallback=len(candidates),
+    )
+    actual_chars = sum(
+        len(candidate["fact_text"])
+        for candidate in candidates
+    )
+    declared_chars = _safe_int(
+        packet.get(
+            "total_candidate_chars",
+            actual_chars,
+        ),
+        fallback=actual_chars,
+    )
+
+    if declared_count != len(candidates):
+        blocking_flags.append(
+            "v8_13_candidate_count_mismatch"
+        )
+
+    if declared_chars != actual_chars:
+        blocking_flags.append(
+            "v8_13_candidate_char_count_mismatch"
+        )
+
+    alias_to_commitment_id = {
+        _clean_text(alias).upper(): _clean_text(
+            commitment_id
+        )
+        for alias, commitment_id in dict(
+            packet.get(
+                "alias_to_commitment_id",
+                {},
+            )
+            or {}
+        ).items()
+        if _clean_text(alias)
+    }
+    expected_alias_map = {
+        candidate["alias"]: candidate[
+            "commitment_id"
+        ]
+        for candidate in candidates
+    }
+
+    if alias_to_commitment_id != expected_alias_map:
+        blocking_flags.append(
+            "v8_13_alias_commitment_map_mismatch"
+        )
+
+    return {
+        "declared": True,
+        "candidates": candidates,
+        "candidate_count": len(candidates),
+        "total_candidate_chars": actual_chars,
+        "parent_node_key": _clean_text(
+            packet.get(
+                "parent_node_key",
+                "",
+            )
+        ),
+        "parent_depth": _safe_int(
+            packet.get("parent_depth", 0),
+            fallback=0,
+        ),
+        "alias_to_commitment_id": (
+            alias_to_commitment_id
+        ),
+        "scope_node_keys": [
+            _clean_text(node_key)
+            for node_key in list(
+                packet.get(
+                    "scope_node_keys",
+                    [],
+                )
+                or []
+            )
+            if _clean_text(node_key)
+        ],
+        "warning_flags": warning_flags,
+        "blocking_flags": blocking_flags,
+    }
+
+
+def _v8_13_canon_candidate_block_lines(
+    candidates: list[dict[str, Any]],
+) -> list[str]:
+    if not candidates:
+        return []
+
+    lines = [
+        "",
+        "=== CANDIDATE FACTS FROM CHILDREN ===",
+    ]
+
+    for candidate in candidates:
+        alias = _clean_text(
+            candidate.get("alias", "")
+        )
+        child_label = _human_readable_label(
+            candidate.get("child_label", "")
+        ) or "Child"
+        fact_text = _clean_text(
+            candidate.get("fact_text", "")
+        )
+
+        lines.append(
+            f"[{alias}] (child: {child_label}) "
+            f"{fact_text}"
+        )
+
+    lines.extend(
+        [
+            "=== END CANDIDATE FACTS ===",
+            "",
+            "Reconcile these the way you reconcile their reasoning.",
+            "Every candidate must be assigned to exactly one",
+            "reconciliation record below. An alias may repeat inside",
+            "that one record only where the required grammar names",
+            "both the winning source and its supersession set.",
+            "",
+            "If a fact is correct as written and nothing conflicts",
+            "with it, carry it without restating its text.",
+            "",
+            "If several facts conflict and one candidate is already",
+            "correct as written, keep that candidate verbatim and",
+            "name every candidate the resolution replaces.",
+            "",
+            "Only write new wording when genuine reconciliation",
+            "requires it. A newly worded fact must cite at least one",
+            "source alias, and every source alias must also appear",
+            "in that record's SUPERSEDES list.",
+            "",
+            "Do not invent a fact without source aliases.",
+            "Do not output commitment ids, node ids, database keys,",
+            "or any identifier other than the F-number aliases shown",
+            "above.",
+            "Prefer CARRY and RESOLVE. Rewrite only when necessary.",
+        ]
+    )
+
+    return lines
+
+
+def _v8_13_reconciled_fact_output_lines(
+    candidates: list[dict[str, Any]],
+) -> list[str]:
+    if not candidates:
+        return []
+
+    return [
+        "",
+        "After your SYNTHESIS, output this required section:",
+        "RECONCILED_FACTS:",
+        "",
+        "For an unchanged fact:",
+        "CARRY: F1",
+        "",
+        "For a conflict where one candidate is already correct:",
+        "RESOLVE: F1",
+        "SUPERSEDES: F1, F2",
+        "",
+        "Only when new wording is genuinely required:",
+        "FACT: [reconciled concrete fact]",
+        "SOURCE_IDS: F2, F3",
+        "SUPERSEDES: F2, F3, F4",
+        "",
+        "Repeat complete records as needed until every candidate",
+        "alias has been accounted for. Output no other line types",
+        "inside RECONCILED_FACTS.",
+    ]
+
 
 def build_answer_synthesis_prompt(
     *,
@@ -2660,6 +3052,7 @@ def build_answer_synthesis_prompt(
     child_nodes: Optional[list[Any]] = None,
     child_contribution_index: Optional[list[dict[str, Any]]] = None,
     synthesis_packet: Any = None,
+    canon_fact_packet: Any = None,
     organic_growth_active: bool = False,
 ) -> CrankshaftPromptBuildResult:
     """
@@ -2698,6 +3091,41 @@ def build_answer_synthesis_prompt(
     v7_8_synthesis_packet_lines = _v7_8_synthesis_packet_block_lines(
         child_commitments=v7_8_child_commitments,
         sibling_commitments=v7_8_sibling_commitments,
+    )
+    v8_13_canon_details = (
+        _v8_13_canon_candidate_packet_details(
+            canon_fact_packet
+        )
+    )
+    v8_13_canon_candidates = list(
+        v8_13_canon_details.get(
+            "candidates",
+            [],
+        )
+        or []
+    )
+    v8_13_canon_block_lines = (
+        _v8_13_canon_candidate_block_lines(
+            v8_13_canon_candidates
+        )
+    )
+    blockers.extend(
+        list(
+            v8_13_canon_details.get(
+                "blocking_flags",
+                [],
+            )
+            or []
+        )
+    )
+    warnings.extend(
+        list(
+            v8_13_canon_details.get(
+                "warning_flags",
+                [],
+            )
+            or []
+        )
     )
     root_coverage_lines: list[str] = []
 
@@ -2740,6 +3168,14 @@ def build_answer_synthesis_prompt(
         result_section_lines.extend(
             [
                 *v7_8_synthesis_packet_lines,
+                "",
+            ]
+        )
+
+    if v8_13_canon_block_lines:
+        result_section_lines.extend(
+            [
+                *v8_13_canon_block_lines,
                 "",
             ]
         )
@@ -2789,6 +3225,12 @@ def build_answer_synthesis_prompt(
                 "SYNTHESIS: [a coherent answer to your objective using the child and leaf results]",
             ]
         )
+
+    response_format_lines.extend(
+        _v8_13_reconciled_fact_output_lines(
+            v8_13_canon_candidates
+        )
+    )
 
     # V6.9.1: Suppress completion evaluation during organic growth runs.
     # Organic trees never complete by coverage — they mature into production.
@@ -2874,6 +3316,62 @@ def build_answer_synthesis_prompt(
             "v7_8_siblings_block_included": bool(v7_8_sibling_commitments),
             "v7_8_children_count": len(v7_8_child_commitments),
             "v7_8_siblings_count": len(v7_8_sibling_commitments),
+            "v8_13_canon_candidate_packet_supported": True,
+            "v8_13_canon_candidate_packet_declared": bool(
+                v8_13_canon_details.get(
+                    "declared",
+                    False,
+                )
+            ),
+            "v8_13_canon_candidate_block_included": bool(
+                v8_13_canon_candidates
+            ),
+            "v8_13_canon_candidate_count": int(
+                v8_13_canon_details.get(
+                    "candidate_count",
+                    0,
+                )
+                or 0
+            ),
+            "v8_13_canon_candidate_chars": int(
+                v8_13_canon_details.get(
+                    "total_candidate_chars",
+                    0,
+                )
+                or 0
+            ),
+            "v8_13_canon_candidate_parent_node_key": (
+                v8_13_canon_details.get(
+                    "parent_node_key",
+                    "",
+                )
+            ),
+            "v8_13_canon_candidate_parent_depth": int(
+                v8_13_canon_details.get(
+                    "parent_depth",
+                    0,
+                )
+                or 0
+            ),
+            "v8_13_canon_alias_to_commitment_id": dict(
+                v8_13_canon_details.get(
+                    "alias_to_commitment_id",
+                    {},
+                )
+                or {}
+            ),
+            "v8_13_canon_scope_node_keys": list(
+                v8_13_canon_details.get(
+                    "scope_node_keys",
+                    [],
+                )
+                or []
+            ),
+            "v8_13_canon_direct_children_only": True,
+            "v8_13_canon_sibling_fact_channel_used": False,
+            "v8_13_canon_uses_similarity_search": False,
+            "v8_13_canon_uses_embeddings": False,
+            "v8_13_real_commitment_ids_model_visible": False,
         },
     )
 

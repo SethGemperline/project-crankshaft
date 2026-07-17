@@ -196,6 +196,14 @@ SMOKE_TESTS = [
     ("V8.13.1 canon storage foundation", "v8_13_1_canon_storage_foundation_smoke.py"),
     ("V8.13.2 leaf candidate facts", "v8_13_2_leaf_candidate_facts_smoke.py"),
     ("V8.13.2 leaf origin integration", "v8_13_2_leaf_origin_integration_smoke.py"),
+    ("V8.13.3 canon candidate packet", "v8_13_3_canon_candidate_packet_smoke.py"),
+    ("V8.13.3 synthesis prompt and parser", "v8_13_3_synthesis_prompt_parser_smoke.py"),
+    ("V8.13.3 reconciliation writer", "v8_13_3_reconciliation_writer_smoke.py"),
+    ("V8.13.3 synthesis handler integration", "v8_13_3_synthesis_handler_integration_smoke.py"),
+    ("V8.13.3 production callback wiring", "v8_13_3_production_callback_wiring_smoke.py"),
+    ("V8.13.3 synthesis truncation policy", "v8_13_3_synthesis_truncation_policy_smoke.py"),
+    ("V8.13.3 root canon production prompt", "v8_13_3_root_canon_production_prompt_smoke.py"),
+    ("V8.13.3 multilevel canon propagation", "v8_13_3_multilevel_canon_propagation_smoke.py"),
 ]
 
 

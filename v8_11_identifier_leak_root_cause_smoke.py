@@ -1,5 +1,10 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
+from typing import Any, Iterator
+
+import crankshaft_canopy_writing_leaf as canopy_module
+
 from crankshaft_canopy_assembly import (
     strip_internal_identifiers_for_export,
 )
@@ -16,6 +21,89 @@ from crankshaft_trunk_store import (
     Commitment,
     TrunkStore,
 )
+
+
+ROOT_NODE_KEY = "v8_11_reasoning_root"
+
+REASONING_ANCHOR_TEXT = (
+    "The artifact follows an installer completing a Wi-Fi "
+    "installation inside an unfamiliar magical school."
+)
+
+
+@contextmanager
+def _prompt_contract_probe(
+) -> Iterator[dict[str, Any]]:
+    """
+    Supply the V8.13 production prerequisites while this
+    smoke remains focused on identifier-leak prevention.
+    """
+    original_get_reasoning_anchor = (
+        canopy_module.get_reasoning_anchor
+    )
+    original_get_active_canon_facts = (
+        canopy_module.get_active_canon_facts
+    )
+
+    observed: dict[str, Any] = {
+        "anchor_calls": 0,
+        "canon_calls": 0,
+        "root_node_keys": [],
+    }
+
+    def fake_get_reasoning_anchor(
+        trunk_store: Any,
+    ) -> Commitment:
+        observed["anchor_calls"] += 1
+        observed["anchor_store"] = trunk_store
+
+        return Commitment(
+            commitment_id=(
+                "v8_11_private_reasoning_anchor"
+            ),
+            text=REASONING_ANCHOR_TEXT,
+            node_key=(
+                "__crankshaft_reasoning_anchor__"
+            ),
+            depth=0,
+            cycle=0,
+            type_tag="reasoning_anchor",
+            global_sequence_index=None,
+            superseded_by=None,
+            embedding=None,
+        )
+
+    def fake_get_active_canon_facts(
+        trunk_store: Any,
+        root_node_key: str,
+    ) -> list[Commitment]:
+        observed["canon_calls"] += 1
+        observed["canon_store"] = trunk_store
+        observed["root_node_keys"].append(
+            str(root_node_key)
+        )
+
+        # Empty established canon is valid. The tests in
+        # this file concern identifier exposure, not canon
+        # propagation or lineage.
+        return []
+
+    canopy_module.get_reasoning_anchor = (
+        fake_get_reasoning_anchor
+    )
+    canopy_module.get_active_canon_facts = (
+        fake_get_active_canon_facts
+    )
+
+    try:
+        yield observed
+    finally:
+        canopy_module.get_reasoning_anchor = (
+            original_get_reasoning_anchor
+        )
+        canopy_module.get_active_canon_facts = (
+            original_get_active_canon_facts
+        )
 
 
 def _unit_vector() -> list[float]:
@@ -117,25 +205,39 @@ def _build_writing_prompt(
         f"{global_sequence_index + 123456:06d}"
     )
 
-    result = build_canopy_writing_prompt(
-        canopy_node=CanopyNode(
-            node_id=node_id,
-            label=(
-                "The installer section "
-                f"{global_sequence_index + 1}"
+    with _prompt_contract_probe() as observed:
+        result = build_canopy_writing_prompt(
+            canopy_node=CanopyNode(
+                node_id=node_id,
+                label=(
+                    "The installer section "
+                    f"{global_sequence_index + 1}"
+                ),
+                unit_type="scene",
+                sequence_index=(
+                    global_sequence_index + 1
+                ),
             ),
-            unit_type="scene",
-            sequence_index=(
-                global_sequence_index + 1
+            global_sequence_index=(
+                global_sequence_index
             ),
-        ),
-        global_sequence_index=global_sequence_index,
-        total_units=total_units,
-        trunk_store=store,
-        embed_callable=lambda _text: _unit_vector(),
-        top_k=top_k,
-        search_top_k=top_k,
-    )
+            total_units=total_units,
+            trunk_store=store,
+            embed_callable=(
+                lambda _text: _unit_vector()
+            ),
+            top_k=top_k,
+            search_top_k=top_k,
+            root_node_key=ROOT_NODE_KEY,
+        )
+
+    assert observed["anchor_calls"] == 1
+    assert observed["canon_calls"] == 1
+    assert observed["anchor_store"] is store
+    assert observed["canon_store"] is store
+    assert observed["root_node_keys"] == [
+        ROOT_NODE_KEY
+    ]
 
     return node_id, result
 

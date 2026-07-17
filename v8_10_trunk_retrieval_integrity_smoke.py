@@ -1,5 +1,10 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
+from typing import Any, Iterator
+
+import crankshaft_canopy_writing_leaf as canopy_module
+
 from crankshaft_canopy_tree import (
     CanopyNode,
     CanopyTree,
@@ -17,6 +22,86 @@ from crankshaft_trunk_store import (
     Commitment,
     TrunkStore,
 )
+
+
+ROOT_NODE_KEY = "v8_10_reasoning_root"
+REASONING_ANCHOR_ID = "v8_10_reasoning_anchor"
+REASONING_ANCHOR_TEXT = (
+    "The artifact follows a cable installer completing the "
+    "first Wi-Fi installation at an unfamiliar magical school."
+)
+
+
+@contextmanager
+def _prompt_contract_probe(
+) -> Iterator[dict[str, Any]]:
+    """
+    Supply V8.13 production prerequisites while this smoke
+    remains focused on V8.10 reasoning retrieval behavior.
+    """
+    original_get_reasoning_anchor = (
+        canopy_module.get_reasoning_anchor
+    )
+    original_get_active_canon_facts = (
+        canopy_module.get_active_canon_facts
+    )
+
+    observed: dict[str, Any] = {
+        "anchor_calls": 0,
+        "canon_calls": 0,
+        "root_node_keys": [],
+    }
+
+    def fake_get_reasoning_anchor(
+        trunk_store: Any,
+    ) -> Commitment:
+        observed["anchor_calls"] += 1
+        observed["anchor_store"] = trunk_store
+
+        return Commitment(
+            commitment_id=REASONING_ANCHOR_ID,
+            text=REASONING_ANCHOR_TEXT,
+            node_key=(
+                "__crankshaft_reasoning_anchor__"
+            ),
+            depth=0,
+            cycle=0,
+            type_tag="reasoning_anchor",
+            global_sequence_index=None,
+            superseded_by=None,
+            embedding=None,
+        )
+
+    def fake_get_active_canon_facts(
+        trunk_store: Any,
+        root_node_key: str,
+    ) -> list[Commitment]:
+        observed["canon_calls"] += 1
+        observed["canon_store"] = trunk_store
+        observed["root_node_keys"].append(
+            str(root_node_key)
+        )
+
+        # Empty established canon is valid. This smoke is
+        # specifically proving vector-retrieved reasoning.
+        return []
+
+    canopy_module.get_reasoning_anchor = (
+        fake_get_reasoning_anchor
+    )
+    canopy_module.get_active_canon_facts = (
+        fake_get_active_canon_facts
+    )
+
+    try:
+        yield observed
+    finally:
+        canopy_module.get_reasoning_anchor = (
+            original_get_reasoning_anchor
+        )
+        canopy_module.get_active_canon_facts = (
+            original_get_active_canon_facts
+        )
 
 
 def _unit_vector(index: int) -> list[float]:
@@ -177,104 +262,163 @@ def test_vector_search_type_filter() -> None:
 
 def test_writing_prompt_reports_partial_reasoning_yield() -> None:
     store = TrunkStore(":memory:")
-    _write_core_facts(store)
-    _write_reasoning(
-        store,
-        commitment_id="v8_10_reasoning_only",
-        cycle=10,
-    )
 
-    result = build_canopy_writing_prompt(
-        canopy_node=_canopy_node(),
-        global_sequence_index=0,
-        total_units=1,
-        trunk_store=store,
-        embed_callable=lambda _text: _unit_vector(0),
-        top_k=3,
-        search_top_k=6,
-    )
+    try:
+        _write_core_facts(store)
+        _write_reasoning(
+            store,
+            commitment_id=(
+                "v8_10_reasoning_only"
+            ),
+            cycle=10,
+        )
 
-    assert not result.blocking_flags
-    assert len(result.relevant_commitments) == 1
-    assert (
-        "v8_10_reasoning_yield_below_top_k:1/3"
-        in result.warning_flags
-    )
-    assert (
-        result.prompt_record[
-            "relevant_reasoning_requested"
+        with _prompt_contract_probe() as observed:
+            result = build_canopy_writing_prompt(
+                canopy_node=_canopy_node(),
+                global_sequence_index=0,
+                total_units=1,
+                trunk_store=store,
+                embed_callable=(
+                    lambda _text: _unit_vector(0)
+                ),
+                top_k=3,
+                search_top_k=6,
+                root_node_key=ROOT_NODE_KEY,
+            )
+
+        assert not result.blocking_flags
+        assert observed["anchor_calls"] == 1
+        assert observed["canon_calls"] == 1
+        assert observed["anchor_store"] is store
+        assert observed["canon_store"] is store
+        assert observed["root_node_keys"] == [
+            ROOT_NODE_KEY
         ]
-        == 3
-    )
-    assert (
-        result.prompt_record[
-            "relevant_reasoning_yield"
-        ]
-        == 1
-    )
 
-    store.close()
+        assert (
+            len(result.relevant_commitments)
+            == 1
+        )
+        assert (
+            "v8_10_reasoning_yield_below_top_k:1/3"
+            in result.warning_flags
+        )
+        assert (
+            result.prompt_record[
+                "relevant_reasoning_requested"
+            ]
+            == 3
+        )
+        assert (
+            result.prompt_record[
+                "relevant_reasoning_yield"
+            ]
+            == 1
+        )
+        assert (
+            REASONING_ANCHOR_TEXT
+            in result.prompt_text
+        )
+        assert (
+            result.prompt_record[
+                "v8_13_root_node_key"
+            ]
+            == ROOT_NODE_KEY
+        )
+    finally:
+        store.close()
 
 
 def test_writing_prompt_reasoning_filter_prevents_prose_crowdout() -> None:
     store = TrunkStore(":memory:")
-    _write_core_facts(store)
 
-    for index in range(8):
-        _write_prose(
-            store,
-            commitment_id=f"v8_10_prose_{index}",
-            cycle=index + 1,
-            global_sequence_index=index,
-        )
+    try:
+        _write_core_facts(store)
 
-    for index in range(3):
-        _write_reasoning(
-            store,
-            commitment_id=f"v8_10_reasoning_{index}",
-            cycle=20 + index,
-        )
+        for index in range(8):
+            _write_prose(
+                store,
+                commitment_id=(
+                    f"v8_10_prose_{index}"
+                ),
+                cycle=index + 1,
+                global_sequence_index=index,
+            )
 
-    result = build_canopy_writing_prompt(
-        canopy_node=_canopy_node(),
-        global_sequence_index=0,
-        total_units=1,
-        trunk_store=store,
-        embed_callable=lambda _text: _unit_vector(0),
-        top_k=3,
-        search_top_k=6,
-    )
+        for index in range(3):
+            _write_reasoning(
+                store,
+                commitment_id=(
+                    f"v8_10_reasoning_{index}"
+                ),
+                cycle=20 + index,
+            )
 
-    assert not result.blocking_flags
-    assert len(result.relevant_commitments) == 3
-    assert all(
-        record["type_tag"] == "reasoning"
-        for record in result.relevant_commitments
-    )
-    assert (
-        "v8_10_reasoning_yield_below_top_k:3/3"
-        not in result.warning_flags
-    )
-    assert not any(
-        flag.startswith(
-            "v8_10_reasoning_yield_below_top_k:"
-        )
-        for flag in result.warning_flags
-    )
-    assert (
-        result.prompt_record[
-            "relevant_reasoning_requested"
+        with _prompt_contract_probe() as observed:
+            result = build_canopy_writing_prompt(
+                canopy_node=_canopy_node(),
+                global_sequence_index=0,
+                total_units=1,
+                trunk_store=store,
+                embed_callable=(
+                    lambda _text: _unit_vector(0)
+                ),
+                top_k=3,
+                search_top_k=6,
+                root_node_key=ROOT_NODE_KEY,
+            )
+
+        assert not result.blocking_flags
+        assert observed["anchor_calls"] == 1
+        assert observed["canon_calls"] == 1
+        assert observed["root_node_keys"] == [
+            ROOT_NODE_KEY
         ]
-        == 3
-    )
-    assert (
-        result.prompt_record[
-            "relevant_reasoning_yield"
-        ]
-        == 3
-    )
 
-    store.close()
+        assert (
+            len(result.relevant_commitments)
+            == 3
+        )
+        assert all(
+            record["type_tag"] == "reasoning"
+            for record
+            in result.relevant_commitments
+        )
+        assert (
+            "v8_10_reasoning_yield_below_top_k:3/3"
+            not in result.warning_flags
+        )
+        assert not any(
+            flag.startswith(
+                "v8_10_reasoning_yield_below_top_k:"
+            )
+            for flag in result.warning_flags
+        )
+        assert (
+            result.prompt_record[
+                "relevant_reasoning_requested"
+            ]
+            == 3
+        )
+        assert (
+            result.prompt_record[
+                "relevant_reasoning_yield"
+            ]
+            == 3
+        )
+
+        # Eight highly similar prose records must not occupy
+        # any slot in the reasoning-only retrieval channel.
+        assert all(
+            record["commitment_id"].startswith(
+                "v8_10_reasoning_"
+            )
+            for record
+            in result.relevant_commitments
+        )
+    finally:
+        store.close()
 
 def test_lean_active_position_scan_skips_embedding_decode() -> None:
     store = TrunkStore(":memory:")

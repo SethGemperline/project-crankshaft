@@ -350,6 +350,8 @@ def make_crankshaft_live_handler_registry(
     leaf_retrieval_packet_builder: Optional[Any] = None,
     synthesis_retrieval_packet_builder: Optional[Any] = None,
     canon_fact_origin_writer: Optional[Any] = None,
+    canon_fact_packet_builder: Optional[Any] = None,
+    canon_fact_reconciliation_writer: Optional[Any] = None,
 ) -> ObjectiveAgentRuntimeHandlerRegistry:
     active_config = config or make_default_ollama_config()
 
@@ -435,7 +437,15 @@ def make_crankshaft_live_handler_registry(
             fallback_handler=answer_fallback,
             transport=transport,
             model_check_transport=model_check_transport,
-            synthesis_retrieval_packet_builder=synthesis_retrieval_packet_builder,
+            synthesis_retrieval_packet_builder=(
+                synthesis_retrieval_packet_builder
+            ),
+            canon_fact_packet_builder=(
+                canon_fact_packet_builder
+            ),
+            canon_fact_reconciliation_writer=(
+                canon_fact_reconciliation_writer
+            ),
         ),
         description=(
             "V5.45.9 live-over-stub answer_uphill handler. Calls provider only "
@@ -453,6 +463,14 @@ def make_crankshaft_live_handler_registry(
             "v7_8_synthesis_retrieval_packet_builder_present": (
                 synthesis_retrieval_packet_builder is not None
             ),
+            "v8_13_canon_fact_packet_builder_present": (
+                canon_fact_packet_builder is not None
+            ),
+            "v8_13_canon_fact_reconciliation_writer_present": (
+                canon_fact_reconciliation_writer is not None
+            ),
+            "v8_13_canon_fact_packet_build_deferred_until_synthesis": True,
+            "v8_13_canon_fact_reconciliation_write_deferred_until_parse": True,
         },
     )
 

@@ -23,6 +23,9 @@ from crankshaft_agent_prompt_builder import (
     build_objective_interpretation_prompt,
     validate_crankshaft_prompt_build_result,
 )
+from crankshaft_core_facts import (
+    detect_prompt_truncation,
+)
 from crankshaft_ollama_config import CrankshaftOllamaConfig, make_default_ollama_config
 from crankshaft_provider_bridge import (
     CRANKSHAFT_PROVIDER_BRIDGE_STATUS_SUCCESS,
@@ -134,6 +137,14 @@ LiveFallbackHandler: TypeAlias = Callable[[Any], ObjectiveAgentRuntimeStepHandle
 RetrievalPacketBuilder: TypeAlias = Callable[[Any], dict[str, Any]]
 SynthesisPacketBuilder: TypeAlias = Callable[[Any, Any], dict[str, Any]]
 CanonFactOriginWriter: TypeAlias = Callable[..., Any]
+CanonFactCandidatePacketBuilder: TypeAlias = Callable[
+    [Any, Any],
+    Any,
+]
+CanonFactReconciliationWriter: TypeAlias = Callable[
+    ...,
+    Any,
+]
 
 
 @dataclass(frozen=True)
@@ -2489,7 +2500,15 @@ def make_live_answer_synthesis_handler(
     fallback_handler: Optional[LiveFallbackHandler] = None,
     transport: Optional[ProviderGenerateTransport] = None,
     model_check_transport: Optional[ProviderModelCheckTransport] = None,
-    synthesis_retrieval_packet_builder: Optional[SynthesisPacketBuilder] = None,
+    synthesis_retrieval_packet_builder: Optional[
+        SynthesisPacketBuilder
+    ] = None,
+    canon_fact_packet_builder: Optional[
+        CanonFactCandidatePacketBuilder
+    ] = None,
+    canon_fact_reconciliation_writer: Optional[
+        CanonFactReconciliationWriter
+    ] = None,
 ) -> ObjectiveAgentRuntimeStepHandler:
     """
     Build an executor-compatible answer_uphill synthesis handler.
@@ -2724,30 +2743,44 @@ def make_live_answer_synthesis_handler(
         if not organic_growth_active_source:
             organic_growth_active_source = "not_detected"
 
-        synthesis_packet: Optional[dict[str, Any]] = None
+        resolved_synthesis_node = objective_node
+
+        if objective_tree is not None:
+            nodes_by_id = getattr(
+                objective_tree,
+                "nodes_by_id",
+                {},
+            ) or {}
+
+            if isinstance(nodes_by_id, dict):
+                resolved_synthesis_node = (
+                    nodes_by_id.get(
+                        objective_node.objective_node_id
+                    )
+                    or objective_node
+                )
+
+        synthesis_packet: Optional[
+            dict[str, Any]
+        ] = None
 
         if synthesis_retrieval_packet_builder is not None:
-            synthesis_packet_node = objective_node
-
-            if objective_tree is not None:
-                nodes_by_id = getattr(objective_tree, "nodes_by_id", {}) or {}
-
-                if isinstance(nodes_by_id, dict):
-                    synthesis_packet_node = (
-                        nodes_by_id.get(objective_node.objective_node_id)
-                        or objective_node
-                    )
-
             try:
-                synthesis_packet = synthesis_retrieval_packet_builder(
-                    synthesis_packet_node,
-                    objective_tree,
+                synthesis_packet = (
+                    synthesis_retrieval_packet_builder(
+                        resolved_synthesis_node,
+                        objective_tree,
+                    )
                 )
             except Exception as exc:
                 synthesis_packet = {
                     "v7_8_synthesis_packet": True,
                     "query_node_key": _clean_text(
-                        getattr(objective_node, "objective_node_id", "")
+                        getattr(
+                            objective_node,
+                            "objective_node_id",
+                            "",
+                        )
                     ),
                     "scope_node_keys": [],
                     "children_commitments": [],
@@ -2755,10 +2788,62 @@ def make_live_answer_synthesis_handler(
                     "children_count": 0,
                     "siblings_count": 0,
                     "commitment_count": 0,
-                    "skipped_reason": "synthesis_packet_builder_exception",
+                    "skipped_reason": (
+                        "synthesis_packet_builder_exception"
+                    ),
                     "failure": True,
                     "failure_message": str(exc),
                 }
+
+        canon_fact_packet: Any = None
+
+        if canon_fact_packet_builder is not None:
+            try:
+                canon_fact_packet = (
+                    canon_fact_packet_builder(
+                        resolved_synthesis_node,
+                        objective_tree,
+                    )
+                )
+            except Exception as exc:
+                canon_fact_packet = {
+                    "built": False,
+                    "parent_node_key": _clean_text(
+                        getattr(
+                            objective_node,
+                            "objective_node_id",
+                            "",
+                        )
+                    ),
+                    "parent_depth": int(
+                        node_depth or 0
+                    ),
+                    "direct_child_node_keys": [],
+                    "candidates": [],
+                    "candidate_count": 0,
+                    "total_candidate_chars": 0,
+                    "alias_to_commitment_id": {},
+                    "scope_node_keys": [],
+                    "reads_direct_children_only": True,
+                    "sibling_fact_channel_used": False,
+                    "uses_similarity_search": False,
+                    "uses_embeddings": False,
+                    "warning_flags": [],
+                    "blocking_flags": [
+                        "v8_13_canon_candidate_packet_"
+                        f"builder_exception:{exc}"
+                    ],
+                }
+
+        canon_fact_packet_payload = _object_to_dict(
+            canon_fact_packet
+        )
+
+        if not isinstance(
+            canon_fact_packet_payload,
+            dict,
+        ):
+            canon_fact_packet_payload = {}
 
         prompt_result = build_answer_synthesis_prompt(
             node=objective_node,
@@ -2773,6 +2858,7 @@ def make_live_answer_synthesis_handler(
             child_nodes=child_nodes,
             child_contribution_index=child_contribution_index,
             synthesis_packet=synthesis_packet,
+            canon_fact_packet=canon_fact_packet,
             organic_growth_active=organic_growth_active,
         )
         prompt_blockers = validate_crankshaft_prompt_build_result(prompt_result)
@@ -2807,7 +2893,19 @@ def make_live_answer_synthesis_handler(
                 "parent_node_id": getattr(parent_node, "objective_node_id", ""),
                 "parent_node_label": getattr(parent_node, "label", ""),
                 "child_result_count": len(child_results),
-                "v7_8_synthesis_packet_present": bool(synthesis_packet),
+                "v7_8_synthesis_packet_present": bool(
+                    synthesis_packet
+                ),
+                "v8_13_canon_fact_packet_present": bool(
+                    canon_fact_packet_payload
+                ),
+                "v8_13_canon_candidate_count": int(
+                    canon_fact_packet_payload.get(
+                        "candidate_count",
+                        0,
+                    )
+                    or 0
+                ),
             },
             prompt_ref=(
                 f"{_clean_text(getattr(step, 'step_id', 'live_answer_synthesis'))}"
@@ -2863,6 +2961,210 @@ def make_live_answer_synthesis_handler(
                 ),
             )
 
+        try:
+            canon_candidate_count = int(
+                canon_fact_packet_payload.get(
+                    "candidate_count",
+                    0,
+                )
+                or 0
+            )
+        except (TypeError, ValueError):
+            canon_candidate_count = 0
+
+        try:
+            canon_candidate_chars = int(
+                canon_fact_packet_payload.get(
+                    "total_candidate_chars",
+                    0,
+                )
+                or 0
+            )
+        except (TypeError, ValueError):
+            canon_candidate_chars = 0
+
+        canon_synthesis_node_key = _clean_text(
+            getattr(
+                resolved_synthesis_node,
+                "objective_node_id",
+                "",
+            )
+            or getattr(
+                objective_node,
+                "objective_node_id",
+                "",
+            )
+        )
+
+        try:
+            canon_synthesis_node_depth = int(
+                getattr(
+                    resolved_synthesis_node,
+                    "depth",
+                    node_depth,
+                )
+                or node_depth
+                or 0
+            )
+        except (TypeError, ValueError):
+            canon_synthesis_node_depth = int(
+                node_depth or 0
+            )
+
+        synthesis_truncation_check = {
+            "v8_12_prompt_truncation_check": True,
+            "checked": False,
+            "reason": "canon_candidate_block_absent",
+            "prompt_chars": len(
+                prompt_result.prompt_text
+            ),
+            "estimated_tokens": max(
+                1,
+                len(prompt_result.prompt_text) // 4,
+            ),
+            "prompt_eval_count": None,
+            "shortfall_ratio": 0.7,
+            "truncation_suspected": False,
+        }
+        synthesis_truncation_warning_flags: list[
+            str
+        ] = []
+
+        # V8.13 Addendum A:
+        # Truncation enforcement follows the actual canon
+        # aggregation point. Synthesis without candidate facts
+        # retains the pre-canon path.
+        if canon_candidate_count > 0:
+            provider_result = getattr(
+                bridge_result,
+                "provider_result",
+                None,
+            )
+            structured_payload = getattr(
+                provider_result,
+                "structured_payload",
+                {},
+            )
+
+            if isinstance(provider_result, dict):
+                structured_payload = (
+                    provider_result.get(
+                        "structured_payload",
+                        structured_payload,
+                    )
+                )
+
+            synthesis_truncation_check = (
+                detect_prompt_truncation(
+                    prompt_text=(
+                        prompt_result.prompt_text
+                    ),
+                    structured_payload=(
+                        structured_payload
+                        if isinstance(
+                            structured_payload,
+                            dict,
+                        )
+                        else {}
+                    ),
+                )
+            )
+
+            if synthesis_truncation_check.get(
+                "truncation_suspected",
+                False,
+            ):
+                prompt_eval_count = (
+                    synthesis_truncation_check.get(
+                        "prompt_eval_count"
+                    )
+                )
+                estimated_tokens = (
+                    synthesis_truncation_check.get(
+                        "estimated_tokens"
+                    )
+                )
+
+                if is_root_node:
+                    return make_runtime_step_handler_result(
+                        handler_id=(
+                            CRANKSHAFT_LIVE_ANSWER_SYNTHESIS_HANDLER_ID
+                        ),
+                        succeeded=False,
+                        result_ref=(
+                            CRANKSHAFT_LIVE_ANSWER_SYNTHESIS_BLOCKED_REF
+                        ),
+                        result_summary=(
+                            "Root canon synthesis blocked "
+                            "because provider prompt "
+                            "truncation is suspected."
+                        ),
+                        called_live_provider=bool(
+                            bridge_result.live_provider_used
+                        ),
+                        warning_flags=[
+                            *list(
+                                prompt_result.warning_flags
+                            ),
+                            *list(
+                                bridge_result.warning_flags
+                            ),
+                        ],
+                        blocking_flags=[
+                            "v8_13_root_synthesis_prompt_"
+                            "truncation_suspected"
+                        ],
+                        metadata=_metadata_payload(
+                            prompt_result=prompt_result,
+                            provider_bridge_result=(
+                                bridge_result
+                            ),
+                            extra={
+                                "v5_45_decision_point": (
+                                    "answer_synthesis"
+                                ),
+                                "blocked_reason": (
+                                    "root_synthesis_prompt_"
+                                    "truncation_suspected"
+                                ),
+                                "v8_13_synthesis_prompt_"
+                                "truncation_check": dict(
+                                    synthesis_truncation_check
+                                ),
+                                "v8_13_canon_fact_packet": dict(
+                                    canon_fact_packet_payload
+                                ),
+                                "v8_13_canon_candidate_count": (
+                                    canon_candidate_count
+                                ),
+                                "v8_13_canon_candidate_chars": (
+                                    canon_candidate_chars
+                                ),
+                                "v8_13_canon_synthesis_node_key": (
+                                    canon_synthesis_node_key
+                                ),
+                                "v8_13_canon_synthesis_node_depth": (
+                                    canon_synthesis_node_depth
+                                ),
+                                "v8_13_canon_synthesis_is_root": True,
+                                "v8_13_canon_fact_write_results": [],
+                                "v8_13_canon_fact_write_count": 0,
+                                "v8_13_canon_fact_write_succeeded": False,
+                                "v8_13_root_truncation_blocked_"
+                                "before_parse": True,
+                                "v8_13_root_truncation_blocked_"
+                                "before_canon_write": True,
+                            },
+                        ),
+                    )
+
+                synthesis_truncation_warning_flags.append(
+                    "v8_13_non_root_synthesis_prompt_"
+                    "truncation_suspected:"
+                    f"{prompt_eval_count}/"
+                    f"{estimated_tokens}"
+                )
+
         parsed_output = parse_agent_output(
             provider_result=bridge_result.provider_result,
             step_type=CRANKSHAFT_AGENT_OUTPUT_STEP_ANSWER_SYNTHESIS,
@@ -2883,7 +3185,12 @@ def make_live_answer_synthesis_handler(
                 called_live_provider=bool(bridge_result.live_provider_used),
                 blocking_flags=[f"parse:{flag}" for flag in parse_blockers]
                 or [f"parse_status:{parsed_output.parse_status}"],
-                warning_flags=list(parsed_output.warning_flags),
+                warning_flags=[
+                    *list(
+                        parsed_output.warning_flags
+                    ),
+                    *synthesis_truncation_warning_flags,
+                ],
                 metadata=_metadata_payload(
                     prompt_result=prompt_result,
                     provider_bridge_result=bridge_result,
@@ -2895,6 +3202,386 @@ def make_live_answer_synthesis_handler(
                 ),
             )
         
+        parsed_metadata = dict(
+            parsed_output.metadata or {}
+        )
+        reconciled_canon_records = [
+            dict(record)
+            for record in list(
+                parsed_metadata.get(
+                    "v8_13_reconciled_canon_records",
+                    [],
+                )
+                or []
+            )
+            if isinstance(record, dict)
+        ]
+        canon_fact_write_results: list[
+            dict[str, Any]
+        ] = []
+        canon_fact_write_warning_flags: list[
+            str
+        ] = list(
+            synthesis_truncation_warning_flags
+        )
+
+        if canon_candidate_count:
+            if (
+                canon_fact_reconciliation_writer
+                is None
+            ):
+                return make_runtime_step_handler_result(
+                    handler_id=(
+                        CRANKSHAFT_LIVE_ANSWER_SYNTHESIS_HANDLER_ID
+                    ),
+                    succeeded=False,
+                    result_ref=(
+                        CRANKSHAFT_LIVE_ANSWER_SYNTHESIS_BLOCKED_REF
+                    ),
+                    result_summary=(
+                        "Synthesis produced canon "
+                        "reconciliation records, but no "
+                        "reconciliation writer was supplied."
+                    ),
+                    called_live_provider=bool(
+                        bridge_result.live_provider_used
+                    ),
+                    warning_flags=[
+                        *list(
+                            parsed_output.warning_flags
+                        ),
+                        *synthesis_truncation_warning_flags,
+                    ],
+                    blocking_flags=[
+                        "v8_13_missing_canon_fact_"
+                        "reconciliation_writer"
+                    ],
+                    metadata=_metadata_payload(
+                        prompt_result=prompt_result,
+                        provider_bridge_result=(
+                            bridge_result
+                        ),
+                        parsed_output=parsed_output,
+                        extra={
+                            "v5_45_decision_point": (
+                                "answer_synthesis"
+                            ),
+                            "blocked_reason": (
+                                "missing_canon_fact_"
+                                "reconciliation_writer"
+                            ),
+                            "v8_13_canon_fact_packet": dict(
+                                canon_fact_packet_payload
+                            ),
+                            "v8_13_reconciled_canon_records": list(
+                                reconciled_canon_records
+                            ),
+                            "v8_13_canon_fact_write_results": [],
+                        },
+                    ),
+                )
+
+            if not reconciled_canon_records:
+                return make_runtime_step_handler_result(
+                    handler_id=(
+                        CRANKSHAFT_LIVE_ANSWER_SYNTHESIS_HANDLER_ID
+                    ),
+                    succeeded=False,
+                    result_ref=(
+                        CRANKSHAFT_LIVE_ANSWER_SYNTHESIS_BLOCKED_REF
+                    ),
+                    result_summary=(
+                        "Canon candidates were present, but "
+                        "no reconciliation records survived "
+                        "parsing."
+                    ),
+                    called_live_provider=bool(
+                        bridge_result.live_provider_used
+                    ),
+                    warning_flags=[
+                        *list(
+                            parsed_output.warning_flags
+                        ),
+                        *synthesis_truncation_warning_flags,
+                    ],
+                    blocking_flags=[
+                        "v8_13_missing_parsed_canon_"
+                        "reconciliation_records"
+                    ],
+                    metadata=_metadata_payload(
+                        prompt_result=prompt_result,
+                        provider_bridge_result=(
+                            bridge_result
+                        ),
+                        parsed_output=parsed_output,
+                        extra={
+                            "v5_45_decision_point": (
+                                "answer_synthesis"
+                            ),
+                            "blocked_reason": (
+                                "missing_parsed_canon_"
+                                "reconciliation_records"
+                            ),
+                            "v8_13_canon_fact_packet": dict(
+                                canon_fact_packet_payload
+                            ),
+                        },
+                    ),
+                )
+
+            alias_to_commitment_id = dict(
+                canon_fact_packet_payload.get(
+                    "alias_to_commitment_id",
+                    {},
+                )
+                or {}
+            )
+            canon_scope_node_keys = list(
+                canon_fact_packet_payload.get(
+                    "scope_node_keys",
+                    [],
+                )
+                or []
+            )
+
+            raw_canon_cycle = (
+                _step_metadata_text(
+                    step,
+                    "runtime_cycle_count",
+                )
+                or _step_metadata_text(
+                    step,
+                    "cycle",
+                )
+                or _step_metadata_text(
+                    step,
+                    "cycle_index",
+                )
+                or 0
+            )
+
+            try:
+                canon_cycle = int(
+                    raw_canon_cycle
+                )
+            except (TypeError, ValueError):
+                canon_cycle = 0
+
+            synthesizing_node_key = _clean_text(
+                getattr(
+                    resolved_synthesis_node,
+                    "objective_node_id",
+                    "",
+                )
+                or getattr(
+                    objective_node,
+                    "objective_node_id",
+                    "",
+                )
+            )
+            synthesizing_node_depth = int(
+                getattr(
+                    resolved_synthesis_node,
+                    "depth",
+                    node_depth,
+                )
+                or node_depth
+                or 0
+            )
+
+            for reconciliation_record in (
+                reconciled_canon_records
+            ):
+                try:
+                    write_result = (
+                        canon_fact_reconciliation_writer(
+                            parent_node_key=(
+                                synthesizing_node_key
+                            ),
+                            parent_depth=(
+                                synthesizing_node_depth
+                            ),
+                            cycle=canon_cycle,
+                            reconciliation_record=dict(
+                                reconciliation_record
+                            ),
+                            alias_to_commitment_id=dict(
+                                alias_to_commitment_id
+                            ),
+                            scope_node_keys=list(
+                                canon_scope_node_keys
+                            ),
+                        )
+                    )
+                except Exception as exc:
+                    return make_runtime_step_handler_result(
+                        handler_id=(
+                            CRANKSHAFT_LIVE_ANSWER_SYNTHESIS_HANDLER_ID
+                        ),
+                        succeeded=False,
+                        result_ref=(
+                            CRANKSHAFT_LIVE_ANSWER_SYNTHESIS_BLOCKED_REF
+                        ),
+                        result_summary=(
+                            "Canon reconciliation write "
+                            "raised an exception."
+                        ),
+                        called_live_provider=bool(
+                            bridge_result.live_provider_used
+                        ),
+                        warning_flags=[
+                            *list(
+                                parsed_output.warning_flags
+                            ),
+                            *canon_fact_write_warning_flags,
+                        ],
+                        blocking_flags=[
+                            "v8_13_canon_reconciliation_"
+                            f"writer_exception:{exc}"
+                        ],
+                        metadata=_metadata_payload(
+                            prompt_result=prompt_result,
+                            provider_bridge_result=(
+                                bridge_result
+                            ),
+                            parsed_output=parsed_output,
+                            extra={
+                                "v5_45_decision_point": (
+                                    "answer_synthesis"
+                                ),
+                                "blocked_reason": (
+                                    "canon_reconciliation_"
+                                    "writer_exception"
+                                ),
+                                "v8_13_canon_fact_packet": dict(
+                                    canon_fact_packet_payload
+                                ),
+                                "v8_13_reconciled_canon_records": list(
+                                    reconciled_canon_records
+                                ),
+                                "v8_13_canon_fact_write_results": list(
+                                    canon_fact_write_results
+                                ),
+                                "v8_13_canon_fact_write_failed_record": dict(
+                                    reconciliation_record
+                                ),
+                            },
+                        ),
+                    )
+
+                write_payload = _object_to_dict(
+                    write_result
+                )
+
+                if not isinstance(
+                    write_payload,
+                    dict,
+                ):
+                    write_payload = {
+                        "succeeded": False,
+                        "written": False,
+                        "skipped_idempotent": False,
+                        "blocking_flags": [
+                            "v8_13_invalid_canon_"
+                            "reconciliation_write_result"
+                        ],
+                        "warning_flags": [],
+                    }
+
+                canon_fact_write_results.append(
+                    dict(write_payload)
+                )
+                write_warning_flags = [
+                    _clean_text(flag)
+                    for flag in list(
+                        write_payload.get(
+                            "warning_flags",
+                            [],
+                        )
+                        or []
+                    )
+                    if _clean_text(flag)
+                ]
+                canon_fact_write_warning_flags.extend(
+                    write_warning_flags
+                )
+
+                if not bool(
+                    write_payload.get(
+                        "succeeded",
+                        False,
+                    )
+                ):
+                    write_blockers = [
+                        _clean_text(flag)
+                        for flag in list(
+                            write_payload.get(
+                                "blocking_flags",
+                                [],
+                            )
+                            or []
+                        )
+                        if _clean_text(flag)
+                    ]
+
+                    return make_runtime_step_handler_result(
+                        handler_id=(
+                            CRANKSHAFT_LIVE_ANSWER_SYNTHESIS_HANDLER_ID
+                        ),
+                        succeeded=False,
+                        result_ref=(
+                            CRANKSHAFT_LIVE_ANSWER_SYNTHESIS_BLOCKED_REF
+                        ),
+                        result_summary=(
+                            "Canon reconciliation write "
+                            "failed."
+                        ),
+                        called_live_provider=bool(
+                            bridge_result.live_provider_used
+                        ),
+                        warning_flags=[
+                            *list(
+                                parsed_output.warning_flags
+                            ),
+                            *canon_fact_write_warning_flags,
+                        ],
+                        blocking_flags=(
+                            write_blockers
+                            or [
+                                "v8_13_canon_"
+                                "reconciliation_write_failed"
+                            ]
+                        ),
+                        metadata=_metadata_payload(
+                            prompt_result=prompt_result,
+                            provider_bridge_result=(
+                                bridge_result
+                            ),
+                            parsed_output=parsed_output,
+                            extra={
+                                "v5_45_decision_point": (
+                                    "answer_synthesis"
+                                ),
+                                "blocked_reason": (
+                                    "canon_reconciliation_"
+                                    "write_failed"
+                                ),
+                                "v8_13_canon_fact_packet": dict(
+                                    canon_fact_packet_payload
+                                ),
+                                "v8_13_reconciled_canon_records": list(
+                                    reconciled_canon_records
+                                ),
+                                "v8_13_canon_fact_write_results": list(
+                                    canon_fact_write_results
+                                ),
+                                "v8_13_canon_fact_write_failed_record": dict(
+                                    reconciliation_record
+                                ),
+                            },
+                        ),
+                    )
+
         raw_answer_synthesis_response = (
             _provider_bridge_text(bridge_result)
             or _clean_text(getattr(parsed_output, "raw_text", ""))
@@ -2944,6 +3631,7 @@ def make_live_answer_synthesis_handler(
                 *list(prompt_result.warning_flags),
                 *list(bridge_result.warning_flags),
                 *list(parsed_output.warning_flags),
+                *canon_fact_write_warning_flags,
             ],
             blocking_flags=[],
             metadata=_metadata_payload(
@@ -3030,6 +3718,65 @@ def make_live_answer_synthesis_handler(
                     ),
                     "loop_complete": bool(loop_complete),
                     "loop_complete_reason": completion_reason,
+                    "v8_13_canon_fact_packet": dict(
+                        canon_fact_packet_payload
+                    ),
+                    "v8_13_canon_fact_packet_builder_present": (
+                        canon_fact_packet_builder is not None
+                    ),
+                    "v8_13_canon_fact_reconciliation_writer_present": (
+                        canon_fact_reconciliation_writer
+                        is not None
+                    ),
+                    "v8_13_canon_candidate_count": (
+                        canon_candidate_count
+                    ),
+                    "v8_13_canon_candidate_chars": (
+                        canon_candidate_chars
+                    ),
+                    "v8_13_canon_synthesis_node_key": (
+                        canon_synthesis_node_key
+                    ),
+                    "v8_13_canon_synthesis_node_depth": (
+                        canon_synthesis_node_depth
+                    ),
+                    "v8_13_canon_synthesis_is_root": bool(
+                        is_root_node
+                    ),
+                    "v8_13_synthesis_prompt_truncation_check": dict(
+                        synthesis_truncation_check
+                    ),
+                    "v8_13_synthesis_prompt_truncation_checked": bool(
+                        synthesis_truncation_check.get(
+                            "checked",
+                            False,
+                        )
+                    ),
+                    "v8_13_synthesis_prompt_truncation_suspected": bool(
+                        synthesis_truncation_check.get(
+                            "truncation_suspected",
+                            False,
+                        )
+                    ),
+                    "v8_13_reconciled_canon_records": list(
+                        reconciled_canon_records
+                    ),
+                    "v8_13_reconciled_canon_record_count": len(
+                        reconciled_canon_records
+                    ),
+                    "v8_13_canon_fact_write_results": list(
+                        canon_fact_write_results
+                    ),
+                    "v8_13_canon_fact_write_count": len(
+                        canon_fact_write_results
+                    ),
+                    "v8_13_canon_fact_write_succeeded": bool(
+                        len(canon_fact_write_results)
+                        == len(reconciled_canon_records)
+                    ),
+                    "v8_13_canon_direct_children_only": True,
+                    "v8_13_canon_sibling_fact_channel_used": False,
+                    "v8_13_real_commitment_ids_model_visible": False,
                     "synthesis_ready_for_uphill_packet": True,
                 },
             ),
