@@ -114,6 +114,68 @@ class CanonFactReconciliationWriteResult:
         return payload
 
 @dataclass(frozen=True)
+class CanonFactGenerationPath:
+    """
+    One source-lineage path from the queried canon fact
+    backward to one ORIGIN commitment.
+
+    commitment_ids are ordered:
+        queried fact -> ... -> ORIGIN
+
+    FACT hops identify the commitments whose stored
+    resolution_form regenerated wording above the leaf.
+    """
+
+    origin_commitment_id: str
+    commitment_ids: list[str]
+    fact_hop_commitment_ids: list[str]
+    generation_count: int
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class CanonFactGenerationCountResult:
+    """
+    Read-only generation-count evidence for one canon fact.
+
+    A simple CARRY/RESOLVE chain has one path. A FACT merge
+    may have several source paths. generation_count records
+    the maximum FACT-hop count across those paths while the
+    complete path set remains available for audit.
+    """
+
+    commitment_id: str
+    node_key: str
+
+    generation_count: int
+    minimum_generation_count: int
+    all_paths_zero_fact_hops: bool
+
+    path_count: int
+    origin_commitment_ids: list[str]
+    traversed_commitment_ids: list[str]
+    fact_hop_commitment_ids: list[str]
+
+    paths: list[CanonFactGenerationPath]
+
+    uses_source_lineage_only: bool = True
+    uses_supersession_as_ancestry: bool = False
+    uses_similarity_search: bool = False
+    uses_embeddings: bool = False
+
+    def to_dict(self) -> dict[str, Any]:
+        payload = asdict(self)
+        payload["paths"] = [
+            path.to_dict()
+            for path in self.paths
+        ]
+        return payload
+
+
+
+@dataclass(frozen=True)
 class CanonFactCandidate:
     """
     One active direct-child fact exposed to one synthesis
@@ -862,6 +924,391 @@ def _load_commitments_by_ids(
         )
 
     return commitments_by_id
+
+def get_canon_fact_generation_count(
+    trunk_store: Any,
+    commitment_id: str,
+    *,
+    expected_node_key: str | None = None,
+) -> CanonFactGenerationCountResult:
+    """
+    Walk durable SOURCE lineage from one canon fact back to
+    every reachable ORIGIN and count FACT hops.
+
+    CARRY and RESOLVE add zero because their text is copied
+    byte-for-byte by the system.
+
+    FACT adds one because it is the only above-leaf form that
+    permits model-generated wording.
+
+    For merged lineage DAGs, generation_count is the maximum
+    count across source paths. Every path remains exposed so
+    the result can be audited without relying on the summary.
+
+    SUPERSEDED commitments are validated for existence and
+    lineage integrity, but loser edges are not ancestry and
+    therefore are not followed when calculating generation
+    count.
+    """
+    ensure_canon_fact_lineage_schema(
+        trunk_store
+    )
+
+    cleaned_commitment_id = _clean_text(
+        commitment_id
+    )
+    cleaned_expected_node_key = _clean_text(
+        expected_node_key
+    )
+
+    if not cleaned_commitment_id:
+        raise ValueError(
+            "v8_13_generation_count_missing_commitment_id"
+        )
+
+    memoized_paths: dict[
+        str,
+        list[CanonFactGenerationPath],
+    ] = {}
+    active_walk: set[str] = set()
+    traversed_order: list[str] = []
+    traversed_seen: set[str] = set()
+
+    def remember_traversed(
+        current_commitment_id: str,
+    ) -> None:
+        if (
+            current_commitment_id
+            not in traversed_seen
+        ):
+            traversed_seen.add(
+                current_commitment_id
+            )
+            traversed_order.append(
+                current_commitment_id
+            )
+
+    def load_canon_commitment(
+        current_commitment_id: str,
+    ) -> Commitment:
+        loaded = _load_commitments_by_ids(
+            trunk_store,
+            [current_commitment_id],
+        )
+        commitment = loaded.get(
+            current_commitment_id
+        )
+
+        if commitment is None:
+            raise RuntimeError(
+                "v8_13_generation_count_missing_commitment:"
+                f"{current_commitment_id}"
+            )
+
+        if (
+            _clean_text(commitment.type_tag)
+            != CANON_FACT_TYPE_TAG
+        ):
+            raise RuntimeError(
+                "v8_13_generation_count_non_canon_commitment:"
+                f"{current_commitment_id}"
+            )
+
+        if commitment.embedding is not None:
+            raise RuntimeError(
+                "v8_13_generation_count_canon_has_embedding:"
+                f"{current_commitment_id}"
+            )
+
+        return commitment
+
+    def walk_source_lineage(
+        current_commitment_id: str,
+    ) -> list[CanonFactGenerationPath]:
+        if current_commitment_id in memoized_paths:
+            return list(
+                memoized_paths[
+                    current_commitment_id
+                ]
+            )
+
+        if current_commitment_id in active_walk:
+            raise RuntimeError(
+                "v8_13_generation_count_lineage_cycle:"
+                f"{current_commitment_id}"
+            )
+
+        active_walk.add(
+            current_commitment_id
+        )
+
+        try:
+            commitment = load_canon_commitment(
+                current_commitment_id
+            )
+            remember_traversed(
+                current_commitment_id
+            )
+
+            lineage = require_canon_fact_lineage(
+                trunk_store,
+                current_commitment_id,
+            )
+
+            if (
+                lineage.commitment_id
+                != current_commitment_id
+            ):
+                raise RuntimeError(
+                    "v8_13_generation_count_lineage_id_mismatch:"
+                    f"{current_commitment_id}"
+                )
+
+            if (
+                lineage.node_key
+                != commitment.node_key
+            ):
+                raise RuntimeError(
+                    "v8_13_generation_count_lineage_node_mismatch:"
+                    f"{current_commitment_id}"
+                )
+
+            if (
+                int(lineage.cycle)
+                != int(commitment.cycle)
+            ):
+                raise RuntimeError(
+                    "v8_13_generation_count_lineage_cycle_mismatch:"
+                    f"{current_commitment_id}"
+                )
+
+            source_ids = list(
+                lineage.source_commitment_ids
+            )
+            superseded_ids = list(
+                lineage.superseded_commitment_ids
+            )
+            resolution_form = _clean_text(
+                lineage.resolution_form
+            ).upper()
+
+            _validate_resolution_form_contract(
+                resolution_form=resolution_form,
+                source_commitment_ids=source_ids,
+                superseded_commitment_ids=(
+                    superseded_ids
+                ),
+            )
+
+            # Every lineage reference must point to a real
+            # canon commitment with its own lineage row,
+            # including rejected conflict losers.
+            referenced_ids: list[str] = []
+            referenced_seen: set[str] = set()
+
+            for referenced_id in [
+                *source_ids,
+                *superseded_ids,
+            ]:
+                if referenced_id in referenced_seen:
+                    continue
+
+                referenced_seen.add(
+                    referenced_id
+                )
+                referenced_ids.append(
+                    referenced_id
+                )
+
+            for referenced_id in referenced_ids:
+                load_canon_commitment(
+                    referenced_id
+                )
+                require_canon_fact_lineage(
+                    trunk_store,
+                    referenced_id,
+                )
+
+            if (
+                resolution_form
+                == CANON_RESOLUTION_FORM_ORIGIN
+            ):
+                paths = [
+                    CanonFactGenerationPath(
+                        origin_commitment_id=(
+                            current_commitment_id
+                        ),
+                        commitment_ids=[
+                            current_commitment_id
+                        ],
+                        fact_hop_commitment_ids=[],
+                        generation_count=0,
+                    )
+                ]
+
+            else:
+                paths: list[
+                    CanonFactGenerationPath
+                ] = []
+
+                for source_id in source_ids:
+                    source_paths = (
+                        walk_source_lineage(
+                            source_id
+                        )
+                    )
+
+                    for source_path in source_paths:
+                        is_fact_hop = (
+                            resolution_form
+                            == CANON_RESOLUTION_FORM_FACT
+                        )
+                        fact_hop_ids = [
+                            *(
+                                [
+                                    current_commitment_id
+                                ]
+                                if is_fact_hop
+                                else []
+                            ),
+                            *source_path
+                            .fact_hop_commitment_ids,
+                        ]
+
+                        paths.append(
+                            CanonFactGenerationPath(
+                                origin_commitment_id=(
+                                    source_path
+                                    .origin_commitment_id
+                                ),
+                                commitment_ids=[
+                                    current_commitment_id,
+                                    *source_path
+                                    .commitment_ids,
+                                ],
+                                fact_hop_commitment_ids=(
+                                    fact_hop_ids
+                                ),
+                                generation_count=(
+                                    source_path
+                                    .generation_count
+                                    + (
+                                        1
+                                        if is_fact_hop
+                                        else 0
+                                    )
+                                ),
+                            )
+                        )
+
+                if not paths:
+                    raise RuntimeError(
+                        "v8_13_generation_count_no_origin_path:"
+                        f"{current_commitment_id}"
+                    )
+
+            memoized_paths[
+                current_commitment_id
+            ] = list(paths)
+
+            return list(paths)
+
+        finally:
+            active_walk.discard(
+                current_commitment_id
+            )
+
+    queried_commitment = load_canon_commitment(
+        cleaned_commitment_id
+    )
+
+    if (
+        cleaned_expected_node_key
+        and queried_commitment.node_key
+        != cleaned_expected_node_key
+    ):
+        raise ValueError(
+            "v8_13_generation_count_unexpected_node_key:"
+            f"{queried_commitment.node_key}:"
+            f"expected_{cleaned_expected_node_key}"
+        )
+
+    paths = walk_source_lineage(
+        cleaned_commitment_id
+    )
+    path_counts = [
+        int(path.generation_count)
+        for path in paths
+    ]
+
+    if not path_counts:
+        raise RuntimeError(
+            "v8_13_generation_count_no_paths:"
+            f"{cleaned_commitment_id}"
+        )
+
+    origin_ids: list[str] = []
+    origin_seen: set[str] = set()
+    fact_hop_ids: list[str] = []
+    fact_hop_seen: set[str] = set()
+
+    for path in paths:
+        if (
+            path.origin_commitment_id
+            not in origin_seen
+        ):
+            origin_seen.add(
+                path.origin_commitment_id
+            )
+            origin_ids.append(
+                path.origin_commitment_id
+            )
+
+        for fact_hop_id in (
+            path.fact_hop_commitment_ids
+        ):
+            if fact_hop_id in fact_hop_seen:
+                continue
+
+            fact_hop_seen.add(
+                fact_hop_id
+            )
+            fact_hop_ids.append(
+                fact_hop_id
+            )
+
+    generation_count = max(
+        path_counts
+    )
+    minimum_generation_count = min(
+        path_counts
+    )
+
+    return CanonFactGenerationCountResult(
+        commitment_id=cleaned_commitment_id,
+        node_key=queried_commitment.node_key,
+        generation_count=generation_count,
+        minimum_generation_count=(
+            minimum_generation_count
+        ),
+        all_paths_zero_fact_hops=(
+            generation_count == 0
+        ),
+        path_count=len(paths),
+        origin_commitment_ids=origin_ids,
+        traversed_commitment_ids=list(
+            traversed_order
+        ),
+        fact_hop_commitment_ids=(
+            fact_hop_ids
+        ),
+        paths=list(paths),
+        uses_source_lineage_only=True,
+        uses_supersession_as_ancestry=False,
+        uses_similarity_search=False,
+        uses_embeddings=False,
+    )
+
 
 
 def _commitment_exists(
